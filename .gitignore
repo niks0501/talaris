@@ -1,0 +1,24 @@
+# Python environments and generated files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+
+# Interview recordings and generated transcripts
+*.flac
+*.m4a
+*.mp3
+*.mp4
+*.mpeg
+*.mpga
+*.ogg
+*.wav
+*.webm
+speaker_references/
+recordings/
+transcription_output/
