@@ -236,46 +236,33 @@ impl AppState {
         }
     }
 
-    pub fn is_job_busy(&self, job_id: &str) -> bool {
-        let recording = self
-            .recording
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|r| r.job_id == job_id);
-        let exporting = self
-            .active_exports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(job_id);
-        recording || exporting || self.queue.is_job_busy(job_id)
-    }
-
-    pub fn ensure_job_editable(&self, job_id: &str) -> Result<(), String> {
-        if self
-            .active_exports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(job_id)
-        {
-            return Err("wait for the portable folder export to finish first".into());
-        }
-        Ok(())
-    }
-
-    pub fn try_reserve_export(&self, job_id: &str) -> Result<BusyExportGuard, String> {
-        if self.is_job_busy(job_id) {
-            return Err(
-                "stop recording, pause transcription, or wait for export before copying".into(),
-            );
-        }
+    pub fn try_reserve_job_op(
+        &self,
+        job_id: &str,
+        require_idle: bool,
+    ) -> Result<BusyExportGuard, String> {
         let mut active = self
             .active_exports
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if !active.insert(job_id.to_string()) {
-            return Err("this job is already being exported".into());
+        if active.contains(job_id) {
+            return Err("wait for the current operation on this job to finish first".into());
         }
+        if require_idle {
+            let recording = self
+                .recording
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|r| r.job_id == job_id);
+            if recording || self.queue.is_job_busy(job_id) {
+                return Err(
+                    "stop recording, pause transcription, or wait for the current job operation"
+                        .into(),
+                );
+            }
+        }
+        active.insert(job_id.to_string());
         Ok(BusyExportGuard {
             active_exports: self.active_exports.clone(),
             job_id: job_id.to_string(),
@@ -599,7 +586,7 @@ pub fn enqueue_transcription(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<AppSnapshotDto, String> {
-    state.ensure_job_editable(&job_id)?;
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     if state
@@ -659,7 +646,8 @@ pub fn pause_queue(app: AppHandle, state: State<'_, AppState>) -> AppSnapshotDto
 
 pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapshotDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    if let Some(paused_id) = state.queue.snapshot().paused_job_id {
+    let _resume_guard = if let Some(paused_id) = state.queue.snapshot().paused_job_id {
+        let guard = state.try_reserve_job_op(&paused_id, false)?;
         if let Err(err) = resolve_job_dir(&j_root, &paused_id) {
             state
                 .queue
@@ -674,11 +662,14 @@ pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapsh
             state.emit_snapshot(app, &snap);
             return Err("the paused job was deleted; remaining jobs can now run".into());
         }
-        state.ensure_job_editable(&paused_id)?;
-    }
+        Some(guard)
+    } else {
+        None
+    };
     state
         .queue
         .resume(j_root, state.engine_factory(), notify_cb(app.clone()));
+    drop(_resume_guard);
     let snap = state.snapshot();
     state.emit_snapshot(app, &snap);
     Ok(snap)
@@ -840,7 +831,7 @@ pub fn assign_speaker(
     last: usize,
     label: Option<String>,
 ) -> Result<JobDetailDto, String> {
-    state.ensure_job_editable(&job_id)?;
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -860,7 +851,7 @@ pub fn set_participant_code(
     label: String,
     code: String,
 ) -> Result<JobDetailDto, String> {
-    state.ensure_job_editable(&job_id)?;
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     Manifest::update(&dir, |m| {
@@ -884,7 +875,7 @@ pub fn move_words(
     direction: String,
     count: usize,
 ) -> Result<JobDetailDto, String> {
-    state.ensure_job_editable(&job_id)?;
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -908,7 +899,7 @@ pub fn add_highlight(
     last: usize,
     checked: bool,
 ) -> Result<JobDetailDto, String> {
-    state.ensure_job_editable(&job_id)?;
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -931,7 +922,7 @@ pub fn set_highlight_checked(
     index: usize,
     checked: bool,
 ) -> Result<JobDetailDto, String> {
-    state.ensure_job_editable(&job_id)?;
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -993,11 +984,12 @@ pub async fn export_job(
     format: ExportFormat,
     dest_path: String,
 ) -> Result<String, String> {
-    state.ensure_job_editable(&job_id)?;
+    let guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let dest = PathBuf::from(&dest_path);
     let msg = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let _keep = guard;
         export::save(&dir, format, &dest).map_err(|e| e.to_string())?;
         Ok(format!("Saved {}", dest.display()))
     })
@@ -1018,9 +1010,11 @@ pub async fn export_highlights(
     job_id: String,
     dest_path: String,
 ) -> Result<String, String> {
+    let guard = state.try_reserve_job_op(&job_id, false)?;
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let dest = PathBuf::from(&dest_path);
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let _keep = guard;
         export::save_highlights(&dir, &dest).map_err(|e| e.to_string())?;
         Ok(format!("Saved highlights to {}", dest.display()))
     })
@@ -1125,7 +1119,7 @@ pub async fn export_portable_job(
     job_id: String,
     dest_dir: String,
 ) -> Result<String, String> {
-    let guard = state.try_reserve_export(&job_id)?;
+    let guard = state.try_reserve_job_op(&job_id, true)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let _keep = guard;
@@ -1142,11 +1136,7 @@ pub fn delete_job(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<AppSnapshotDto, String> {
-    if state.is_job_busy(&job_id) {
-        return Err(
-            "stop recording, pause transcription, or wait for export before deleting".into(),
-        );
-    }
+    let _guard = state.try_reserve_job_op(&job_id, true)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     storage::delete_job(&j_root, &job_id)?;
     state

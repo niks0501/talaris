@@ -474,7 +474,6 @@ async function init(): Promise<void> {
         $("saved-pill").classList.add("hidden");
         $("capture-status").textContent = "Finalizing recording...";
         render(await api.stopRecording());
-        stopCooldownUntil = Date.now() + 700;
       } else {
         render(await api.startRecording());
       }
