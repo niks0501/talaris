@@ -107,11 +107,12 @@ fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String>
         if event.state == ShortcutState::Pressed
             && let Some(state) = app.try_state::<AppState>()
         {
-            if let Err(err) = commands::mark_moment_inner(&state) {
-                state.record_error(app, format!("Mark failed: {err}"));
-            } else {
-                state.clear_error(app);
-                state.emit_state(app);
+            match commands::mark_moment_inner(&state) {
+                Ok(snap) => {
+                    state.clear_error(app);
+                    state.emit_snapshot(app, &snap);
+                }
+                Err(err) => state.record_error(app, format!("Mark failed: {err}")),
             }
         }
     })
@@ -175,21 +176,23 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     } else {
                         commands::start_recording_inner(&state, None)
                     };
-                    if let Err(err) = result {
-                        state.record_error(app, err);
-                    } else {
-                        state.clear_error(app);
-                        state.emit_state(app);
+                    match result {
+                        Ok(snap) => {
+                            state.clear_error(app);
+                            state.emit_snapshot(app, &snap);
+                        }
+                        Err(err) => state.record_error(app, err),
                     }
                 }
             }
             "mark" => {
                 if let Some(state) = app.try_state::<AppState>() {
-                    if let Err(err) = commands::mark_moment_inner(&state) {
-                        state.record_error(app, format!("Mark failed: {err}"));
-                    } else {
-                        state.clear_error(app);
-                        state.emit_state(app);
+                    match commands::mark_moment_inner(&state) {
+                        Ok(snap) => {
+                            state.clear_error(app);
+                            state.emit_snapshot(app, &snap);
+                        }
+                        Err(err) => state.record_error(app, format!("Mark failed: {err}")),
                     }
                 }
             }

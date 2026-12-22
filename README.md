@@ -45,9 +45,14 @@ You need stable Rust on Windows with the MSVC build tools and Node.js 24+.
 cd apps/desktop
 npm ci
 npm run build
-cd ../..
+npx tauri build --no-bundle
+```
+
+Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,
+which expects the Vite development server on port 1420). For tests:
+
+```
 cargo test --locked --workspace
-cargo run --locked -p talaris-desktop
 ```
 
 To try the core engine directly without the tray app:

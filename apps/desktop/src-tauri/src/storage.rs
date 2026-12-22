@@ -64,11 +64,24 @@ pub fn models_root(app_root: &Path) -> PathBuf {
     app_root.join("models")
 }
 
+/// Rejects UNC or remote-drive paths before any filesystem call (`exists`,
+/// `create_dir_all`, `canonicalize`) that could touch a network share.
+pub fn preflight_no_network(path: &Path) -> Result<(), String> {
+    if talaris_core::fsutil::is_network(path) {
+        return Err(format!(
+            "refused to access network path: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Validates that `jobs_root` is a local, unsynced directory before touching it.
 pub fn ensure_safe_jobs_root(app_root: &Path) -> Result<PathBuf, String> {
+    preflight_no_network(app_root)?;
     let root = jobs_root(app_root);
+    preflight_no_network(&root)?;
     if !root.exists() {
-        // Check the nearest existing parent before creating anything.
         if let Some(parent) = root.ancestors().find(|p| p.exists())
             && let Some(reason) = synced_folder_reason(parent)
         {
@@ -140,15 +153,16 @@ pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, String
     Ok(candidate)
 }
 
-/// Generates a neutral, collision-free interview code so real names or filenames
-/// are never appended to coded quotes.
-pub fn next_neutral_interview_id() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let seq = NEUTRAL_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tail = (secs ^ (seq.wrapping_mul(0x9E37_79B9))) & 0xFFFF;
-    format!("INT-{tail:04X}-{seq:02}")
+/// Generates a neutral interview code derived directly from the unique job ID
+/// so coded quotes never repeat or leak filenames.
+pub fn neutral_interview_id_for(job_id: &str) -> String {
+    let suffix = job_id.strip_prefix("job-").unwrap_or(job_id);
+    let sanitized: String = suffix
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(36)
+        .collect();
+    format!("INT-{sanitized}")
 }
 
 pub fn next_job_id() -> String {
@@ -163,6 +177,7 @@ pub fn create_job_dir(
     jobs_root: &Path,
     interview_id: Option<&str>,
 ) -> Result<(String, PathBuf, Manifest), String> {
+    preflight_no_network(jobs_root)?;
     if !jobs_root.exists()
         && let Some(parent) = jobs_root.ancestors().find(|p| p.exists())
         && let Some(reason) = synced_folder_reason(parent)
@@ -173,18 +188,18 @@ pub fn create_job_dir(
     if let Some(reason) = synced_folder_reason(jobs_root) {
         return Err(format!("refused to create job: {reason}"));
     }
-    let neutral = match interview_id {
-        Some(raw) if !raw.trim().is_empty() => sanitize_interview_id(raw),
-        _ => next_neutral_interview_id(),
-    };
     let job_id = next_job_id();
+    let neutral = match interview_id {
+        Some(raw) if !raw.trim().is_empty() => sanitize_interview_id(raw, &job_id),
+        _ => neutral_interview_id_for(&job_id),
+    };
     let dir = jobs_root.join(&job_id);
     fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let manifest = Manifest::create(&dir, &neutral).map_err(|e| e.to_string())?;
     Ok((job_id, dir, manifest))
 }
 
-fn sanitize_interview_id(raw: &str) -> String {
+fn sanitize_interview_id(raw: &str, fallback_job_id: &str) -> String {
     let cleaned: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || " -_".contains(*c))
@@ -192,7 +207,7 @@ fn sanitize_interview_id(raw: &str) -> String {
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
-        next_neutral_interview_id()
+        neutral_interview_id_for(fallback_job_id)
     } else {
         trimmed.to_string()
     }
@@ -214,7 +229,7 @@ pub fn list_jobs(
             continue;
         }
         let job_id = entry.file_name().to_string_lossy().to_string();
-        if resolve_job_dir(jobs_root, &job_id).is_err() {
+        if job_id.starts_with('.') || resolve_job_dir(jobs_root, &job_id).is_err() {
             continue;
         }
         let Ok(manifest) = Manifest::load(&dir) else {
@@ -392,6 +407,7 @@ mod tests {
         assert!(resolve_job_dir(&root, "C:\\Windows").is_err());
         assert!(resolve_job_dir(&root, "a/b").is_err());
         assert!(delete_job(&root, "../portable").is_err());
+        assert!(preflight_no_network(Path::new(r"\\server\share\talaris")).is_err());
 
         let synced = tmp.path().join("OneDrive");
         fs::create_dir_all(&synced).unwrap();

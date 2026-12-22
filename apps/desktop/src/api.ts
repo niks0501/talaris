@@ -77,6 +77,8 @@ export const api = {
 
   onStateChanged: (handler: (snapshot: AppSnapshotDto) => void): Promise<UnlistenFn> =>
     listen<AppSnapshotDto>("talaris://state", (event) => handler(event.payload)),
+  onJobChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
+    listen<string>("talaris://job-changed", (event) => handler(event.payload)),
   onSelectJob: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
     listen<string>("talaris://select-job", (event) => handler(event.payload)),
 };

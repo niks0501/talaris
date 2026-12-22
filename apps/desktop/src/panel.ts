@@ -20,7 +20,11 @@ let snapshot: AppSnapshotDto | null = null;
 let selectedJobId: string | null = null;
 let selectedDetail: JobDetailDto | null = null;
 let selectedAiHighlights = new Set<number>();
+let initializedAiJobs = new Set<string>();
+let previewSeq = 0;
+let pickerSeq = 0;
 let recordTransitionInFlight = false;
+let stopCooldownUntil = 0;
 let recordTick: number | null = null;
 
 function showError(message: string | null): void {
@@ -74,6 +78,7 @@ function applyRecordingTelemetry(rec: RecordingStatusDto): void {
 }
 
 function invalidateAiPreview(reason?: string): void {
+  previewSeq += 1;
   $<HTMLTextAreaElement>("ai-preview-text").value = "";
   $<HTMLButtonElement>("btn-ai-copy").disabled = true;
   if (reason) {
@@ -148,6 +153,14 @@ function render(s: AppSnapshotDto): void {
 
   const defaultBtn = $<HTMLButtonElement>("btn-save-default");
   const activeJob = selectedJobId ? s.jobs.find((j) => j.job_id === selectedJobId) : undefined;
+  if (selectedJobId && !activeJob) {
+    selectedJobId = null;
+    selectedDetail = null;
+    selectedAiHighlights.clear();
+    invalidateAiPreview("Selected interview was removed.");
+    $("ready-output-drawer").classList.add("hidden");
+    $("ai-chat-drawer").classList.add("hidden");
+  }
   const lastFmt = activeJob?.last_export_format ?? s.settings.last_export_format;
   defaultBtn.textContent = `Save ${lastFmt.toUpperCase()} (last)`;
   defaultBtn.dataset.format = lastFmt;
@@ -197,6 +210,19 @@ function buildJobRow(job: JobSummaryDto): HTMLElement {
     outBtn.textContent = "Output";
     outBtn.onclick = () => openReadyOutput(job);
     actions.append(outBtn);
+  } else if (job.paused) {
+    const resumeBtn = document.createElement("button");
+    resumeBtn.className = "btn btn-sm btn-primary";
+    resumeBtn.textContent = "Resume";
+    resumeBtn.onclick = async () => {
+      try {
+        showError(null);
+        render(await api.resumeQueue());
+      } catch (e) {
+        showError(String(e));
+      }
+    };
+    actions.append(resumeBtn);
   } else if (job.has_audio && !job.queued && !job.transcribing && job.recording_status !== "recording") {
     const trBtn = document.createElement("button");
     trBtn.className = "btn btn-sm";
@@ -298,14 +324,18 @@ async function saveWithFormat(format: ExportFormat): Promise<void> {
 
 async function loadPassagePicker(): Promise<void> {
   if (!selectedJobId) return;
-  const detail = await api.getJobDetail(selectedJobId);
+  const reqJob = selectedJobId;
+  const seq = ++pickerSeq;
+  const detail = await api.getJobDetail(reqJob);
+  if (seq !== pickerSeq || reqJob !== selectedJobId) return;
   selectedDetail = detail;
   const checked = detail.highlights.filter((h) => h.checked);
   const validIndices = new Set(checked.map((h) => h.index));
   selectedAiHighlights = new Set(
     [...selectedAiHighlights].filter((i) => validIndices.has(i)),
   );
-  if (selectedAiHighlights.size === 0 && checked.length > 0) {
+  if (!initializedAiJobs.has(reqJob)) {
+    initializedAiJobs.add(reqJob);
     for (const h of checked) selectedAiHighlights.add(h.index);
   }
   const container = $("ai-passage-list");
@@ -338,9 +368,11 @@ async function loadPassagePicker(): Promise<void> {
 
 async function updateAiPreview(): Promise<void> {
   if (!selectedJobId) return;
-  if (!selectedDetail || selectedDetail.job_id !== selectedJobId) {
+  const reqJob = selectedJobId;
+  if (!selectedDetail || selectedDetail.job_id !== reqJob) {
     await loadPassagePicker();
   }
+  if (reqJob !== selectedJobId) return;
   const chosen = [...selectedAiHighlights];
   if (chosen.length === 0) {
     invalidateAiPreview("Select at least one checked highlight first.");
@@ -350,12 +382,15 @@ async function updateAiPreview(): Promise<void> {
     .value.split(",")
     .map((t) => t.trim())
     .filter(Boolean);
+  const seq = ++previewSeq;
   try {
-    const pack = await api.previewPromptPack(selectedJobId, chosen, terms);
+    const pack = await api.previewPromptPack(reqJob, chosen, terms);
+    if (seq !== previewSeq || reqJob !== selectedJobId) return;
     $<HTMLTextAreaElement>("ai-preview-text").value = pack;
     $<HTMLButtonElement>("btn-ai-copy").disabled = false;
     $("ai-copy-status").textContent = "Preview ready. Nothing is uploaded or auto-pasted.";
   } catch (e) {
+    if (seq !== previewSeq) return;
     invalidateAiPreview(String(e));
   }
 }
@@ -366,6 +401,15 @@ async function init(): Promise<void> {
     render(s);
     if (selectedJobId && !$("ai-chat-drawer").classList.contains("hidden")) {
       loadPassagePicker().catch(() => {});
+    }
+  });
+  await api.onJobChanged((jobId) => {
+    if (selectedJobId === jobId) {
+      selectedDetail = null;
+      invalidateAiPreview("Interview changed in Review. Update preview before copying.");
+      if (!$("ai-chat-drawer").classList.contains("hidden")) {
+        loadPassagePicker().catch(() => {});
+      }
     }
   });
 
@@ -420,15 +464,17 @@ async function init(): Promise<void> {
   $("btn-refresh").onclick = async () => render(await api.getSnapshot());
 
   $("btn-record").onclick = async () => {
-    if (!snapshot || recordTransitionInFlight) return;
+    if (!snapshot || recordTransitionInFlight || Date.now() < stopCooldownUntil) return;
     showError(null);
     recordTransitionInFlight = true;
     $<HTMLButtonElement>("btn-record").disabled = true;
+    const wasRecording = snapshot.recording.active;
     try {
-      if (snapshot.recording.active) {
+      if (wasRecording) {
         $("saved-pill").classList.add("hidden");
         $("capture-status").textContent = "Finalizing recording...";
         render(await api.stopRecording());
+        stopCooldownUntil = Date.now() + 700;
       } else {
         render(await api.startRecording());
       }
@@ -437,7 +483,10 @@ async function init(): Promise<void> {
       render(await api.getSnapshot());
     } finally {
       recordTransitionInFlight = false;
-      $<HTMLButtonElement>("btn-record").disabled = false;
+      const delay = Math.max(0, stopCooldownUntil - Date.now());
+      window.setTimeout(() => {
+        $<HTMLButtonElement>("btn-record").disabled = false;
+      }, delay);
     }
   };
 

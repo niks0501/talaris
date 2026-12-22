@@ -15,6 +15,8 @@ let currentDetail: JobDetailDto | null = null;
 let pendingDeleteJobId: string | null = null;
 let showFullTranscript = false;
 let selectedAiHighlights = new Set<number>();
+let initializedAiJobs = new Set<string>();
+let previewSeq = 0;
 
 function showError(msg: string | null): void {
   const el = $("review-error");
@@ -39,6 +41,7 @@ function showNotice(msg: string | null): void {
 }
 
 function invalidateAiPreview(): void {
+  previewSeq += 1;
   const ta = $<HTMLTextAreaElement>("rev-ai-text");
   ta.value = "";
   ta.classList.add("hidden");
@@ -81,15 +84,20 @@ function renderSidebar(s: AppSnapshotDto): void {
     t.textContent = job.interview_id;
     const sub = document.createElement("div");
     sub.className = "job-sub";
-    const status = job.transcribing
-      ? `Transcribing ${job.chunks_done}/${job.chunks_total}`
-      : job.paused
-        ? "Paused"
-        : job.queued
-          ? "Queued"
-          : job.has_raw_transcript
-            ? "Ready"
-            : "Saved";
+    const status =
+      job.recording_status === "recording"
+        ? "Recording"
+        : job.transcribing
+          ? `Transcribing ${job.chunks_done}/${job.chunks_total}`
+          : job.paused
+            ? "Paused"
+            : job.queued
+              ? "Queued"
+              : job.has_raw_transcript
+                ? "Ready"
+                : job.recording_status === "recovered"
+                  ? "Recovered"
+                  : "Saved";
     sub.textContent = `${formatClock(job.duration_ms)} · ${job.mark_count} mark${job.mark_count === 1 ? "" : "s"} · ${status}`;
     row.append(t, sub);
     row.onclick = () => selectJob(job.job_id);
@@ -117,7 +125,8 @@ function renderPassagePicker(d: JobDetailDto): void {
   const checked = d.highlights.filter((h) => h.checked);
   const valid = new Set(checked.map((h) => h.index));
   selectedAiHighlights = new Set([...selectedAiHighlights].filter((i) => valid.has(i)));
-  if (selectedAiHighlights.size === 0 && checked.length > 0) {
+  if (!initializedAiJobs.has(d.job_id)) {
+    initializedAiJobs.add(d.job_id);
     for (const h of checked) selectedAiHighlights.add(h.index);
   }
   const list = $("rev-passage-list");
@@ -148,8 +157,13 @@ function renderDetail(d: JobDetailDto): void {
   $("detail-title").textContent = d.interview_id;
   $("detail-meta").textContent = `${formatClock(d.duration_ms)} · ${d.marks.length} mark${d.marks.length === 1 ? "" : "s"} · ${d.turns.length} turn${d.turns.length === 1 ? "" : "s"}${d.last_export_format ? ` · Last export: ${d.last_export_format.toUpperCase()}` : ""}`;
 
-  const trBtn = $("btn-det-transcribe");
-  trBtn.classList.toggle("hidden", !d.has_audio || d.has_raw_transcript);
+  const trBtn = $<HTMLButtonElement>("btn-det-transcribe");
+  const summary = snapshot?.jobs.find((j) => j.job_id === d.job_id);
+  const isRecording = summary?.recording_status === "recording";
+  const isPaused = Boolean(summary?.paused);
+  const isBusy = Boolean(summary?.queued || summary?.transcribing || isRecording);
+  trBtn.classList.toggle("hidden", !d.has_audio || d.has_raw_transcript || isBusy);
+  trBtn.textContent = isPaused ? "Resume" : "Transcribe";
 
   const toggleBtn = $("btn-toggle-full-transcript");
   toggleBtn.classList.toggle("hidden", d.marks.length === 0);
@@ -415,7 +429,23 @@ async function loadModels(): Promise<void> {
 async function init(): Promise<void> {
   const s = await api.getSnapshot();
   renderSidebar(s);
-  await api.onStateChanged(renderSidebar);
+  await api.onStateChanged((next) => {
+    renderSidebar(next);
+    if (currentDetail) {
+      const updated = next.jobs.find((j) => j.job_id === currentDetail!.job_id);
+      if (!updated) {
+        currentDetail = null;
+        selectedAiHighlights.clear();
+        invalidateAiPreview();
+        $("job-detail").classList.add("hidden");
+        $("no-job-selected").classList.remove("hidden");
+      } else if (updated.has_raw_transcript && !currentDetail.has_raw_transcript) {
+        selectJob(updated.job_id).catch(() => {});
+      } else {
+        renderDetail(currentDetail);
+      }
+    }
+  });
   await api.onSelectJob((jobId) => {
     switchTab("review");
     selectJob(jobId);
@@ -442,10 +472,16 @@ async function init(): Promise<void> {
 
   $("btn-det-transcribe").onclick = async () => {
     if (!currentDetail) return;
+    const summary = snapshot?.jobs.find((j) => j.job_id === currentDetail!.job_id);
     try {
       showError(null);
-      renderSidebar(await api.enqueueTranscription(currentDetail.job_id));
-      showNotice("Queued for background transcription.");
+      if (summary?.paused) {
+        renderSidebar(await api.resumeQueue());
+        showNotice("Resumed transcription.");
+      } else {
+        renderSidebar(await api.enqueueTranscription(currentDetail.job_id));
+        showNotice("Queued for background transcription.");
+      }
     } catch (e) {
       showError(String(e));
     }
@@ -538,6 +574,7 @@ async function init(): Promise<void> {
   $<HTMLInputElement>("rev-redactions").oninput = () => invalidateAiPreview();
   $("btn-rev-ai-preview").onclick = async () => {
     if (!currentDetail) return;
+    const reqJob = currentDetail.job_id;
     const chosen = [...selectedAiHighlights];
     if (chosen.length === 0) {
       invalidateAiPreview();
@@ -548,14 +585,17 @@ async function init(): Promise<void> {
       .value.split(",")
       .map((t) => t.trim())
       .filter(Boolean);
+    const seq = ++previewSeq;
     const ta = $<HTMLTextAreaElement>("rev-ai-text");
     try {
-      const pack = await api.previewPromptPack(currentDetail.job_id, chosen, terms);
+      const pack = await api.previewPromptPack(reqJob, chosen, terms);
+      if (seq !== previewSeq || currentDetail?.job_id !== reqJob) return;
       ta.value = pack;
       ta.classList.remove("hidden");
       $<HTMLButtonElement>("btn-rev-ai-copy").disabled = false;
       showError(null);
     } catch (e) {
+      if (seq !== previewSeq) return;
       invalidateAiPreview();
       showError(String(e));
     }

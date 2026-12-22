@@ -52,12 +52,17 @@ impl Default for Settings {
     }
 }
 
+use crate::storage::preflight_no_network;
+
 impl Settings {
     pub fn path(app_root: &Path) -> PathBuf {
         app_root.join(SETTINGS_FILE)
     }
 
     pub fn load(app_root: &Path) -> Self {
+        if preflight_no_network(app_root).is_err() {
+            return Self::default();
+        }
         let path = Self::path(app_root);
         if !path.exists() {
             return Self::default();
@@ -67,6 +72,7 @@ impl Settings {
 
     pub fn save(&self, app_root: &Path) -> Result<(), String> {
         self.validate()?;
+        preflight_no_network(app_root)?;
         std::fs::create_dir_all(app_root).map_err(|e| format!("{}: {e}", app_root.display()))?;
         write_json(&Self::path(app_root), self).map_err(|e| e.to_string())
     }
