@@ -1352,6 +1352,9 @@ mark {
 }
 
 .section-title {
+  /* A file name in a heading is one word, wider than Review's column at its smallest width. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font: var(--type-detail-strong);
 }
 
