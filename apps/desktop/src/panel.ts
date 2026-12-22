@@ -1,7 +1,14 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api, formatClock } from "./api";
-import type { AppSnapshotDto, ExportFormat, JobSummaryDto, SettingsDto } from "./types";
+import type {
+  AppSnapshotDto,
+  ExportFormat,
+  JobDetailDto,
+  JobSummaryDto,
+  RecordingStatusDto,
+  SettingsDto,
+} from "./types";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -11,7 +18,9 @@ const $ = <T extends HTMLElement>(id: string): T => {
 
 let snapshot: AppSnapshotDto | null = null;
 let selectedJobId: string | null = null;
-let stopInFlight = false;
+let selectedDetail: JobDetailDto | null = null;
+let selectedAiHighlights = new Set<number>();
+let recordTransitionInFlight = false;
 let recordTick: number | null = null;
 
 function showError(message: string | null): void {
@@ -25,48 +34,57 @@ function showError(message: string | null): void {
   el.classList.remove("hidden");
 }
 
-function render(s: AppSnapshotDto): void {
-  snapshot = s;
-
+function applyRecordingTelemetry(rec: RecordingStatusDto): void {
   const dot = $("status-dot");
-  dot.classList.remove("recording", "transcribing");
   const micBadge = $("mic-badge");
   const recBtn = $<HTMLButtonElement>("btn-record");
   const markBtn = $<HTMLButtonElement>("btn-mark");
   const captureStatus = $("capture-status");
   const savedPill = $("saved-pill");
+  const meterFill = $("level-meter-fill");
 
-  if (s.recording.active) {
+  dot.classList.remove("recording", "transcribing");
+  if (rec.active) {
     dot.classList.add("recording");
     micBadge.textContent = "Mic live";
     micBadge.className = "badge badge-danger";
     recBtn.textContent = "Stop recording";
-    recBtn.disabled = stopInFlight;
+    recBtn.disabled = recordTransitionInFlight;
     markBtn.disabled = false;
-    captureStatus.textContent = s.recording.problem
-      ? s.recording.problem
-      : `Recording ${formatClock(s.recording.duration_ms)}`;
+    captureStatus.textContent = rec.problem
+      ? rec.problem
+      : `Recording ${formatClock(rec.duration_ms)}`;
     savedPill.classList.add("hidden");
+    meterFill.style.width = `${Math.round(Math.min(1, Math.max(0, rec.input_level)) * 100)}%`;
   } else {
-    if (s.queue.status === "running") {
+    if (snapshot?.queue.status === "running") {
       dot.classList.add("transcribing");
     }
     micBadge.textContent = "Mic off";
     micBadge.className = "badge badge-muted";
     recBtn.textContent = "Start recording";
-    recBtn.disabled = false;
+    recBtn.disabled = recordTransitionInFlight;
     markBtn.disabled = true;
-    captureStatus.textContent = s.recording.saved_banner
-      ? s.recording.saved_banner
+    captureStatus.textContent = rec.saved_banner
+      ? rec.saved_banner
       : "Ready. Microphone is off.";
-    if (s.recording.saved_banner) {
-      savedPill.classList.remove("hidden");
-    } else {
-      savedPill.classList.add("hidden");
-    }
+    savedPill.classList.toggle("hidden", !rec.saved_banner);
+    meterFill.style.width = "0%";
   }
+}
 
-  // Shortcut hint
+function invalidateAiPreview(reason?: string): void {
+  $<HTMLTextAreaElement>("ai-preview-text").value = "";
+  $<HTMLButtonElement>("btn-ai-copy").disabled = true;
+  if (reason) {
+    $("ai-copy-status").textContent = reason;
+  }
+}
+
+function render(s: AppSnapshotDto): void {
+  snapshot = s;
+  applyRecordingTelemetry(s.recording);
+
   const hint = $("shortcut-hint");
   hint.innerHTML = "";
   hint.append("Wake: ");
@@ -77,18 +95,15 @@ function render(s: AppSnapshotDto): void {
   k2.textContent = s.settings.mark_shortcut;
   hint.append(k2);
 
-  // Separate startup recovery banner
   const recoveryBanner = $("banner-recovery");
   const recoveryList = $("recovery-list");
   if (s.recovery.length > 0) {
     recoveryList.innerHTML = "";
     for (const item of s.recovery) {
       const row = document.createElement("div");
-      if (item.error) {
-        row.textContent = `${item.interview_id}: could not recover (${item.error})`;
-      } else {
-        row.textContent = `${item.interview_id}: recovered ${formatClock(item.duration_ms ?? 0)} of audio`;
-      }
+      row.textContent = item.error
+        ? `${item.interview_id}: could not recover (${item.error})`
+        : `${item.interview_id}: recovered ${formatClock(item.duration_ms ?? 0)} of audio`;
       recoveryList.append(row);
     }
     recoveryBanner.classList.remove("hidden");
@@ -96,7 +111,6 @@ function render(s: AppSnapshotDto): void {
     recoveryBanner.classList.add("hidden");
   }
 
-  // Queue state & mode toggle
   $("btn-mode-quiet").classList.toggle("seg-active", s.settings.mode === "quiet");
   $("btn-mode-fast").classList.toggle("seg-active", s.settings.mode === "fast");
   const q = s.queue;
@@ -115,12 +129,10 @@ function render(s: AppSnapshotDto): void {
     qStatus.textContent = "Idle. Recognizer unloaded.";
   }
   $<HTMLButtonElement>("btn-queue-pause").disabled = q.status !== "running";
-  $<HTMLButtonElement>("btn-queue-resume").disabled =
-    q.status !== "paused" && !(q.status === "failed" && q.active_job_id !== null);
+  $<HTMLButtonElement>("btn-queue-resume").disabled = !q.paused_job_id;
   $<HTMLButtonElement>("btn-queue-cancel").disabled =
     q.status !== "running" && q.status !== "paused" && q.status !== "queued";
 
-  // Jobs list
   const jobsList = $("jobs-list");
   jobsList.innerHTML = "";
   if (s.jobs.length === 0) {
@@ -134,9 +146,16 @@ function render(s: AppSnapshotDto): void {
     }
   }
 
-  // Sync warning if jobs root is inside a synced folder
+  const defaultBtn = $<HTMLButtonElement>("btn-save-default");
+  const activeJob = selectedJobId ? s.jobs.find((j) => j.job_id === selectedJobId) : undefined;
+  const lastFmt = activeJob?.last_export_format ?? s.settings.last_export_format;
+  defaultBtn.textContent = `Save ${lastFmt.toUpperCase()} (last)`;
+  defaultBtn.dataset.format = lastFmt;
+
   if (s.jobs_root_sync_warning) {
     showError(`Local storage warning: ${s.jobs_root_sync_warning}`);
+  } else if (s.last_error) {
+    showError(s.last_error);
   }
 }
 
@@ -155,6 +174,8 @@ function buildJobRow(job: JobSummaryDto): HTMLElement {
   if (job.mark_count > 0) parts.push(`${job.mark_count} mark${job.mark_count === 1 ? "" : "s"}`);
   if (job.transcribing) {
     parts.push(`Transcribing ${job.chunks_done}/${job.chunks_total}`);
+  } else if (job.paused) {
+    parts.push("Paused");
   } else if (job.queued) {
     parts.push("Queued");
   } else if (job.has_raw_transcript) {
@@ -202,10 +223,19 @@ function buildJobRow(job: JobSummaryDto): HTMLElement {
 }
 
 function openReadyOutput(job: JobSummaryDto): void {
+  if (selectedJobId !== job.job_id) {
+    selectedDetail = null;
+    selectedAiHighlights.clear();
+    invalidateAiPreview();
+  }
   selectedJobId = job.job_id;
   $("ready-title").textContent = `Output: ${job.interview_id}`;
   const lastFmt = job.last_export_format ?? snapshot?.settings.last_export_format ?? "docx";
+  const defaultBtn = $<HTMLButtonElement>("btn-save-default");
+  defaultBtn.textContent = `Save ${lastFmt.toUpperCase()} (last)`;
+  defaultBtn.dataset.format = lastFmt;
   $("output-meta").textContent = `Last format: ${lastFmt.toUpperCase()} · ${job.checked_highlight_count} checked highlight${job.checked_highlight_count === 1 ? "" : "s"}`;
+  $("quote-picker").classList.add("hidden");
   $("copy-fallback").classList.add("hidden");
   $("ready-output-drawer").classList.remove("hidden");
   $("ai-chat-drawer").classList.add("hidden");
@@ -219,66 +249,148 @@ function populateSettings(s: SettingsDto): void {
   $<HTMLSelectElement>("set-model").value = s.model_name;
   $<HTMLInputElement>("set-language").value = s.language;
   $<HTMLInputElement>("set-notes").value = s.notes_folder;
+  updateRamAdvice(s.model_name);
 }
 
-async function handlePrivateCopy(text: string, fallbackBox: boolean): Promise<void> {
+function updateRamAdvice(modelName: string): void {
+  const el = $("ram-advice");
+  if (modelName === "Medium") {
+    el.textContent = "Medium uses high RAM. If typing slows down, pick Small, Base (~388 MB RAM), or export the job folder.";
+  } else if (modelName === "Base" || modelName === "Tiny") {
+    el.textContent = `${modelName} keeps memory use low on constrained PCs.`;
+  } else {
+    el.textContent = "Short on memory? Switch to Base (~388 MB RAM) or export the job folder to transcribe on another PC.";
+  }
+}
+
+async function handlePrivateCopy(text: string): Promise<void> {
   const res = await api.copyPrivately(text);
   if (res.ok) {
     $("output-meta").textContent = res.message;
-    if (fallbackBox) $("copy-fallback").classList.add("hidden");
+    $("copy-fallback").classList.add("hidden");
     return;
   }
-  // Keep text visible on copy failure with a clear message.
   $("copy-fallback-msg").textContent = `Copy failed: ${res.message}. Your text stays visible below.`;
   $<HTMLTextAreaElement>("copy-fallback-text").value = res.text;
   $("copy-fallback").classList.remove("hidden");
 }
 
-async function updateAiPreview(): Promise<void> {
+async function saveWithFormat(format: ExportFormat): Promise<void> {
+  if (!selectedJobId) return;
+  const notesFolder = snapshot?.settings.notes_folder;
+  const defaultPath =
+    format === "markdown" && notesFolder
+      ? `${notesFolder}\\${selectedJobId}.md`
+      : `${selectedJobId}.${format === "markdown" ? "md" : format}`;
+  const dest = await save({
+    defaultPath,
+    filters: [{ name: format.toUpperCase(), extensions: [format === "markdown" ? "md" : format] }],
+  });
+  if (!dest) return;
+  try {
+    showError(null);
+    const msg = await api.exportJob(selectedJobId, format, dest);
+    $("output-meta").textContent = msg;
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function loadPassagePicker(): Promise<void> {
   if (!selectedJobId) return;
   const detail = await api.getJobDetail(selectedJobId);
-  const checked = detail.highlights.filter((h) => h.checked).map((h) => h.index);
+  selectedDetail = detail;
+  const checked = detail.highlights.filter((h) => h.checked);
+  const validIndices = new Set(checked.map((h) => h.index));
+  selectedAiHighlights = new Set(
+    [...selectedAiHighlights].filter((i) => validIndices.has(i)),
+  );
+  if (selectedAiHighlights.size === 0 && checked.length > 0) {
+    for (const h of checked) selectedAiHighlights.add(h.index);
+  }
+  const container = $("ai-passage-list");
+  container.innerHTML = "";
+  if (checked.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "meta-text";
+    empty.textContent = "Check at least one highlight in Review first.";
+    container.append(empty);
+    return;
+  }
+  for (const hl of checked) {
+    const row = document.createElement("label");
+    row.className = "picker-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selectedAiHighlights.has(hl.index);
+    cb.onchange = () => {
+      if (cb.checked) selectedAiHighlights.add(hl.index);
+      else selectedAiHighlights.delete(hl.index);
+      invalidateAiPreview("Selection changed. Update preview before copying.");
+    };
+    const span = document.createElement("span");
+    const snippet = hl.text.length > 52 ? `${hl.text.slice(0, 52)}…` : hl.text;
+    span.textContent = `${hl.participant_code ?? "Speaker"} · ${hl.time_range}: "${snippet}"`;
+    row.append(cb, span);
+    container.append(row);
+  }
+}
+
+async function updateAiPreview(): Promise<void> {
+  if (!selectedJobId) return;
+  if (!selectedDetail || selectedDetail.job_id !== selectedJobId) {
+    await loadPassagePicker();
+  }
+  const chosen = [...selectedAiHighlights];
+  if (chosen.length === 0) {
+    invalidateAiPreview("Select at least one checked highlight first.");
+    return;
+  }
   const terms = $<HTMLInputElement>("ai-redactions")
     .value.split(",")
     .map((t) => t.trim())
     .filter(Boolean);
-  if (checked.length === 0) {
-    $<HTMLTextAreaElement>("ai-preview-text").value = "";
-    $("ai-copy-status").textContent = "Check at least one highlight in Review first.";
-    return;
+  try {
+    const pack = await api.previewPromptPack(selectedJobId, chosen, terms);
+    $<HTMLTextAreaElement>("ai-preview-text").value = pack;
+    $<HTMLButtonElement>("btn-ai-copy").disabled = false;
+    $("ai-copy-status").textContent = "Preview ready. Nothing is uploaded or auto-pasted.";
+  } catch (e) {
+    invalidateAiPreview(String(e));
   }
-  const pack = await api.previewPromptPack(selectedJobId, checked, terms);
-  $<HTMLTextAreaElement>("ai-preview-text").value = pack;
-  $("ai-copy-status").textContent = "Preview updated. Nothing is uploaded or auto-pasted.";
 }
 
 async function init(): Promise<void> {
   render(await api.getSnapshot());
-  await api.onStateChanged(render);
+  await api.onStateChanged((s) => {
+    render(s);
+    if (selectedJobId && !$("ai-chat-drawer").classList.contains("hidden")) {
+      loadPassagePicker().catch(() => {});
+    }
+  });
 
-  // Refresh elapsed timer smoothly while recording
   recordTick = window.setInterval(async () => {
     if (snapshot?.recording.active) {
       try {
-        render(await api.getSnapshot());
+        const rec = await api.getRecordingStatus();
+        snapshot.recording = rec;
+        applyRecordingTelemetry(rec);
       } catch {
         // Ignore transient poll errors while closing
       }
     }
-  }, 500);
+  }, 250);
 
   window.addEventListener("beforeunload", () => {
     if (recordTick !== null) window.clearInterval(recordTick);
   });
 
-  // Escape hides panel to tray (destroying WebView2)
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       api.hidePanel().catch(() => {});
     }
   });
 
-  // Drag-and-drop import via Tauri native drag-drop event
   const dropZone = $("drop-zone");
   const webview = getCurrentWebviewWindow();
   await webview.onDragDropEvent(async (event) => {
@@ -300,36 +412,32 @@ async function init(): Promise<void> {
   });
 
   $("btn-hide").onclick = () => api.hidePanel().catch((e) => showError(String(e)));
-  $("btn-open-review").onclick = () => api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
+  $("btn-open-review").onclick = () =>
+    api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
   $("btn-dismiss-recovery").onclick = async () => {
     await api.dismissRecovery();
-    render(await api.getSnapshot());
   };
   $("btn-refresh").onclick = async () => render(await api.getSnapshot());
 
-  // Record / debounced Stop showing Saved immediately before transcription
   $("btn-record").onclick = async () => {
-    if (!snapshot) return;
+    if (!snapshot || recordTransitionInFlight) return;
     showError(null);
-    if (snapshot.recording.active) {
-      if (stopInFlight) return;
-      stopInFlight = true;
-      $<HTMLButtonElement>("btn-record").disabled = true;
-      $("saved-pill").classList.remove("hidden");
-      $("capture-status").textContent = "Saving recording...";
-      try {
+    recordTransitionInFlight = true;
+    $<HTMLButtonElement>("btn-record").disabled = true;
+    try {
+      if (snapshot.recording.active) {
+        $("saved-pill").classList.add("hidden");
+        $("capture-status").textContent = "Finalizing recording...";
         render(await api.stopRecording());
-      } catch (e) {
-        showError(String(e));
-      } finally {
-        stopInFlight = false;
-      }
-    } else {
-      try {
+      } else {
         render(await api.startRecording());
-      } catch (e) {
-        showError(String(e));
       }
+    } catch (e) {
+      showError(String(e));
+      render(await api.getSnapshot());
+    } finally {
+      recordTransitionInFlight = false;
+      $<HTMLButtonElement>("btn-record").disabled = false;
     }
   };
 
@@ -359,55 +467,71 @@ async function init(): Promise<void> {
     }
   };
 
-  // Queue controls
   $("btn-mode-quiet").onclick = async () => render(await api.setQueueMode("quiet"));
   $("btn-mode-fast").onclick = async () => render(await api.setQueueMode("fast"));
   $("btn-queue-pause").onclick = async () => render(await api.pauseQueue());
-  $("btn-queue-resume").onclick = async () => render(await api.resumeQueue());
+  $("btn-queue-resume").onclick = async () => {
+    try {
+      showError(null);
+      render(await api.resumeQueue());
+    } catch (e) {
+      showError(String(e));
+    }
+  };
   $("btn-queue-cancel").onclick = async () => render(await api.cancelQueue());
 
-  // Ready output drawer
   $("btn-close-ready").onclick = () => $("ready-output-drawer").classList.add("hidden");
-  $("btn-save-docx").onclick = async () => {
+  $("btn-save-default").onclick = () => {
+    const fmt = ($("btn-save-default").dataset.format ?? "docx") as ExportFormat;
+    saveWithFormat(fmt).catch((e) => showError(String(e)));
+  };
+  $("btn-save-docx").onclick = () => saveWithFormat("docx").catch((e) => showError(String(e)));
+  $("btn-save-md").onclick = () => saveWithFormat("markdown").catch((e) => showError(String(e)));
+  $("btn-copy-quote").onclick = async () => {
     if (!selectedJobId) return;
-    const dest = await save({
-      defaultPath: `${selectedJobId}.docx`,
-      filters: [{ name: "Word Document", extensions: ["docx"] }],
-    });
-    if (!dest) return;
     try {
-      showError(null);
-      const msg = await api.exportJob(selectedJobId, "docx" as ExportFormat, dest);
-      $("output-meta").textContent = msg;
-      render(await api.getSnapshot());
+      const detail = await api.getJobDetail(selectedJobId);
+      const checked = detail.highlights.filter((h) => h.checked);
+      const picker = $("quote-picker");
+      picker.innerHTML = "";
+      if (checked.length === 0) {
+        $("output-meta").textContent = "Check a highlight in Review first before copying a coded quote.";
+        picker.classList.add("hidden");
+        return;
+      }
+      if (checked.length === 1) {
+        const quote = await api.getCodedQuote(selectedJobId, checked[0].index);
+        await handlePrivateCopy(quote);
+        picker.classList.add("hidden");
+        return;
+      }
+      for (const hl of checked) {
+        const btn = document.createElement("button");
+        btn.className = "btn btn-sm";
+        const snippet = hl.text.length > 44 ? `${hl.text.slice(0, 44)}…` : hl.text;
+        btn.textContent = `${hl.participant_code ?? "Speaker"} · ${hl.time_range}: "${snippet}"`;
+        btn.onclick = async () => {
+          try {
+            const quote = await api.getCodedQuote(selectedJobId!, hl.index);
+            await handlePrivateCopy(quote);
+            picker.classList.add("hidden");
+          } catch (e) {
+            showError(String(e));
+          }
+        };
+        picker.append(btn);
+      }
+      picker.classList.remove("hidden");
     } catch (e) {
       showError(String(e));
     }
   };
-  $("btn-save-md").onclick = async () => {
-    if (!selectedJobId) return;
-    const notesFolder = snapshot?.settings.notes_folder;
-    const dest = await save({
-      defaultPath: notesFolder ? `${notesFolder}\\${selectedJobId}.md` : `${selectedJobId}.md`,
-      filters: [{ name: "Markdown", extensions: ["md"] }],
-    });
-    if (!dest) return;
-    try {
-      showError(null);
-      const msg = await api.exportJob(selectedJobId, "markdown" as ExportFormat, dest);
-      $("output-meta").textContent = msg;
-      render(await api.getSnapshot());
-    } catch (e) {
-      showError(String(e));
-    }
-  };
-  $("btn-copy-private").onclick = async () => {
+  $("btn-copy-full").onclick = async () => {
     if (!selectedJobId) return;
     try {
       showError(null);
-      const fmt: ExportFormat = "txt";
-      const text = await api.getJobTextPreview(selectedJobId, fmt);
-      await handlePrivateCopy(text, true);
+      const text = await api.getJobTextPreview(selectedJobId, "txt");
+      await handlePrivateCopy(text);
     } catch (e) {
       showError(String(e));
     }
@@ -415,22 +539,22 @@ async function init(): Promise<void> {
   $("btn-ai-preview").onclick = async () => {
     $("ready-output-drawer").classList.add("hidden");
     $("ai-chat-drawer").classList.remove("hidden");
+    invalidateAiPreview("Loading checked highlights...");
     try {
+      await loadPassagePicker();
       await updateAiPreview();
     } catch (e) {
-      $("ai-copy-status").textContent = String(e);
+      invalidateAiPreview(String(e));
     }
   };
 
-  // AI chat drawer
-  $("btn-close-ai").onclick = () => $("ai-chat-drawer").classList.add("hidden");
-  $("btn-ai-refresh").onclick = async () => {
-    try {
-      await updateAiPreview();
-    } catch (e) {
-      $("ai-copy-status").textContent = String(e);
-    }
+  $<HTMLInputElement>("ai-redactions").oninput = () =>
+    invalidateAiPreview("Redaction terms changed. Update preview before copying.");
+  $("btn-close-ai").onclick = () => {
+    invalidateAiPreview();
+    $("ai-chat-drawer").classList.add("hidden");
   };
+  $("btn-ai-refresh").onclick = () => updateAiPreview().catch((e) => invalidateAiPreview(String(e)));
   $("btn-ai-copy").onclick = async () => {
     const text = $<HTMLTextAreaElement>("ai-preview-text").value;
     if (!text) {
@@ -443,7 +567,6 @@ async function init(): Promise<void> {
       : `Copy failed: ${res.message}. Text stays visible above.`;
   };
 
-  // Settings drawer
   $("btn-settings").onclick = () => {
     if (!snapshot) return;
     populateSettings(snapshot.settings);
@@ -451,6 +574,9 @@ async function init(): Promise<void> {
     $("settings-drawer").classList.remove("hidden");
     $("ready-output-drawer").classList.add("hidden");
     $("ai-chat-drawer").classList.add("hidden");
+  };
+  $<HTMLSelectElement>("set-model").onchange = (e) => {
+    updateRamAdvice((e.target as HTMLSelectElement).value);
   };
   $("btn-close-settings").onclick = () => $("settings-drawer").classList.add("hidden");
   $("btn-pick-whisper").onclick = async () => {
@@ -480,7 +606,8 @@ async function init(): Promise<void> {
       $("settings-status").textContent = String(e);
     }
   };
-  $("btn-open-models").onclick = () => api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
+  $("btn-open-models").onclick = () =>
+    api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
 }
 
 init().catch((err) => showError(String(err)));

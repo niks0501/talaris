@@ -7,12 +7,34 @@ pub struct CopyResultDto {
     pub text: String,
 }
 
-/// Copies text to the Windows clipboard using WinRT `ClipboardContentOptions`
-/// so clipboard history and cloud roaming are explicitly disabled.
-/// Never auto-pastes, and always returns the original text so the caller can
-/// keep it visible if copying fails.
-pub fn copy_privately(text: &str) -> CopyResultDto {
-    match set_clipboard_private(text) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyOptions {
+    pub allow_history: bool,
+    pub roamable: bool,
+}
+
+impl PrivacyOptions {
+    pub const PRIVATE: Self = Self {
+        allow_history: false,
+        roamable: false,
+    };
+}
+
+/// Maps a WinRT `Clipboard::SetContentWithOptions` boolean result into a strict
+/// error when Windows refuses the content (`Ok(false)`), before `Flush`.
+pub fn check_set_content_result(accepted: bool) -> Result<(), String> {
+    if accepted {
+        Ok(())
+    } else {
+        Err("Windows refused to place the text on the clipboard".into())
+    }
+}
+
+pub fn copy_privately_with<F>(text: &str, writer: F) -> CopyResultDto
+where
+    F: FnOnce(&str, PrivacyOptions) -> Result<bool, String>,
+{
+    match writer(text, PrivacyOptions::PRIVATE).and_then(check_set_content_result) {
         Ok(()) => CopyResultDto {
             ok: true,
             message: "Copied privately (excluded from clipboard history and cloud roaming).".into(),
@@ -26,12 +48,18 @@ pub fn copy_privately(text: &str) -> CopyResultDto {
     }
 }
 
+/// Copies text to the Windows clipboard via WinRT `ClipboardContentOptions`
+/// with history and cloud roaming disabled, returning the original text so the
+/// caller keeps it visible if copying fails.
+pub fn copy_privately(text: &str) -> CopyResultDto {
+    copy_privately_with(text, set_clipboard_private)
+}
+
 #[cfg(windows)]
-fn set_clipboard_private(text: &str) -> Result<(), String> {
+fn set_clipboard_private(text: &str, opts: PrivacyOptions) -> Result<bool, String> {
     let owned = text.to_string();
-    // Run on a dedicated STA thread so WinRT clipboard calls succeed even when
-    // invoked from an async Tauri worker thread.
-    let handle = std::thread::spawn(move || -> Result<(), String> {
+    // Run on a dedicated STA thread so WinRT clipboard calls succeed from async Tauri workers.
+    let handle = std::thread::spawn(move || -> Result<bool, String> {
         use windows::ApplicationModel::DataTransfer::{
             Clipboard, ClipboardContentOptions, DataPackage,
         };
@@ -40,19 +68,25 @@ fn set_clipboard_private(text: &str) -> Result<(), String> {
 
         let init = unsafe { RoInitialize(RO_INIT_SINGLETHREADED) };
         let should_uninit = init.is_ok();
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> Result<bool, String> {
             let package = DataPackage::new().map_err(|e| e.to_string())?;
             package
                 .SetText(&HSTRING::from(&owned))
                 .map_err(|e| e.to_string())?;
             let options = ClipboardContentOptions::new().map_err(|e| e.to_string())?;
             options
-                .SetIsAllowedInHistory(false)
+                .SetIsAllowedInHistory(opts.allow_history)
                 .map_err(|e| e.to_string())?;
-            options.SetIsRoamable(false).map_err(|e| e.to_string())?;
-            Clipboard::SetContentWithOptions(&package, &options).map_err(|e| e.to_string())?;
+            options
+                .SetIsRoamable(opts.roamable)
+                .map_err(|e| e.to_string())?;
+            let accepted =
+                Clipboard::SetContentWithOptions(&package, &options).map_err(|e| e.to_string())?;
+            if !accepted {
+                return Ok(false);
+            }
             Clipboard::Flush().map_err(|e| e.to_string())?;
-            Ok(())
+            Ok(true)
         })();
         if should_uninit {
             unsafe { RoUninitialize() };
@@ -65,7 +99,7 @@ fn set_clipboard_private(text: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn set_clipboard_private(_text: &str) -> Result<(), String> {
+fn set_clipboard_private(_text: &str, _opts: PrivacyOptions) -> Result<bool, String> {
     Err("private Windows clipboard options are only available on Windows".into())
 }
 
@@ -73,12 +107,37 @@ fn set_clipboard_private(_text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Intent: copy failure always returns the original text so the UI keeps it visible.
+    /// Intent: private copy disables history and roaming and preserves text on
+    /// acceptance, WinRT `Ok(false)` refusal, and errors without touching the
+    /// live Windows clipboard.
     #[test]
-    fn copy_result_preserves_text_on_failure_and_success() {
-        let sample = "“verified quote” — P01 · 0:04–0:09 · Interview 01";
-        let res = copy_privately(sample);
-        assert_eq!(res.text, sample);
-        assert!(!res.message.is_empty());
+    fn private_copy_handles_acceptance_refusal_and_error_without_live_clipboard() {
+        let sample = "â€œverified quoteâ€ â€” P01 Â· 0:04â€“0:09 Â· Interview 01";
+        let mut seen_opts = None;
+
+        let ok = copy_privately_with(sample, |text, opts| {
+            assert_eq!(text, sample);
+            seen_opts = Some(opts);
+            Ok(true)
+        });
+        assert!(ok.ok);
+        assert_eq!(ok.text, sample);
+        assert_eq!(
+            seen_opts,
+            Some(PrivacyOptions {
+                allow_history: false,
+                roamable: false,
+            })
+        );
+
+        let refused = copy_privately_with(sample, |_text, _opts| Ok(false));
+        assert!(!refused.ok);
+        assert_eq!(refused.text, sample);
+        assert!(refused.message.contains("refused"));
+
+        let failed = copy_privately_with(sample, |_text, _opts| Err("clipboard locked".into()));
+        assert!(!failed.ok);
+        assert_eq!(failed.text, sample);
+        assert_eq!(failed.message, "clipboard locked");
     }
 }

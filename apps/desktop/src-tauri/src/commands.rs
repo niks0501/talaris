@@ -18,7 +18,7 @@ use crate::clipboard::{self, CopyResultDto};
 use crate::queue::{EngineFactory, QueueSnapshotDto, TranscriptionQueue};
 use crate::settings::{QueueMode, Settings};
 use crate::storage::{
-    self, JobSummaryDto, RecoveryItemDto, create_job_dir, default_interview_id, jobs_root,
+    self, JobSummaryDto, RecoveryItemDto, create_job_dir, ensure_safe_jobs_root, jobs_root,
     models_root, resolve_job_dir,
 };
 
@@ -35,6 +35,7 @@ pub struct RecordingStatusDto {
     pub job_id: Option<String>,
     pub interview_id: Option<String>,
     pub duration_ms: u64,
+    pub input_level: f32,
     pub saved_banner: Option<String>,
     pub problem: Option<String>,
 }
@@ -49,6 +50,7 @@ pub struct AppSnapshotDto {
     pub jobs_root: String,
     pub models_root: String,
     pub jobs_root_sync_warning: Option<String>,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,6 +111,7 @@ pub struct AppState {
     pub recovery: Mutex<Vec<RecoveryItemDto>>,
     pub queue: TranscriptionQueue,
     pub playback: Mutex<Option<Playback>>,
+    pub last_error: Mutex<Option<String>>,
     pub quitting: std::sync::atomic::AtomicBool,
 }
 
@@ -116,32 +119,44 @@ impl AppState {
     pub fn new(app_root: PathBuf) -> Self {
         let settings = Settings::load(&app_root);
         let initial_mode = settings.mode;
-        let jobs_dir = jobs_root(&app_root);
         let mut recovery_items = Vec::new();
-        if let Ok(found) = recover_unfinished(&jobs_dir) {
-            for item in found {
-                let job_id = item
-                    .dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let interview_id = Manifest::load(&item.dir)
-                    .map(|m| m.interview_id)
-                    .unwrap_or_else(|_| job_id.clone());
-                match item.duration_ms {
-                    Ok(ms) => recovery_items.push(RecoveryItemDto {
-                        job_id,
-                        interview_id,
-                        duration_ms: Some(ms),
-                        error: None,
-                    }),
-                    Err(e) => recovery_items.push(RecoveryItemDto {
-                        job_id,
-                        interview_id,
-                        duration_ms: None,
-                        error: Some(e.to_string()),
-                    }),
+        let mut startup_error = None;
+        match ensure_safe_jobs_root(&app_root) {
+            Ok(safe_root) => {
+                if let Ok(found) = recover_unfinished(&safe_root) {
+                    for item in found {
+                        let job_id = item
+                            .dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        if storage::is_link_or_reparse(&item.dir)
+                            || resolve_job_dir(&safe_root, &job_id).is_err()
+                        {
+                            continue;
+                        }
+                        let interview_id = Manifest::load(&item.dir)
+                            .map(|m| m.interview_id)
+                            .unwrap_or_else(|_| job_id.clone());
+                        match item.duration_ms {
+                            Ok(ms) => recovery_items.push(RecoveryItemDto {
+                                job_id,
+                                interview_id,
+                                duration_ms: Some(ms),
+                                error: None,
+                            }),
+                            Err(e) => recovery_items.push(RecoveryItemDto {
+                                job_id,
+                                interview_id,
+                                duration_ms: None,
+                                error: Some(e.to_string()),
+                            }),
+                        }
+                    }
                 }
+            }
+            Err(err) => {
+                startup_error = Some(err);
             }
         }
         Self {
@@ -152,8 +167,59 @@ impl AppState {
             recovery: Mutex::new(recovery_items),
             queue: TranscriptionQueue::new(initial_mode),
             playback: Mutex::new(None),
+            last_error: Mutex::new(startup_error),
             quitting: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub fn recording_status(&self) -> RecordingStatusDto {
+        let saved_banner = self
+            .saved_banner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let g = self.recording.lock().unwrap_or_else(|e| e.into_inner());
+        match g.as_ref() {
+            Some(active) => RecordingStatusDto {
+                active: true,
+                job_id: Some(active.job_id.clone()),
+                interview_id: Some(active.interview_id.clone()),
+                duration_ms: active.recorder.duration_ms(),
+                input_level: active.recorder.input_level(),
+                saved_banner: None,
+                problem: active.recorder.problem(),
+            },
+            None => RecordingStatusDto {
+                active: false,
+                job_id: None,
+                interview_id: None,
+                duration_ms: 0,
+                input_level: 0.0,
+                saved_banner,
+                problem: None,
+            },
+        }
+    }
+
+    pub fn is_job_busy(&self, job_id: &str) -> bool {
+        let recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|r| r.job_id == job_id);
+        recording || self.queue.is_job_busy(job_id)
+    }
+
+    pub fn record_error(&self, app: &AppHandle, message: String) {
+        *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
+        crate::set_tray_tooltip(app, &format!("Talaris — {message}"));
+        self.emit_state(app);
+    }
+
+    pub fn clear_error(&self, app: &AppHandle) {
+        *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        crate::set_tray_tooltip(app, "Talaris — Offline interview transcriber");
     }
 
     pub fn snapshot(&self) -> AppSnapshotDto {
@@ -162,46 +228,31 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let saved_banner = self
-            .saved_banner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let recording = {
-            let g = self.recording.lock().unwrap_or_else(|e| e.into_inner());
-            match g.as_ref() {
-                Some(active) => RecordingStatusDto {
-                    active: true,
-                    job_id: Some(active.job_id.clone()),
-                    interview_id: Some(active.interview_id.clone()),
-                    duration_ms: active.recorder.duration_ms(),
-                    saved_banner: None,
-                    problem: active.recorder.problem(),
-                },
-                None => RecordingStatusDto {
-                    active: false,
-                    job_id: None,
-                    interview_id: None,
-                    duration_ms: 0,
-                    saved_banner,
-                    problem: None,
-                },
-            }
-        };
+        let recording = self.recording_status();
         let queue = self.queue.snapshot();
         let recovery = self
             .recovery
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        let last_error = self
+            .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let j_root = jobs_root(&self.app_root);
         let m_root = models_root(&self.app_root);
-        let jobs = storage::list_jobs(
-            &j_root,
-            &queue.queued_job_ids,
-            queue.active_job_id.as_deref(),
-        );
         let jobs_root_sync_warning = storage::check_jobs_root_sync(&self.app_root);
+        let jobs = if jobs_root_sync_warning.is_none() {
+            storage::list_jobs(
+                &j_root,
+                &queue.queued_job_ids,
+                queue.active_job_id.as_deref(),
+                queue.paused_job_id.as_deref(),
+            )
+        } else {
+            Vec::new()
+        };
         AppSnapshotDto {
             settings,
             recording,
@@ -211,6 +262,7 @@ impl AppState {
             jobs_root: j_root.display().to_string(),
             models_root: m_root.display().to_string(),
             jobs_root_sync_warning,
+            last_error,
         }
     }
 
@@ -280,9 +332,8 @@ pub fn start_recording_inner(
             return Err("a recording is already in progress".into());
         }
     }
-    let j_root = jobs_root(&state.app_root);
-    let label = interview_id.unwrap_or_else(|| default_interview_id(&j_root));
-    let (job_id, job_dir, manifest) = create_job_dir(&j_root, &label)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let (job_id, job_dir, manifest) = create_job_dir(&j_root, interview_id.as_deref())?;
     let recorder = match MicRecorder::start(&job_dir) {
         Ok(r) => r,
         Err(e) => {
@@ -300,29 +351,44 @@ pub fn start_recording_inner(
     Ok(state.snapshot())
 }
 
-pub fn stop_recording_inner(state: &AppState) -> Result<AppSnapshotDto, String> {
+pub fn stop_recording_inner(
+    state: &AppState,
+    app: Option<&AppHandle>,
+) -> Result<AppSnapshotDto, String> {
     let active = {
         let mut g = state.recording.lock().unwrap_or_else(|e| e.into_inner());
         g.take()
     };
     let Some(active) = active else {
-        // Debounced: repeated Stop clicks return current state cleanly.
         return Ok(state.snapshot());
     };
     let stop_result = active.recorder.stop();
-    let banner = match &stop_result {
-        Ok(st) => format!(
-            "Saved {} ({}). Ready to transcribe whenever you like.",
-            active.interview_id,
-            export::clock(st.duration_ms)
-        ),
-        Err(e) => format!("Saved partial {}: {e}", active.interview_id),
-    };
-    *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = Some(banner);
-    if let Err(e) = stop_result {
-        return Err(e.to_string());
+    match stop_result {
+        Ok(st) => {
+            let banner = format!(
+                "Saved {} ({}). Queued for background transcription.",
+                active.interview_id,
+                export::clock(st.duration_ms)
+            );
+            *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = Some(banner);
+            if let Some(app_handle) = app
+                && let Ok(j_root) = ensure_safe_jobs_root(&state.app_root)
+            {
+                state.queue.enqueue(
+                    j_root,
+                    active.job_id,
+                    state.engine_factory(),
+                    notify_cb(app_handle.clone()),
+                );
+            }
+            Ok(state.snapshot())
+        }
+        Err(e) => {
+            let msg = format!("Could not finalize {}: {e}", active.interview_id);
+            *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            Err(msg)
+        }
     }
-    Ok(state.snapshot())
 }
 
 pub fn mark_moment_inner(state: &AppState) -> Result<AppSnapshotDto, String> {
@@ -343,6 +409,11 @@ pub fn get_snapshot(state: State<'_, AppState>) -> AppSnapshotDto {
 }
 
 #[tauri::command]
+pub fn get_recording_status(state: State<'_, AppState>) -> RecordingStatusDto {
+    state.recording_status()
+}
+
+#[tauri::command]
 pub fn dismiss_recovery(app: AppHandle, state: State<'_, AppState>) {
     state
         .recovery
@@ -358,7 +429,7 @@ pub fn hide_panel(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn open_review_window(app: AppHandle, job_id: Option<String>) -> Result<(), String> {
+pub async fn open_review_window(app: AppHandle, job_id: Option<String>) -> Result<(), String> {
     crate::show_review_window(&app, job_id)
 }
 
@@ -373,6 +444,7 @@ pub fn start_recording(
     state: State<'_, AppState>,
     interview_id: Option<String>,
 ) -> Result<AppSnapshotDto, String> {
+    state.clear_error(&app);
     let snap = start_recording_inner(&state, interview_id)?;
     state.emit_state(&app);
     Ok(snap)
@@ -383,7 +455,7 @@ pub fn stop_recording(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AppSnapshotDto, String> {
-    let snap = stop_recording_inner(&state)?;
+    let snap = stop_recording_inner(&state, Some(&app))?;
     state.emit_state(&app);
     Ok(snap)
 }
@@ -396,25 +468,32 @@ pub fn mark_moment(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnap
 }
 
 #[tauri::command]
-pub fn import_audio_file(
+pub async fn import_audio_file(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     enqueue: bool,
 ) -> Result<AppSnapshotDto, String> {
-    let src = PathBuf::from(&path);
-    let stem = src
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Imported".into());
-    let j_root = jobs_root(&state.app_root);
-    let (job_id, job_dir, _) = create_job_dir(&j_root, &stem)?;
-    let dst = job_dir.join(AUDIO_FILE);
-    if let Err(e) = import_audio(&src, &dst) {
-        let _ = std::fs::remove_dir_all(&job_dir);
-        return Err(e.to_string());
-    }
+    let app_root = state.app_root.clone();
+    let j_root = ensure_safe_jobs_root(&app_root)?;
+    let (job_id, job_dir) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(String, PathBuf), String> {
+            let src = PathBuf::from(&path);
+            // Use a neutral code rather than the filename stem so personal names
+            // are never embedded in coded quotes.
+            let (job_id, job_dir, _) = create_job_dir(&j_root, None)?;
+            let dst = job_dir.join(AUDIO_FILE);
+            if let Err(e) = import_audio(&src, &dst) {
+                let _ = std::fs::remove_dir_all(&job_dir);
+                return Err(e.to_string());
+            }
+            Ok((job_id, job_dir))
+        })
+        .await
+        .map_err(|e| format!("import task failed: {e}"))??;
+    let _ = job_dir;
     if enqueue {
+        let j_root = ensure_safe_jobs_root(&state.app_root)?;
         state.queue.enqueue(
             j_root,
             job_id,
@@ -433,7 +512,7 @@ pub fn enqueue_transcription(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<AppSnapshotDto, String> {
-    let j_root = jobs_root(&state.app_root);
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     if !dir.join(AUDIO_FILE).is_file() {
         return Err("this job has no audio file to transcribe".into());
@@ -475,14 +554,14 @@ pub fn pause_queue(app: AppHandle, state: State<'_, AppState>) -> AppSnapshotDto
 }
 
 #[tauri::command]
-pub fn resume_queue(app: AppHandle, state: State<'_, AppState>) -> AppSnapshotDto {
-    let j_root = jobs_root(&state.app_root);
+pub fn resume_queue(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     state
         .queue
         .resume(j_root, state.engine_factory(), notify_cb(app.clone()));
     let snap = state.snapshot();
     state.emit_state(&app);
-    snap
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -500,10 +579,20 @@ pub fn save_settings(
     settings: Settings,
 ) -> Result<AppSnapshotDto, String> {
     settings.validate()?;
-    crate::register_shortcuts(&app, &settings.wake_shortcut, &settings.mark_shortcut)?;
+    let (prev_wake, prev_mark) = {
+        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        (s.wake_shortcut.clone(), s.mark_shortcut.clone())
+    };
+    crate::register_shortcuts_with_rollback(
+        &app,
+        &settings.wake_shortcut,
+        &settings.mark_shortcut,
+        Some((&prev_wake, &prev_mark)),
+    )?;
     settings.save(&state.app_root)?;
     state.queue.set_mode(settings.mode);
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    state.clear_error(&app);
     let snap = state.snapshot();
     state.emit_state(&app);
     Ok(snap)
@@ -520,7 +609,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
         .unwrap_or(0);
     let has_raw_transcript = dir.join(RAW_FILE).is_file();
     let marks = load_marks(&dir).map_err(|e| e.to_string())?;
-    let mut turns = Vec::new();
+    let mut turns_dto = Vec::new();
     let mut highlights = Vec::new();
     let mut speakers: Vec<String> = Vec::new();
 
@@ -533,25 +622,45 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                 speakers.push(s.clone());
             }
         }
-        for (index, turn) in review.turns().iter().enumerate() {
+        // Derive adjacent speaker boundaries in one pass instead of rebuilding
+        // all turns per boundary call.
+        let turns = review.turns();
+        for (index, turn) in turns.iter().enumerate() {
             let code = turn
                 .speaker
                 .and_then(|lbl| manifest.participant_codes.get(lbl).cloned());
-            turns.push(TurnDto {
+            let boundary_ms_after = turns.get(index + 1).and_then(|next| {
+                if turn.speaker.is_some() && next.speaker.is_some() {
+                    let end_ms = turn.words.last()?.end_ms;
+                    let start_ms = next.words.first()?.start_ms;
+                    Some(u64::midpoint(end_ms, start_ms))
+                } else {
+                    None
+                }
+            });
+            turns_dto.push(TurnDto {
                 index,
                 first_word: turn.first,
-                last_word: turn.first + turn.words.len() - 1,
+                last_word: turn.first + turn.words.len().saturating_sub(1),
                 speaker: turn.speaker.map(str::to_string),
                 participant_code: code,
                 start_ms: turn.start_ms(),
                 end_ms: turn.end_ms(),
                 text: turn.text(),
-                boundary_ms_after: review.boundary_ms(index),
+                boundary_ms_after,
             });
         }
         for (index, hl) in review.highlights.iter().enumerate() {
-            let slice = &review.words[hl.first.min(review.words.len())
-                ..=hl.last.min(review.words.len().saturating_sub(1))];
+            let slice = review
+                .words
+                .get(hl.first..=hl.last)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    format!(
+                        "highlight {index} has an invalid word range ({}..={})",
+                        hl.first, hl.last
+                    )
+                })?;
             let text = talaris_core::transcript::join(slice);
             let speaker = slice.first().and_then(|w| w.speaker.clone());
             let code = speaker
@@ -579,7 +688,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
         has_audio,
         has_raw_transcript,
         marks,
-        turns,
+        turns: turns_dto,
         highlights,
         participant_codes: manifest.participant_codes,
         speakers,
@@ -589,7 +698,8 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
 
 #[tauri::command]
 pub fn get_job_detail(state: State<'_, AppState>, job_id: String) -> Result<JobDetailDto, String> {
-    build_job_detail(&jobs_root(&state.app_root), &job_id)
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    build_job_detail(&j_root, &job_id)
 }
 
 #[tauri::command]
@@ -600,7 +710,7 @@ pub fn assign_speaker(
     last: usize,
     label: Option<String>,
 ) -> Result<JobDetailDto, String> {
-    let j_root = jobs_root(&state.app_root);
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
     review
@@ -617,7 +727,7 @@ pub fn set_participant_code(
     label: String,
     code: String,
 ) -> Result<JobDetailDto, String> {
-    let j_root = jobs_root(&state.app_root);
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     Manifest::update(&dir, |m| {
         if code.trim().is_empty() {
@@ -638,7 +748,7 @@ pub fn move_words(
     direction: String,
     count: usize,
 ) -> Result<JobDetailDto, String> {
-    let j_root = jobs_root(&state.app_root);
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
     match direction.as_str() {
@@ -659,7 +769,7 @@ pub fn add_highlight(
     last: usize,
     checked: bool,
 ) -> Result<JobDetailDto, String> {
-    let j_root = jobs_root(&state.app_root);
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
     let idx = review
@@ -679,7 +789,7 @@ pub fn set_highlight_checked(
     index: usize,
     checked: bool,
 ) -> Result<JobDetailDto, String> {
-    let j_root = jobs_root(&state.app_root);
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
     review
@@ -691,7 +801,7 @@ pub fn set_highlight_checked(
 
 #[tauri::command]
 pub fn replay_mark(state: State<'_, AppState>, job_id: String, mark_ms: u64) -> Result<(), String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = dir.join(AUDIO_FILE);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let window = playback::mark_window(mark_ms, total_ms);
@@ -706,7 +816,7 @@ pub fn replay_boundary(
     job_id: String,
     turn: usize,
 ) -> Result<(), String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = dir.join(AUDIO_FILE);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let at = Review::load(&dir)
@@ -732,31 +842,45 @@ pub fn stop_playback(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn export_job(
+pub async fn export_job(
+    app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     format: ExportFormat,
     dest_path: String,
 ) -> Result<String, String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
     let dest = PathBuf::from(&dest_path);
-    export::save(&dir, format, &dest).map_err(|e| e.to_string())?;
-    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-    s.last_export_format = format;
-    let _ = s.save(&state.app_root);
-    Ok(format!("Saved {}", dest.display()))
+    let msg = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        export::save(&dir, format, &dest).map_err(|e| e.to_string())?;
+        Ok(format!("Saved {}", dest.display()))
+    })
+    .await
+    .map_err(|e| format!("export failed: {e}"))??;
+    {
+        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        s.last_export_format = format;
+        let _ = s.save(&state.app_root);
+    }
+    state.emit_state(&app);
+    Ok(msg)
 }
 
 #[tauri::command]
-pub fn export_highlights(
+pub async fn export_highlights(
     state: State<'_, AppState>,
     job_id: String,
     dest_path: String,
 ) -> Result<String, String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let dest = PathBuf::from(&dest_path);
-    export::save_highlights(&dir, &dest).map_err(|e| e.to_string())?;
-    Ok(format!("Saved highlights to {}", dest.display()))
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        export::save_highlights(&dir, &dest).map_err(|e| e.to_string())?;
+        Ok(format!("Saved highlights to {}", dest.display()))
+    })
+    .await
+    .map_err(|e| format!("export failed: {e}"))?
 }
 
 #[tauri::command]
@@ -765,7 +889,7 @@ pub fn get_job_text_preview(
     job_id: String,
     format: ExportFormat,
 ) -> Result<String, String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
     let review = Review::load(&dir).map_err(|e| e.to_string())?;
     let bytes = export::render(format, &review, &manifest).map_err(|e| e.to_string())?;
@@ -779,7 +903,7 @@ pub fn get_coded_quote(
     job_id: String,
     highlight_index: usize,
 ) -> Result<String, String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
     let review = Review::load(&dir).map_err(|e| e.to_string())?;
     export::coded_quote(&review, &manifest, highlight_index).map_err(|e| e.to_string())
@@ -792,7 +916,7 @@ pub fn preview_prompt_pack(
     highlight_indices: Vec<usize>,
     redactions: Vec<String>,
 ) -> Result<String, String> {
-    let dir = resolve_job_dir(&jobs_root(&state.app_root), &job_id)?;
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
     let review = Review::load(&dir).map_err(|e| e.to_string())?;
     export::prompt_pack(&review, &manifest, &highlight_indices, &redactions)
@@ -824,36 +948,46 @@ pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
 }
 
 #[tauri::command]
-pub fn import_local_model(
+pub async fn import_local_model(
     state: State<'_, AppState>,
     src_path: String,
 ) -> Result<ModelInfoDto, String> {
     let m_root = models_root(&state.app_root);
-    let spec = models::import_model(std::path::Path::new(&src_path), &m_root)
-        .map_err(|e| e.to_string())?;
-    let path = models::installed_path(&m_root, spec);
-    Ok(ModelInfoDto {
-        name: spec.name.to_string(),
-        file: spec.file.to_string(),
-        size: spec.size,
-        sha256: spec.sha256.to_string(),
-        installed: path.is_some(),
-        installed_path: path.map(|p| p.display().to_string()),
+    tauri::async_runtime::spawn_blocking(move || -> Result<ModelInfoDto, String> {
+        let spec =
+            models::import_model(Path::new(&src_path), &m_root).map_err(|e| e.to_string())?;
+        let path = models::installed_path(&m_root, spec);
+        Ok(ModelInfoDto {
+            name: spec.name.to_string(),
+            file: spec.file.to_string(),
+            size: spec.size,
+            sha256: spec.sha256.to_string(),
+            installed: path.is_some(),
+            installed_path: path.map(|p| p.display().to_string()),
+        })
     })
+    .await
+    .map_err(|e| format!("model import failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn export_portable_job(
+pub async fn export_portable_job(
     state: State<'_, AppState>,
     job_id: String,
     dest_dir: String,
 ) -> Result<String, String> {
-    let out = storage::export_portable_job(
-        &jobs_root(&state.app_root),
-        &job_id,
-        std::path::Path::new(&dest_dir),
-    )?;
-    Ok(format!("Exported portable job folder to {}", out.display()))
+    if state.is_job_busy(&job_id) {
+        return Err(
+            "stop recording or pause transcription before exporting this job folder".into(),
+        );
+    }
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let out = storage::export_portable_job(&j_root, &job_id, Path::new(&dest_dir))?;
+        Ok(format!("Exported portable job folder to {}", out.display()))
+    })
+    .await
+    .map_err(|e| format!("portable export failed: {e}"))?
 }
 
 #[tauri::command]
@@ -862,8 +996,34 @@ pub fn delete_job(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<AppSnapshotDto, String> {
-    storage::delete_job(&jobs_root(&state.app_root), &job_id)?;
+    if state.is_job_busy(&job_id) {
+        return Err("stop recording or pause transcription before deleting this job".into());
+    }
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    storage::delete_job(&j_root, &job_id)?;
     let snap = state.snapshot();
     state.emit_state(&app);
     Ok(snap)
+}
+
+#[tauri::command]
+pub fn open_job_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = ensure_safe_jobs_root(&state.app_root)?;
+    open_folder_in_shell(&dir)
+}
+
+pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Err("opening folders is only configured on Windows".into())
+    }
 }

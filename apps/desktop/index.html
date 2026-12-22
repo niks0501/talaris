@@ -53,6 +53,9 @@
           <span id="capture-status">Ready. Microphone is off.</span>
           <span id="saved-pill" class="badge badge-ok hidden">Saved</span>
         </div>
+        <div class="meter-row" aria-label="Microphone input level">
+          <div class="meter-track"><div id="level-meter-fill" class="meter-fill"></div></div>
+        </div>
         <div class="shortcut-hint" id="shortcut-hint">
           Wake: <kbd>Ctrl+Shift+Space</kbd> · Mark: <kbd>Ctrl+Shift+M</kbd>
         </div>
@@ -98,12 +101,15 @@
           <button class="btn-link" id="btn-close-ready">Close</button>
         </div>
         <div class="output-actions">
-          <button class="btn btn-sm btn-primary" id="btn-save-docx">Save DOCX</button>
+          <button class="btn btn-sm btn-primary" id="btn-save-default">Save DOCX</button>
+          <button class="btn btn-sm" id="btn-save-docx">Save DOCX</button>
           <button class="btn btn-sm" id="btn-save-md">Save Markdown</button>
-          <button class="btn btn-sm" id="btn-copy-private">Copy privately</button>
+          <button class="btn btn-sm" id="btn-copy-quote">Copy checked quote</button>
+          <button class="btn btn-sm" id="btn-copy-full">Copy full text</button>
           <button class="btn btn-sm" id="btn-ai-preview">Copy for AI chat</button>
         </div>
         <div class="output-meta" id="output-meta"></div>
+        <div id="quote-picker" class="picker-list hidden"></div>
         <div id="copy-fallback" class="fallback-box hidden">
           <div class="fallback-warning" id="copy-fallback-msg"></div>
           <textarea id="copy-fallback-text" readonly rows="4" aria-label="Text kept visible after copy failure"></textarea>
@@ -118,13 +124,14 @@
         <div class="banner banner-warn">
           Do not paste restricted interviews into unapproved chats. Redaction removes listed words, emails, and long numbers only — read the preview before copying.
         </div>
+        <div id="ai-passage-list" class="picker-list"></div>
         <label class="field">
           <span>Words or names to redact (comma-separated)</span>
           <input id="ai-redactions" type="text" placeholder="e.g. Maria Santos, Cebu" />
         </label>
         <div class="output-actions">
           <button class="btn btn-sm" id="btn-ai-refresh">Update preview</button>
-          <button class="btn btn-sm btn-primary" id="btn-ai-copy">Copy for AI chat</button>
+          <button class="btn btn-sm btn-primary" id="btn-ai-copy" disabled>Copy for AI chat</button>
         </div>
         <textarea id="ai-preview-text" readonly rows="6" aria-label="Redacted prompt preview"></textarea>
         <div id="ai-copy-status" class="output-meta"></div>
@@ -159,6 +166,9 @@
             <option value="Medium">Medium (largest)</option>
           </select>
         </label>
+        <div id="ram-advice" class="meta-text">
+          Short on memory? Switch to Base (~388 MB RAM) or export the job folder to transcribe on another PC.
+        </div>
         <label class="field">
           <span>Language code (use auto for Taglish/mixed)</span>
           <input id="set-language" type="text" value="auto" />

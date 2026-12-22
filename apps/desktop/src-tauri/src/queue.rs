@@ -26,6 +26,7 @@ pub enum QueueStatus {
 pub struct QueueSnapshotDto {
     pub active_job_id: Option<String>,
     pub active_interview_id: Option<String>,
+    pub paused_job_id: Option<String>,
     pub status: QueueStatus,
     pub mode: QueueMode,
     pub done_chunks: usize,
@@ -34,8 +35,16 @@ pub struct QueueSnapshotDto {
     pub last_error: Option<String>,
 }
 
+pub type EngineFactory =
+    Arc<dyn Fn(&Path) -> Result<Box<dyn TranscriptionEngine>, String> + Send + Sync>;
+
+struct QueuedJob {
+    job_id: String,
+    factory: EngineFactory,
+}
+
 struct QueueInner {
-    pending: VecDeque<String>,
+    pending: VecDeque<QueuedJob>,
     active_job_id: Option<String>,
     active_interview_id: Option<String>,
     paused_job_id: Option<String>,
@@ -48,12 +57,9 @@ struct QueueInner {
     worker_running: bool,
 }
 
-pub type EngineFactory =
-    Arc<dyn Fn(&Path) -> Result<Box<dyn TranscriptionEngine>, String> + Send + Sync>;
-
 /// Single background transcription queue. Only one recognizer runs at a time,
-/// and its `TranscriptionEngine` is dropped immediately after each job ends so
-/// Whisper model memory is released right away.
+/// each queued job keeps the engine configuration captured when queued, and the
+/// engine instance is dropped immediately when a job stops or completes.
 #[derive(Clone)]
 pub struct TranscriptionQueue {
     inner: Arc<Mutex<QueueInner>>,
@@ -81,22 +87,28 @@ impl TranscriptionQueue {
     pub fn snapshot(&self) -> QueueSnapshotDto {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         QueueSnapshotDto {
-            active_job_id: g.active_job_id.clone().or_else(|| g.paused_job_id.clone()),
+            active_job_id: g.active_job_id.clone(),
             active_interview_id: g.active_interview_id.clone(),
+            paused_job_id: g.paused_job_id.clone(),
             status: g.status,
             mode: g.mode,
             done_chunks: g.done_chunks,
             total_chunks: g.total_chunks,
-            queued_job_ids: g.pending.iter().cloned().collect(),
+            queued_job_ids: g.pending.iter().map(|q| q.job_id.clone()).collect(),
             last_error: g.last_error.clone(),
         }
     }
 
-    pub fn set_mode(&self, mode: QueueMode) {
+    /// True when `job_id` is currently running or waiting in the queue.
+    pub fn is_job_busy(&self, job_id: &str) -> bool {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut guard = g;
-        guard.mode = mode;
-        if let Some(control) = &guard.control {
+        g.active_job_id.as_deref() == Some(job_id) || g.pending.iter().any(|q| q.job_id == job_id)
+    }
+
+    pub fn set_mode(&self, mode: QueueMode) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.mode = mode;
+        if let Some(control) = &g.control {
             control.set_mode(mode.into());
         }
     }
@@ -111,15 +123,19 @@ impl TranscriptionQueue {
         let should_spawn = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.active_job_id.as_deref() == Some(job_id.as_str())
-                || g.pending.iter().any(|id| id == &job_id)
+                || g.pending.iter().any(|q| q.job_id == job_id)
             {
                 return;
             }
+            // Preserve paused/failed ownership when a different job is added;
+            // only clear paused state if that same job is explicitly re-queued.
             if g.paused_job_id.as_deref() == Some(job_id.as_str()) {
                 g.paused_job_id = None;
             }
-            g.pending.push_back(job_id);
-            if !g.worker_running {
+            g.pending.push_back(QueuedJob { job_id, factory });
+            if g.status == QueueStatus::Paused || g.status == QueueStatus::Failed {
+                false
+            } else if !g.worker_running {
                 g.status = QueueStatus::Queued;
                 g.last_error = None;
                 g.worker_running = true;
@@ -130,7 +146,7 @@ impl TranscriptionQueue {
         };
         on_change();
         if should_spawn {
-            self.spawn_worker(jobs_root, factory, on_change);
+            self.spawn_worker(jobs_root, on_change);
         }
     }
 
@@ -154,34 +170,47 @@ impl TranscriptionQueue {
         }
     }
 
+    /// Resumes the paused or failed job at the front of the queue ahead of
+    /// any jobs queued while paused.
     pub fn resume(
         &self,
         jobs_root: PathBuf,
         factory: EngineFactory,
         on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> bool {
-        let resumed = {
+        let should_spawn = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            g.paused_job_id.take()
+            let Some(paused_id) = g.paused_job_id.take() else {
+                return false;
+            };
+            g.pending.retain(|q| q.job_id != paused_id);
+            g.pending.push_front(QueuedJob {
+                job_id: paused_id,
+                factory,
+            });
+            if !g.worker_running {
+                g.status = QueueStatus::Queued;
+                g.last_error = None;
+                g.worker_running = true;
+                true
+            } else {
+                false
+            }
         };
-        if let Some(job_id) = resumed {
-            self.enqueue(jobs_root, job_id, factory, on_change);
-            true
-        } else {
-            false
+        on_change();
+        if should_spawn {
+            self.spawn_worker(jobs_root, on_change);
         }
+        true
     }
 
-    fn spawn_worker(
-        &self,
-        jobs_root: PathBuf,
-        factory: EngineFactory,
-        on_change: Arc<dyn Fn() + Send + Sync>,
-    ) {
+    fn spawn_worker(&self, jobs_root: PathBuf, on_change: Arc<dyn Fn() + Send + Sync>) {
         let inner = self.inner.clone();
         thread::spawn(move || {
             loop {
-                let (job_id, mode) = {
+                // Pop the job and install its Control atomically with Running
+                // so Pause/Cancel cannot race a job transition.
+                let (queued, control) = {
                     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(next) = g.pending.pop_front() else {
                         g.worker_running = false;
@@ -192,21 +221,23 @@ impl TranscriptionQueue {
                         }
                         break;
                     };
-                    g.active_job_id = Some(next.clone());
+                    let control = Arc::new(Control::new(g.mode.into()));
+                    g.active_job_id = Some(next.job_id.clone());
+                    g.control = Some(control.clone());
                     g.status = QueueStatus::Running;
                     g.done_chunks = 0;
                     g.total_chunks = 0;
                     g.last_error = None;
-                    (next, g.mode)
+                    (next, control)
                 };
 
-                let job_dir = match resolve_job_dir(&jobs_root, &job_id) {
+                let job_dir = match resolve_job_dir(&jobs_root, &queued.job_id) {
                     Ok(d) => d,
                     Err(e) => {
                         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
                         g.last_error = Some(e);
                         g.status = QueueStatus::Failed;
-                        g.paused_job_id = Some(job_id);
+                        g.paused_job_id = Some(queued.job_id);
                         g.active_job_id = None;
                         g.control = None;
                         g.worker_running = false;
@@ -217,15 +248,9 @@ impl TranscriptionQueue {
                     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
                     g.active_interview_id = Some(m.interview_id);
                 }
-
-                let control = Arc::new(Control::new(mode.into()));
-                {
-                    let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    g.control = Some(control.clone());
-                }
                 on_change();
 
-                let result = factory(&job_dir).and_then(|engine| {
+                let result = (queued.factory)(&job_dir).and_then(|engine| {
                     let inner_prog = inner.clone();
                     let notify = on_change.clone();
                     let out = transcribe_job(&job_dir, engine.as_ref(), &control, |done, total| {
@@ -237,7 +262,6 @@ impl TranscriptionQueue {
                         notify();
                     })
                     .map_err(|e| e.to_string());
-                    // Explicitly drop the engine so any sidecar/model state is freed at once.
                     drop(engine);
                     out
                 });
@@ -249,11 +273,10 @@ impl TranscriptionQueue {
                         Ok(Outcome::Completed(_)) => {
                             g.active_job_id = None;
                             g.active_interview_id = None;
-                            g.paused_job_id = None;
                             false
                         }
                         Ok(Outcome::Paused) => {
-                            g.paused_job_id = Some(job_id);
+                            g.paused_job_id = Some(queued.job_id);
                             g.active_job_id = None;
                             g.status = QueueStatus::Paused;
                             g.worker_running = false;
@@ -269,7 +292,7 @@ impl TranscriptionQueue {
                             true
                         }
                         Err(err) => {
-                            g.paused_job_id = Some(job_id);
+                            g.paused_job_id = Some(queued.job_id);
                             g.active_job_id = None;
                             g.last_error = Some(err);
                             g.status = QueueStatus::Failed;
@@ -292,16 +315,22 @@ impl TranscriptionQueue {
 mod tests {
     use super::*;
     use crate::storage::create_job_dir;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use talaris_core::audio::write_wav;
     use talaris_core::engine::{Segment, TimedWord};
     use talaris_core::transcript::RAW_FILE;
 
-    struct FakeEngine;
+    struct RecordingFakeEngine {
+        id: &'static str,
+        order: Arc<Mutex<Vec<&'static str>>>,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+    }
 
-    impl TranscriptionEngine for FakeEngine {
+    impl TranscriptionEngine for RecordingFakeEngine {
         fn model(&self) -> String {
-            "fake-sha".into()
+            format!("model-{}", self.id)
         }
         fn language(&self) -> String {
             "auto".into()
@@ -311,43 +340,89 @@ mod tests {
             _chunk_wav: &Path,
             control: &Control,
         ) -> talaris_core::Result<Option<Vec<Segment>>> {
-            if control.stop_requested().is_some() {
-                return Ok(None);
-            }
-            Ok(Some(vec![Segment {
-                words: vec![TimedWord {
-                    text: "hello".into(),
-                    start_ms: 0,
-                    end_ms: 400,
-                }],
-            }]))
+            let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(cur, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(25));
+            let res = if control.stop_requested().is_some() {
+                Ok(None)
+            } else {
+                self.order.lock().unwrap().push(self.id);
+                Ok(Some(vec![Segment {
+                    words: vec![TimedWord {
+                        text: self.id.into(),
+                        start_ms: 0,
+                        end_ms: 400,
+                    }],
+                }]))
+            };
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            res
         }
     }
 
-    /// Intent: single background queue runs jobs sequentially, supports mode
-    /// toggle, and leaves a completed raw transcript.
+    /// Intent: two jobs execute sequentially with per-job engine config, never
+    /// overlapping, and resume keeps paused job A ahead of queued job B.
     #[test]
-    fn queue_processes_job_and_toggles_mode() {
+    fn queue_runs_two_jobs_sequentially_and_resumes_paused_first() {
         let tmp = tempfile::tempdir().unwrap();
-        let (job_id, dir, _) = create_job_dir(tmp.path(), "Interview 01").unwrap();
-        write_wav(&dir.join("audio.wav"), &vec![0i16; 16_000]).unwrap();
+        let (job_a, dir_a, _) = create_job_dir(tmp.path(), None).unwrap();
+        let (job_b, dir_b, _) = create_job_dir(tmp.path(), None).unwrap();
+        write_wav(&dir_a.join("audio.wav"), &vec![0i16; 16_000]).unwrap();
+        write_wav(&dir_b.join("audio.wav"), &vec![0i16; 16_000]).unwrap();
+
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mk = |id: &'static str| -> EngineFactory {
+            let order = order.clone();
+            let active = active.clone();
+            let max_active = max_active.clone();
+            Arc::new(move |_| {
+                Ok(Box::new(RecordingFakeEngine {
+                    id,
+                    order: order.clone(),
+                    active: active.clone(),
+                    max_active: max_active.clone(),
+                }))
+            })
+        };
 
         let queue = TranscriptionQueue::new(QueueMode::Quiet);
-        assert_eq!(queue.snapshot().mode, QueueMode::Quiet);
-        queue.set_mode(QueueMode::Fast);
-        assert_eq!(queue.snapshot().mode, QueueMode::Fast);
-
-        let factory: EngineFactory = Arc::new(|_| Ok(Box::new(FakeEngine)));
         let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
-        queue.enqueue(tmp.path().to_path_buf(), job_id, factory, noop);
 
-        for _ in 0..100 {
-            if queue.snapshot().status == QueueStatus::Idle && dir.join(RAW_FILE).is_file() {
+        // Seed paused ownership for A, enqueue B while paused, confirm B does
+        // not erase A or start early, then resume and verify A runs before B.
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.paused_job_id = Some(job_a.clone());
+            g.status = QueueStatus::Paused;
+        }
+        queue.enqueue(
+            tmp.path().to_path_buf(),
+            job_b.clone(),
+            mk("B"),
+            noop.clone(),
+        );
+        assert_eq!(queue.snapshot().status, QueueStatus::Paused);
+        assert_eq!(
+            queue.snapshot().paused_job_id.as_deref(),
+            Some(job_a.as_str())
+        );
+        assert!(queue.is_job_busy(&job_b));
+
+        assert!(queue.resume(tmp.path().to_path_buf(), mk("A"), noop));
+        for _ in 0..200 {
+            if queue.snapshot().status == QueueStatus::Idle
+                && dir_a.join(RAW_FILE).is_file()
+                && dir_b.join(RAW_FILE).is_file()
+            {
                 break;
             }
             thread::sleep(Duration::from_millis(20));
         }
+
         assert_eq!(queue.snapshot().status, QueueStatus::Idle);
-        assert!(dir.join(RAW_FILE).is_file());
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(*order.lock().unwrap(), vec!["A", "B"]);
     }
 }

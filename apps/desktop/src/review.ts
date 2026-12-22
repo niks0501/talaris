@@ -8,9 +8,13 @@ const $ = <T extends HTMLElement>(id: string): T => {
   return el as T;
 };
 
+const MARK_WINDOW_MS = 10_000;
+
 let snapshot: AppSnapshotDto | null = null;
 let currentDetail: JobDetailDto | null = null;
 let pendingDeleteJobId: string | null = null;
+let showFullTranscript = false;
+let selectedAiHighlights = new Set<number>();
 
 function showError(msg: string | null): void {
   const el = $("review-error");
@@ -32,6 +36,13 @@ function showNotice(msg: string | null): void {
   }
   el.textContent = msg;
   el.classList.remove("hidden");
+}
+
+function invalidateAiPreview(): void {
+  const ta = $<HTMLTextAreaElement>("rev-ai-text");
+  ta.value = "";
+  ta.classList.add("hidden");
+  $<HTMLButtonElement>("btn-rev-ai-copy").disabled = true;
 }
 
 function switchTab(tab: "review" | "models" | "storage"): void {
@@ -70,7 +81,16 @@ function renderSidebar(s: AppSnapshotDto): void {
     t.textContent = job.interview_id;
     const sub = document.createElement("div");
     sub.className = "job-sub";
-    sub.textContent = `${formatClock(job.duration_ms)} · ${job.mark_count} mark${job.mark_count === 1 ? "" : "s"}`;
+    const status = job.transcribing
+      ? `Transcribing ${job.chunks_done}/${job.chunks_total}`
+      : job.paused
+        ? "Paused"
+        : job.queued
+          ? "Queued"
+          : job.has_raw_transcript
+            ? "Ready"
+            : "Saved";
+    sub.textContent = `${formatClock(job.duration_ms)} · ${job.mark_count} mark${job.mark_count === 1 ? "" : "s"} · ${status}`;
     row.append(t, sub);
     row.onclick = () => selectJob(job.job_id);
     sidebar.append(row);
@@ -80,11 +100,44 @@ function renderSidebar(s: AppSnapshotDto): void {
 async function selectJob(jobId: string): Promise<void> {
   try {
     showError(null);
+    if (currentDetail?.job_id !== jobId) {
+      selectedAiHighlights.clear();
+      invalidateAiPreview();
+    }
     const detail = await api.getJobDetail(jobId);
+    showFullTranscript = detail.marks.length === 0;
     renderDetail(detail);
     if (snapshot) renderSidebar(snapshot);
   } catch (e) {
     showError(String(e));
+  }
+}
+
+function renderPassagePicker(d: JobDetailDto): void {
+  const checked = d.highlights.filter((h) => h.checked);
+  const valid = new Set(checked.map((h) => h.index));
+  selectedAiHighlights = new Set([...selectedAiHighlights].filter((i) => valid.has(i)));
+  if (selectedAiHighlights.size === 0 && checked.length > 0) {
+    for (const h of checked) selectedAiHighlights.add(h.index);
+  }
+  const list = $("rev-passage-list");
+  list.innerHTML = "";
+  for (const hl of checked) {
+    const row = document.createElement("label");
+    row.className = "picker-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selectedAiHighlights.has(hl.index);
+    cb.onchange = () => {
+      if (cb.checked) selectedAiHighlights.add(hl.index);
+      else selectedAiHighlights.delete(hl.index);
+      invalidateAiPreview();
+    };
+    const span = document.createElement("span");
+    const snippet = hl.text.length > 48 ? `${hl.text.slice(0, 48)}…` : hl.text;
+    span.textContent = `${hl.participant_code ?? "Speaker"} · ${hl.time_range}: "${snippet}"`;
+    row.append(cb, span);
+    list.append(row);
   }
 }
 
@@ -95,7 +148,15 @@ function renderDetail(d: JobDetailDto): void {
   $("detail-title").textContent = d.interview_id;
   $("detail-meta").textContent = `${formatClock(d.duration_ms)} · ${d.marks.length} mark${d.marks.length === 1 ? "" : "s"} · ${d.turns.length} turn${d.turns.length === 1 ? "" : "s"}${d.last_export_format ? ` · Last export: ${d.last_export_format.toUpperCase()}` : ""}`;
 
-  // Marked moments first (5s pre-roll)
+  const trBtn = $("btn-det-transcribe");
+  trBtn.classList.toggle("hidden", !d.has_audio || d.has_raw_transcript);
+
+  const toggleBtn = $("btn-toggle-full-transcript");
+  toggleBtn.classList.toggle("hidden", d.marks.length === 0);
+  toggleBtn.textContent = showFullTranscript
+    ? "Show marked moments only"
+    : "Show full transcript";
+
   const marksList = $("marks-list");
   marksList.innerHTML = "";
   if (d.marks.length === 0) {
@@ -120,7 +181,6 @@ function renderDetail(d: JobDetailDto): void {
     });
   }
 
-  // Speaker codes
   const codesList = $("speaker-codes-list");
   codesList.innerHTML = "";
   if (d.speakers.length === 0) {
@@ -145,6 +205,7 @@ function renderDetail(d: JobDetailDto): void {
       saveBtn.onclick = async () => {
         try {
           showError(null);
+          invalidateAiPreview();
           renderDetail(await api.setParticipantCode(d.job_id, label, input.value.trim()));
           showNotice(`Saved participant code for ${label}.`);
         } catch (e) {
@@ -156,7 +217,6 @@ function renderDetail(d: JobDetailDto): void {
     }
   }
 
-  // Highlights & coded quotes
   const hlList = $("highlights-list");
   hlList.innerHTML = "";
   if (d.highlights.length === 0) {
@@ -181,6 +241,7 @@ function renderDetail(d: JobDetailDto): void {
       checkBtn.textContent = hl.checked ? "Uncheck" : "Mark checked";
       checkBtn.onclick = async () => {
         try {
+          invalidateAiPreview();
           renderDetail(await api.setHighlightChecked(d.job_id, hl.index, !hl.checked));
         } catch (e) {
           showError(String(e));
@@ -208,18 +269,32 @@ function renderDetail(d: JobDetailDto): void {
     }
   }
 
-  // Transcript turns with boundary replay & one-click word shifting
+  renderPassagePicker(d);
+
   const turnsList = $("turns-list");
   turnsList.innerHTML = "";
-  if (d.turns.length === 0) {
+  const visibleTurns =
+    !showFullTranscript && d.marks.length > 0
+      ? d.turns.filter((turn) =>
+          d.marks.some(
+            (m) =>
+              turn.end_ms >= Math.max(0, m.offset_ms - MARK_WINDOW_MS) &&
+              turn.start_ms <= m.offset_ms + MARK_WINDOW_MS,
+          ),
+        )
+      : d.turns;
+
+  if (visibleTurns.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
     empty.textContent = d.has_raw_transcript
-      ? "Transcript has no words."
-      : "No transcript yet. Transcribe from the compact tray panel first.";
+      ? d.turns.length > 0
+        ? "No turns overlap the marked moments. Click Show full transcript to inspect all turns."
+        : "Transcript has no words."
+      : "No transcript yet. Click Transcribe above to run local speech recognition.";
     turnsList.append(empty);
   } else {
-    for (const turn of d.turns) {
+    for (const turn of visibleTurns) {
       const card = document.createElement("div");
       card.className = "turn-card";
 
@@ -249,6 +324,7 @@ function renderDetail(d: JobDetailDto): void {
       assignBtn.onclick = async () => {
         try {
           const val = spkInput.value.trim();
+          invalidateAiPreview();
           renderDetail(await api.assignSpeaker(d.job_id, turn.first_word, turn.last_word, val || null));
         } catch (e) {
           showError(String(e));
@@ -260,6 +336,7 @@ function renderDetail(d: JobDetailDto): void {
       hlBtn.textContent = "Highlight";
       hlBtn.onclick = async () => {
         try {
+          invalidateAiPreview();
           renderDetail(await api.addHighlight(d.job_id, turn.first_word, turn.last_word, false));
           showNotice("Added highlight. Mark checked after replaying audio.");
         } catch (e) {
@@ -281,6 +358,7 @@ function renderDetail(d: JobDetailDto): void {
         toNext.textContent = "Shift last word →";
         toNext.onclick = async () => {
           try {
+            invalidateAiPreview();
             renderDetail(await api.moveWords(d.job_id, turn.index, "next", 1));
           } catch (e) {
             showError(String(e));
@@ -292,6 +370,7 @@ function renderDetail(d: JobDetailDto): void {
         toPrev.textContent = "← Shift first word back";
         toPrev.onclick = async () => {
           try {
+            invalidateAiPreview();
             renderDetail(await api.moveWords(d.job_id, turn.index, "previous", 1));
           } catch (e) {
             showError(String(e));
@@ -355,6 +434,22 @@ async function init(): Promise<void> {
   $("btn-close-window").onclick = () => api.closeReviewWindow().catch(() => {});
   $("btn-reload-jobs").onclick = async () => renderSidebar(await api.getSnapshot());
   $("btn-stop-playback").onclick = () => api.stopPlayback().catch(() => {});
+  $("btn-toggle-full-transcript").onclick = () => {
+    if (!currentDetail) return;
+    showFullTranscript = !showFullTranscript;
+    renderDetail(currentDetail);
+  };
+
+  $("btn-det-transcribe").onclick = async () => {
+    if (!currentDetail) return;
+    try {
+      showError(null);
+      renderSidebar(await api.enqueueTranscription(currentDetail.job_id));
+      showNotice("Queued for background transcription.");
+    } catch (e) {
+      showError(String(e));
+    }
+  };
 
   $("btn-det-docx").onclick = async () => {
     if (!currentDetail) return;
@@ -430,6 +525,8 @@ async function init(): Promise<void> {
       const updated = await api.deleteJob(id);
       renderSidebar(updated);
       currentDetail = null;
+      selectedAiHighlights.clear();
+      invalidateAiPreview();
       $("job-detail").classList.add("hidden");
       $("no-job-selected").classList.remove("hidden");
       showNotice("Interview deleted.");
@@ -438,20 +535,28 @@ async function init(): Promise<void> {
     }
   };
 
+  $<HTMLInputElement>("rev-redactions").oninput = () => invalidateAiPreview();
   $("btn-rev-ai-preview").onclick = async () => {
     if (!currentDetail) return;
-    const checked = currentDetail.highlights.filter((h) => h.checked).map((h) => h.index);
+    const chosen = [...selectedAiHighlights];
+    if (chosen.length === 0) {
+      invalidateAiPreview();
+      showError("Select at least one checked highlight first.");
+      return;
+    }
     const terms = $<HTMLInputElement>("rev-redactions")
       .value.split(",")
       .map((t) => t.trim())
       .filter(Boolean);
     const ta = $<HTMLTextAreaElement>("rev-ai-text");
     try {
-      const pack = await api.previewPromptPack(currentDetail.job_id, checked, terms);
+      const pack = await api.previewPromptPack(currentDetail.job_id, chosen, terms);
       ta.value = pack;
       ta.classList.remove("hidden");
+      $<HTMLButtonElement>("btn-rev-ai-copy").disabled = false;
       showError(null);
     } catch (e) {
+      invalidateAiPreview();
       showError(String(e));
     }
   };

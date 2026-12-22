@@ -47,6 +47,7 @@
                 <div id="detail-meta" class="meta-text"></div>
               </div>
               <div class="detail-actions">
+                <button class="btn btn-sm hidden" id="btn-det-transcribe">Transcribe</button>
                 <button class="btn btn-sm btn-primary" id="btn-det-docx">Save DOCX</button>
                 <button class="btn btn-sm" id="btn-det-md">Save MD</button>
                 <select id="det-export-format" aria-label="More export formats">
@@ -87,13 +88,14 @@
                     <div class="banner banner-warn">
                       Do not paste restricted interviews into unapproved chats. Redaction only removes listed words, emails, and long numbers.
                     </div>
+                    <div id="rev-passage-list" class="picker-list"></div>
                     <label class="field">
                       <span>Redaction terms (comma-separated)</span>
                       <input id="rev-redactions" type="text" placeholder="e.g. Maria Santos, Cebu" />
                     </label>
                     <div class="output-actions">
                       <button class="btn btn-sm" id="btn-rev-ai-preview">Preview AI chat text</button>
-                      <button class="btn btn-sm btn-primary" id="btn-rev-ai-copy">Copy for AI chat</button>
+                      <button class="btn btn-sm btn-primary" id="btn-rev-ai-copy" disabled>Copy for AI chat</button>
                     </div>
                     <textarea id="rev-ai-text" readonly rows="5" class="hidden" aria-label="Redacted AI chat preview"></textarea>
                   </div>
@@ -104,6 +106,7 @@
                 <div class="panel-card">
                   <div class="section-head">
                     <span class="section-title">Transcript turns (raw_transcript.json is never edited)</span>
+                    <button class="btn btn-sm" id="btn-toggle-full-transcript">Show full transcript</button>
                   </div>
                   <div id="turns-list" class="turns-list"></div>
                 </div>

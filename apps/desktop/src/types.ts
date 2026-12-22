@@ -23,6 +23,7 @@ export interface RecoveryItemDto {
 export interface QueueSnapshotDto {
   active_job_id: string | null;
   active_interview_id: string | null;
+  paused_job_id: string | null;
   status: "idle" | "queued" | "running" | "paused" | "cancelled" | "failed";
   mode: QueueMode;
   done_chunks: number;
@@ -44,6 +45,7 @@ export interface JobSummaryDto {
   last_export_format: ExportFormat | null;
   queued: boolean;
   transcribing: boolean;
+  paused: boolean;
   chunks_done: number;
   chunks_total: number;
 }
@@ -53,6 +55,7 @@ export interface RecordingStatusDto {
   job_id: string | null;
   interview_id: string | null;
   duration_ms: number;
+  input_level: number;
   saved_banner: string | null;
   problem: string | null;
 }
@@ -66,6 +69,7 @@ export interface AppSnapshotDto {
   jobs_root: string;
   models_root: string;
   jobs_root_sync_warning: string | null;
+  last_error: string | null;
 }
 
 export interface MarkDto {

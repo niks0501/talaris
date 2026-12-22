@@ -39,11 +39,21 @@ not find names by itself, so read the preview before pasting it anywhere.
 
 ## Build
 
-You need stable Rust on Windows with the MSVC build tools.
+You need stable Rust on Windows with the MSVC build tools and Node.js 24+.
 
 ```
-cargo test
-cargo run --example talaris-cli
+cd apps/desktop
+npm ci
+npm run build
+cd ../..
+cargo test --locked --workspace
+cargo run --locked -p talaris-desktop
+```
+
+To try the core engine directly without the tray app:
+
+```
+cargo run --locked -p talaris-core --example talaris-cli
 ```
 
 The last command lists what the example program can do.

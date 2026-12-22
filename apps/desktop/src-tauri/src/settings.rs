@@ -111,5 +111,9 @@ mod tests {
 
         settings.mark_shortcut = settings.wake_shortcut.to_lowercase();
         assert!(settings.validate().is_err());
+
+        settings.mark_shortcut = DEFAULT_MARK_SHORTCUT.to_string();
+        settings.language = "   ".to_string();
+        assert!(settings.validate().is_err());
     }
 }

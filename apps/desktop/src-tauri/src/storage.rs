@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -10,6 +11,8 @@ use talaris_core::manifest::{MANIFEST_FILE, Manifest};
 use talaris_core::marks::load_marks;
 use talaris_core::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
 use talaris_core::transcript::{RAW_FILE, Review};
+
+static NEUTRAL_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RecoveryItemDto {
@@ -33,6 +36,7 @@ pub struct JobSummaryDto {
     pub last_export_format: Option<ExportFormat>,
     pub queued: bool,
     pub transcribing: bool,
+    pub paused: bool,
     pub chunks_done: usize,
     pub chunks_total: usize,
 }
@@ -60,58 +64,127 @@ pub fn models_root(app_root: &Path) -> PathBuf {
     app_root.join("models")
 }
 
-pub fn check_jobs_root_sync(app_root: &Path) -> Option<String> {
+/// Validates that `jobs_root` is a local, unsynced directory before touching it.
+pub fn ensure_safe_jobs_root(app_root: &Path) -> Result<PathBuf, String> {
     let root = jobs_root(app_root);
-    let _ = fs::create_dir_all(&root);
-    synced_folder_reason(&root)
+    if !root.exists() {
+        // Check the nearest existing parent before creating anything.
+        if let Some(parent) = root.ancestors().find(|p| p.exists())
+            && let Some(reason) = synced_folder_reason(parent)
+        {
+            return Err(format!(
+                "refused to use jobs storage because {reason}: {}",
+                root.display()
+            ));
+        }
+        fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    }
+    if let Some(reason) = synced_folder_reason(&root) {
+        return Err(format!(
+            "refused to use jobs storage because {reason}: {}",
+            root.display()
+        ));
+    }
+    if is_link_or_reparse(&root) {
+        return Err(format!(
+            "refused to use linked jobs storage: {}",
+            root.display()
+        ));
+    }
+    Ok(root)
 }
 
-/// Validates a job id to prevent path traversal when resolving inside `jobs_root`.
+pub fn check_jobs_root_sync(app_root: &Path) -> Option<String> {
+    ensure_safe_jobs_root(app_root).err()
+}
+
+pub fn is_link_or_reparse(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates a job id to prevent path traversal, drive-prefixed paths, or linked targets.
 pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, String> {
     if job_id.is_empty()
+        || job_id == "."
         || job_id.contains('/')
         || job_id.contains('\\')
+        || job_id.contains(':')
         || job_id.contains("..")
-        || job_id == "."
     {
         return Err("invalid job id".into());
     }
+    let p = Path::new(job_id);
+    let mut comps = p.components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => return Err("invalid job id".into()),
+    }
     let candidate = jobs_root.join(job_id);
+    if is_link_or_reparse(&candidate) {
+        return Err("refused to access a linked job folder".into());
+    }
     Ok(candidate)
 }
 
-pub fn next_job_id(interview_id: &str) -> String {
+/// Generates a neutral, collision-free interview code so real names or filenames
+/// are never appended to coded quotes.
+pub fn next_neutral_interview_id() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let seq = NEUTRAL_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tail = (secs ^ (seq.wrapping_mul(0x9E37_79B9))) & 0xFFFF;
+    format!("INT-{tail:04X}-{seq:02}")
+}
+
+pub fn next_job_id() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let slug: String = interview_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_string();
-    let slug = if slug.is_empty() {
-        "interview".to_string()
-    } else {
-        slug.chars().take(24).collect()
+    let seq = NEUTRAL_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("job-{millis}-{seq}")
+}
+
+pub fn create_job_dir(
+    jobs_root: &Path,
+    interview_id: Option<&str>,
+) -> Result<(String, PathBuf, Manifest), String> {
+    if !jobs_root.exists()
+        && let Some(parent) = jobs_root.ancestors().find(|p| p.exists())
+        && let Some(reason) = synced_folder_reason(parent)
+    {
+        return Err(format!("refused to create job: {reason}"));
+    }
+    fs::create_dir_all(jobs_root).map_err(|e| format!("{}: {e}", jobs_root.display()))?;
+    if let Some(reason) = synced_folder_reason(jobs_root) {
+        return Err(format!("refused to create job: {reason}"));
+    }
+    let neutral = match interview_id {
+        Some(raw) if !raw.trim().is_empty() => sanitize_interview_id(raw),
+        _ => next_neutral_interview_id(),
     };
-    format!("{slug}-{millis}")
+    let job_id = next_job_id();
+    let dir = jobs_root.join(&job_id);
+    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let manifest = Manifest::create(&dir, &neutral).map_err(|e| e.to_string())?;
+    Ok((job_id, dir, manifest))
 }
 
-pub fn default_interview_id(jobs_root: &Path) -> String {
-    let count = fs::read_dir(jobs_root)
-        .map(|it| it.filter_map(Result::ok).count())
-        .unwrap_or(0);
-    format!("Interview {:02}", count + 1)
-}
-
-pub fn sanitize_interview_id(raw: &str) -> String {
+fn sanitize_interview_id(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || " -_".contains(*c))
@@ -119,29 +192,17 @@ pub fn sanitize_interview_id(raw: &str) -> String {
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
-        "Interview".into()
+        next_neutral_interview_id()
     } else {
         trimmed.to_string()
     }
-}
-
-pub fn create_job_dir(
-    jobs_root: &Path,
-    interview_id: &str,
-) -> Result<(String, PathBuf, Manifest), String> {
-    fs::create_dir_all(jobs_root).map_err(|e| format!("{}: {e}", jobs_root.display()))?;
-    let safe_id = sanitize_interview_id(interview_id);
-    let job_id = next_job_id(&safe_id);
-    let dir = jobs_root.join(&job_id);
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let manifest = Manifest::create(&dir, &safe_id).map_err(|e| e.to_string())?;
-    Ok((job_id, dir, manifest))
 }
 
 pub fn list_jobs(
     jobs_root: &Path,
     queued_ids: &[String],
     active_id: Option<&str>,
+    paused_id: Option<&str>,
 ) -> Vec<JobSummaryDto> {
     let Ok(entries) = fs::read_dir(jobs_root) else {
         return Vec::new();
@@ -149,10 +210,13 @@ pub fn list_jobs(
     let mut rows: Vec<(u64, JobSummaryDto)> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let dir = entry.path();
-        if !dir.is_dir() || !dir.join(MANIFEST_FILE).is_file() {
+        if is_link_or_reparse(&dir) || !dir.is_dir() || !dir.join(MANIFEST_FILE).is_file() {
             continue;
         }
         let job_id = entry.file_name().to_string_lossy().to_string();
+        if resolve_job_dir(jobs_root, &job_id).is_err() {
+            continue;
+        }
         let Ok(manifest) = Manifest::load(&dir) else {
             continue;
         };
@@ -212,6 +276,7 @@ pub fn list_jobs(
             JobSummaryDto {
                 queued: queued_ids.iter().any(|id| id == &job_id),
                 transcribing: active_id == Some(job_id.as_str()),
+                paused: paused_id == Some(job_id.as_str()),
                 job_id,
                 interview_id: manifest.interview_id,
                 recording_status,
@@ -231,7 +296,8 @@ pub fn list_jobs(
     rows.into_iter().map(|(_, dto)| dto).collect()
 }
 
-/// Copies a full job folder into `dest_parent/<job_id>` for portable transfer to another PC.
+/// Copies a full job folder into `dest_parent/<job_id>`, skipping locks and
+/// refusing symlinks/reparse points so unrelated files cannot leak.
 pub fn export_portable_job(
     jobs_root: &Path,
     job_id: &str,
@@ -262,11 +328,16 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     for entry in fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
-        // Skip ephemeral lock files in portable copies.
         if name.to_string_lossy().ends_with(".lock") {
             continue;
         }
         let from = entry.path();
+        if is_link_or_reparse(&from) {
+            return Err(format!(
+                "refused to copy linked entry inside job folder: {}",
+                from.display()
+            ));
+        }
         let to = dst.join(name);
         if from.is_dir() {
             copy_dir_recursive(&from, &to)?;
@@ -277,11 +348,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Explicitly deletes a job folder only if it resolves strictly inside `jobs_root`.
+/// Explicitly deletes a job folder only if it resolves strictly inside `jobs_root`
+/// and is not a symlink/reparse point.
 pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), String> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
     if !dir.exists() {
         return Err("job not found".into());
+    }
+    if is_link_or_reparse(&dir) {
+        return Err("refused to delete a linked job folder".into());
     }
     let real_root = fs::canonicalize(jobs_root).map_err(|e| e.to_string())?;
     let real_dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
@@ -296,12 +371,14 @@ mod tests {
     use super::*;
     use talaris_core::marks::append_mark;
 
-    /// Intent: portable export, explicit deletion guard, and path traversal rejection.
+    /// Intent: portable export, explicit deletion guard, neutral IDs, and
+    /// rejection of path traversal, drive prefixes, and synced roots.
     #[test]
     fn portable_export_and_safe_delete_work_only_inside_jobs_root() {
         let tmp = tempfile::tempdir().unwrap();
         let root = jobs_root(tmp.path());
-        let (job_id, dir, _) = create_job_dir(&root, "Interview 07").unwrap();
+        let (job_id, dir, manifest) = create_job_dir(&root, None).unwrap();
+        assert!(manifest.interview_id.starts_with("INT-"));
         append_mark(&dir, 1_500).unwrap();
 
         let export_parent = tmp.path().join("portable");
@@ -311,7 +388,14 @@ mod tests {
         assert!(exported.join("marks.json").is_file());
 
         assert!(resolve_job_dir(&root, "..").is_err());
+        assert!(resolve_job_dir(&root, "C:evil").is_err());
+        assert!(resolve_job_dir(&root, "C:\\Windows").is_err());
+        assert!(resolve_job_dir(&root, "a/b").is_err());
         assert!(delete_job(&root, "../portable").is_err());
+
+        let synced = tmp.path().join("OneDrive");
+        fs::create_dir_all(&synced).unwrap();
+        assert!(ensure_safe_jobs_root(&synced).is_err());
 
         delete_job(&root, &job_id).unwrap();
         assert!(!dir.exists());

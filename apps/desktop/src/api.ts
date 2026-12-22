@@ -7,11 +7,14 @@ import type {
   JobDetailDto,
   ModelInfoDto,
   QueueMode,
+  RecordingStatusDto,
   SettingsDto,
 } from "./types";
 
 export const api = {
   getSnapshot: () => invoke<AppSnapshotDto>("get_snapshot"),
+  getRecordingStatus: () => invoke<RecordingStatusDto>("get_recording_status"),
+  openJobFolder: () => invoke<void>("open_job_folder"),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
   openReviewWindow: (jobId?: string) =>
