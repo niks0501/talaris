@@ -1,17 +1,20 @@
 //! Documents, subtitles and copyable text made from the reviewed transcript.
 //! The wording is never changed; only the prompt pack removes what it is told to.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
 use docx_rs::{Docx, Paragraph, Run, Style, StyleType};
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
-use crate::fsutil::{synced_folder_reason, write_atomic};
-use crate::manifest::Manifest;
-use crate::transcript::{Highlight, Review, Word, join};
+use crate::error::{Error, IoContext, Result};
+use crate::fsutil::{parent_of, synced_folder_reason, write_atomic};
+use crate::manifest::{MANIFEST_FILE, Manifest};
+use crate::recording::STATE_FILE;
+use crate::transcript::{Highlight, RAW_FILE, Review, Word, join};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -67,12 +70,22 @@ fn subtitle_time(ms: u64, separator: char) -> String {
     )
 }
 
-fn speaker_name(manifest: &Manifest, label: &str) -> String {
-    manifest
-        .participant_codes
-        .get(label)
-        .cloned()
-        .unwrap_or_else(|| format!("Speaker {label}"))
+/// What each speaker label is called outside the app: its participant code, or
+/// an anonymous number in order of first speaking. A label may be a real name,
+/// so it is never written out.
+fn speaker_names(review: &Review, manifest: &Manifest) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for label in review.words.iter().filter_map(|w| w.speaker.as_ref()) {
+        let number = names.len() + 1;
+        names.entry(label.clone()).or_insert_with(|| {
+            manifest
+                .participant_codes
+                .get(label)
+                .cloned()
+                .unwrap_or_else(|| format!("Speaker {number}"))
+        });
+    }
+    names
 }
 
 pub fn render(format: ExportFormat, review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
@@ -91,59 +104,79 @@ pub fn save(job_dir: &Path, format: ExportFormat, dest: &Path) -> Result<()> {
     if format == ExportFormat::Markdown {
         check_notes_folder(dest)?;
     }
-    let mut manifest = Manifest::load(job_dir)?;
+    check_outside_jobs(dest)?;
+    let manifest = Manifest::load(job_dir)?;
     let bytes = render(format, &Review::load(job_dir)?, &manifest)?;
     write_atomic(dest, &bytes)?;
-    manifest.last_export_format = Some(format);
-    manifest.save(job_dir)
+    Manifest::update(job_dir, |m| m.last_export_format = Some(format))?;
+    Ok(())
 }
 
 /// Writes the checked highlights as Markdown into a local notes folder.
 pub fn save_highlights(job_dir: &Path, dest: &Path) -> Result<()> {
     check_notes_folder(dest)?;
+    check_outside_jobs(dest)?;
     let text = highlights_markdown(&Review::load(job_dir)?, &Manifest::load(job_dir)?)?;
     write_atomic(dest, text.as_bytes())
 }
 
 fn check_notes_folder(dest: &Path) -> Result<()> {
-    let folder = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let folder = parent_of(dest);
+    if let Some(reason) = synced_folder_reason(folder) {
+        return Err(Error::Invalid(format!(
+            "choose a local notes folder that is not synced: {reason}"
+        )));
+    }
     if !folder.is_dir() {
         return Err(Error::Invalid("the notes folder does not exist".into()));
     }
-    match synced_folder_reason(folder) {
-        Some(reason) => Err(Error::Invalid(format!(
-            "choose a local notes folder that is not synced: {reason}"
-        ))),
-        None => Ok(()),
+    Ok(())
+}
+
+/// Refuses any folder of a job, so no export can replace a recording, a raw
+/// transcript or other job state. The folder is resolved first, which sees
+/// through short names, links, `..` and letter case.
+fn check_outside_jobs(dest: &Path) -> Result<()> {
+    let folder = parent_of(dest);
+    let real = fs::canonicalize(folder).at(folder)?;
+    let is_job = |dir: &Path| {
+        [MANIFEST_FILE, STATE_FILE, RAW_FILE]
+            .iter()
+            .any(|file| dir.join(file).exists())
+    };
+    if real.ancestors().any(is_job) {
+        return Err(Error::Invalid(
+            "choose a folder outside the interview's job folder".into(),
+        ));
     }
+    Ok(())
 }
 
 /// `[time] speaker` for labelled turns, `[time]` alone otherwise.
-fn heading(manifest: &Manifest, start_ms: u64, speaker: Option<&str>) -> String {
-    match speaker {
-        Some(label) => format!("[{}] {}", clock(start_ms), speaker_name(manifest, label)),
+fn heading(names: &BTreeMap<String, String>, start_ms: u64, speaker: Option<&str>) -> String {
+    match speaker.and_then(|label| names.get(label)) {
+        Some(name) => format!("[{}] {name}", clock(start_ms)),
         None => format!("[{}]", clock(start_ms)),
     }
 }
 
 fn text(review: &Review, manifest: &Manifest) -> String {
+    let names = speaker_names(review, manifest);
     let mut out = format!("{}\n", manifest.interview_id);
     for turn in review.turns() {
-        let head = heading(manifest, turn.start_ms(), turn.speaker);
+        let head = heading(&names, turn.start_ms(), turn.speaker);
         let _ = write!(out, "\n{head}\n{}\n", turn.text());
     }
     out
 }
 
 fn markdown(review: &Review, manifest: &Manifest) -> String {
+    let names = speaker_names(review, manifest);
     let mut out = format!("# {}\n", manifest.interview_id);
     for turn in review.turns() {
         match turn.speaker {
             Some(_) => {
-                let head = heading(manifest, turn.start_ms(), turn.speaker);
+                let head = heading(&names, turn.start_ms(), turn.speaker);
                 let _ = write!(out, "\n## {head}\n\n{}\n", turn.text());
             }
             None => {
@@ -161,6 +194,7 @@ fn docx(review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
             .size(size)
             .bold()
     };
+    let names = speaker_names(review, manifest);
     let paragraph = |text: &str| Paragraph::new().add_run(Run::new().add_text(text));
     let mut document = Docx::new()
         .add_style(heading_style("Heading1", "heading 1", 32))
@@ -169,7 +203,7 @@ fn docx(review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
     for turn in review.turns() {
         document = match turn.speaker {
             Some(_) => {
-                let head = heading(manifest, turn.start_ms(), turn.speaker);
+                let head = heading(&names, turn.start_ms(), turn.speaker);
                 document
                     .add_paragraph(paragraph(&head).style("Heading2"))
                     .add_paragraph(paragraph(&turn.text()))
@@ -206,9 +240,10 @@ struct JsonTurn<'a> {
 fn json(review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
     // Word entries carry the speaker's label, which may be a name; only the
     // code belongs in an export.
+    let names = speaker_names(review, manifest);
     let mut coded = review.words.clone();
     for word in &mut coded {
-        word.speaker = word.speaker.as_deref().map(|l| speaker_name(manifest, l));
+        word.speaker = word.speaker.take().and_then(|l| names.get(&l).cloned());
     }
     let turns = crate::transcript::turns(&coded)
         .into_iter()
@@ -229,6 +264,7 @@ fn json(review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
 
 /// A cue per recognizer phrase, split again where the speaker changes.
 fn subtitles(review: &Review, manifest: &Manifest, vtt: bool) -> String {
+    let names = speaker_names(review, manifest);
     let mut out = String::from(if vtt { "WEBVTT\n\n" } else { "" });
     let cues = review
         .words
@@ -236,8 +272,8 @@ fn subtitles(review: &Review, manifest: &Manifest, vtt: bool) -> String {
     for (index, cue) in cues.enumerate() {
         let (start, end) = (cue[0].start_ms, cue[cue.len() - 1].end_ms);
         let mut line = join(cue);
-        if let Some(label) = &cue[0].speaker {
-            line = format!("{}: {line}", speaker_name(manifest, label));
+        if let Some(name) = cue[0].speaker.as_ref().and_then(|l| names.get(l)) {
+            line = format!("{name}: {line}");
         }
         let separator = if vtt { '.' } else { ',' };
         if vtt {
@@ -272,13 +308,14 @@ fn checked_passage(
             "this passage has two speakers; quote each one separately".into(),
         ));
     }
-    // With no labels at all, a single participant is unambiguous.
+    // Only with no labels anywhere is a single participant unambiguous.
     let code = match &words[0].speaker {
         Some(label) => manifest.participant_codes.get(label),
-        None => {
+        None if review.words.iter().all(|w| w.speaker.is_none()) => {
             let mut codes = manifest.participant_codes.values();
             codes.next().filter(|_| codes.next().is_none())
         }
+        None => None,
     }
     .ok_or_else(|| Error::Invalid("give this speaker a participant code first".into()))?;
     let range = format!(

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::export::ExportFormat;
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{FileLock, read_json, write_json};
 
 pub const MANIFEST_FILE: &str = "run_manifest.json";
 pub const CHUNK_MS: u64 = 300_000;
@@ -41,8 +41,8 @@ pub struct Manifest {
     pub transcription: Option<Transcription>,
 }
 
-/// Codes leave the computer in quotes, so they are kept too short and plain to
-/// hold a full name by accident.
+/// Codes leave the computer in quotes, so they are short and have no spaces,
+/// which refuses a full name. A single first name would still pass.
 fn check_code(what: &str, value: &str, max: usize, extra: &str) -> Result<()> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || extra.contains(c);
     if value.trim().is_empty() || value.len() > max || !value.chars().all(allowed) {
@@ -70,6 +70,16 @@ impl Manifest {
 
     pub fn load(job_dir: &Path) -> Result<Self> {
         read_json(&job_dir.join(MANIFEST_FILE))
+    }
+
+    /// Changes the saved manifest. Use this for any change to an existing job, so
+    /// that a transcription checkpoint and a person's edit keep each other.
+    pub fn update(job_dir: &Path, change: impl FnOnce(&mut Self)) -> Result<Self> {
+        let _lock = FileLock::acquire(&job_dir.join("manifest.lock"))?;
+        let mut manifest = Self::load(job_dir)?;
+        change(&mut manifest);
+        manifest.save(job_dir)?;
+        Ok(manifest)
     }
 
     pub fn save(&self, job_dir: &Path) -> Result<()> {
@@ -124,7 +134,7 @@ mod tests {
 
     /// Intent: outputs identify people by code and the interview by ID.
     #[test]
-    fn a_name_is_not_accepted_as_a_participant_code() {
+    fn a_full_name_is_not_accepted_as_a_participant_code() {
         let dir = tempfile::tempdir().unwrap();
         let mut manifest = Manifest::create(dir.path(), "Interview 04").unwrap();
         manifest

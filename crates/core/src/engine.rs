@@ -179,26 +179,29 @@ pub use sidecar::WhisperCli;
 
 #[cfg(windows)]
 mod sidecar {
+    use std::ffi::OsStr;
     use std::fs::{self, File};
-    use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
     use std::thread;
     use std::time::Duration;
 
     use windows_sys::Win32::System::Threading::{
-        BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, NORMAL_PRIORITY_CLASS,
+        BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
     };
 
     use super::{Control, Mode, Segment, TranscriptionEngine, parse_whisper_json};
     use crate::error::{Error, IoContext, Result};
-    use crate::winjob::{self, Job};
+    use crate::fsutil::sha256_file;
+    use crate::winjob::Process;
 
     /// Runs one `whisper-cli.exe` per chunk, which frees the model's memory
     /// between jobs and keeps a recognizer crash out of the app.
     pub struct WhisperCli {
         exe: PathBuf,
         model: PathBuf,
+        /// SHA-256 of the model file, so checkpoints made with another file of
+        /// the same name are not reused.
+        model_digest: String,
         language: String,
         processors: usize,
     }
@@ -215,6 +218,7 @@ mod sidecar {
                 }
             }
             Ok(Self {
+                model_digest: sha256_file(&model)?,
                 exe,
                 model,
                 language: language.to_string(),
@@ -232,10 +236,7 @@ mod sidecar {
 
     impl TranscriptionEngine for WhisperCli {
         fn model(&self) -> String {
-            self.model
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
+            self.model_digest.clone()
         }
 
         fn language(&self) -> String {
@@ -256,51 +257,41 @@ mod sidecar {
                 Mode::Quiet => BELOW_NORMAL_PRIORITY_CLASS,
                 Mode::Fast => NORMAL_PRIORITY_CLASS,
             };
-            let started = |e| Error::Engine(format!("cannot start {}: {e}", self.exe.display()));
-            let job = Job::new(priority).map_err(started)?;
-            let mut child = Command::new(&self.exe)
-                .current_dir(dir)
-                .arg("-m")
-                .arg(&self.model)
-                .arg("-f")
-                .arg(name)
-                .args(["-l", &self.language])
-                .args(["-t", &threads(mode, self.processors).to_string()])
-                .args([
-                    "--output-json-full",
-                    "--output-file",
-                    "whisper",
-                    "--no-prints",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::from(File::create(&log).at(&log)?))
-                .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW | priority)
-                .spawn()
-                .map_err(started)?;
-            if let Err(e) = job.assign(&child).and_then(|()| winjob::resume(&child)) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(started(e));
-            }
+            let errors = File::create(&log).at(&log)?;
+            let thread_count = threads(mode, self.processors).to_string();
+            let arguments: [&OsStr; 12] = [
+                "-m".as_ref(),
+                self.model.as_os_str(),
+                "-f".as_ref(),
+                name,
+                "-l".as_ref(),
+                self.language.as_ref(),
+                "-t".as_ref(),
+                thread_count.as_ref(),
+                "--output-json-full".as_ref(),
+                "--output-file".as_ref(),
+                "whisper".as_ref(),
+                "--no-prints".as_ref(),
+            ];
+            let process = Process::spawn(&self.exe, &arguments, dir, &errors, priority)
+                .map_err(|e| Error::Engine(format!("cannot start {}: {e}", self.exe.display())))?;
+            drop(errors);
             let status = loop {
                 if control.stop_requested().is_some() {
-                    job.terminate();
-                    child.wait().at(&self.exe)?;
+                    process.terminate().at(&self.exe)?;
                     return Ok(None);
                 }
-                if let Some(status) = child.try_wait().at(&self.exe)? {
+                if let Some(status) = process.wait(Duration::from_millis(50)).at(&self.exe)? {
                     break status;
                 }
-                thread::sleep(Duration::from_millis(50));
             };
             // whisper-cli can exit successfully without having read the audio,
             // so a missing output counts as failure too.
-            if !status.success() || !json.is_file() {
+            if status != 0 || !json.is_file() {
                 let log = fs::read(&log).unwrap_or_default();
                 let tail = String::from_utf8_lossy(&log[log.len().saturating_sub(600)..]);
                 return Err(Error::Engine(format!(
-                    "recognition failed ({status}): {}",
+                    "recognition failed (exit code {status}): {}",
                     tail.trim()
                 )));
             }
@@ -311,6 +302,27 @@ mod sidecar {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Intent: a resumed job never mixes two models. The digest of `abc` is
+        /// the FIPS 180-2 example.
+        #[test]
+        fn a_model_is_known_by_its_content_not_its_name() {
+            let dir = tempfile::tempdir().unwrap();
+            let exe = dir.path().join("whisper-cli.exe");
+            fs::write(&exe, b"").unwrap();
+            let engine = |folder: &str, content: &[u8]| {
+                let model = dir.path().join(folder).join("model.bin");
+                fs::create_dir(model.parent().unwrap()).unwrap();
+                fs::write(&model, content).unwrap();
+                WhisperCli::new(&exe, &model, "auto").unwrap().model()
+            };
+            let first = engine("a", b"abc");
+            assert_eq!(
+                first,
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            );
+            assert_ne!(engine("b", b"abd"), first);
+        }
 
         /// Intent: Work quietly caps threads at half; Finish faster uses them all.
         #[test]

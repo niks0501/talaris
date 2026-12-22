@@ -82,44 +82,70 @@ pub fn turns(words: &[Word]) -> Vec<Turn<'_>> {
         .collect()
 }
 
-/// Joins chunk results. Where two chunks overlap, each keeps the words whose
-/// middle falls on its own side of the overlap's midpoint.
+/// Joins chunk results. A word both chunks heard in their overlap is kept once.
+/// Any other word there is kept by the chunk whose side of the overlap's
+/// midpoint its middle falls on.
 pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
-    let boundary = |next: &Chunk| next.start_ms + crate::manifest::OVERLAP_MS / 2;
-    let mut words: Vec<Word> = Vec::new();
+    let line = |next: &Chunk| next.start_ms + crate::manifest::OVERLAP_MS / 2;
+    let middle = |word: &Word| (word.start_ms + word.end_ms) / 2;
     let mut segment = 0;
-    for (index, (chunk, segments)) in chunks.iter().enumerate() {
-        let from = if index == 0 { 0 } else { boundary(chunk) };
-        let to = chunks
-            .get(index + 1)
-            .map_or(u64::MAX, |(next, _)| boundary(next));
-        let seam = words.len();
-        for phrase in segments {
-            for word in &phrase.words {
-                let start_ms = chunk.start_ms + word.start_ms;
-                let end_ms = chunk.start_ms + word.end_ms;
-                let middle = (start_ms + end_ms) / 2;
-                if middle < from || middle >= to {
-                    continue;
-                }
-                // Timing differs slightly between chunks, so one word can land
-                // on both sides of the midpoint.
-                if words.len() == seam
-                    && words.last().is_some_and(|last| {
-                        last.end_ms > start_ms && plain(&last.text) == plain(&word.text)
-                    })
-                {
-                    continue;
-                }
-                words.push(Word {
+    let heard: Vec<Vec<Word>> = chunks
+        .iter()
+        .map(|(chunk, segments)| {
+            let mut words = Vec::new();
+            for phrase in segments {
+                words.extend(phrase.words.iter().map(|word| Word {
                     text: word.text.clone(),
-                    start_ms,
-                    end_ms,
+                    start_ms: chunk.start_ms + word.start_ms,
+                    end_ms: chunk.start_ms + word.end_ms,
                     segment,
                     speaker: None,
-                });
+                }));
+                segment += 1;
             }
-            segment += 1;
+            words
+        })
+        .collect();
+
+    // `Some` settles a word both chunks heard. This is decided before the
+    // midpoint, because timing that differs slightly between chunks can put
+    // each copy on the side where its own chunk drops it, or both where kept.
+    let mut settled: Vec<Vec<Option<bool>>> =
+        heard.iter().map(|words| vec![None; words.len()]).collect();
+    for next in 1..heard.len() {
+        let previous = next - 1;
+        for (index, word) in heard[next].iter().enumerate() {
+            if word.start_ms >= chunks[previous].0.end_ms {
+                continue;
+            }
+            let twin = heard[previous].iter().enumerate().position(|(at, other)| {
+                settled[previous][at].is_none()
+                    && plain(&other.text) == plain(&word.text)
+                    && other.start_ms < word.end_ms.max(word.start_ms + 1)
+                    && word.start_ms < other.end_ms.max(other.start_ms + 1)
+            });
+            if let Some(at) = twin {
+                let keep_previous = middle(&heard[previous][at]) < line(&chunks[next].0);
+                settled[previous][at] = Some(keep_previous);
+                settled[next][index] = Some(!keep_previous);
+            }
+        }
+    }
+
+    let mut words = Vec::new();
+    for (index, chunk) in heard.iter().enumerate() {
+        let from = if index == 0 {
+            0
+        } else {
+            line(&chunks[index].0)
+        };
+        let to = chunks
+            .get(index + 1)
+            .map_or(u64::MAX, |(next, _)| line(next));
+        for (at, word) in chunk.iter().enumerate() {
+            if settled[index][at].unwrap_or((from..to).contains(&middle(word))) {
+                words.push(word.clone());
+            }
         }
     }
     Transcript { words }
@@ -302,6 +328,25 @@ mod tests {
         assert!(review.move_to_next(0, 6).is_err());
         assert!(review.move_to_previous(0, 0).is_err());
         assert_eq!(review, before);
+    }
+
+    /// Intent: deduplication at the seam never loses a word. Each chunk's copy of
+    /// "not" has its middle on the side of 299 s that the chunk does not keep.
+    #[test]
+    fn a_word_timed_across_the_midpoint_is_not_lost() {
+        let heard = |start_ms: u64| {
+            vec![Segment {
+                words: vec![crate::engine::TimedWord {
+                    text: "not".into(),
+                    start_ms,
+                    end_ms: start_ms + 300,
+                }],
+            }]
+        };
+        let chunks = plan_chunks(400_000);
+        // 298.9 to 299.2 s from the first chunk, 298.8 to 299.1 s from the second.
+        let merged = merge_chunks(&[(chunks[0], heard(298_900)), (chunks[1], heard(800))]);
+        assert_eq!(join(&merged.words), "not");
     }
 
     /// Intent: overlapping chunks must not repeat or drop words at the seam.

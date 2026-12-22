@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, IoContext, Result};
-use crate::fsutil::{hex, sha256_file, sibling};
+use crate::fsutil::{hex, publish, sha256_file, temp_sibling};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelSpec {
@@ -25,6 +25,12 @@ pub const SMALL: ModelSpec = ModelSpec {
     size: 487_601_967,
     sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
 };
+pub const TINY: ModelSpec = ModelSpec {
+    name: "Tiny",
+    file: "ggml-tiny.bin",
+    size: 77_691_713,
+    sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+};
 pub const BASE: ModelSpec = ModelSpec {
     name: "Base",
     file: "ggml-base.bin",
@@ -39,7 +45,7 @@ pub const MEDIUM: ModelSpec = ModelSpec {
 };
 
 /// The default comes first.
-pub const MODELS: [&ModelSpec; 3] = [&SMALL, &BASE, &MEDIUM];
+pub const MODELS: [&ModelSpec; 4] = [&SMALL, &TINY, &BASE, &MEDIUM];
 
 /// The installed file, if one of the right size is there.
 pub fn installed_path(models_dir: &Path, model: &ModelSpec) -> Option<PathBuf> {
@@ -75,7 +81,7 @@ pub fn import_model(src: &Path, models_dir: &Path) -> Result<&'static ModelSpec>
 
 fn unknown(src: &Path) -> Error {
     Error::Invalid(format!(
-        "{} is not a multilingual Whisper Small, Base or Medium model, or it is incomplete",
+        "{} is not a multilingual Whisper Tiny, Base, Small or Medium model, or it is incomplete",
         src.display()
     ))
 }
@@ -83,36 +89,23 @@ fn unknown(src: &Path) -> Error {
 fn copy_verified(src: &Path, models_dir: &Path, model: &ModelSpec) -> Result<PathBuf> {
     fs::create_dir_all(models_dir).at(models_dir)?;
     let target = models_dir.join(model.file);
-    let partial = sibling(&target, ".partial");
-    let copied = (|| {
-        let mut input = File::open(src).at(src)?;
-        let mut output = File::create(&partial).at(&partial)?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0u8; 1 << 20];
-        loop {
-            let read = input.read(&mut buffer).at(src)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-            output.write_all(&buffer[..read]).at(&partial)?;
+    let mut input = File::open(src).at(src)?;
+    let mut output = temp_sibling(&target)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let read = input.read(&mut buffer).at(src)?;
+        if read == 0 {
+            break;
         }
-        output.sync_all().at(&partial)?;
-        if hex(&hasher.finalize()) != model.sha256 {
-            return Err(unknown(src));
-        }
-        Ok(())
-    })();
-    match copied {
-        Ok(()) => {
-            fs::rename(&partial, &target).at(&target)?;
-            Ok(target)
-        }
-        Err(e) => {
-            let _ = fs::remove_file(&partial);
-            Err(e)
-        }
+        hasher.update(&buffer[..read]);
+        output.write_all(&buffer[..read]).at(&target)?;
     }
+    if hex(&hasher.finalize()) != model.sha256 {
+        return Err(unknown(src));
+    }
+    publish(output, &target)?;
+    Ok(target)
 }
 
 #[cfg(test)]

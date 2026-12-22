@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::audio::{ms_to_samples, read_samples, samples_to_ms, wav_len, write_wav};
 use crate::engine::{Control, Segment, Stop, TranscriptionEngine};
 use crate::error::{Error, IoContext, Result};
-use crate::fsutil::{FileLock, read_json, sha256_file, write_json};
+use crate::fsutil::{FileLock, read_json, sha256_file_unless, write_json};
 use crate::manifest::{Manifest, Transcription, plan_chunks};
 use crate::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
 use crate::transcript::{RAW_FILE, Transcript, merge_chunks};
@@ -40,8 +40,11 @@ pub fn transcribe_job(
     }
     let audio = job_dir.join(AUDIO_FILE);
     let total = wav_len(&audio)?;
-    let audio_sha256 = sha256_file(&audio)?;
-    let mut manifest = Manifest::load(job_dir)?;
+    let stop_asked = || control.stop_requested().is_some();
+    let Some(audio_sha256) = sha256_file_unless(&audio, &stop_asked)? else {
+        return stopped(job_dir, control.stop_requested().unwrap_or(Stop::Pause));
+    };
+    let manifest = Manifest::load(job_dir)?;
     if let Some(earlier) = &manifest.transcription
         && earlier.audio_sha256 != audio_sha256
     {
@@ -59,7 +62,6 @@ pub fn transcribe_job(
     // Chunks made with another model or language are not mixed with new ones.
     let resumable = manifest
         .transcription
-        .take()
         .filter(|t| t.model == engine.model() && t.language == engine.language());
     let mut transcription = resumable.unwrap_or_else(|| Transcription {
         audio_sha256,
@@ -67,19 +69,18 @@ pub fn transcribe_job(
         language: engine.language(),
         chunks: plan_chunks(samples_to_ms(total)),
     });
-    manifest.transcription = Some(transcription.clone());
-    manifest.save(job_dir)?;
+    Manifest::update(job_dir, |m| m.transcription = Some(transcription.clone()))?;
 
     let count = transcription.chunks.len();
     for index in 0..count {
+        if let Some(stop) = control.stop_requested() {
+            return stopped(job_dir, stop);
+        }
         let result_path = chunk_dir.join(format!("chunk-{index:04}.json"));
         let chunk = transcription.chunks[index];
         if chunk.done && result_path.exists() {
             progress(index + 1, count);
             continue;
-        }
-        if let Some(stop) = control.stop_requested() {
-            return stopped(job_dir, stop);
         }
         let wav = chunk_dir.join("chunk.wav");
         // The last chunk takes the samples a whole number of milliseconds would cut off.
@@ -98,10 +99,7 @@ pub fn transcribe_job(
         };
         write_json(&result_path, &segments)?;
         transcription.chunks[index].done = true;
-        // Reloaded so that codes set while a chunk ran are not overwritten.
-        manifest = Manifest::load(job_dir)?;
-        manifest.transcription = Some(transcription.clone());
-        manifest.save(job_dir)?;
+        Manifest::update(job_dir, |m| m.transcription = Some(transcription.clone()))?;
         progress(index + 1, count);
     }
 
@@ -111,10 +109,33 @@ pub fn transcribe_job(
         results.push((*chunk, read_json::<Vec<Segment>>(&path)?));
     }
     let transcript = merge_chunks(&results);
+    // A stop asked for during the last chunk still counts.
+    if let Some(stop) = control.stop_requested() {
+        return stopped(job_dir, stop);
+    }
     write_json(&raw, &transcript)?;
-    // Only copies of the audio and the recognizer's scratch files are in here.
-    fs::remove_dir_all(&chunk_dir).at(&chunk_dir)?;
+    clear_scratch(&chunk_dir)?;
     Ok(Outcome::Completed(transcript))
+}
+
+/// Removes the copies of the audio and the recognizer's files that a
+/// transcription makes. Anything else in the folder is left there.
+fn clear_scratch(chunk_dir: &Path) -> Result<()> {
+    if !chunk_dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(chunk_dir).at(chunk_dir)? {
+        let path = entry.at(chunk_dir)?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if matches!(&*name, "chunk.wav" | "whisper.json" | "whisper.log")
+            || (name.starts_with("chunk-") && name.ends_with(".json"))
+        {
+            fs::remove_file(&path).at(&path)?;
+        }
+    }
+    // Fails, as intended, while something that is not ours remains.
+    let _ = fs::remove_dir(chunk_dir);
+    Ok(())
 }
 
 fn stopped(job_dir: &Path, stop: Stop) -> Result<Outcome> {
@@ -128,10 +149,11 @@ fn stopped(job_dir: &Path, stop: Stop) -> Result<Outcome> {
             Ok(Outcome::Paused)
         }
         Stop::Cancel => {
-            fs::remove_dir_all(&chunk_dir).at(&chunk_dir)?;
-            let mut manifest = Manifest::load(job_dir)?;
-            manifest.transcription = None;
-            manifest.save(job_dir)?;
+            clear_scratch(&chunk_dir)?;
+            // A finished transcription is not undone by a late cancel.
+            if !job_dir.join(RAW_FILE).exists() {
+                Manifest::update(job_dir, |m| m.transcription = None)?;
+            }
             Ok(Outcome::Cancelled)
         }
     }

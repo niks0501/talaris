@@ -1,20 +1,30 @@
-//! A Windows Job Object holding the recognition process, so that it dies with
-//! Talaris and runs at the chosen priority.
+//! Starts the recognition process inside a Windows Job Object, so that it dies
+//! with Talaris and runs at the chosen priority. The process is created already
+//! in the job: there is no moment at which a crash of ours could leave it
+//! behind, which assigning it after `std::process::Command` spawned it would.
 
+use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
-use std::os::windows::io::AsRawHandle;
-use std::process::Child;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::Path;
+use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+use windows_sys::Win32::Foundation::{
+    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOB_OBJECT_LIMIT_PRIORITY_CLASS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    UpdateProcThreadAttribute, WaitForSingleObject,
+};
 
 fn checked(ok: i32) -> io::Result<()> {
     if ok == 0 {
@@ -24,82 +34,210 @@ fn checked(ok: i32) -> io::Result<()> {
     }
 }
 
-pub(crate) struct Job(HANDLE);
-
-impl Job {
-    pub(crate) fn new(priority_class: u32) -> io::Result<Self> {
-        // SAFETY: null attributes and name are valid; the handle is checked.
-        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let job = Self(handle);
-        // SAFETY: the structure is plain data for which all zeroes is valid.
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        limits.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
-        limits.BasicLimitInformation.PriorityClass = priority_class;
-        // SAFETY: the pointer and size describe `limits`, which outlives the call.
-        checked(unsafe {
-            SetInformationJobObject(
-                job.0,
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                size_of_val(&limits) as u32,
-            )
-        })?;
-        Ok(job)
-    }
-
-    pub(crate) fn assign(&self, child: &Child) -> io::Result<()> {
-        // SAFETY: both handles are open for the duration of the call.
-        checked(unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) })
-    }
-
-    pub(crate) fn terminate(&self) {
-        // SAFETY: the handle is open. Failure means the processes already ended.
-        unsafe { TerminateJobObject(self.0, 1) };
-    }
+fn owned(handle: HANDLE) -> OwnedHandle {
+    // SAFETY: every caller passes a handle it was just given and owns.
+    unsafe { OwnedHandle::from_raw_handle(handle) }
 }
 
-impl Drop for Job {
-    fn drop(&mut self) {
-        // SAFETY: the handle is owned here and closed once.
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
-/// Starts a process created suspended. It is created that way so that it cannot
-/// run, or outlive a crash of ours, before it is inside the job.
-pub(crate) fn resume(child: &Child) -> io::Result<()> {
-    // SAFETY: the snapshot handle is checked and closed below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
+fn new_job(priority_class: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: null attributes and name are valid; the handle is checked.
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() {
         return Err(io::Error::last_os_error());
     }
-    let mut resumed = false;
-    // SAFETY: `entry` is plain data with its size set, as the API requires.
-    unsafe {
-        let mut entry: THREADENTRY32 = std::mem::zeroed();
-        entry.dwSize = size_of::<THREADENTRY32>() as u32;
-        let mut more = Thread32First(snapshot, &mut entry);
-        while more != 0 {
-            if entry.th32OwnerProcessID == child.id() {
-                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                if !thread.is_null() {
-                    resumed |= ResumeThread(thread) != u32::MAX;
-                    CloseHandle(thread);
-                }
+    let job = owned(handle);
+    // SAFETY: the structure is plain data for which all zeroes is valid.
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+    limits.BasicLimitInformation.PriorityClass = priority_class;
+    // SAFETY: the pointer and size describe `limits`, which outlives the call.
+    checked(unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_val(&limits) as u32,
+        )
+    })?;
+    Ok(job)
+}
+
+/// Quotes one argument the way the Microsoft C runtime splits a command line.
+fn quote(argument: &OsStr, line: &mut Vec<u16>) {
+    let (slash, mark) = (u16::from(b'\\'), u16::from(b'"'));
+    line.push(mark);
+    let mut slashes = 0;
+    for unit in argument.encode_wide() {
+        if unit == slash {
+            slashes += 1;
+        } else {
+            // Backslashes are literal unless a quotation mark follows them.
+            if unit == mark {
+                line.extend(std::iter::repeat_n(slash, slashes + 1));
             }
-            more = Thread32Next(snapshot, &mut entry);
+            slashes = 0;
         }
-        CloseHandle(snapshot);
+        line.push(unit);
     }
-    if resumed {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "the recognition process could not be started",
-        ))
+    line.extend(std::iter::repeat_n(slash, slashes));
+    line.push(mark);
+}
+
+fn wide(text: &OsStr) -> Vec<u16> {
+    text.encode_wide().chain([0]).collect()
+}
+
+/// A process and the job that holds it. Dropping it ends the process.
+pub(crate) struct Process {
+    process: OwnedHandle,
+    job: OwnedHandle,
+}
+
+impl Process {
+    /// Runs `exe` in `dir` with no window, no input and no standard output;
+    /// its error output goes to `errors`.
+    pub(crate) fn spawn(
+        exe: &Path,
+        arguments: &[&OsStr],
+        dir: &Path,
+        errors: &File,
+        priority_class: u32,
+    ) -> io::Result<Self> {
+        let job = new_job(priority_class)?;
+        let nul = File::options().read(true).write(true).open("NUL")?;
+        // Only these two are inherited, whatever else is inheritable.
+        let inherited: [HANDLE; 2] = [nul.as_raw_handle(), errors.as_raw_handle()];
+        for handle in inherited {
+            // SAFETY: the handle is open for the duration of the call.
+            checked(unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+            })?;
+        }
+
+        let mut line = Vec::new();
+        quote(exe.as_os_str(), &mut line);
+        for argument in arguments {
+            line.push(u16::from(b' '));
+            quote(argument, &mut line);
+        }
+        line.push(0);
+        let application = wide(exe.as_os_str());
+        let folder = wide(dir.as_os_str());
+
+        let mut size = 0;
+        // SAFETY: a null list asks only for the size the list needs.
+        unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size) };
+        // Pointer-sized elements keep the list aligned.
+        let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
+        let list = storage.as_mut_ptr().cast();
+        // SAFETY: `storage` holds at least `size` bytes.
+        checked(unsafe { InitializeProcThreadAttributeList(list, 2, 0, &mut size) })?;
+        let jobs: [HANDLE; 1] = [job.as_raw_handle()];
+        let started = (|| {
+            let attributes = [
+                (PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs[..]),
+                (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited[..]),
+            ];
+            for (attribute, handles) in attributes {
+                // SAFETY: `handles` outlives the list, which is deleted below.
+                checked(unsafe {
+                    UpdateProcThreadAttribute(
+                        list,
+                        0,
+                        attribute as usize,
+                        handles.as_ptr().cast(),
+                        size_of_val(handles),
+                        std::ptr::null_mut(),
+                        std::ptr::null(),
+                    )
+                })?;
+            }
+            // SAFETY: both structures are plain data for which zeroes are valid.
+            let (mut startup, mut created): (STARTUPINFOEXW, PROCESS_INFORMATION) =
+                unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = inherited[0];
+            startup.StartupInfo.hStdOutput = inherited[0];
+            startup.StartupInfo.hStdError = inherited[1];
+            startup.lpAttributeList = list;
+            // SAFETY: the strings are terminated, `line` is writable as the call
+            // requires, and `startup` and its list live across the call.
+            checked(unsafe {
+                CreateProcessW(
+                    application.as_ptr(),
+                    line.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                    CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | priority_class,
+                    std::ptr::null(),
+                    folder.as_ptr(),
+                    (&raw const startup).cast(),
+                    &mut created,
+                )
+            })?;
+            drop(owned(created.hThread));
+            Ok::<_, io::Error>(owned(created.hProcess))
+        })();
+        // SAFETY: the list was initialized above and is not used again.
+        unsafe { DeleteProcThreadAttributeList(list) };
+        Ok(Self {
+            process: started?,
+            job,
+        })
+    }
+
+    /// The exit code, once the process has ended within `timeout`.
+    pub(crate) fn wait(&self, timeout: Duration) -> io::Result<Option<u32>> {
+        let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+        // SAFETY: the handle is open for the duration of both calls.
+        match unsafe { WaitForSingleObject(self.process.as_raw_handle(), milliseconds) } {
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                checked(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) })?;
+                Ok(Some(code))
+            }
+            WAIT_FAILED => Err(io::Error::last_os_error()),
+            _ => Ok(None),
+        }
+    }
+
+    /// Ends the process now. An error means it may still be running until
+    /// this value is dropped, which closes the job.
+    pub(crate) fn terminate(&self) -> io::Result<()> {
+        // SAFETY: the handle is open.
+        let ended = checked(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) });
+        if self.wait(Duration::from_secs(5))?.is_some() {
+            return Ok(());
+        }
+        ended?;
+        Err(io::Error::other("the recognition process did not end"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::*;
+
+    /// Intent: the worker gets its paths whole, spaces and all. The expected
+    /// forms follow Microsoft's published command-line parsing rules.
+    #[test]
+    fn arguments_are_quoted_for_the_c_runtime() {
+        let quoted = |argument: &str| {
+            let mut line = Vec::new();
+            quote(OsStr::new(argument), &mut line);
+            OsString::from(String::from_utf16(&line).unwrap())
+        };
+        assert_eq!(
+            quoted(r"C:\Users\Ana Cruz\m.bin"),
+            r#""C:\Users\Ana Cruz\m.bin""#
+        );
+        assert_eq!(quoted(r"D:\models\"), r#""D:\models\\""#);
+        assert_eq!(quoted(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quoted(r#"a\"b"#), r#""a\\\"b""#);
     }
 }

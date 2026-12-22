@@ -73,3 +73,36 @@ pub fn play(wav: &Path, window: Window) -> Result<Playback> {
         _device: device,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::{Review, Word};
+
+    /// Intent: speaker-boundary replay with two seconds either side, kept
+    /// inside the recording.
+    #[test]
+    fn a_speaker_change_replays_two_seconds_either_side() {
+        let word = |speaker: &str, start_ms, end_ms| Word {
+            text: "oo".into(),
+            start_ms,
+            end_ms,
+            segment: 0,
+            speaker: Some(speaker.into()),
+        };
+        let review = Review {
+            words: vec![word("1", 3_500, 4_000), word("2", 5_000, 5_400)],
+            highlights: Vec::new(),
+        };
+        let at = review.boundary_ms(0).unwrap();
+        assert_eq!(at, 4_500);
+        let window = |center, total| {
+            let w = boundary_window(center, total);
+            (w.start_ms, w.end_ms)
+        };
+        assert_eq!(window(at, 11_000), (2_500, 6_500));
+        assert_eq!(window(500, 11_000), (0, 2_500));
+        assert_eq!(window(10_000, 11_000), (8_000, 11_000));
+        assert_eq!(review.boundary_ms(1), None);
+    }
+}

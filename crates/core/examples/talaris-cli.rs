@@ -23,6 +23,7 @@ const USAGE: &str = "talaris-cli <command>
   mark <job> <ms> | marks <job>          add or list bookmarks
   import <audio> <out.wav>               decode to 16 kHz mono WAV
   play <wav> <mark-ms>                   replay around a mark
+  boundary <job> <turn>                  replay the speaker change after a turn
   model <file> <models-dir>              verify and install a model
   init <job> <interview-id>              create the job's manifest
   transcribe <job> <whisper-cli> <model> quiet|fast [pause|cancel <seconds>]
@@ -46,11 +47,10 @@ fn main() -> CliResult {
         ["feed", job, wav] => feed(Path::new(job), Path::new(wav)),
         ["recover", root] => {
             for found in recover_unfinished(Path::new(root))? {
-                println!(
-                    "recovered {} ({} ms)",
-                    found.dir.display(),
-                    found.duration_ms
-                );
+                match found.duration_ms {
+                    Ok(ms) => println!("recovered {} ({ms} ms)", found.dir.display()),
+                    Err(e) => println!("could not recover {}: {e}", found.dir.display()),
+                }
             }
             Ok(())
         }
@@ -85,6 +85,23 @@ fn main() -> CliResult {
             );
             Ok(())
         }
+        ["boundary", job, turn] => {
+            let job = Path::new(job);
+            let wav = job.join(AUDIO_FILE);
+            let at = Review::load(job)?
+                .boundary_ms(turn.parse()?)
+                .ok_or("no speaker change follows that turn")?;
+            let window = playback::boundary_window(at, samples_to_ms(wav_len(&wav)?));
+            let started = Instant::now();
+            playback::play(&wav, window)?.wait();
+            println!(
+                "played {}..{} ms around {at} ms in {} ms",
+                window.start_ms,
+                window.end_ms,
+                started.elapsed().as_millis()
+            );
+            Ok(())
+        }
         ["model", file, dir] => {
             let model = models::import_model(Path::new(file), Path::new(dir))?;
             println!("installed {} as {}", model.name, model.file);
@@ -99,11 +116,12 @@ fn main() -> CliResult {
             transcribe(Path::new(job), exe, model, mode, rest)
         }
         ["code", job, label, code] => {
-            let mut manifest = Manifest::load(Path::new(job))?;
-            manifest
-                .participant_codes
-                .insert((*label).into(), (*code).into());
-            Ok(manifest.save(Path::new(job))?)
+            Manifest::update(Path::new(job), |manifest| {
+                manifest
+                    .participant_codes
+                    .insert((*label).into(), (*code).into());
+            })?;
+            Ok(())
         }
         ["speaker", job, first, last, label] => edit(job, |review| {
             review.assign_speaker(first.parse()?, last.parse()?, Some(label))?;

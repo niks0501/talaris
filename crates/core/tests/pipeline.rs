@@ -9,6 +9,7 @@ use talaris_core::engine::{
     Control, Mode, Segment, Stop, TimedWord, TranscriptionEngine, parse_whisper_json,
 };
 use talaris_core::export::{self, ExportFormat};
+use talaris_core::fsutil::{synced_folder_reason, write_atomic};
 use talaris_core::job::{Outcome, transcribe_job};
 use talaris_core::manifest::Manifest;
 use talaris_core::marks::{append_mark, load_marks};
@@ -23,7 +24,7 @@ fn fixture(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-/// Answers each chunk with one word naming the call, a second into the chunk.
+/// Answers each chunk with one word naming the call, five seconds into the chunk.
 /// It can ask to stop during a given call, as a person pressing Pause would.
 struct FakeEngine {
     calls: RefCell<usize>,
@@ -151,6 +152,8 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
     review.assign_speaker(0, 0, Some("Maria")).unwrap();
     review.assign_speaker(1, 1, Some("Jo")).unwrap();
     let index = review.add_highlight(0, 0).unwrap();
+    // Left unchecked, so no output may carry it.
+    review.add_highlight(1, 1).unwrap();
     assert!(export::coded_quote(&review, &manifest, index).is_err());
     review.set_checked(index, true).unwrap();
     review.save(dir.path()).unwrap();
@@ -159,8 +162,9 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         export::coded_quote(&review, &manifest, index).unwrap(),
         "“call1” — P03 · 0:05–0:05 · Interview 04"
     );
-    let pack = export::prompt_pack(&review, &manifest, &[index], &[]).unwrap();
-    assert!(pack.ends_with("\n[P03 · 0:05–0:05] call1\n"), "{pack}");
+    let redact = ["CALL1".to_string()];
+    let pack = export::prompt_pack(&review, &manifest, &[index], &redact).unwrap();
+    assert!(pack.ends_with("\n[P03 · 0:05–0:05] [redacted]\n"), "{pack}");
 
     let out = tempfile::tempdir().unwrap();
     for format in ExportFormat::ALL {
@@ -183,11 +187,15 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         vtt.starts_with("WEBVTT\n\n00:00:05.000 --> 00:00:05.500\nP03: call1\n"),
         "{vtt}"
     );
-    export::save_highlights(dir.path(), &out.path().join("highlights.md")).unwrap();
+    let highlights = out.path().join("highlights.md");
+    export::save_highlights(dir.path(), &highlights).unwrap();
+    assert_eq!(
+        fs::read_to_string(&highlights).unwrap(),
+        "# Checked highlights: Interview 04\n\n> call1\n>\n> — P03 · 0:05–0:05 · Interview 04\n"
+    );
     assert_eq!(fs::read(dir.path().join(RAW_FILE)).unwrap(), raw);
 }
 
-/// Intent: notes go only to an unsynced local folder.
 #[test]
 fn markdown_is_not_written_into_a_sync_folder() {
     let dir = job();
@@ -228,7 +236,10 @@ fn an_unfinished_recording_is_recovered_up_to_the_last_bytes_on_disk() {
     let recovered = recover_unfinished(root.path()).unwrap();
     assert_eq!(recovered.len(), 1);
     assert_eq!(wav_len(&dir.join(AUDIO_FILE)).unwrap(), on_disk as u64);
-    assert_eq!(recovered[0].duration_ms, on_disk as u64 / 16);
+    assert_eq!(
+        *recovered[0].duration_ms.as_ref().unwrap(),
+        on_disk as u64 / 16
+    );
     assert!(recover_unfinished(root.path()).unwrap().is_empty());
 }
 
@@ -254,7 +265,6 @@ fn a_finished_recording_is_resampled_to_16_khz() {
     assert!(RecordingSession::create(&dir, 48_000).is_err());
 }
 
-/// Intent: the resampler keeps the signal's level and timing.
 #[test]
 fn resampling_keeps_a_tone_in_place() {
     let tone = |rate: u32| -> Vec<f32> {
@@ -291,7 +301,6 @@ fn every_supported_format_imports_as_the_same_length() {
     }
 }
 
-/// Intent: a file that cannot be decoded gives an error and leaves nothing.
 #[test]
 fn an_unsupported_file_leaves_no_output() {
     let out = tempfile::tempdir().unwrap();
@@ -386,4 +395,200 @@ fn docx_paragraphs(bytes: &[u8]) -> Vec<(String, String)> {
             _ => None,
         })
         .collect()
+}
+
+/// Intent: crash recovery never destroys a recording it cannot read, and says
+/// which job needs attention.
+#[test]
+fn a_damaged_or_missing_recording_is_reported_and_left_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let job = |name: &str| {
+        let dir = root.path().join(name);
+        let mut session = RecordingSession::create(&dir, 16_000).unwrap();
+        session.feed(&vec![0.25; 32_000]).unwrap();
+        dir
+    };
+    let (damaged, missing) = (job("damaged"), job("missing"));
+    let mut bytes = fs::read(damaged.join(AUDIO_FILE)).unwrap();
+    // The `data` marker.
+    bytes[36] = b'x';
+    fs::write(damaged.join(AUDIO_FILE), &bytes).unwrap();
+    fs::remove_file(missing.join(AUDIO_FILE)).unwrap();
+
+    let recovered = recover_unfinished(root.path()).unwrap();
+    let mut failed: Vec<_> = recovered
+        .iter()
+        .filter(|r| r.duration_ms.is_err())
+        .map(|r| r.dir.clone())
+        .collect();
+    failed.sort();
+    assert_eq!(failed, [damaged.clone(), missing.clone()]);
+    assert_eq!(fs::read(damaged.join(AUDIO_FILE)).unwrap(), bytes);
+    assert!(!missing.join(AUDIO_FILE).exists());
+}
+
+/// Intent: originals are immutable, so no export lands among a job's files,
+/// however the folder is spelled.
+#[test]
+fn no_export_is_written_into_a_job_folder() {
+    let dir = job();
+    run(dir.path(), &FakeEngine::new());
+    let audio = fs::read(dir.path().join(AUDIO_FILE)).unwrap();
+    let raw = fs::read(dir.path().join(RAW_FILE)).unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    for name in [
+        "AUDIO.WAV",
+        "raw_transcript.json.",
+        "sub/../audio.wav",
+        "sub/new.txt",
+    ] {
+        let dest = dir.path().join(name);
+        assert!(export::save(dir.path(), ExportFormat::Txt, &dest).is_err());
+        assert!(export::save_highlights(dir.path(), &dest).is_err());
+    }
+    assert_eq!(fs::read(dir.path().join(AUDIO_FILE)).unwrap(), audio);
+    assert_eq!(fs::read(dir.path().join(RAW_FILE)).unwrap(), raw);
+    assert!(!dir.path().join("sub/new.txt").exists());
+}
+
+/// Intent: a write never truncates a file it did not create.
+#[test]
+fn a_neighbouring_file_with_a_temporary_name_is_left_alone() {
+    let out = tempfile::tempdir().unwrap();
+    for name in ["notes.txt.tmp", "audio.wav.partial"] {
+        fs::write(out.path().join(name), "mine").unwrap();
+    }
+    write_atomic(&out.path().join("notes.txt"), b"notes").unwrap();
+    import_audio(&fixture("jfk.flac"), &out.path().join("audio.wav")).unwrap();
+    for name in ["notes.txt.tmp", "audio.wav.partial"] {
+        assert_eq!(fs::read_to_string(out.path().join(name)).unwrap(), "mine");
+    }
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 4);
+}
+
+/// Intent: finishing or cancelling a transcription removes only its own files.
+#[test]
+fn files_already_in_the_chunk_folder_survive() {
+    for stop in [None, Some((1, Stop::Cancel))] {
+        let dir = job();
+        let notes = dir.path().join("chunks").join("mine.txt");
+        fs::create_dir(notes.parent().unwrap()).unwrap();
+        fs::write(&notes, "mine").unwrap();
+        let mut engine = FakeEngine::new();
+        engine.stop_during = stop;
+        run(dir.path(), &engine);
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "mine");
+        assert_eq!(fs::read_dir(notes.parent().unwrap()).unwrap().count(), 1);
+    }
+}
+
+/// Intent: a transcription checkpoint and a person's edit keep each other.
+#[test]
+fn simultaneous_manifest_changes_are_all_kept() {
+    let dir = job();
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            let dir = dir.path().to_path_buf();
+            std::thread::spawn(move || {
+                for j in 0..5 {
+                    Manifest::update(&dir, |m| {
+                        m.participant_codes.insert(format!("{i}-{j}"), "P01".into());
+                    })
+                    .unwrap();
+                }
+            })
+        })
+        .collect();
+    threads.into_iter().for_each(|t| t.join().unwrap());
+    assert_eq!(
+        Manifest::load(dir.path()).unwrap().participant_codes.len(),
+        40
+    );
+}
+
+/// Intent: instant pause and cancel, also when no chunk is left to run and when
+/// the request comes with the last progress report.
+#[test]
+fn a_stop_is_honored_before_anything_is_published() {
+    let dir = job();
+    let control = Control::new(Mode::Quiet);
+    let outcome = transcribe_job(dir.path(), &FakeEngine::new(), &control, |done, total| {
+        if done == total {
+            control.request(Stop::Pause);
+        }
+    })
+    .unwrap();
+    assert!(matches!(outcome, Outcome::Paused));
+    assert!(!dir.path().join(RAW_FILE).exists());
+
+    // Both chunks are now finished and checkpointed.
+    let control = Control::new(Mode::Quiet);
+    let outcome = transcribe_job(dir.path(), &FakeEngine::new(), &control, |_, _| {
+        control.request(Stop::Cancel);
+    })
+    .unwrap();
+    assert!(matches!(outcome, Outcome::Cancelled));
+    assert!(!dir.path().join(RAW_FILE).exists());
+    assert_eq!(Manifest::load(dir.path()).unwrap().transcription, None);
+}
+
+/// Intent: outputs carry participant codes, never a speaker label that may be a
+/// name, and unnamed speakers stay distinct.
+#[test]
+fn a_speaker_without_a_code_is_numbered_not_named() {
+    let dir = job();
+    run(dir.path(), &FakeEngine::new());
+    let mut review = Review::load(dir.path()).unwrap();
+    review.assign_speaker(0, 0, Some("Maria")).unwrap();
+    review.assign_speaker(1, 1, Some("Jo")).unwrap();
+    let manifest = Manifest::load(dir.path()).unwrap();
+    for format in ExportFormat::ALL {
+        let bytes = export::render(format, &review, &manifest).unwrap();
+        let text = if format == ExportFormat::Docx {
+            docx_paragraphs(&bytes)
+                .into_iter()
+                .map(|(_, text)| text + "\n")
+                .collect()
+        } else {
+            String::from_utf8(bytes).unwrap()
+        };
+        assert!(
+            text.contains("Speaker 1") && text.contains("Speaker 2"),
+            "{text}"
+        );
+        assert!(!text.contains("Maria") && !text.contains("Jo"), "{text}");
+    }
+}
+
+/// Intent: a quote is never attributed to someone who may not have said it.
+#[test]
+fn an_unlabelled_passage_is_not_given_to_the_only_coded_speaker() {
+    let dir = job();
+    run(dir.path(), &FakeEngine::new());
+    let mut manifest = Manifest::load(dir.path()).unwrap();
+    manifest.participant_codes.insert("1".into(), "P03".into());
+    let mut review = Review::load(dir.path()).unwrap();
+    let index = review.add_highlight(1, 1).unwrap();
+    review.set_checked(index, true).unwrap();
+    assert_eq!(
+        export::coded_quote(&review, &manifest, index).unwrap(),
+        "“call2” — P03 · 5:03–5:03 · Interview 04"
+    );
+    review.assign_speaker(0, 0, Some("1")).unwrap();
+    assert!(export::coded_quote(&review, &manifest, index).is_err());
+}
+
+/// Intent: notes stay local. A server path is refused without being contacted,
+/// and a folder that cannot be resolved is not taken to be local.
+#[test]
+fn a_network_or_unresolved_notes_folder_is_refused() {
+    assert_eq!(
+        synced_folder_reason(Path::new(r"\\server\share\notes")).unwrap(),
+        "it is on a network share"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        synced_folder_reason(&dir.path().join("missing")).unwrap(),
+        "its location could not be resolved"
+    );
 }

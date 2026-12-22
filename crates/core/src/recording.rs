@@ -2,7 +2,7 @@
 //! in the `recording` state is repaired on the next start.
 
 use std::fs::{self, File};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
+use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::{Resampler16k, WAV_SPEC, downmix, samples_to_ms, to_i16};
@@ -209,12 +209,27 @@ impl MicRecorder {
         self.stream_error.lock().ok().and_then(|e| e.clone())
     }
 
+    /// An error when the microphone failed, even though the audio that did
+    /// arrive is saved, so a cut-off interview is never reported as complete.
     pub fn stop(self) -> Result<RecordingState> {
         // Dropping the stream closes the channel, which ends the writer.
         drop(self.stream);
-        self.writer
+        let state = self
+            .writer
             .join()
-            .map_err(|_| Error::Audio("the recording writer crashed".into()))?
+            .map_err(|_| Error::Audio("the recording writer crashed".into()))??;
+        let fault = self.stream_error.lock().ok().and_then(|e| e.clone());
+        stopped(state, fault)
+    }
+}
+
+fn stopped(state: RecordingState, fault: Option<String>) -> Result<RecordingState> {
+    match fault {
+        Some(fault) => Err(Error::Device(format!(
+            "{fault}; the {} ms recorded are saved",
+            state.duration_ms
+        ))),
+        None => Ok(state),
     }
 }
 
@@ -237,6 +252,13 @@ where
                 let _ = send.send(block);
             },
             move |e| {
+                // These leave the stream recording.
+                if matches!(
+                    e.kind(),
+                    ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
+                ) {
+                    return;
+                }
                 if let Ok(mut slot) = stream_error.lock() {
                     *slot = Some(e.to_string());
                 }
@@ -249,7 +271,8 @@ where
 #[derive(Debug)]
 pub struct Recovered {
     pub dir: PathBuf,
-    pub duration_ms: u64,
+    /// The recovered length, or why this job's recording could not be repaired.
+    pub duration_ms: Result<u64>,
 }
 
 /// Repairs every job under `jobs_root` whose recording never finished. Jobs still
@@ -262,7 +285,7 @@ pub fn recover_unfinished(jobs_root: &Path) -> Result<Vec<Recovered>> {
     for entry in fs::read_dir(jobs_root).at(jobs_root)? {
         let dir = entry.at(jobs_root)?.path();
         // One damaged job must not stop the others from being recovered.
-        if let Ok(Some(duration_ms)) = recover_job(&dir) {
+        if let Some(duration_ms) = recover_job(&dir).transpose() {
             recovered.push(Recovered { dir, duration_ms });
         }
     }
@@ -275,13 +298,14 @@ pub fn recover_job(dir: &Path) -> Result<Option<u64>> {
     if !state_path.exists() {
         return Ok(None);
     }
+    let Some(_lock) = FileLock::try_acquire(&dir.join(LOCK_FILE))? else {
+        return Ok(None);
+    };
+    // Read under the lock: a recording may have finished a moment ago.
     let mut state: RecordingState = read_json(&state_path)?;
     if state.status != RecordingStatus::Recording {
         return Ok(None);
     }
-    let Some(_lock) = FileLock::try_acquire(&dir.join(LOCK_FILE))? else {
-        return Ok(None);
-    };
     let samples = repair_wav_header(&dir.join(AUDIO_FILE))?;
     state.status = RecordingStatus::Recovered;
     state.duration_ms = samples_to_ms(samples);
@@ -289,22 +313,34 @@ pub fn recover_job(dir: &Path) -> Result<Option<u64>> {
     Ok(Some(state.duration_ms))
 }
 
-/// Makes the header match the audio actually on disk and returns the sample count.
+/// Makes the header match the audio actually on disk and returns the sample
+/// count. A file that does not start as Talaris writes it is left untouched.
 fn repair_wav_header(path: &Path) -> Result<u64> {
-    let mut file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
+    let mut blank = Cursor::new(Vec::new());
+    hound::WavWriter::new(&mut blank, WAV_SPEC)
+        .and_then(hound::WavWriter::finalize)
         .at(path)?;
+    let blank = blank.into_inner();
+    let data_start = blank.len() as u64;
+
+    let mut file = File::options().read(true).write(true).open(path).at(path)?;
     let len = file.metadata().at(path)?.len();
-    let Some(data_start) = find_data(&mut file, len).at(path)? else {
+    if len < data_start {
         // The process died before the header was written, so no audio exists.
         drop(file);
         crate::audio::write_wav(path, &[])?;
         return Ok(0);
-    };
+    }
+    let mut header = vec![0; blank.len()];
+    file.read_exact(&mut header).at(path)?;
+    // Everything but the two lengths, the RIFF size and the data size.
+    let fixed = |bytes: &[u8]| [&bytes[..4], &bytes[8..bytes.len() - 4]].concat();
+    if fixed(&header) != fixed(&blank) {
+        return Err(Error::Audio(format!(
+            "{}: the header is damaged; the file is left as it is",
+            path.display()
+        )));
+    }
     let data_len = (len - data_start) / 2 * 2;
     file.set_len(data_start + data_len).at(path)?;
     file.seek(SeekFrom::Start(4)).at(path)?;
@@ -316,18 +352,23 @@ fn repair_wav_header(path: &Path) -> Result<u64> {
     Ok(data_len / 2)
 }
 
-/// Offset of the first audio byte, or `None` when the header is incomplete.
-fn find_data(file: &mut File, len: u64) -> std::io::Result<Option<u64>> {
-    let mut at = 12;
-    while at + 8 <= len {
-        let mut header = [0u8; 8];
-        file.seek(SeekFrom::Start(at))?;
-        file.read_exact(&mut header)?;
-        if &header[..4] == b"data" {
-            return Ok(Some(at + 8));
-        }
-        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
-        at += 8 + u64::from(size) + u64::from(size % 2);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: a microphone fault is never reported as a complete recording.
+    #[test]
+    fn a_stream_fault_is_reported_with_what_was_saved() {
+        let state = RecordingState {
+            status: RecordingStatus::Finished,
+            started_unix_ms: 0,
+            duration_ms: 4_200,
+        };
+        assert_eq!(stopped(state.clone(), None).unwrap().duration_ms, 4_200);
+        let error = stopped(state, Some("device unplugged".into())).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "microphone or speaker: device unplugged; the 4200 ms recorded are saved"
+        );
     }
-    Ok(None)
 }

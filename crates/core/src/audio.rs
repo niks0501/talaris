@@ -1,6 +1,6 @@
 //! Decoding and resampling. Everything downstream works on 16 kHz mono 16-bit WAV.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
@@ -14,7 +14,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
 use crate::error::{Error, IoContext, Result};
-use crate::fsutil::sibling;
+use crate::fsutil::temp_sibling;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 
@@ -156,17 +156,14 @@ pub fn import_audio(src: &Path, dst: &Path) -> Result<u64> {
     if dst.exists() {
         return Err(Error::Invalid(format!("{} already exists", dst.display())));
     }
-    let partial = sibling(dst, ".partial");
-    match decode_into(src, &partial) {
-        Ok(samples) => {
-            fs::rename(&partial, dst).at(dst)?;
-            Ok(samples)
-        }
-        Err(e) => {
-            let _ = fs::remove_file(&partial);
-            Err(e)
-        }
-    }
+    let partial = temp_sibling(dst)?.into_temp_path();
+    let samples = decode_into(src, &partial)?;
+    // A file that appeared at `dst` meanwhile is kept.
+    partial
+        .persist_noclobber(dst)
+        .map_err(|e| e.error)
+        .at(dst)?;
+    Ok(samples)
 }
 
 fn decode_into(src: &Path, dst: &Path) -> Result<u64> {

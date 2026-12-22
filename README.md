@@ -22,7 +22,7 @@ window, tray or shortcuts yet, and it opens no network connection.
 
 Recognition needs two files you provide: `whisper-cli.exe` from a
 [whisper.cpp release](https://github.com/ggml-org/whisper.cpp/releases) and a
-multilingual Small, Base or Medium `ggml` model. Talaris checks a model's
+multilingual Tiny, Base, Small or Medium `ggml` model. Talaris checks a model's
 SHA-256 when it is imported.
 
 Redaction removes the words you list, email addresses and long numbers. It does
