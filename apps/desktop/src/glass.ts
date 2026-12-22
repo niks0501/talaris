@@ -71,9 +71,15 @@ export function lensFilter(lens: Lens): string {
   const key = [lens.width, lens.height, lens.radius, lens.blur, lens.overText].join("-");
   const cached = filters.get(key);
   if (cached) return cached;
-  if (!defs || filters.size >= 60) {
-    defs?.remove();
-    filters.clear();
+  // A filter an element still names must stay, or that glass loses its bend until it next resizes.
+  if (filters.size >= 60) {
+    for (const [old, oldId] of filters) {
+      if (document.querySelector(`[style*='#${oldId}"']`)) continue;
+      document.getElementById(oldId)?.remove();
+      filters.delete(old);
+    }
+  }
+  if (!defs) {
     defs = document.createElementNS(SVG_NS, "svg");
     defs.setAttribute("width", "0");
     defs.setAttribute("height", "0");

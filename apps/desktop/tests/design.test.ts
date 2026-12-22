@@ -157,6 +157,8 @@ test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {
     const surfaces: [string, Rgba, string[]][] = [
       ["glass", clearest, ["text"]],
       ["plate on glass", over(colour("plate"), clearest), ["text", "text-secondary"]],
+      ["control on a glass plate", over(colour("plate"), over(colour("plate"), clearest)), ["text", "text-secondary"]],
+      ["control on a solid plate", over(colour("fill"), over(colour("fill"), colour("canvas"))), ["text", "text-secondary"]],
       ["notice glass", over(tint(design.glass["tint-notice"]), behind), ["text", "text-secondary"]],
       [
         "thick glass",

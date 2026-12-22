@@ -213,6 +213,7 @@ textarea {
 .btn-danger,
 .btn-danger-ghost {
   color: var(--danger);
+  background: var(--canvas);
 }
 
 .glass:not(.thick) :is(.btn-danger, .btn-danger-ghost) {
@@ -424,8 +425,8 @@ textarea {
   transition: transform var(--press) var(--ease-press);
 }
 
-.tab:hover:not(:disabled),
-.tab.is-hover {
+.tab:hover:not(:disabled):not([aria-selected="true"]),
+.tab.is-hover:not([aria-selected="true"]) {
   background: var(--control, var(--fill));
 }
 
@@ -749,6 +750,7 @@ button.row:disabled {
   color: var(--on-selected);
 }
 
+.menu button:active:not(:disabled),
 .menu button.is-pressed {
   transform: scale(0.98);
   background: var(--selected);
@@ -963,7 +965,7 @@ kbd {
   font: var(--type-detail);
   padding: 0 6px;
   border-radius: var(--space-xs);
-  background: var(--fill);
+  background: var(--control, var(--fill));
   box-shadow: var(--shadow-hairline);
 }
 
@@ -1162,6 +1164,21 @@ kbd {
   cursor: pointer;
 }
 
+.pin:hover:not(:disabled),
+.pin.is-hover {
+  filter: brightness(1.15);
+}
+
+.pin:active:not(:disabled),
+.pin.is-pressed {
+  transform: rotate(-45deg) scale(0.92);
+}
+
+.pin:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .pin .icon {
   width: 11px;
   height: 11px;
@@ -1179,6 +1196,7 @@ kbd {
 .bubble {
   --surface: var(--glass-notice);
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: var(--space-xs);
   border-radius: var(--radius-menu);
@@ -1202,6 +1220,7 @@ kbd {
   background: var(--fill);
 }
 
+.who:active:not(:disabled),
 .who.is-pressed {
   transform: scale(0.95);
 }
@@ -1215,10 +1234,6 @@ kbd {
 }
 
 .who-1,
-.turn-controls .btn-sm {
-  padding-inline: 11px;
-}
-
 .turn-speaker {
   color: var(--speaker-1);
 }
@@ -1261,6 +1276,11 @@ mark {
   --card: var(--plate);
   --control: var(--plate);
   background: var(--glass-sheet);
+}
+
+/* A plate here is set into glass, where the grey wash drops words below 4.5 to 1. */
+.frosted .panel-card {
+  --control: var(--plate);
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -1416,6 +1436,11 @@ mark {
   --card: var(--glass);
 }
 
+/* Keyboard focus scrolls a control into view; this keeps it from landing under the toolbar. */
+html:has(.review-header) {
+  scroll-padding-top: 80px;
+}
+
 /* The toolbar floats so the page passes under its glass. */
 .review-header.glass {
   position: sticky;
@@ -1493,6 +1518,10 @@ mark {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.turn-controls .btn-sm {
+  padding-inline: 11px;
 }
 
 .turn-speaker {

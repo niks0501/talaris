@@ -284,8 +284,8 @@ Use roles, never raw values. Every role has a light and a dark value, and the ap
 - **speaker-0** is the interviewer; participants take blue, then teal, then repeat. The code is always written beside the colour.
 - Colour is never the only signal. Pair it with a word, a shape or an icon.
 - Text needs 4.5:1 and icons 3:1, in both themes, on the clearest glass over the worst background.
-- Red, green and amber go on the icon. Words beside it stay in the **text** role; **danger** words are allowed only on a solid surface or thick glass, as on Delete.
-- **fill** is the wash of a quiet control on a solid page or a plate. Straight on glass the same control takes the **plate** colour, because the grey wash would drop words below 4.5:1 on the clearest glass.
+- Red, green and amber go on the icon. Words beside it stay in the **text** role; **danger** words are allowed only on a solid surface or thick glass, as on Delete. A destructive button carries a solid canvas backing, never a wash.
+- **fill** is the wash of a quiet control on a solid page or a plate. On glass, straight or on a plate set into it, the same control takes the **plate** colour, because the grey wash would drop words below 4.5:1 on the clearest glass.
 - A selected tab sits on a solid **canvas** thumb, so **selected** text never rests on glass.
 
 ## Typography
