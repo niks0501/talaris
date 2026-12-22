@@ -1,6 +1,7 @@
 //! Words with speakers. The recognizer's `raw_transcript.json` is written once;
 //! everything a person changes goes into `transcript.json`.
 
+use std::cmp::Reverse;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -90,7 +91,6 @@ const SEAM_JITTER_MS: u64 = 200;
 /// midpoint its middle falls on.
 pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
     let line = |next: &Chunk| next.start_ms + crate::manifest::OVERLAP_MS / 2;
-    let middle = |word: &Word| (word.start_ms + word.end_ms) / 2;
     let mut segment = 0;
     let heard: Vec<Vec<Word>> = chunks
         .iter()
@@ -117,26 +117,21 @@ pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
         heard.iter().map(|words| vec![None; words.len()]).collect();
     for next in 1..heard.len() {
         let previous = next - 1;
-        for (index, word) in heard[next].iter().enumerate() {
-            if word.start_ms >= chunks[previous].0.end_ms + SEAM_JITTER_MS {
-                continue;
-            }
-            let twin = heard[previous]
-                .iter()
-                .enumerate()
-                .filter(|&(at, other)| {
-                    settled[previous][at].is_none()
-                        && plain(&other.text) == plain(&word.text)
-                        && other.start_ms <= word.end_ms + SEAM_JITTER_MS
-                        && word.start_ms <= other.end_ms + SEAM_JITTER_MS
-                })
-                .min_by_key(|(_, other)| middle(other).abs_diff(middle(word)))
-                .map(|(at, _)| at);
-            if let Some(at) = twin {
-                let keep_previous = middle(&heard[previous][at]) < line(&chunks[next].0);
-                settled[previous][at] = Some(keep_previous);
-                settled[next][index] = Some(!keep_previous);
-            }
+        let start_ms = chunks[next].0.start_ms;
+        let end_ms = chunks[previous].0.end_ms;
+        let tail = heard[previous]
+            .iter()
+            .position(|word| word.end_ms + SEAM_JITTER_MS >= start_ms)
+            .unwrap_or(heard[previous].len());
+        let head = heard[next]
+            .iter()
+            .rposition(|word| word.start_ms < end_ms + SEAM_JITTER_MS)
+            .map_or(0, |last| last + 1);
+        for (at, index) in twins(&heard[previous][tail..], &heard[next][..head]) {
+            let at = tail + at;
+            let keep_previous = middle(&heard[previous][at]) < line(&chunks[next].0);
+            settled[previous][at] = Some(keep_previous);
+            settled[next][index] = Some(!keep_previous);
         }
     }
 
@@ -157,6 +152,49 @@ pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
         }
     }
     Transcript { words }
+}
+
+fn middle(word: &Word) -> u64 {
+    (word.start_ms + word.end_ms) / 2
+}
+
+/// Pairs the words two chunks both heard, as positions in each, without
+/// crossing: as many as will pair in spoken order, then those timed closest.
+/// Taking each word's closest match alone can use up a repeated word's only
+/// partner and leave an extra copy.
+fn twins(previous: &[Word], next: &[Word]) -> Vec<(usize, usize)> {
+    let apart = |a: &Word, b: &Word| {
+        let near =
+            a.start_ms <= b.end_ms + SEAM_JITTER_MS && b.start_ms <= a.end_ms + SEAM_JITTER_MS;
+        (near && plain(&a.text) == plain(&b.text)).then(|| middle(a).abs_diff(middle(b)))
+    };
+    // `best[n][p]` scores the first `n` next words against the first `p`
+    // previous ones.
+    let mut best = vec![vec![(0, Reverse(0)); previous.len() + 1]; next.len() + 1];
+    for n in 1..=next.len() {
+        for p in 1..=previous.len() {
+            let mut score = best[n - 1][p].max(best[n][p - 1]);
+            if let Some(apart) = apart(&previous[p - 1], &next[n - 1]) {
+                let (pairs, Reverse(sum)) = best[n - 1][p - 1];
+                score = score.max((pairs + 1, Reverse(sum + apart)));
+            }
+            best[n][p] = score;
+        }
+    }
+    let (mut n, mut p) = (next.len(), previous.len());
+    let mut twins = Vec::new();
+    while n > 0 && p > 0 {
+        if best[n][p] == best[n - 1][p] {
+            n -= 1;
+        } else if best[n][p] == best[n][p - 1] {
+            p -= 1;
+        } else {
+            n -= 1;
+            p -= 1;
+            twins.push((p, n));
+        }
+    }
+    twins
 }
 
 fn plain(word: &str) -> String {
@@ -385,6 +423,12 @@ mod tests {
         let jittered = [(298_890, 298_990), (299_090, 299_190)];
         assert_eq!(merged(&twice, &jittered), "no no");
         assert_eq!(merged(&twice, &jittered[1..]), "no no");
+
+        // The second copy is the closer in time to the first word, too.
+        let early = [(298_850, 298_950), (299_050, 299_150)];
+        let late = [(299_020, 299_120), (299_220, 299_320)];
+        assert_eq!(merged(&early, &late), "no no");
+        assert_eq!(merged(&late, &early), "no no");
     }
 
     /// Intent: overlapping chunks must not repeat or drop words at the seam.
