@@ -442,7 +442,12 @@ async function init(): Promise<void> {
       } else if (updated.has_raw_transcript && !currentDetail.has_raw_transcript) {
         selectJob(updated.job_id).catch(() => {});
       } else {
-        renderDetail(currentDetail);
+        // Update only status action controls so active edits keep their focus and draft text.
+        const trBtn = $<HTMLButtonElement>("btn-det-transcribe");
+        const isRecording = updated.recording_status === "recording";
+        const isBusy = updated.queued || updated.transcribing || isRecording;
+        trBtn.classList.toggle("hidden", !currentDetail.has_audio || currentDetail.has_raw_transcript || isBusy);
+        trBtn.textContent = updated.paused ? "Resume" : "Transcribe";
       }
     }
   });

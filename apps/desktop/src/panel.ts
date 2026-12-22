@@ -482,6 +482,9 @@ async function init(): Promise<void> {
       showError(String(e));
       render(await api.getSnapshot());
     } finally {
+      if (wasRecording) {
+        stopCooldownUntil = Date.now() + 700;
+      }
       recordTransitionInFlight = false;
       const delay = Math.max(0, stopCooldownUntil - Date.now());
       window.setTimeout(() => {

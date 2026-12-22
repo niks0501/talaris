@@ -49,7 +49,6 @@ struct QueueInner {
     active_interview_id: Option<String>,
     paused_job_id: Option<String>,
     paused_factory: Option<EngineFactory>,
-    paused_failed: bool,
     status: QueueStatus,
     mode: QueueMode,
     done_chunks: usize,
@@ -76,7 +75,6 @@ impl TranscriptionQueue {
                 active_interview_id: None,
                 paused_job_id: None,
                 paused_factory: None,
-                paused_failed: false,
                 status: QueueStatus::Idle,
                 mode: initial_mode,
                 done_chunks: 0,
@@ -117,23 +115,40 @@ impl TranscriptionQueue {
         }
     }
 
-    /// Removes a deleted job from pending or paused ownership so remaining
-    /// queued jobs stay resumable.
-    pub fn detach_deleted(&self, job_id: &str) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.pending.retain(|q| q.job_id != job_id);
-        if g.paused_job_id.as_deref() == Some(job_id) {
-            g.paused_job_id = None;
-            g.paused_factory = None;
-            g.paused_failed = false;
-            g.last_error = None;
-            if g.status == QueueStatus::Paused || g.status == QueueStatus::Failed {
-                g.status = if g.pending.is_empty() {
-                    QueueStatus::Idle
+    /// Removes a deleted job from pending or paused ownership and restarts
+    /// remaining pending work so deleting a paused/failed owner never strands it.
+    pub fn detach_deleted(
+        &self,
+        job_id: &str,
+        jobs_root: PathBuf,
+        on_change: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let should_spawn = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.pending.retain(|q| q.job_id != job_id);
+            if g.paused_job_id.as_deref() == Some(job_id) {
+                g.paused_job_id = None;
+                g.paused_factory = None;
+                g.last_error = None;
+                if g.pending.is_empty() {
+                    if g.status == QueueStatus::Paused || g.status == QueueStatus::Failed {
+                        g.status = QueueStatus::Idle;
+                    }
+                    false
+                } else if !g.worker_running {
+                    g.status = QueueStatus::Queued;
+                    g.worker_running = true;
+                    true
                 } else {
-                    QueueStatus::Queued
-                };
+                    false
+                }
+            } else {
+                false
             }
+        };
+        if should_spawn {
+            on_change();
+            self.spawn_worker(jobs_root, on_change);
         }
     }
 
@@ -188,7 +203,6 @@ impl TranscriptionQueue {
             g.pending.clear();
             g.paused_job_id = None;
             g.paused_factory = None;
-            g.paused_failed = false;
             g.active_job_id = None;
             g.active_interview_id = None;
             g.status = QueueStatus::Cancelled;
@@ -210,13 +224,7 @@ impl TranscriptionQueue {
                 return false;
             };
             let saved_factory = g.paused_factory.take();
-            let was_failed = g.paused_failed;
-            g.paused_failed = false;
-            let factory = if was_failed {
-                fallback_factory
-            } else {
-                saved_factory.unwrap_or(fallback_factory)
-            };
+            let factory = saved_factory.unwrap_or(fallback_factory);
             g.pending.retain(|q| q.job_id != paused_id);
             g.pending.push_front(QueuedJob {
                 job_id: paused_id,
@@ -271,7 +279,6 @@ impl TranscriptionQueue {
                         g.status = QueueStatus::Failed;
                         g.paused_job_id = Some(queued.job_id);
                         g.paused_factory = None;
-                        g.paused_failed = true;
                         g.active_job_id = None;
                         g.control = None;
                         g.worker_running = false;
@@ -313,7 +320,6 @@ impl TranscriptionQueue {
                         Ok(Outcome::Paused) => {
                             g.paused_job_id = Some(queued.job_id);
                             g.paused_factory = Some(factory_for_pause);
-                            g.paused_failed = false;
                             g.active_job_id = None;
                             g.status = QueueStatus::Paused;
                             g.worker_running = false;
@@ -324,7 +330,6 @@ impl TranscriptionQueue {
                             g.active_interview_id = None;
                             g.paused_job_id = None;
                             g.paused_factory = None;
-                            g.paused_failed = false;
                             g.pending.clear();
                             g.status = QueueStatus::Cancelled;
                             g.worker_running = false;
@@ -333,7 +338,6 @@ impl TranscriptionQueue {
                         Err(err) => {
                             g.paused_job_id = Some(queued.job_id);
                             g.paused_factory = None;
-                            g.paused_failed = true;
                             g.active_job_id = None;
                             g.last_error = Some(err);
                             g.status = QueueStatus::Failed;

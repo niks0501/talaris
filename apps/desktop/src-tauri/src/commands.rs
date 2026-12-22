@@ -263,6 +263,25 @@ impl AppState {
         Ok(())
     }
 
+    pub fn try_reserve_export(&self, job_id: &str) -> Result<BusyExportGuard, String> {
+        if self.is_job_busy(job_id) {
+            return Err(
+                "stop recording, pause transcription, or wait for export before copying".into(),
+            );
+        }
+        let mut active = self
+            .active_exports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !active.insert(job_id.to_string()) {
+            return Err("this job is already being exported".into());
+        }
+        Ok(BusyExportGuard {
+            active_exports: self.active_exports.clone(),
+            job_id: job_id.to_string(),
+        })
+    }
+
     pub fn record_error(&self, app: &AppHandle, message: String) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
         crate::set_tray_tooltip(app, &format!("Talaris — {message}"));
@@ -542,7 +561,7 @@ pub async fn import_audio_file(
         // never appear in the job list or recovery scan.
         let stage_id = format!(".importing-{}", storage::next_job_id());
         let stage_dir = j_root.join(&stage_id);
-        fs::create_dir_all(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
+        fs::create_dir(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
         let final_id = storage::next_job_id();
         let final_dir = j_root.join(&final_id);
         let result = (|| -> Result<(), String> {
@@ -580,6 +599,7 @@ pub fn enqueue_transcription(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<AppSnapshotDto, String> {
+    state.ensure_job_editable(&job_id)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     if state
@@ -637,35 +657,36 @@ pub fn pause_queue(app: AppHandle, state: State<'_, AppState>) -> AppSnapshotDto
     snap
 }
 
-#[tauri::command]
-pub fn resume_queue(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, String> {
+pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapshotDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     if let Some(paused_id) = state.queue.snapshot().paused_job_id {
         if let Err(err) = resolve_job_dir(&j_root, &paused_id) {
-            state.queue.detach_deleted(&paused_id);
+            state
+                .queue
+                .detach_deleted(&paused_id, j_root, notify_cb(app.clone()));
             return Err(err);
         }
         if !j_root.join(&paused_id).is_dir() {
-            state.queue.detach_deleted(&paused_id);
+            state
+                .queue
+                .detach_deleted(&paused_id, j_root, notify_cb(app.clone()));
             let snap = state.snapshot();
-            state.emit_snapshot(&app, &snap);
+            state.emit_snapshot(app, &snap);
             return Err("the paused job was deleted; remaining jobs can now run".into());
         }
-        if state
-            .active_exports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&paused_id)
-        {
-            return Err("wait for the portable folder export to finish before resuming".into());
-        }
+        state.ensure_job_editable(&paused_id)?;
     }
     state
         .queue
         .resume(j_root, state.engine_factory(), notify_cb(app.clone()));
     let snap = state.snapshot();
-    state.emit_snapshot(&app, &snap);
+    state.emit_snapshot(app, &snap);
     Ok(snap)
+}
+
+#[tauri::command]
+pub fn resume_queue(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, String> {
+    resume_queue_inner(&app, &state)
 }
 
 #[tauri::command]
@@ -972,6 +993,7 @@ pub async fn export_job(
     format: ExportFormat,
     dest_path: String,
 ) -> Result<String, String> {
+    state.ensure_job_editable(&job_id)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let dest = PathBuf::from(&dest_path);
@@ -1054,10 +1076,13 @@ pub fn copy_privately(text: String) -> CopyResultDto {
 #[tauri::command]
 pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
     let m_root = models_root(&state.app_root);
+    let safe = storage::preflight_no_network(&m_root).is_ok();
     MODELS
         .into_iter()
         .map(|spec| {
-            let path = models::installed_path(&m_root, spec);
+            let path = safe
+                .then(|| models::installed_path(&m_root, spec))
+                .flatten();
             ModelInfoDto {
                 name: spec.name.to_string(),
                 file: spec.file.to_string(),
@@ -1100,24 +1125,7 @@ pub async fn export_portable_job(
     job_id: String,
     dest_dir: String,
 ) -> Result<String, String> {
-    if state.is_job_busy(&job_id) {
-        return Err(
-            "stop recording, pause transcription, or wait for export before copying".into(),
-        );
-    }
-    let guard = {
-        let mut active = state
-            .active_exports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if !active.insert(job_id.clone()) {
-            return Err("this job is already being exported".into());
-        }
-        BusyExportGuard {
-            active_exports: state.active_exports.clone(),
-            job_id: job_id.clone(),
-        }
-    };
+    let guard = state.try_reserve_export(&job_id)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let _keep = guard;
@@ -1141,7 +1149,9 @@ pub fn delete_job(
     }
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     storage::delete_job(&j_root, &job_id)?;
-    state.queue.detach_deleted(&job_id);
+    state
+        .queue
+        .detach_deleted(&job_id, j_root, notify_cb(app.clone()));
     state.emit_job_changed(&app, &job_id);
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);

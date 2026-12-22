@@ -46,6 +46,7 @@ cd apps/desktop
 npm ci
 npm run build
 npx tauri build --no-bundle
+cd ../..
 ```
 
 Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,

@@ -129,8 +129,10 @@ pub fn register_shortcuts_with_rollback(
     match bind_shortcuts(app, wake, mark) {
         Ok(()) => Ok(()),
         Err(err) => {
-            if let Some((old_wake, old_mark)) = rollback {
-                let _ = bind_shortcuts(app, old_wake, old_mark);
+            if let Some((old_wake, old_mark)) = rollback
+                && let Err(rb_err) = bind_shortcuts(app, old_wake, old_mark)
+            {
+                return Err(format!("{err} (shortcut rollback failed: {rb_err})"));
             }
             Err(err)
         }
@@ -224,18 +226,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "resume" => {
                 if let Some(state) = app.try_state::<AppState>() {
-                    match ensure_safe_jobs_root(&state.app_root) {
-                        Ok(j_root) => {
-                            let app_cb = app.clone();
-                            let cb = std::sync::Arc::new(move || {
-                                if let Some(st) = app_cb.try_state::<AppState>() {
-                                    st.emit_state(&app_cb);
-                                }
-                            });
-                            state.queue.resume(j_root, state.engine_factory(), cb);
-                            state.clear_error(app);
-                            state.emit_state(app);
-                        }
+                    match commands::resume_queue_inner(app, &state) {
+                        Ok(_) => state.clear_error(app),
                         Err(err) => state.record_error(app, err),
                     }
                 }
