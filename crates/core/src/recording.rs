@@ -325,17 +325,20 @@ fn repair_wav_header(path: &Path) -> Result<u64> {
 
     let mut file = File::options().read(true).write(true).open(path).at(path)?;
     let len = file.metadata().at(path)?.len();
-    if len < data_start {
+    if len == 0 {
         // The process died before the header was written, so no audio exists.
         drop(file);
         crate::audio::write_wav(path, &[])?;
         return Ok(0);
     }
-    let mut header = vec![0; blank.len()];
-    file.read_exact(&mut header).at(path)?;
+    let mut header = Vec::new();
+    Read::by_ref(&mut file)
+        .take(data_start)
+        .read_to_end(&mut header)
+        .at(path)?;
     // Everything but the two lengths, the RIFF size and the data size.
     let fixed = |bytes: &[u8]| [&bytes[..4], &bytes[8..bytes.len() - 4]].concat();
-    if fixed(&header) != fixed(&blank) {
+    if header.len() < blank.len() || fixed(&header) != fixed(&blank) {
         return Err(Error::Audio(format!(
             "{}: the header is damaged; the file is left as it is",
             path.display()
@@ -356,7 +359,6 @@ fn repair_wav_header(path: &Path) -> Result<u64> {
 mod tests {
     use super::*;
 
-    /// Intent: a microphone fault is never reported as a complete recording.
     #[test]
     fn a_stream_fault_is_reported_with_what_was_saved() {
         let state = RecordingState {

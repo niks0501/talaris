@@ -76,7 +76,7 @@ pub fn transcribe_job(
         if let Some(stop) = control.stop_requested() {
             return stopped(job_dir, stop);
         }
-        let result_path = chunk_dir.join(format!("chunk-{index:04}.json"));
+        let result_path = chunk_dir.join(result_name(index));
         let chunk = transcription.chunks[index];
         if chunk.done && result_path.exists() {
             progress(index + 1, count);
@@ -105,7 +105,7 @@ pub fn transcribe_job(
 
     let mut results = Vec::with_capacity(count);
     for (index, chunk) in transcription.chunks.iter().enumerate() {
-        let path = chunk_dir.join(format!("chunk-{index:04}.json"));
+        let path = chunk_dir.join(result_name(index));
         results.push((*chunk, read_json::<Vec<Segment>>(&path)?));
     }
     let transcript = merge_chunks(&results);
@@ -114,22 +114,21 @@ pub fn transcribe_job(
         return stopped(job_dir, stop);
     }
     write_json(&raw, &transcript)?;
-    clear_scratch(&chunk_dir)?;
+    clear_scratch(&chunk_dir, count)?;
     Ok(Outcome::Completed(transcript))
 }
 
-/// Removes the copies of the audio and the recognizer's files that a
-/// transcription makes. Anything else in the folder is left there.
-fn clear_scratch(chunk_dir: &Path) -> Result<()> {
-    if !chunk_dir.exists() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(chunk_dir).at(chunk_dir)? {
-        let path = entry.at(chunk_dir)?.path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if matches!(&*name, "chunk.wav" | "whisper.json" | "whisper.log")
-            || (name.starts_with("chunk-") && name.ends_with(".json"))
-        {
+fn result_name(index: usize) -> String {
+    format!("chunk-{index:04}.json")
+}
+
+/// Removes the copy of the audio, the recognizer's files and the results of the
+/// `chunks` planned. Anything else in the folder is left there.
+fn clear_scratch(chunk_dir: &Path, chunks: usize) -> Result<()> {
+    let working = ["chunk.wav", "whisper.json", "whisper.log"].map(String::from);
+    for name in working.into_iter().chain((0..chunks).map(result_name)) {
+        let path = chunk_dir.join(name);
+        if path.is_file() {
             fs::remove_file(&path).at(&path)?;
         }
     }
@@ -140,19 +139,23 @@ fn clear_scratch(chunk_dir: &Path) -> Result<()> {
 
 fn stopped(job_dir: &Path, stop: Stop) -> Result<Outcome> {
     let chunk_dir = job_dir.join(CHUNK_DIR);
+    // Nothing in that folder is ours until a transcription has been recorded.
+    let recorded = Manifest::load(job_dir)?.transcription;
     match stop {
         Stop::Pause => {
             let wav = chunk_dir.join("chunk.wav");
-            if wav.exists() {
+            if recorded.is_some() && wav.exists() {
                 fs::remove_file(&wav).at(&wav)?;
             }
             Ok(Outcome::Paused)
         }
         Stop::Cancel => {
-            clear_scratch(&chunk_dir)?;
-            // A finished transcription is not undone by a late cancel.
-            if !job_dir.join(RAW_FILE).exists() {
-                Manifest::update(job_dir, |m| m.transcription = None)?;
+            if let Some(transcription) = recorded {
+                clear_scratch(&chunk_dir, transcription.chunks.len())?;
+                // A finished transcription is not undone by a late cancel.
+                if !job_dir.join(RAW_FILE).exists() {
+                    Manifest::update(job_dir, |m| m.transcription = None)?;
+                }
             }
             Ok(Outcome::Cancelled)
         }

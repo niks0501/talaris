@@ -82,6 +82,9 @@ pub fn turns(words: &[Word]) -> Vec<Turn<'_>> {
         .collect()
 }
 
+/// How far apart two chunks may time the same word.
+const SEAM_JITTER_MS: u64 = 200;
+
 /// Joins chunk results. A word both chunks heard in their overlap is kept once.
 /// Any other word there is kept by the chunk whose side of the overlap's
 /// midpoint its middle falls on.
@@ -115,15 +118,20 @@ pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
     for next in 1..heard.len() {
         let previous = next - 1;
         for (index, word) in heard[next].iter().enumerate() {
-            if word.start_ms >= chunks[previous].0.end_ms {
+            if word.start_ms >= chunks[previous].0.end_ms + SEAM_JITTER_MS {
                 continue;
             }
-            let twin = heard[previous].iter().enumerate().position(|(at, other)| {
-                settled[previous][at].is_none()
-                    && plain(&other.text) == plain(&word.text)
-                    && other.start_ms < word.end_ms.max(word.start_ms + 1)
-                    && word.start_ms < other.end_ms.max(other.start_ms + 1)
-            });
+            let twin = heard[previous]
+                .iter()
+                .enumerate()
+                .filter(|&(at, other)| {
+                    settled[previous][at].is_none()
+                        && plain(&other.text) == plain(&word.text)
+                        && other.start_ms <= word.end_ms + SEAM_JITTER_MS
+                        && word.start_ms <= other.end_ms + SEAM_JITTER_MS
+                })
+                .min_by_key(|(_, other)| middle(other).abs_diff(middle(word)))
+                .map(|(at, _)| at);
             if let Some(at) = twin {
                 let keep_previous = middle(&heard[previous][at]) < line(&chunks[next].0);
                 settled[previous][at] = Some(keep_previous);
@@ -215,7 +223,7 @@ impl Review {
         match (side(turn), side(turn + 1)) {
             (Some(a), Some(b)) => Ok([a, b]),
             _ => Err(Error::Invalid(
-                "words move only between two turns that have speakers".into(),
+                "both turns at a speaker change need speakers".into(),
             )),
         }
     }
@@ -242,11 +250,12 @@ impl Review {
         self.assign_speaker(first, first + count - 1, Some(&previous))
     }
 
-    /// The moment the speaker changes after turn `turn`, for replay.
+    /// The moment the speaker changes after turn `turn`, for replay. `None`
+    /// unless both turns have speakers.
     pub fn boundary_ms(&self, turn: usize) -> Option<u64> {
-        let turns = self.turns();
-        let (before, after) = (turns.get(turn)?, turns.get(turn + 1)?);
-        Some(u64::midpoint(before.end_ms(), after.start_ms()))
+        let [(_, first, len), (_, next, _)] = self.boundary(turn).ok()?;
+        let end_ms = self.words[first + len - 1].end_ms;
+        Some(u64::midpoint(end_ms, self.words[next].start_ms))
     }
 
     /// Returns the highlight's index. It starts unchecked.
@@ -317,6 +326,18 @@ mod tests {
         assert_eq!(join(&review.words), join(&jfk().words));
     }
 
+    /// Intent: speaker-boundary replay is for a change of speaker, not for the
+    /// pause between two unlabelled phrases.
+    #[test]
+    fn only_two_labelled_turns_have_a_speaker_boundary() {
+        let mut review = jfk();
+        assert_eq!(review.boundary_ms(0), None);
+        review.assign_speaker(0, 4, Some("1")).unwrap();
+        assert_eq!(review.boundary_ms(0), None);
+        review.assign_speaker(5, 21, Some("2")).unwrap();
+        assert!(review.boundary_ms(0).is_some());
+    }
+
     /// Intent: a word move needs two labelled turns and enough words.
     #[test]
     fn an_impossible_move_changes_nothing() {
@@ -330,23 +351,40 @@ mod tests {
         assert_eq!(review, before);
     }
 
-    /// Intent: deduplication at the seam never loses a word. Each chunk's copy of
-    /// "not" has its middle on the side of 299 s that the chunk does not keep.
+    /// Intent: deduplication at the seam never loses or repeats a word, and
+    /// keeps a word that was said twice. Times are absolute, in ms, on both
+    /// sides of the midpoint at 299 s.
     #[test]
-    fn a_word_timed_across_the_midpoint_is_not_lost() {
-        let heard = |start_ms: u64| {
-            vec![Segment {
-                words: vec![crate::engine::TimedWord {
-                    text: "not".into(),
-                    start_ms,
-                    end_ms: start_ms + 300,
-                }],
-            }]
+    fn a_word_timed_differently_by_each_chunk_appears_once() {
+        let merged = |first: &[(u64, u64)], second: &[(u64, u64)]| {
+            let heard = |offset: u64, times: &[(u64, u64)]| {
+                let words = times
+                    .iter()
+                    .map(|&(start_ms, end_ms)| crate::engine::TimedWord {
+                        text: "no".into(),
+                        start_ms: start_ms - offset,
+                        end_ms: end_ms - offset,
+                    });
+                vec![Segment {
+                    words: words.collect(),
+                }]
+            };
+            let chunks = plan_chunks(400_000);
+            let pair = [
+                (chunks[0], heard(0, first)),
+                (chunks[1], heard(298_000, second)),
+            ];
+            join(&merge_chunks(&pair).words)
         };
-        let chunks = plan_chunks(400_000);
-        // 298.9 to 299.2 s from the first chunk, 298.8 to 299.1 s from the second.
-        let merged = merge_chunks(&[(chunks[0], heard(298_900)), (chunks[1], heard(800))]);
-        assert_eq!(join(&merged.words), "not");
+        let (late, early) = ((299_010, 299_080), (298_920, 298_990));
+        assert_eq!(merged(&[(298_900, 299_200)], &[(298_800, 299_100)]), "no");
+        assert_eq!(merged(&[late], &[early]), "no");
+        assert_eq!(merged(&[early], &[late]), "no");
+
+        let twice = [(298_850, 298_950), (299_050, 299_150)];
+        let jittered = [(298_890, 298_990), (299_090, 299_190)];
+        assert_eq!(merged(&twice, &jittered), "no no");
+        assert_eq!(merged(&twice, &jittered[1..]), "no no");
     }
 
     /// Intent: overlapping chunks must not repeat or drop words at the seam.

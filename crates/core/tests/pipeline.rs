@@ -152,7 +152,7 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
     review.assign_speaker(0, 0, Some("Maria")).unwrap();
     review.assign_speaker(1, 1, Some("Jo")).unwrap();
     let index = review.add_highlight(0, 0).unwrap();
-    // Left unchecked, so no output may carry it.
+    // Left unchecked, so checked highlights must not carry it.
     review.add_highlight(1, 1).unwrap();
     assert!(export::coded_quote(&review, &manifest, index).is_err());
     review.set_checked(index, true).unwrap();
@@ -397,8 +397,6 @@ fn docx_paragraphs(bytes: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Intent: crash recovery never destroys a recording it cannot read, and says
-/// which job needs attention.
 #[test]
 fn a_damaged_or_missing_recording_is_reported_and_left_alone() {
     let root = tempfile::tempdir().unwrap();
@@ -414,6 +412,12 @@ fn a_damaged_or_missing_recording_is_reported_and_left_alone() {
     bytes[36] = b'x';
     fs::write(damaged.join(AUDIO_FILE), &bytes).unwrap();
     fs::remove_file(missing.join(AUDIO_FILE)).unwrap();
+    // Shorter than a header: not a recording Talaris can have left with sound.
+    let short = job("short");
+    fs::write(short.join(AUDIO_FILE), b"RIFF\x00\x00").unwrap();
+    // Nothing was written yet, so nothing can be lost.
+    let empty = job("empty");
+    fs::write(empty.join(AUDIO_FILE), b"").unwrap();
 
     let recovered = recover_unfinished(root.path()).unwrap();
     let mut failed: Vec<_> = recovered
@@ -422,13 +426,14 @@ fn a_damaged_or_missing_recording_is_reported_and_left_alone() {
         .map(|r| r.dir.clone())
         .collect();
     failed.sort();
-    assert_eq!(failed, [damaged.clone(), missing.clone()]);
+    assert_eq!(failed, [damaged.clone(), missing.clone(), short.clone()]);
+    assert_eq!(fs::read(short.join(AUDIO_FILE)).unwrap(), b"RIFF\x00\x00");
+    assert_eq!(wav_len(&empty.join(AUDIO_FILE)).unwrap(), 0);
     assert_eq!(fs::read(damaged.join(AUDIO_FILE)).unwrap(), bytes);
     assert!(!missing.join(AUDIO_FILE).exists());
 }
 
-/// Intent: originals are immutable, so no export lands among a job's files,
-/// however the folder is spelled.
+/// Originals are immutable, and a job folder can be spelled in several ways.
 #[test]
 fn no_export_is_written_into_a_job_folder() {
     let dir = job();
@@ -451,7 +456,6 @@ fn no_export_is_written_into_a_job_folder() {
     assert!(!dir.path().join("sub/new.txt").exists());
 }
 
-/// Intent: a write never truncates a file it did not create.
 #[test]
 fn a_neighbouring_file_with_a_temporary_name_is_left_alone() {
     let out = tempfile::tempdir().unwrap();
@@ -466,19 +470,39 @@ fn a_neighbouring_file_with_a_temporary_name_is_left_alone() {
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 4);
 }
 
-/// Intent: finishing or cancelling a transcription removes only its own files.
 #[test]
 fn files_already_in_the_chunk_folder_survive() {
-    for stop in [None, Some((1, Stop::Cancel))] {
+    let with_files = |names: &[&str]| {
         let dir = job();
-        let notes = dir.path().join("chunks").join("mine.txt");
-        fs::create_dir(notes.parent().unwrap()).unwrap();
-        fs::write(&notes, "mine").unwrap();
+        let chunks = dir.path().join("chunks");
+        fs::create_dir(&chunks).unwrap();
+        for name in names {
+            fs::write(chunks.join(name), "mine").unwrap();
+        }
+        (dir, chunks)
+    };
+    let kept = |chunks: &Path, names: &[&str]| {
+        for name in names {
+            assert_eq!(fs::read_to_string(chunks.join(name)).unwrap(), "mine");
+        }
+        assert_eq!(fs::read_dir(chunks).unwrap().count(), names.len());
+    };
+    let theirs = ["chunk-notes.json", "chunk-0007.json"];
+    for stop in [None, Some((2, Stop::Cancel))] {
+        let (dir, chunks) = with_files(&theirs);
         let mut engine = FakeEngine::new();
         engine.stop_during = stop;
         run(dir.path(), &engine);
-        assert_eq!(fs::read_to_string(&notes).unwrap(), "mine");
-        assert_eq!(fs::read_dir(notes.parent().unwrap()).unwrap().count(), 1);
+        kept(&chunks, &theirs);
+    }
+    // Stopped while the audio is fingerprinted, before anything was made.
+    let theirs = ["chunk.wav", "chunk-0000.json"];
+    for stop in [Stop::Pause, Stop::Cancel] {
+        let (dir, chunks) = with_files(&theirs);
+        let control = Control::new(Mode::Quiet);
+        control.request(stop);
+        transcribe_job(dir.path(), &FakeEngine::new(), &control, |_, _| {}).unwrap();
+        kept(&chunks, &theirs);
     }
 }
 

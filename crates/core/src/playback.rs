@@ -79,8 +79,6 @@ mod tests {
     use super::*;
     use crate::transcript::{Review, Word};
 
-    /// Intent: speaker-boundary replay with two seconds either side, kept
-    /// inside the recording.
     #[test]
     fn a_speaker_change_replays_two_seconds_either_side() {
         let word = |speaker: &str, start_ms, end_ms| Word {
