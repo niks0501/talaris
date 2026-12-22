@@ -422,12 +422,23 @@ pub fn stop_recording_inner(
     state: &AppState,
     app: Option<&AppHandle>,
 ) -> Result<AppSnapshotDto, String> {
-    let active = {
-        let mut g = state.recording.lock().unwrap_or_else(|e| e.into_inner());
-        g.take()
-    };
-    let Some(active) = active else {
-        return Ok(state.snapshot());
+    // Lock `active_exports` before `recording` (same order as `try_reserve_job_op`)
+    // so the reservation covers the job from before taking the recorder through enqueue.
+    let (active, _guard) = {
+        let mut ops = state
+            .active_exports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut rec = state.recording.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(active) = rec.take() else {
+            return Ok(state.snapshot());
+        };
+        ops.insert(active.job_id.clone());
+        let guard = BusyExportGuard {
+            active_exports: state.active_exports.clone(),
+            job_id: active.job_id.clone(),
+        };
+        (active, guard)
     };
     let stop_result = active.recorder.stop();
     match stop_result {
@@ -542,17 +553,21 @@ pub async fn import_audio_file(
     enqueue: bool,
 ) -> Result<AppSnapshotDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let job_id = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+    let final_id = storage::next_job_id();
+    // Hold the per-job reservation from before rename through optional enqueue so
+    // portable export cannot see a newly renamed import as idle.
+    let guard = state.try_reserve_job_op(&final_id, false)?;
+    let task_id = final_id.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let src = PathBuf::from(&path);
         // Decode into a hidden `.importing-*` sibling so incomplete imports
         // never appear in the job list or recovery scan.
         let stage_id = format!(".importing-{}", storage::next_job_id());
         let stage_dir = j_root.join(&stage_id);
         fs::create_dir(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
-        let final_id = storage::next_job_id();
-        let final_dir = j_root.join(&final_id);
+        let final_dir = j_root.join(&task_id);
         let result = (|| -> Result<(), String> {
-            let neutral = storage::neutral_interview_id_for(&final_id);
+            let neutral = storage::neutral_interview_id_for(&task_id);
             Manifest::create(&stage_dir, &neutral).map_err(|e| e.to_string())?;
             import_audio(&src, &stage_dir.join(AUDIO_FILE)).map_err(|e| e.to_string())?;
             fs::rename(&stage_dir, &final_dir).map_err(|e| e.to_string())?;
@@ -562,7 +577,7 @@ pub async fn import_audio_file(
             let _ = fs::remove_dir_all(&stage_dir);
             return Err(err);
         }
-        Ok(final_id)
+        Ok(())
     })
     .await
     .map_err(|e| format!("import task failed: {e}"))??;
@@ -570,11 +585,12 @@ pub async fn import_audio_file(
         let j_root = ensure_safe_jobs_root(&state.app_root)?;
         let _ = state.queue.enqueue(
             j_root,
-            job_id,
+            final_id,
             state.engine_factory(),
             notify_cb(app.clone()),
         );
     }
+    drop(guard);
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);
     Ok(snap)
