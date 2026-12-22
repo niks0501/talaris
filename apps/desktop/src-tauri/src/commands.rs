@@ -424,21 +424,23 @@ pub fn stop_recording_inner(
 ) -> Result<AppSnapshotDto, String> {
     // Lock `active_exports` before `recording` (same order as `try_reserve_job_op`)
     // so the reservation covers the job from before taking the recorder through enqueue.
-    let (active, _guard) = {
+    let taken = {
         let mut ops = state
             .active_exports
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let mut rec = state.recording.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(active) = rec.take() else {
-            return Ok(state.snapshot());
-        };
-        ops.insert(active.job_id.clone());
-        let guard = BusyExportGuard {
-            active_exports: state.active_exports.clone(),
-            job_id: active.job_id.clone(),
-        };
-        (active, guard)
+        rec.take().map(|active| {
+            ops.insert(active.job_id.clone());
+            let guard = BusyExportGuard {
+                active_exports: state.active_exports.clone(),
+                job_id: active.job_id.clone(),
+            };
+            (active, guard)
+        })
+    };
+    let Some((active, _guard)) = taken else {
+        return Ok(state.snapshot());
     };
     let stop_result = active.recorder.stop();
     match stop_result {
@@ -1183,5 +1185,20 @@ pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
     {
         let _ = dir;
         Err("opening folders is only configured on Windows".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.
+    #[test]
+    fn idle_stop_returns_snapshot_without_deadlocking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        let snap = stop_recording_inner(&state, None).unwrap();
+        assert!(!snap.recording.active);
+        assert!(snap.recording.saved_banner.is_none());
     }
 }
