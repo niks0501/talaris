@@ -28,3 +28,12 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
+      - run: npx tauri build --no-bundle
+        working-directory: apps/desktop
+      - name: Verify talaris-desktop.exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath "target/release/talaris-desktop.exe")) {
+            throw "Expected target/release/talaris-desktop.exe after tauri build"
+          }
+          Get-Item -LiteralPath "target/release/talaris-desktop.exe" | Select-Object FullName, Length
