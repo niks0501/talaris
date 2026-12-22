@@ -1511,7 +1511,7 @@ html:has(.review-header) {
 }
 
 /* Beside the sidebar, narrower windows leave the transcript less room than its heading button needs. */
-@media (max-width: 1000px) {
+@media (max-width: 980px) {
   .review-columns {
     grid-template-columns: minmax(0, 1fr);
   }
