@@ -1,0 +1,125 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use talaris_core::engine::Mode;
+use talaris_core::export::ExportFormat;
+use talaris_core::fsutil::{read_json, write_json};
+
+pub const SETTINGS_FILE: &str = "settings.json";
+pub const DEFAULT_WAKE_SHORTCUT: &str = "Ctrl+Shift+Space";
+pub const DEFAULT_MARK_SHORTCUT: &str = "Ctrl+Shift+M";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueMode {
+    Quiet,
+    Fast,
+}
+
+impl From<QueueMode> for Mode {
+    fn from(value: QueueMode) -> Self {
+        match value {
+            QueueMode::Quiet => Mode::Quiet,
+            QueueMode::Fast => Mode::Fast,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub wake_shortcut: String,
+    pub mark_shortcut: String,
+    pub mode: QueueMode,
+    pub whisper_cli_path: String,
+    pub model_name: String,
+    pub language: String,
+    pub notes_folder: String,
+    pub last_export_format: ExportFormat,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            wake_shortcut: DEFAULT_WAKE_SHORTCUT.to_string(),
+            mark_shortcut: DEFAULT_MARK_SHORTCUT.to_string(),
+            mode: QueueMode::Quiet,
+            whisper_cli_path: String::new(),
+            model_name: "Small".to_string(),
+            language: "auto".to_string(),
+            notes_folder: String::new(),
+            last_export_format: ExportFormat::Docx,
+        }
+    }
+}
+
+use crate::storage::preflight_no_network;
+
+impl Settings {
+    pub fn path(app_root: &Path) -> PathBuf {
+        app_root.join(SETTINGS_FILE)
+    }
+
+    pub fn load(app_root: &Path) -> Self {
+        if preflight_no_network(app_root).is_err() {
+            return Self::default();
+        }
+        let path = Self::path(app_root);
+        if !path.exists() {
+            return Self::default();
+        }
+        read_json(&path).unwrap_or_default()
+    }
+
+    pub fn save(&self, app_root: &Path) -> Result<(), String> {
+        self.validate()?;
+        preflight_no_network(app_root)?;
+        std::fs::create_dir_all(app_root).map_err(|e| format!("{}: {e}", app_root.display()))?;
+        write_json(&Self::path(app_root), self).map_err(|e| e.to_string())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.wake_shortcut.trim().is_empty() {
+            return Err("wake shortcut cannot be empty".into());
+        }
+        if self.mark_shortcut.trim().is_empty() {
+            return Err("mark shortcut cannot be empty".into());
+        }
+        if self
+            .wake_shortcut
+            .eq_ignore_ascii_case(self.mark_shortcut.trim())
+        {
+            return Err("wake and mark shortcuts must be different".into());
+        }
+        if self.language.trim().is_empty() {
+            return Err("language code cannot be empty".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: configurable global shortcuts and persisted last export format.
+    #[test]
+    fn settings_round_trip_and_reject_duplicate_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        assert_eq!(settings.wake_shortcut, "Ctrl+Shift+Space");
+        assert_eq!(settings.mark_shortcut, "Ctrl+Shift+M");
+        assert_eq!(settings.mode, QueueMode::Quiet);
+
+        settings.last_export_format = ExportFormat::Markdown;
+        settings.save(dir.path()).unwrap();
+        let loaded = Settings::load(dir.path());
+        assert_eq!(loaded, settings);
+
+        settings.mark_shortcut = settings.wake_shortcut.to_lowercase();
+        assert!(settings.validate().is_err());
+
+        settings.mark_shortcut = DEFAULT_MARK_SHORTCUT.to_string();
+        settings.language = "   ".to_string();
+        assert!(settings.validate().is_err());
+    }
+}

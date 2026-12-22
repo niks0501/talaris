@@ -1,0 +1,102 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AppSnapshotDto,
+  CopyResultDto,
+  ExportFormat,
+  JobDetailDto,
+  ModelInfoDto,
+  QueueMode,
+  RecordingStatusDto,
+  SettingsDto,
+} from "./types";
+
+export const api = {
+  getSnapshot: () => invoke<AppSnapshotDto>("get_snapshot"),
+  getRecordingStatus: () => invoke<RecordingStatusDto>("get_recording_status"),
+  openJobFolder: () => invoke<void>("open_job_folder"),
+  dismissRecovery: () => invoke<void>("dismiss_recovery"),
+  hidePanel: () => invoke<void>("hide_panel"),
+  openReviewWindow: (jobId?: string) =>
+    invoke<void>("open_review_window", { jobId: jobId ?? null }),
+  closeReviewWindow: () => invoke<void>("close_review_window"),
+
+  startRecording: (interviewId?: string) =>
+    invoke<AppSnapshotDto>("start_recording", { interviewId: interviewId ?? null }),
+  stopRecording: () => invoke<AppSnapshotDto>("stop_recording"),
+  markMoment: () => invoke<AppSnapshotDto>("mark_moment"),
+
+  importAudio: (path: string, enqueue: boolean) =>
+    invoke<AppSnapshotDto>("import_audio_file", { path, enqueue }),
+  enqueueTranscription: (jobId: string) =>
+    invoke<AppSnapshotDto>("enqueue_transcription", { jobId }),
+  setQueueMode: (mode: QueueMode) => invoke<AppSnapshotDto>("set_queue_mode", { mode }),
+  pauseQueue: () => invoke<AppSnapshotDto>("pause_queue"),
+  resumeQueue: () => invoke<AppSnapshotDto>("resume_queue"),
+  cancelQueue: () => invoke<AppSnapshotDto>("cancel_queue"),
+
+  saveSettings: (settings: SettingsDto) =>
+    invoke<AppSnapshotDto>("save_settings", { settings }),
+
+  getJobDetail: (jobId: string) => invoke<JobDetailDto>("get_job_detail", { jobId }),
+  assignSpeaker: (jobId: string, first: number, last: number, label: string | null) =>
+    invoke<JobDetailDto>("assign_speaker", { jobId, first, last, label }),
+  setParticipantCode: (jobId: string, label: string, code: string) =>
+    invoke<JobDetailDto>("set_participant_code", { jobId, label, code }),
+  moveWords: (jobId: string, turn: number, direction: "next" | "previous", count: number) =>
+    invoke<JobDetailDto>("move_words", { jobId, turn, direction, count }),
+  addHighlight: (jobId: string, first: number, last: number, checked: boolean) =>
+    invoke<JobDetailDto>("add_highlight", { jobId, first, last, checked }),
+  setHighlightChecked: (jobId: string, index: number, checked: boolean) =>
+    invoke<JobDetailDto>("set_highlight_checked", { jobId, index, checked }),
+
+  replayMark: (jobId: string, markMs: number) =>
+    invoke<void>("replay_mark", { jobId, markMs }),
+  replayBoundary: (jobId: string, turn: number) =>
+    invoke<void>("replay_boundary", { jobId, turn }),
+  stopPlayback: () => invoke<void>("stop_playback"),
+
+  exportJob: (jobId: string, format: ExportFormat, destPath: string) =>
+    invoke<string>("export_job", { jobId, format, destPath }),
+  exportHighlights: (jobId: string, destPath: string) =>
+    invoke<string>("export_highlights", { jobId, destPath }),
+  getJobTextPreview: (jobId: string, format: ExportFormat) =>
+    invoke<string>("get_job_text_preview", { jobId, format }),
+  getCodedQuote: (jobId: string, highlightIndex: number) =>
+    invoke<string>("get_coded_quote", { jobId, highlightIndex }),
+  previewPromptPack: (jobId: string, highlightIndices: number[], redactions: string[]) =>
+    invoke<string>("preview_prompt_pack", { jobId, highlightIndices, redactions }),
+  copyPrivately: (text: string) => invoke<CopyResultDto>("copy_privately", { text }),
+
+  listModels: () => invoke<ModelInfoDto[]>("list_models"),
+  importModel: (srcPath: string) => invoke<ModelInfoDto>("import_local_model", { srcPath }),
+
+  exportPortableJob: (jobId: string, destDir: string) =>
+    invoke<string>("export_portable_job", { jobId, destDir }),
+  deleteJob: (jobId: string) => invoke<AppSnapshotDto>("delete_job", { jobId }),
+
+  onStateChanged: (handler: (snapshot: AppSnapshotDto) => void): Promise<UnlistenFn> =>
+    listen<AppSnapshotDto>("talaris://state", (event) => handler(event.payload)),
+  onJobChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
+    listen<string>("talaris://job-changed", (event) => handler(event.payload)),
+  onSelectJob: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
+    listen<string>("talaris://select-job", (event) => handler(event.payload)),
+};
+
+export function formatClock(ms: number): string {
+  const sec = Math.floor(Math.max(0, ms) / 1000);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}

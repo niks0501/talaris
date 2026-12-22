@@ -178,7 +178,7 @@ pub fn synced_folder_reason(dir: &Path) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn is_network(path: &Path) -> bool {
+pub fn is_network(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
@@ -197,6 +197,6 @@ fn is_network(path: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_network(_: &Path) -> bool {
+pub fn is_network(_: &Path) -> bool {
     false
 }

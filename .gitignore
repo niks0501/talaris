@@ -26,5 +26,10 @@ transcription_output/
 # Rust build output
 target/
 
+# Desktop frontend build output and generated Tauri schemas
+apps/desktop/node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/
+
 # Public-domain speech used by the tests
 !crates/core/tests/fixtures/*

@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -133,6 +133,7 @@ pub struct MicRecorder {
     stream: cpal::Stream,
     writer: JoinHandle<Result<RecordingState>>,
     samples: Arc<AtomicU64>,
+    peak_bits: Arc<AtomicU32>,
     stream_error: Arc<Mutex<Option<String>>>,
     pub device_name: String,
     pub input_rate: u32,
@@ -155,6 +156,7 @@ impl MicRecorder {
         let (input_rate, input_channels) = (config.sample_rate, config.channels);
 
         let (send, receive) = mpsc::channel::<Vec<f32>>();
+        let peak_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let stream_error = Arc::new(Mutex::new(None));
         let build = match format {
             SampleFormat::F32 => input_stream::<f32>,
@@ -170,7 +172,13 @@ impl MicRecorder {
         // The session is created only once the stream is running, so a refused
         // microphone leaves no empty recording behind. Audio heard before the
         // writer starts waits in the channel.
-        let stream = build(&device, config, send, stream_error.clone())?;
+        let stream = build(
+            &device,
+            config,
+            send,
+            peak_bits.clone(),
+            stream_error.clone(),
+        )?;
         stream
             .play()
             .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
@@ -189,6 +197,7 @@ impl MicRecorder {
             stream,
             writer,
             samples,
+            peak_bits,
             stream_error,
             device_name,
             input_rate,
@@ -199,6 +208,11 @@ impl MicRecorder {
     /// Length recorded so far; the offset to give a new mark.
     pub fn duration_ms(&self) -> u64 {
         samples_to_ms(self.samples.load(Ordering::Relaxed))
+    }
+
+    /// Most recent microphone block peak amplitude in `0.0..=1.0`.
+    pub fn input_level(&self) -> f32 {
+        f32::from_bits(self.peak_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
 
     /// A device fault or a stopped writer that the user should hear about now.
@@ -237,6 +251,7 @@ fn input_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     send: mpsc::Sender<Vec<f32>>,
+    peak_bits: Arc<AtomicU32>,
     stream_error: Arc<Mutex<Option<String>>>,
 ) -> Result<cpal::Stream>
 where
@@ -247,7 +262,16 @@ where
         .build_input_stream(
             config,
             move |data: &[T], _: &_| {
-                let block = data.iter().map(|&s| s.to_sample::<f32>()).collect();
+                let mut peak = 0.0f32;
+                let block: Vec<f32> = data
+                    .iter()
+                    .map(|&s| {
+                        let v = s.to_sample::<f32>();
+                        peak = peak.max(v.abs());
+                        v
+                    })
+                    .collect();
+                peak_bits.store(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
                 // The receiver is gone only after a disk error, which `problem` reports.
                 let _ = send.send(block);
             },

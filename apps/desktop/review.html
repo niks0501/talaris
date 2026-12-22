@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Talaris Review</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body class="review-body">
+    <div id="review-app" class="review-shell">
+      <header class="review-header">
+        <div class="brand">
+          <span class="brand-name">Talaris Review</span>
+          <span class="badge badge-muted" id="storage-badge">Offline local storage</span>
+        </div>
+        <nav class="review-tabs" role="tablist" aria-label="Review sections">
+          <button class="seg-btn seg-active" data-tab="review" role="tab">Review</button>
+          <button class="seg-btn" data-tab="models" role="tab">Local models</button>
+          <button class="seg-btn" data-tab="storage" role="tab">Storage</button>
+        </nav>
+        <button class="btn-icon" id="btn-close-window" title="Close review window (frees UI memory)">
+          Close
+        </button>
+      </header>
+
+      <div id="review-error" class="banner banner-danger hidden" role="alert"></div>
+      <div id="review-notice" class="banner banner-ok hidden" role="status"></div>
+
+      <main id="tab-review" class="review-grid">
+        <aside class="review-sidebar">
+          <div class="section-head">
+            <span class="section-title">Interviews</span>
+            <button class="btn-link" id="btn-reload-jobs">Refresh</button>
+          </div>
+          <div id="sidebar-jobs" class="sidebar-jobs"></div>
+        </aside>
+
+        <section class="review-main">
+          <div id="no-job-selected" class="empty-state">
+            Select an interview from the list to inspect marked moments, replay speaker boundaries, move words, and copy checked quotes.
+          </div>
+
+          <div id="job-detail" class="hidden">
+            <div class="detail-head">
+              <div>
+                <h1 id="detail-title">Interview</h1>
+                <div id="detail-meta" class="meta-text"></div>
+              </div>
+              <div class="detail-actions">
+                <button class="btn btn-sm hidden" id="btn-det-transcribe">Transcribe</button>
+                <button class="btn btn-sm btn-primary" id="btn-det-docx">Save DOCX</button>
+                <button class="btn btn-sm" id="btn-det-md">Save MD</button>
+                <select id="det-export-format" aria-label="More export formats">
+                  <option value="txt">TXT</option>
+                  <option value="json">JSON</option>
+                  <option value="srt">SRT</option>
+                  <option value="vtt">VTT</option>
+                </select>
+                <button class="btn btn-sm" id="btn-det-export-other">Export</button>
+                <button class="btn btn-sm" id="btn-det-portable">Export folder</button>
+                <button class="btn btn-sm btn-danger-ghost" id="btn-det-delete">Delete</button>
+              </div>
+            </div>
+
+            <div class="review-columns">
+              <div class="review-col">
+                <div class="panel-card">
+                  <div class="section-head">
+                    <span class="section-title">Marked moments (5s pre-roll)</span>
+                    <button class="btn btn-sm" id="btn-stop-playback">Stop audio</button>
+                  </div>
+                  <div id="marks-list" class="marks-list"></div>
+                </div>
+
+                <div class="panel-card">
+                  <div class="section-head">
+                    <span class="section-title">Speakers &amp; participant codes</span>
+                  </div>
+                  <div id="speaker-codes-list" class="codes-list"></div>
+                </div>
+
+                <div class="panel-card">
+                  <div class="section-head">
+                    <span class="section-title">Checked highlights &amp; coded quotes</span>
+                  </div>
+                  <div id="highlights-list" class="highlights-list"></div>
+                  <div class="ai-box">
+                    <div class="banner banner-warn">
+                      Do not paste restricted interviews into unapproved chats. Redaction only removes listed words, emails, and long numbers.
+                    </div>
+                    <div id="rev-passage-list" class="picker-list"></div>
+                    <label class="field">
+                      <span>Redaction terms (comma-separated)</span>
+                      <input id="rev-redactions" type="text" placeholder="e.g. Maria Santos, Cebu" />
+                    </label>
+                    <div class="output-actions">
+                      <button class="btn btn-sm" id="btn-rev-ai-preview">Preview AI chat text</button>
+                      <button class="btn btn-sm btn-primary" id="btn-rev-ai-copy" disabled>Copy for AI chat</button>
+                    </div>
+                    <textarea id="rev-ai-text" readonly rows="5" class="hidden" aria-label="Redacted AI chat preview"></textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div class="review-col review-col-wide">
+                <div class="panel-card">
+                  <div class="section-head">
+                    <span class="section-title">Transcript turns (raw_transcript.json is never edited)</span>
+                    <button class="btn btn-sm" id="btn-toggle-full-transcript">Show full transcript</button>
+                  </div>
+                  <div id="turns-list" class="turns-list"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <main id="tab-models" class="hidden single-pane">
+        <div class="panel-card">
+          <div class="section-head">
+            <span class="section-title">Local Whisper models</span>
+            <button class="btn btn-sm btn-primary" id="btn-import-model">Import local model (.bin)</button>
+          </div>
+          <p class="meta-text">
+            Models stay entirely on this computer. Importing checks the file's SHA-256 against the published ggml checksum before installing.
+          </p>
+          <div id="models-list" class="models-list"></div>
+        </div>
+      </main>
+
+      <main id="tab-storage" class="hidden single-pane">
+        <div class="panel-card">
+          <div class="section-head">
+            <span class="section-title">Local storage</span>
+          </div>
+          <div class="storage-grid">
+            <div><strong>Jobs folder:</strong> <span class="mono" id="storage-jobs-path"></span></div>
+            <div><strong>Models folder:</strong> <span class="mono" id="storage-models-path"></span></div>
+            <div><strong>Synced-folder check:</strong> <span id="storage-sync-status"></span></div>
+          </div>
+          <p class="meta-text">
+            Talaris stores interviews outside cloud-synced folders by default. Use Export folder on any interview to copy a portable bundle for another PC, or Delete to remove it explicitly.
+          </p>
+        </div>
+      </main>
+
+      <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="modal-card">
+          <h2 id="confirm-title">Delete interview?</h2>
+          <p id="confirm-body">This permanently removes the interview audio, marks, and transcript from local storage.</p>
+          <div class="modal-actions">
+            <button class="btn" id="btn-confirm-cancel">Cancel</button>
+            <button class="btn btn-danger" id="btn-confirm-ok">Delete permanently</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/review.ts"></script>
+  </body>
+</html>

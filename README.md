@@ -6,8 +6,17 @@ Designed for local speech recognition.
 
 ## What is here
 
-`crates/core` (`talaris-core`) is the engine the tray app will sit on. It has no
-window, tray or shortcuts yet, and it opens no network connection.
+- `crates/core` (`talaris-core`) is the offline engine for recording, recovery,
+  bookmarks, import, local transcription, speaker review, and exports. It opens
+  no network connection.
+- `apps/desktop` (`talaris-desktop`) is the Tauri 2 Windows system tray shell
+  with a compact on-demand panel (`Ctrl+Shift+Space`), live moment marking
+  (`Ctrl+Shift+M`), background queue controls, private Windows clipboard copy
+  (`ClipboardContentOptions`), redacted AI chat excerpt preview, and an optional
+  expanded review view (marked-moments-first replay, boundary replay, word
+  shifting, coded quote copy, local model manager, portable export, and
+  explicit delete). Closing or hiding a window destroys its WebView2 instance so
+  the tray process stays lightweight.
 
 - Records the microphone to 16 kHz mono WAV, saved to disk about once a second,
   and repairs an unfinished recording on the next start.
@@ -30,11 +39,27 @@ not find names by itself, so read the preview before pasting it anywhere.
 
 ## Build
 
-You need stable Rust on Windows with the MSVC build tools.
+You need stable Rust on Windows with the MSVC build tools and Node.js 24+.
 
 ```
-cargo test
-cargo run --example talaris-cli
+cd apps/desktop
+npm ci
+npm run build
+npx tauri build --no-bundle
+cd ../..
+```
+
+Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,
+which expects the Vite development server on port 1420). For tests:
+
+```
+cargo test --locked --workspace
+```
+
+To try the core engine directly without the tray app:
+
+```
+cargo run --locked -p talaris-core --example talaris-cli
 ```
 
 The last command lists what the example program can do.

@@ -1,0 +1,130 @@
+export type QueueMode = "quiet" | "fast";
+
+export type ExportFormat = "docx" | "markdown" | "txt" | "json" | "srt" | "vtt";
+
+export interface SettingsDto {
+  wake_shortcut: string;
+  mark_shortcut: string;
+  mode: QueueMode;
+  whisper_cli_path: string;
+  model_name: string;
+  language: string;
+  notes_folder: string;
+  last_export_format: ExportFormat;
+}
+
+export interface RecoveryItemDto {
+  job_id: string;
+  interview_id: string;
+  duration_ms: number | null;
+  error: string | null;
+}
+
+export interface QueueSnapshotDto {
+  active_job_id: string | null;
+  active_interview_id: string | null;
+  paused_job_id: string | null;
+  status: "idle" | "queued" | "running" | "paused" | "cancelled" | "failed";
+  mode: QueueMode;
+  done_chunks: number;
+  total_chunks: number;
+  queued_job_ids: string[];
+  last_error: string | null;
+}
+
+export interface JobSummaryDto {
+  job_id: string;
+  interview_id: string;
+  recording_status: "none" | "recording" | "finished" | "recovered";
+  duration_ms: number;
+  has_audio: boolean;
+  has_raw_transcript: boolean;
+  mark_count: number;
+  highlight_count: number;
+  checked_highlight_count: number;
+  last_export_format: ExportFormat | null;
+  queued: boolean;
+  transcribing: boolean;
+  paused: boolean;
+  chunks_done: number;
+  chunks_total: number;
+}
+
+export interface RecordingStatusDto {
+  active: boolean;
+  job_id: string | null;
+  interview_id: string | null;
+  duration_ms: number;
+  input_level: number;
+  saved_banner: string | null;
+  problem: string | null;
+}
+
+export interface AppSnapshotDto {
+  settings: SettingsDto;
+  recording: RecordingStatusDto;
+  queue: QueueSnapshotDto;
+  recovery: RecoveryItemDto[];
+  jobs: JobSummaryDto[];
+  jobs_root: string;
+  models_root: string;
+  jobs_root_sync_warning: string | null;
+  last_error: string | null;
+}
+
+export interface MarkDto {
+  offset_ms: number;
+  created_unix_ms: number;
+}
+
+export interface TurnDto {
+  index: number;
+  first_word: number;
+  last_word: number;
+  speaker: string | null;
+  participant_code: string | null;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  boundary_ms_after: number | null;
+}
+
+export interface HighlightDto {
+  index: number;
+  first: number;
+  last: number;
+  checked: boolean;
+  text: string;
+  speaker: string | null;
+  participant_code: string | null;
+  time_range: string;
+}
+
+export interface JobDetailDto {
+  job_id: string;
+  interview_id: string;
+  duration_ms: number;
+  has_audio: boolean;
+  has_raw_transcript: boolean;
+  marks: MarkDto[];
+  turns: TurnDto[];
+  highlights: HighlightDto[];
+  participant_codes: Record<string, string>;
+  speakers: string[];
+  last_export_format: ExportFormat | null;
+}
+
+export interface ModelInfoDto {
+  name: string;
+  file: string;
+  size: number;
+  sha256: string;
+  installed: boolean;
+  installed_path: string | null;
+}
+
+export interface CopyResultDto {
+  ok: boolean;
+  message: string;
+  text: string;
+}
