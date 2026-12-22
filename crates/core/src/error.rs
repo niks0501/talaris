@@ -1,0 +1,44 @@
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path} is not readable JSON: {source}")]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("audio: {0}")]
+    Audio(String),
+    #[error("microphone or speaker: {0}")]
+    Device(String),
+    #[error("transcription engine: {0}")]
+    Engine(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) trait IoContext<T> {
+    fn at(self, path: &Path) -> Result<T>;
+}
+
+impl<T> IoContext<T> for std::io::Result<T> {
+    fn at(self, path: &Path) -> Result<T> {
+        self.map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+}
+
+impl<T> IoContext<T> for std::result::Result<T, hound::Error> {
+    fn at(self, path: &Path) -> Result<T> {
+        self.map_err(|e| Error::Audio(format!("{}: {e}", path.display())))
+    }
+}

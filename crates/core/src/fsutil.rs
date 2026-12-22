@@ -1,0 +1,202 @@
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Write};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+
+use crate::error::{Error, IoContext, Result};
+
+/// A new file of our own beside `path`, removed again unless it is persisted.
+/// Its name is unused, so no other file or writer is ever truncated.
+pub(crate) fn temp_sibling(path: &Path) -> Result<NamedTempFile> {
+    let folder = parent_of(path);
+    let mut prefix = OsString::from(".");
+    prefix.push(path.file_name().unwrap_or_default());
+    tempfile::Builder::new()
+        .prefix(&prefix)
+        .suffix(".partial")
+        .tempfile_in(folder)
+        .at(folder)
+}
+
+pub(crate) fn parent_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// Gives `temp` the name `path`, replacing what is there.
+pub(crate) fn publish(temp: NamedTempFile, path: &Path) -> Result<()> {
+    // Without this a power cut can leave the renamed file empty.
+    temp.as_file().sync_all().at(path)?;
+    let mut temp = temp.into_temp_path();
+    let mut attempts = 0;
+    loop {
+        match temp.persist(path) {
+            Ok(()) => return Ok(()),
+            // Windows refuses to replace a file while a scanner or a reader
+            // holds it open, which clears within milliseconds.
+            Err(e) if e.error.kind() == ErrorKind::PermissionDenied && attempts < 100 => {
+                temp = e.path;
+                attempts += 1;
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e.error).at(path),
+        }
+    }
+}
+
+/// Replaces `path` so that a reader sees either the old or the new content.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut temp = temp_sibling(path)?;
+    temp.write_all(bytes).at(path)?;
+    publish(temp, path)
+}
+
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|source| Error::Json {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    write_atomic(path, &bytes)
+}
+
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    let bytes = fs::read(path).at(path)?;
+    serde_json::from_slice(&bytes).map_err(|source| Error::Json {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+pub fn sha256_file(path: &Path) -> Result<String> {
+    Ok(sha256_file_unless(path, &|| false)?.unwrap_or_default())
+}
+
+/// `None` when `stop` turned true part way through a long file.
+pub(crate) fn sha256_file_unless(path: &Path, stop: &dyn Fn() -> bool) -> Result<Option<String>> {
+    let mut file = File::open(path).at(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        if stop() {
+            return Ok(None);
+        }
+        let read = file.read(&mut buffer).at(path)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(Some(hex(&hasher.finalize())))
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// An exclusive lock that the operating system drops if the process dies.
+pub(crate) struct FileLock(#[allow(dead_code)] File);
+
+impl FileLock {
+    /// `None` when another handle, in this process or another, holds the lock.
+    pub(crate) fn try_acquire(path: &Path) -> Result<Option<Self>> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .at(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(e)) => Err(e).at(path),
+        }
+    }
+
+    /// Waits for a lock that is only ever held for one small file update.
+    pub(crate) fn acquire(path: &Path) -> Result<Self> {
+        for _ in 0..1000 {
+            if let Some(lock) = Self::try_acquire(path)? {
+                return Ok(lock);
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        Err(Error::Invalid(format!("{} stays locked", path.display())))
+    }
+}
+
+const SYNC_CLIENT_FOLDERS: [&str; 6] = [
+    "onedrive",
+    "dropbox",
+    "google drive",
+    "googledrive",
+    "icloud",
+    "box sync",
+];
+
+/// Says why `dir` is not a local, unsynced folder, or `None` when it is one.
+///
+/// It recognizes network shares and the folder names common sync clients use; a
+/// client set to mirror some other folder cannot be detected.
+pub fn synced_folder_reason(dir: &Path) -> Option<String> {
+    let network = || Some("it is on a network share".to_string());
+    let unresolved = || Some("its location could not be resolved".to_string());
+    let Ok(absolute) = std::path::absolute(dir) else {
+        return unresolved();
+    };
+    // Checked before anything touches the folder, which would contact the server.
+    if is_network(&absolute) {
+        return network();
+    }
+    // Resolving links stops a junction from hiding the real location.
+    let Ok(real) = fs::canonicalize(&absolute) else {
+        return unresolved();
+    };
+    if is_network(&real) {
+        return network();
+    }
+    for part in real.components() {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        if let Some(client) = SYNC_CLIENT_FOLDERS.iter().find(|c| name.starts_with(**c)) {
+            return Some(format!("it is inside a {client} sync folder"));
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn is_network(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+            // SAFETY: `root` is a terminated wide string.
+            unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+        }
+        _ => true,
+    }
+}
+
+#[cfg(not(windows))]
+fn is_network(_: &Path) -> bool {
+    false
+}
