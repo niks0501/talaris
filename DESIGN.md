@@ -1,0 +1,412 @@
+---
+version: alpha
+name: Talaris
+description: Offline interview recorder and transcriber for Windows. Separate pieces of liquid glass float over the desktop, one task at a time, and an interview opens as a page to read.
+colors:
+  primary: "#1D2939"
+  brand:
+    navy: "#1D2939"
+    orange: "#DA7A0A"
+    orange-dark: "#F08C1C"
+    paper: "#F4F3EF"
+  light:
+    canvas: "#F6F7F9"
+    text: "#111317"
+    text-secondary: "#4A4F58"
+    action: "#1D2939"
+    on-action: "#FFFFFF"
+    selected: "#9A4D00"
+    on-selected: "#FFFFFF"
+    record: "#E8182F"
+    on-record: "#FFFFFF"
+    lens-shine: "rgba(255, 255, 255, 0.55)"
+    lens-glow: "rgba(255, 255, 255, 0.35)"
+    danger: "#C9152A"
+    ok: "#0B7A3B"
+    warn: "#8F5200"
+    speaker-0: "#8A8F9A"
+    speaker-1: "#2B5C9E"
+    speaker-2: "#12776C"
+    highlight: "#FFD59A"
+    glass: "#FFFFFF"
+    fill: "rgba(17, 19, 23, 0.075)"
+    plate: "rgba(255, 255, 255, 0.52)"
+    line: "rgba(17, 19, 23, 0.1)"
+    rim-light: "rgba(255, 255, 255, 0.95)"
+    rim-low: "rgba(255, 255, 255, 0.35)"
+    edge: "rgba(10, 16, 32, 0.16)"
+    shade: "rgba(14, 22, 48, 0.2)"
+    scrim: "rgba(0, 0, 0, 0.4)"
+  dark:
+    canvas: "#16171A"
+    text: "#F4F5F7"
+    text-secondary: "#BCC1CA"
+    action: "#F4F3EF"
+    on-action: "#1D2939"
+    selected: "#FFAE4D"
+    on-selected: "#23160A"
+    record: "#FF4A40"
+    on-record: "#FFFFFF"
+    lens-shine: "rgba(255, 255, 255, 0.55)"
+    lens-glow: "rgba(255, 255, 255, 0.35)"
+    danger: "#FF8589"
+    ok: "#5DD585"
+    warn: "#F5B94A"
+    speaker-0: "#8B909B"
+    speaker-1: "#86B4F0"
+    speaker-2: "#5CCFBF"
+    highlight: "#70450F"
+    glass: "#181A1F"
+    fill: "rgba(255, 255, 255, 0.12)"
+    plate: "rgba(8, 9, 12, 0.36)"
+    line: "rgba(255, 255, 255, 0.12)"
+    rim-light: "rgba(255, 255, 255, 0.42)"
+    rim-low: "rgba(255, 255, 255, 0.12)"
+    edge: "rgba(0, 0, 0, 0.5)"
+    shade: "rgba(0, 0, 0, 0.42)"
+    scrim: "rgba(0, 0, 0, 0.4)"
+glass:
+  setting: 25
+  tint-light: 0.62
+  tint-dark: 0.72
+  tint-light-clearest: 0.50
+  tint-dark-clearest: 0.64
+  tint-notice: 0.86
+  tint-thick-light: 0.9
+  tint-thick-dark: 0.93
+  blur-sheet: 9px
+  blur-control: 4px
+  blur-frost: 14px
+  saturation: 1.5
+  bend: 46px
+  rim: 26px
+typography:
+  display:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 44px
+    fontWeight: 700
+    lineHeight: 50px
+    letterSpacing: -0.025em
+  timer:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 34px
+    fontWeight: 600
+    lineHeight: 38px
+    fontFeature: '"tnum"'
+  title:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 24px
+    fontWeight: 700
+    lineHeight: 30px
+  heading:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 18px
+    fontWeight: 700
+    lineHeight: 24px
+  answer:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 20px
+    fontWeight: 400
+    lineHeight: 32px
+  question:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 26px
+  body:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 14px
+    fontWeight: 400
+    lineHeight: 20px
+  body-strong:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 14px
+    fontWeight: 600
+    lineHeight: 20px
+  detail:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 18px
+  question-strong:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 16px
+    fontWeight: 600
+    lineHeight: 24px
+  detail-strong:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 13px
+    fontWeight: 600
+    lineHeight: 18px
+  tab:
+    fontFamily: Segoe UI Variable Text, Segoe UI, system-ui, sans-serif
+    fontSize: 11px
+    fontWeight: 600
+    lineHeight: 14px
+rounded:
+  check: 7px
+  field: 10px
+  plate: 20px
+  menu: 22px
+  chip: 26px
+  notice: 28px
+  sheet: 32px
+  full: 999px
+spacing:
+  xs: 4px
+  sm: 8px
+  gap: 10px
+  md: 14px
+  lg: 20px
+  xl: 32px
+motion:
+  press:
+    duration: 120ms
+    timingFunction: ease-out
+  move:
+    duration: 260ms
+    timingFunction: cubic-bezier(0.2, 0.8, 0.2, 1)
+  arrive:
+    duration: 440ms
+    timingFunction: cubic-bezier(0.3, 1.35, 0.5, 1)
+components:
+  button:
+    textColor: "{colors.light.text}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.full}"
+    height: 40px
+    padding: 0 18px
+  button-primary:
+    backgroundColor: "{colors.light.action}"
+    textColor: "{colors.light.on-action}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.full}"
+    height: 52px
+  button-primary-dark:
+    backgroundColor: "{colors.dark.action}"
+    textColor: "{colors.dark.on-action}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.full}"
+    height: 52px
+  record-button:
+    backgroundColor: "{colors.light.record}"
+    rounded: "{rounded.full}"
+    size: 104px
+  glass-sheet:
+    backgroundColor: "{colors.light.glass}"
+    textColor: "{colors.light.text}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sheet}"
+    padding: 14px
+    width: 372px
+  dock:
+    backgroundColor: "{colors.light.glass}"
+    textColor: "{colors.light.text}"
+    typography: "{typography.tab}"
+    rounded: "{rounded.sheet}"
+    height: 64px
+  dock-selected:
+    backgroundColor: "{colors.light.glass}"
+    textColor: "{colors.light.selected}"
+    typography: "{typography.tab}"
+    rounded: "{rounded.full}"
+  recording-island:
+    backgroundColor: "{colors.light.glass}"
+    textColor: "{colors.light.text}"
+    typography: "{typography.timer}"
+    rounded: "{rounded.full}"
+    height: 80px
+  plate:
+    backgroundColor: "{colors.light.glass}"
+    textColor: "{colors.light.text-secondary}"
+    typography: "{typography.detail}"
+    rounded: "{rounded.plate}"
+  tile:
+    textColor: "{colors.light.text}"
+    typography: "{typography.detail}"
+    rounded: "{rounded.plate}"
+    height: 92px
+    padding: 14px
+  player:
+    backgroundColor: "{colors.light.glass}"
+    textColor: "{colors.light.text}"
+    rounded: "{rounded.full}"
+    height: 76px
+  checkbox-checked:
+    backgroundColor: "{colors.light.selected}"
+    textColor: "{colors.light.on-selected}"
+    rounded: "{rounded.check}"
+    size: 20px
+  quote-highlight:
+    backgroundColor: "{colors.light.highlight}"
+    textColor: "{colors.light.text}"
+---
+
+# Talaris design
+
+This file is the only source of design truth for Talaris. When code and this file disagree, fix one of them in the same change. Token values above are normative; the prose says how to use them. `apps/desktop/src/tokens.css` holds the values and `apps/desktop/src/components.css` draws every component from them; `apps/desktop/components.html` shows each one in each state.
+
+The look is set once: light and dark follow Windows, the colours are the logo's, and glass is 25 on a scale from 0 (clearest) to 100 (tinted).
+
+## Overview
+
+Talaris sits beside someone who is listening to another person. It must be calm, quick and obvious. It follows Apple's liquid glass language: controls are separate pieces of glass that float, bend what lies behind them and change shape with the task. It keeps the Windows habits people already have.
+
+Five principles, in order. When two conflict, the earlier one wins.
+
+1. **One thing at a time.** A page has one job and at most one filled button. Everything else waits one step away.
+2. **Say what is happening.** Recording, saving, transcribing, playing and copying are visible where the person is looking.
+3. **No box around the glass.** The panel is pieces over the desktop. If a frame, a header bar or a divider can go, it goes.
+4. **Forgive.** Prefer Undo to a question. Ask only before something that cannot be undone.
+5. **Stay light.** Talaris is judged by what it leaves for the rest of the PC.
+
+Familiar means familiar on Windows: caption buttons on the right, the native tray menu, the native file picker, Snap layouts, Windows shortcuts.
+
+## Logo
+
+The logo is a navy winged T. Its two colours are the interface's two signals, so the app looks like its logo without repeating it.
+
+- **The T acts.** Navy on light, paper on dark: the filled button and the play button.
+- **The wings point.** Orange marks what is selected, checked, playing or in progress.
+- Light surfaces: navy T, orange wings. Dark surfaces: paper T, `orange-dark` wings. Navy on the dark canvas is only 1.2:1, so never use the light version there.
+- Clear space on every side is the width of the T's stem. The smallest full logo is 20px wide; below that use the simplified tray icon.
+- It appears in the tray, on the first-run page at 112px, in Review's top left on the Interviews page at 26px, and nowhere else inside the app. Never put it on a recording, working or error screen.
+- Never outline, tilt, recolour, animate or bend it.
+- Use the master vector files, `assets/brand/talaris-logo.svg` and `talaris-logo-dark.svg`, with their own colours. Do not trace them again.
+
+## Colors
+
+Use roles, never raw values. Every role has a light and a dark value, and the app follows the Windows app colour setting.
+
+- **action** fills the one main button. If two things on a page are filled, one of them is wrong.
+- **selected** is the logo's orange, darkened for text on light. The logo's own orange is 3.1:1 against white, so it never carries white text and is never text on light.
+- **record** belongs to recording and marked moments. **danger** is for problems and deleting. **warn** always comes with a triangle and words, because it sits near the orange.
+- **speaker-0** is the interviewer; participants take blue, then teal, then repeat. The code is always written beside the colour.
+- Colour is never the only signal. Pair it with a word, a shape or an icon.
+- Text needs 4.5:1 and icons 3:1, in both themes, on the clearest glass over the worst background.
+- Red, green and amber go on the icon. Words beside it stay in the **text** role; **danger** words are allowed only on a solid surface or thick glass, as on Delete.
+- **fill** is the wash of a quiet control on a solid page or a plate. Straight on glass the same control takes the **plate** colour, because the grey wash would drop words below 4.5:1 on the clearest glass.
+- A selected tab sits on a solid **canvas** thumb, so **selected** text never rests on glass.
+
+## Typography
+
+Segoe UI Variable is the Windows 11 system face; Windows 10 falls back to Segoe UI. Neither is bundled. Never ship or name San Francisco: Apple licenses it for Apple platforms.
+
+- **answer** is what a participant said and is the largest running text in the app. **question** is the interviewer, smaller and quieter. That difference is the transcript's structure; it needs no boxes.
+- **display** appears once, on a Review page. **title** once per panel page. **timer** only on the recording clock.
+- Two weights carry hierarchy: 400 and 600. 700 is for titles. Nothing is smaller than 11px, and 11px is for dock labels only.
+- Timers, times and percentages use tabular numbers. Sentence case everywhere.
+
+## Layout
+
+Space separates things before lines do. Gaps between glass pieces are 10, padding inside a sheet is 14, and the page margin in Review is at least 32.
+
+**Panel.** 372 wide, 16 from the right edge, just above the taskbar, and never taller than the space there. No title bar, no window frame.
+
+- From top to bottom: a notice when something needs attention, one sheet, the latest interview, the dock.
+- The sheet is as tall as its page and grows or shrinks from the bottom. The dock never moves.
+- The dock has Record, Interviews and Settings, and a separate round button that opens Review.
+- While recording, everything collapses into one island: time, level, Mark, Stop.
+- Empty desktop between the pieces stays clickable.
+
+**Review.** 1100 × 740, minimum 760 × 520. An interview is a page: a 600px reading column with quotes in the margin. There is no sidebar and no details pane.
+
+- Interviews is a page of its own, one click back.
+- Tools appear where the person points: a bubble under the chosen passage, a menu on the speaker code.
+- The player floats at the bottom with the whole interview drawn in it. AI chat is a sheet that slides over the right side, and the page moves over for it.
+- Below 900px the margin notes move under their passage.
+
+Hide what does not apply; do not show it disabled. A control is disabled only when the person can see, right there, what would enable it.
+
+## Elevation & Depth
+
+Three layers, never more: what is behind, glass, and plates set into the glass.
+
+**Glass** bends at the rim and softens in the middle.
+
+| Part | Value |
+|---|---|
+| Bend | up to 46px of shift at the edge, easing to none over a 26px rim |
+| Bend over text, in Review | half the rim's width, so words never fold or mirror |
+| Softness | 9px blur in sheets and notices, 4px in docks and buttons |
+| Colour | 1.5 times the saturation behind it |
+| Tint, light | 0.50 clear to 0.97 tinted, 0.62 by default |
+| Tint, dark | 0.64 clear to 0.97 tinted, 0.72 by default |
+| Notices, menus, side sheet | tint at least 0.86 |
+| Light | a 1.4px bright rim (**rim-light** fading to **rim-low**) at the top left and bottom right, a hairline **edge**, one soft **shade** shadow |
+
+- Secondary text on glass sits on a **plate**. Straight on glass, use the text role only.
+- Never put glass on glass, and never put a transcript on glass.
+- Review fades its page under the toolbar and the player, and washes the top of the page in two quiet colours so the glass has something to bend.
+
+**How it is made.** Web content cannot see the desktop, and no Windows toolkit bends it.
+
+- Glass over Talaris's own pages: a displacement map drawn once per size, used through `backdrop-filter: url()`. WebView2 supports it.
+- Glass over the desktop: a small native window under the web view reads what is behind the panel and bends it in a pixel shader. CSS adds the tint and rim. It runs only while the panel is open, draws only when something behind changes, keeps nothing, and is released when the panel hides.
+- Exclude both panel windows from capture, or the glass sees itself.
+
+| Condition | Panel | Review |
+|---|---|---|
+| Normal | bent glass, no window box | bent glass on a solid page |
+| Reading the screen fails or is turned off | one frosted Windows window, pieces become plates | bent glass on a solid page |
+| No graphics acceleration | solid | solid |
+| Windows transparency off | solid | solid |
+
+Layout does not change between these.
+
+## Shapes
+
+Corners nest: an inner radius is the outer radius minus the gap. Buttons, dock and player are capsules. Sheets are 32, chips 26, menus 22, plates 20, fields 10. Review's own corners belong to Windows.
+
+Icons come from Lucide (ISC licence): 24-unit grid, drawn at 18px, 1.8 stroke, round ends. Never use SF Symbols or drawings that copy them. An icon without a visible label needs a tooltip and an accessible name.
+
+## Motion & Micro-interaction
+
+Glass moves like something with weight: it settles, once. Motion explains where something went and never delays input.
+
+- **press** for buttons, which shrink to 0.95. **move** for pages, the dock's selection and the sheet's height. **arrive** for pieces appearing, 40ms apart.
+- Animate only transform and opacity, except the sheet's height. Never animate a blur or a bend.
+- The level meter is the only thing that moves continuously, and only while recording. It steps ten times a second with no easing: smooth easing took 43% of a processor core in tests, stepping took about 2%.
+- While listening, other passages dim to 0.3 and the page follows the voice.
+- `prefers-reduced-motion` removes movement and keeps the state change.
+- Every press answers within 100ms. Work longer than one second shows progress; longer than ten shows a percentage and a way to pause.
+
+## Voice & Content Strategy
+
+- Plain words, second person, present tense, no exclamation points.
+- Buttons are verbs: Save as Word, Mark, Recover it. Never OK, Submit or Yes.
+- Say the outcome, then what to do: "The microphone stopped responding. Everything up to 12:04 is saved. Check the cable, then start again."
+- Never show an error code or a file path as the message.
+- People see interviews, quotes, moments and speech models. They never see jobs, queues, chunks or turns.
+
+## Components
+
+- **Record button.** A red lens in a glass ring, alone on its page, with the microphone state written beneath.
+- **Recording island.** One capsule. Nothing else is on screen while someone is speaking.
+- **Dock.** Three labelled tabs with a sliding selection, and one round button.
+- **Voice ribbon.** The interview drawn as sound, coloured by speaker. It is the thumbnail in lists, the header on an interview and the timeline in the player.
+- **Split button.** Save as Word, with the other formats behind the arrow.
+- **Tile.** Icon above a short verb phrase, three to a row, for the ways out of an interview.
+- **Row.** Name, one line of detail, then one trailing item. The whole row is the target.
+- **Notice.** What happened, what is safe or needed, at most two buttons. One at a time.
+- **Toast.** Confirms a finished action for five seconds, with Undo when the action can be undone.
+- **Alert.** Only for deleting. Names the thing, says it cannot be undone, and makes Cancel the filled button.
+- **Progress ring.** Lives in the interview's own row, with pause beside it.
+- **Passage bubble.** Listen, Quote, and Fix the change below when the next speaker differs. Fixing swaps the same bubble to: give the last word, hear the change, take the first word back.
+- **Speaker code.** Click to change who is speaking. Codes only, never names.
+- **Player.** Play, the voice ribbon, marked moments as pins, time.
+- **Text leaving the PC.** The warning stays on the page, and Copy stays off until the preview matches the choices.
+
+Every component defines rest, hover, pressed, focus, disabled and reduced states. Focus is a 2px outline in the selected colour, 2px away. Targets are at least 32px in the panel and 28px in Review. Escape closes the top layer, and arrow keys move within menus.
+
+## Do's and Don'ts
+
+- Do keep one filled button per page. Don't use orange for decoration.
+- Do let the wallpaper through. Don't add a header bar, a frame, a sidebar or a card around a card.
+- Do put status beside the thing it describes. Don't add a separate queue, activity or refresh area.
+- Do let settings apply at once and follow Windows. Don't add a setting for something Windows already decides.
+- Do test both themes, both reduced settings, 200% scaling and keyboard only. Don't approve a screen from one screenshot.
+- Do use Apple's principles. Don't copy its logos, fonts, symbols, traffic-light buttons or wallpaper.
+- Don't add a blur, a shadow or a colour that is not in this file. Change this file first.
+
+Before a screen ships, answer yes to ten questions, one per usability heuristic: Can I see what is happening? Are the words mine? Can I back out? Does it behave like Windows and like the rest of Talaris? Is the mistake prevented? Can I recognise it without remembering? Is there a faster way for frequent use? Is anything here unnecessary? Does the error say how to recover? Is help one short line where it is needed?

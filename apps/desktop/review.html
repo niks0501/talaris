@@ -4,11 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Talaris Review</title>
-    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/components.css" />
   </head>
   <body class="review-body">
     <div id="review-app" class="review-shell">
-      <header class="review-header">
+      <header class="review-header glass">
         <div class="brand">
           <span class="brand-name">Talaris Review</span>
           <span class="badge badge-muted" id="storage-badge">Offline local storage</span>
@@ -146,12 +146,12 @@
       </main>
 
       <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-        <div class="modal-card">
+        <div class="modal-card glass thick">
           <h2 id="confirm-title">Delete interview?</h2>
           <p id="confirm-body">This permanently removes the interview audio, marks, and transcript from local storage.</p>
           <div class="modal-actions">
-            <button class="btn" id="btn-confirm-cancel">Cancel</button>
-            <button class="btn btn-danger" id="btn-confirm-ok">Delete permanently</button>
+            <button class="btn btn-primary" id="btn-confirm-cancel">Cancel</button>
+            <button class="btn btn-danger-ghost" id="btn-confirm-ok">Delete permanently</button>
           </div>
         </div>
       </div>

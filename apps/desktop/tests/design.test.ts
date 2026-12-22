@@ -1,0 +1,179 @@
+// DESIGN.md is the only source of design truth. Expected values here are read from it, so
+// a stylesheet that drifts fails, and so does a design change that no stylesheet follows.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { lensShape } from "../src/glass.ts";
+
+type Tree = { [key: string]: string & Tree };
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const tokensCss = read("../src/tokens.css");
+const componentsCss = read("../src/components.css").replace(/\/\*[\s\S]*?\*\//g, "");
+
+// The front matter is nested maps of scalars, so indentation is all there is to parse.
+function frontMatter(markdown: string): Tree {
+  const root = {} as Tree;
+  const open: { indent: number; map: Tree }[] = [{ indent: -1, map: root }];
+  for (const line of markdown.split("\n---\n")[0].split("\n").slice(1)) {
+    const match = /^( *)([\w-]+):(?: +(.*))?$/.exec(line);
+    if (!match) continue;
+    const [, spaces, key, raw] = match;
+    while (open[open.length - 1].indent >= spaces.length) open.pop();
+    const map = open[open.length - 1].map as Record<string, unknown>;
+    if (raw === undefined) {
+      map[key] = {};
+      open.push({ indent: spaces.length, map: map[key] as Tree });
+    } else {
+      map[key] = raw.replace(/^(["'])(.*)\1$/, "$2");
+    }
+  }
+  return root;
+}
+
+const design = frontMatter(read("../../../DESIGN.md"));
+
+const rootBlock = /:root \{([\s\S]*?)\n\}/.exec(tokensCss)![1];
+const tokens = new Map(
+  [...rootBlock.matchAll(/^ {2}--([\w-]+):\s*(.*);$/gm)].map((m) => [m[1], m[2]]),
+);
+const token = (name: string) => tokens.get(name) ?? assert.fail(`tokens.css has no --${name}`);
+
+type Rgba = [number, number, number, number];
+type Theme = "light" | "dark";
+
+function rgba(colour: string): Rgba {
+  const hex = /^#([0-9a-f]{6})$/i.exec(colour);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return [n >> 16, (n >> 8) & 255, n & 255, 1];
+  }
+  const [r, g, b, a = 1] = colour.match(/[\d.]+/g)!.map(Number);
+  return [r, g, b, a];
+}
+
+const over = (top: Rgba, under: Rgba): Rgba => [
+  ...([0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])) as [number, number, number]),
+  1,
+];
+
+function contrast(one: Rgba, two: Rgba): number {
+  const luminance = ([r, g, b]: Rgba) => {
+    const linear = [r, g, b].map((v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const [low, high] = [luminance(one), luminance(two)].sort((a, b) => a - b);
+  return (high + 0.05) / (low + 0.05);
+}
+
+test("every colour token is the colour DESIGN.md gives that theme", () => {
+  const colors = design.colors;
+  const expected = new Map<string, string>();
+  for (const [name, light] of Object.entries(colors.light)) {
+    expected.set(name, `light-dark(${light}, ${colors.dark[name]})`);
+  }
+  // The wing is the logo's own orange.
+  expected.set("wing", `light-dark(${colors.brand.orange}, ${colors.brand["orange-dark"]})`);
+
+  const actual = [...tokens].filter(
+    ([name, value]) => value.startsWith("light-dark(") && !/^glass-(sheet|clearest|notice|thick)$/.test(name),
+  );
+  const lower = (map: Iterable<[string, string]>) =>
+    Object.fromEntries([...map].map(([k, v]) => [k, v.toLowerCase()]).sort());
+  assert.deepEqual(lower(actual), lower(expected));
+});
+
+test("the glass tokens are the glass colour at DESIGN.md's tints", () => {
+  const glass = design.glass;
+  const tinted = (theme: Theme, alpha: string) => {
+    const [r, g, b] = rgba(design.colors[theme].glass);
+    return [r, g, b, Number(alpha)];
+  };
+  const tints = {
+    "glass-sheet": [glass["tint-light"], glass["tint-dark"]],
+    "glass-clearest": [glass["tint-light-clearest"], glass["tint-dark-clearest"]],
+    "glass-notice": [glass["tint-notice"], glass["tint-notice"]],
+    "glass-thick": [glass["tint-thick-light"], glass["tint-thick-dark"]],
+  };
+  for (const [name, [light, dark]] of Object.entries(tints)) {
+    const written = token(name).match(/rgb\([^)]*\)/g)!.map((value) => rgba(value));
+    assert.deepEqual(written, [tinted("light", light), tinted("dark", dark)], `--${name}`);
+  }
+});
+
+test("sizes, type, blur and motion tokens are the ones DESIGN.md states", () => {
+  for (const [name, value] of Object.entries(design.rounded)) assert.equal(token(`radius-${name}`), value, name);
+  for (const [name, value] of Object.entries(design.spacing)) assert.equal(token(`space-${name}`), value, name);
+  for (const [name, type] of Object.entries(design.typography)) {
+    assert.equal(token(`type-${name}`), `${type.fontWeight} ${type.fontSize}/${type.lineHeight} var(--font)`, name);
+    assert.equal(token("font").replaceAll('"', ""), type.fontFamily, name);
+  }
+  for (const name of ["blur-sheet", "blur-control", "blur-frost", "saturation"]) {
+    assert.equal(token(name), design.glass[name], name);
+  }
+  for (const [name, motion] of Object.entries(design.motion)) {
+    assert.equal(token(name), motion.duration, name);
+    assert.equal(token(`ease-${name}`), motion.timingFunction, name);
+  }
+});
+
+test("a sheet bends by DESIGN.md's rim, and over text by half the rim width", () => {
+  const sheet = { width: 372, height: 600, radius: 32, blur: 9 };
+  const rim = parseFloat(design.glass.rim);
+  assert.deepEqual(lensShape({ ...sheet, overText: false }), { rim, bend: parseFloat(design.glass.bend) });
+  assert.deepEqual(lensShape({ ...sheet, overText: true }), { rim, bend: rim / 2 });
+});
+
+test("components.css takes every colour, shadow, blur and type size from the tokens", () => {
+  const declarations = [...componentsCss.matchAll(/(?<=[{;]\s*)([\w-]+)\s*:\s*([^;{}]+)(?=;)/g)];
+  assert.ok(declarations.length > 500, "the stylesheet was read");
+  const literal = declarations.filter(([, property, value]) => {
+    if (/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch|oklab)\(|(?<![\w-])(white|black)(?![\w-])/i.test(value)) return true;
+    if (/blur\(\s*[\d.]/.test(value)) return true;
+    if (property === "box-shadow") return !/^(none|var\(--shadow-[\w-]+\))$/.test(value.trim());
+    if (property === "font" || property === "font-size") return !/^(inherit|var\(--type-[\w-]+\))$/.test(value.trim());
+    return false;
+  });
+  assert.deepEqual(
+    literal.map(([, property, value]) => `${property}: ${value}`),
+    [],
+  );
+});
+
+test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {
+  const failures: string[] = [];
+  for (const theme of ["light", "dark"] as const) {
+    const colour = (name: string) => rgba(design.colors[theme][name]);
+    const tint = (alpha: string): Rgba => {
+      const [r, g, b] = colour("glass");
+      return [r, g, b, Number(alpha)];
+    };
+    // Black behind light glass and white behind dark glass take the most from its text.
+    const behind = rgba(theme === "light" ? "#000000" : "#FFFFFF");
+    const clearest = over(tint(design.glass[`tint-${theme}-clearest`]), behind);
+    const surfaces: [string, Rgba, string[]][] = [
+      ["glass", clearest, ["text"]],
+      ["plate on glass", over(colour("plate"), clearest), ["text", "text-secondary"]],
+      ["notice glass", over(tint(design.glass["tint-notice"]), behind), ["text", "text-secondary"]],
+      [
+        "thick glass",
+        over(tint(design.glass[`tint-thick-${theme}`]), behind),
+        ["text", "text-secondary", "danger"],
+      ],
+      ["solid page", colour("canvas"), ["text", "text-secondary", "selected", "danger"]],
+      ["primary button", colour("action"), ["on-action"]],
+      ["selected fill", colour("selected"), ["on-selected"]],
+      ["highlighted quote", colour("highlight"), ["text"]],
+    ];
+    for (const [surface, ground, texts] of surfaces) {
+      for (const text of texts) {
+        const ratio = contrast(colour(text), ground);
+        if (ratio < 4.5) failures.push(`${theme} ${text} on ${surface}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});

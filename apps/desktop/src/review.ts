@@ -1,5 +1,7 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api, formatBytes, formatClock } from "./api";
+import { applyAppearance } from "./appearance";
+import { bendGlass } from "./glass";
 import type { AppSnapshotDto, ExportFormat, JobDetailDto, ModelInfoDto } from "./types";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -633,4 +635,6 @@ async function init(): Promise<void> {
   };
 }
 
+applyAppearance();
+bendGlass(document, { overText: true });
 init().catch((e) => showError(String(e)));

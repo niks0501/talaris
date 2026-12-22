@@ -1,0 +1,121 @@
+/*
+ * Every colour, size, shadow and timing the interface uses, as DESIGN.md states them.
+ * components.css draws only from here; tests/design.test.ts holds the two files to DESIGN.md.
+ */
+:root {
+  color-scheme: light dark;
+
+  --canvas: light-dark(#f6f7f9, #16171a);
+  --text: light-dark(#111317, #f4f5f7);
+  --text-secondary: light-dark(#4a4f58, #bcc1ca);
+  --action: light-dark(#1d2939, #f4f3ef);
+  --on-action: light-dark(#ffffff, #1d2939);
+  --selected: light-dark(#9a4d00, #ffae4d);
+  --on-selected: light-dark(#ffffff, #23160a);
+  --record: light-dark(#e8182f, #ff4a40);
+  --on-record: light-dark(#ffffff, #ffffff);
+  --lens-shine: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.55));
+  --lens-glow: light-dark(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35));
+  --danger: light-dark(#c9152a, #ff8589);
+  --ok: light-dark(#0b7a3b, #5dd585);
+  --warn: light-dark(#8f5200, #f5b94a);
+  --speaker-0: light-dark(#8a8f9a, #8b909b);
+  --speaker-1: light-dark(#2b5c9e, #86b4f0);
+  --speaker-2: light-dark(#12776c, #5ccfbf);
+  --highlight: light-dark(#ffd59a, #70450f);
+  --glass: light-dark(#ffffff, #181a1f);
+  --fill: light-dark(rgba(17, 19, 23, 0.075), rgba(255, 255, 255, 0.12));
+  --plate: light-dark(rgba(255, 255, 255, 0.52), rgba(8, 9, 12, 0.36));
+  --line: light-dark(rgba(17, 19, 23, 0.1), rgba(255, 255, 255, 0.12));
+  --rim-light: light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.42));
+  --rim-low: light-dark(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.12));
+  --edge: light-dark(rgba(10, 16, 32, 0.16), rgba(0, 0, 0, 0.5));
+  --shade: light-dark(rgba(14, 22, 48, 0.2), rgba(0, 0, 0, 0.42));
+  --scrim: light-dark(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.4));
+  --wing: light-dark(#da7a0a, #f08c1c);
+
+  /* The glass colour at the set tint (25 on 0 to 100), at its clearest, and where words crowd it. */
+  --glass-sheet: light-dark(rgb(255 255 255 / 0.62), rgb(24 26 31 / 0.72));
+  --glass-clearest: light-dark(rgb(255 255 255 / 0.5), rgb(24 26 31 / 0.64));
+  --glass-notice: light-dark(rgb(255 255 255 / 0.86), rgb(24 26 31 / 0.86));
+  --glass-thick: light-dark(rgb(255 255 255 / 0.9), rgb(24 26 31 / 0.93));
+
+  --blur-sheet: 9px;
+  --blur-control: 4px;
+  --blur-frost: 14px;
+  --saturation: 1.5;
+  --shadow-glass: 0 0 0 0.5px var(--edge), 0 14px 36px -6px var(--shade), 0 2px 6px -1px var(--shade);
+  --shadow-inner: inset 0 0 14px var(--rim-low), inset 0 -10px 18px -12px var(--rim-light);
+  --shadow-thumb: 0 1px 5px var(--shade), inset 0 0 0 0.5px var(--line);
+  --shadow-hairline: inset 0 0 0 0.5px var(--line);
+  --shadow-selected: inset 0 0 0 1.5px var(--selected);
+  --shadow-unchecked: inset 0 0 0 1.5px var(--text-secondary);
+  --shadow-record: 0 5px 16px -3px var(--record);
+
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --type-display: 700 44px/50px var(--font);
+  --type-timer: 600 34px/38px var(--font);
+  --type-title: 700 24px/30px var(--font);
+  --type-heading: 700 18px/24px var(--font);
+  --type-answer: 400 20px/32px var(--font);
+  --type-question: 400 16px/26px var(--font);
+  --type-body: 400 14px/20px var(--font);
+  --type-body-strong: 600 14px/20px var(--font);
+  --type-detail: 400 13px/18px var(--font);
+  --type-question-strong: 600 16px/24px var(--font);
+  --type-detail-strong: 600 13px/18px var(--font);
+  --type-tab: 600 11px/14px var(--font);
+
+  --radius-check: 7px;
+  --radius-field: 10px;
+  --radius-plate: 20px;
+  --radius-menu: 22px;
+  --radius-chip: 26px;
+  --radius-notice: 28px;
+  --radius-sheet: 32px;
+  --radius-full: 999px;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-gap: 10px;
+  --space-md: 14px;
+  --space-lg: 20px;
+  --space-xl: 32px;
+
+  /* Shapes for CSS masks; only their alpha is used. */
+  --mask-fill: linear-gradient(black 0 0);
+  --mask-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+  --mask-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m16 9-5.5 5.5L8 12'/%3E%3C/svg%3E");
+  --mask-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+
+  --press: 120ms;
+  --move: 260ms;
+  --arrive: 440ms;
+  --ease-press: ease-out;
+  --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-arrive: cubic-bezier(0.3, 1.35, 0.5, 1);
+}
+
+:root[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press: 0s;
+    --move: 0s;
+    --arrive: 0s;
+  }
+}
+
+.reduced-motion {
+  --press: 0s;
+  --move: 0s;
+  --arrive: 0s;
+}

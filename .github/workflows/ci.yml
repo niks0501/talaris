@@ -24,6 +24,8 @@ jobs:
         working-directory: apps/desktop
       - run: npm run build
         working-directory: apps/desktop
+      - run: npm test
+        working-directory: apps/desktop
       - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings

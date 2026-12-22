@@ -5,6 +5,7 @@
   "windows": ["panel", "review"],
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
     "dialog:allow-open",
     "dialog:allow-save"
   ]

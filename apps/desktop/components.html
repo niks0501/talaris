@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Talaris components</title>
+    <link rel="stylesheet" href="/src/components.css" />
+    <style>
+      /* Layout of this page only; nothing here reaches the app. */
+      .bar { display: flex; flex-wrap: wrap; gap: var(--space-lg); padding: var(--space-md); }
+      .bar label { display: flex; align-items: center; gap: var(--space-sm); }
+      .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .column { padding: var(--space-lg); color: var(--text); background: var(--canvas); }
+      .wall-art .column {
+        background:
+          radial-gradient(40% 14% at 15% 6%, var(--wing), transparent),
+          radial-gradient(50% 18% at 80% 22%, var(--speaker-1), transparent),
+          radial-gradient(45% 16% at 30% 48%, var(--speaker-2), transparent),
+          radial-gradient(50% 16% at 75% 70%, var(--wing), transparent),
+          radial-gradient(45% 14% at 20% 90%, var(--speaker-1), transparent),
+          var(--canvas);
+      }
+      .wall-worst .column[data-theme="light"] { background: black; }
+      .wall-worst .column[data-theme="dark"] { background: white; }
+      .group { display: grid; gap: var(--space-gap); margin-bottom: var(--space-xl); }
+      .group > h2 { font: var(--type-heading); justify-self: start; padding: 2px 10px; border-radius: var(--radius-full); background: var(--canvas); }
+      .states { display: flex; flex-wrap: wrap; gap: var(--space-md); align-items: flex-end; }
+      .state { display: grid; gap: var(--space-xs); justify-items: center; }
+      .state > small { font: var(--type-detail); padding: 0 8px; border-radius: var(--radius-full); background: var(--canvas); }
+      .sheet-demo { width: 372px; padding: var(--space-md); }
+      .logo { width: 112px; height: auto; }
+    </style>
+  </head>
+  <body class="wall-art">
+    <div class="bar">
+      <label>Behind <select id="wall"><option value="art">Colour</option><option value="plain">Plain</option><option value="worst">Worst case</option></select></label>
+      <label><input type="checkbox" id="clearest" /> Clearest glass</label>
+      <label><input type="checkbox" id="solid" /> Solid surfaces</label>
+      <label><input type="checkbox" id="reduced" /> Reduced motion</label>
+    </div>
+    <div class="columns">
+      <div class="column" data-theme="light"></div>
+      <div class="column" data-theme="dark"></div>
+    </div>
+    <script type="module" src="/src/components-page.ts"></script>
+  </body>
+</html>
