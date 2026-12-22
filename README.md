@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/talaris-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/talaris-logo.svg" />
+    <img alt="Talaris logo" src="assets/brand/talaris-logo.svg" width="220" />
+  </picture>
+</p>
+
 # Talaris
 
 An offline-first Windows tray utility for interview transcription, verified quotes, and local documents.

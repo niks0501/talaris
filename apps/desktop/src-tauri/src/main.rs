@@ -20,6 +20,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 pub const PANEL_LABEL: &str = "panel";
 pub const REVIEW_LABEL: &str = "review";
 const TRAY_ID: &str = "talaris-tray";
+const TRAY_ICON_RGBA: &[u8] = include_bytes!("../icons/tray-32.rgba");
+const TRAY_ICON_SIZE: u32 = 32;
 
 pub fn set_tray_tooltip(app: &AppHandle, text: &str) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -268,9 +270,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
+    // Use the pixel-aligned 32x32 RGBA rendition so the three vertical strokes
+    // remain distinct when Windows downsamples the tray icon to 16 px.
+    let tray_icon = tauri::image::Image::new(TRAY_ICON_RGBA, TRAY_ICON_SIZE, TRAY_ICON_SIZE);
+    builder = builder.icon(tray_icon);
     builder.build(app)?;
     Ok(())
 }
