@@ -22,3 +22,9 @@ __pycache__/
 speaker_references/
 recordings/
 transcription_output/
+
+# Rust build output
+target/
+
+# Public-domain speech used by the tests
+!crates/core/tests/fixtures/*

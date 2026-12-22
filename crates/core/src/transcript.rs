@@ -1,0 +1,337 @@
+//! Words with speakers. The recognizer's `raw_transcript.json` is written once;
+//! everything a person changes goes into `transcript.json`.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::engine::Segment;
+use crate::error::{Error, Result};
+use crate::fsutil::{read_json, write_json};
+use crate::manifest::Chunk;
+
+pub const RAW_FILE: &str = "raw_transcript.json";
+pub const REVIEWED_FILE: &str = "transcript.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Word {
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// The recognizer's phrase, used to break unlabelled speech into paragraphs.
+    pub segment: u32,
+    #[serde(default)]
+    pub speaker: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transcript {
+    pub words: Vec<Word>,
+}
+
+/// A passage picked out during review, from word `first` to word `last` inclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Highlight {
+    pub first: usize,
+    pub last: usize,
+    /// Set once a person has compared the words with the audio.
+    pub checked: bool,
+}
+
+/// Words that belong together: one speaker's run, or one unlabelled phrase.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Turn<'a> {
+    pub speaker: Option<&'a str>,
+    /// Index of the first word in the whole transcript.
+    pub first: usize,
+    pub words: &'a [Word],
+}
+
+impl Turn<'_> {
+    pub fn start_ms(&self) -> u64 {
+        self.words.first().map_or(0, |w| w.start_ms)
+    }
+
+    pub fn end_ms(&self) -> u64 {
+        self.words.last().map_or(0, |w| w.end_ms)
+    }
+
+    pub fn text(&self) -> String {
+        join(self.words)
+    }
+}
+
+pub fn join(words: &[Word]) -> String {
+    let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    words.join(" ")
+}
+
+pub fn turns(words: &[Word]) -> Vec<Turn<'_>> {
+    let mut first = 0;
+    words
+        .chunk_by(|a, b| a.speaker == b.speaker && (a.speaker.is_some() || a.segment == b.segment))
+        .map(|run| {
+            let turn = Turn {
+                speaker: run[0].speaker.as_deref(),
+                first,
+                words: run,
+            };
+            first += run.len();
+            turn
+        })
+        .collect()
+}
+
+/// Joins chunk results. Where two chunks overlap, each keeps the words whose
+/// middle falls on its own side of the overlap's midpoint.
+pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
+    let boundary = |next: &Chunk| next.start_ms + crate::manifest::OVERLAP_MS / 2;
+    let mut words: Vec<Word> = Vec::new();
+    let mut segment = 0;
+    for (index, (chunk, segments)) in chunks.iter().enumerate() {
+        let from = if index == 0 { 0 } else { boundary(chunk) };
+        let to = chunks
+            .get(index + 1)
+            .map_or(u64::MAX, |(next, _)| boundary(next));
+        let seam = words.len();
+        for phrase in segments {
+            for word in &phrase.words {
+                let start_ms = chunk.start_ms + word.start_ms;
+                let end_ms = chunk.start_ms + word.end_ms;
+                let middle = (start_ms + end_ms) / 2;
+                if middle < from || middle >= to {
+                    continue;
+                }
+                // Timing differs slightly between chunks, so one word can land
+                // on both sides of the midpoint.
+                if words.len() == seam
+                    && words.last().is_some_and(|last| {
+                        last.end_ms > start_ms && plain(&last.text) == plain(&word.text)
+                    })
+                {
+                    continue;
+                }
+                words.push(Word {
+                    text: word.text.clone(),
+                    start_ms,
+                    end_ms,
+                    segment,
+                    speaker: None,
+                });
+            }
+            segment += 1;
+        }
+    }
+    Transcript { words }
+}
+
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The reviewed copy of a transcript.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub words: Vec<Word>,
+    #[serde(default)]
+    pub highlights: Vec<Highlight>,
+}
+
+impl Review {
+    /// The saved review, or a fresh one from the raw transcript.
+    pub fn load(job_dir: &Path) -> Result<Self> {
+        let reviewed = job_dir.join(REVIEWED_FILE);
+        if reviewed.exists() {
+            return read_json(&reviewed);
+        }
+        let raw: Transcript = read_json(&job_dir.join(RAW_FILE))?;
+        Ok(Self {
+            words: raw.words,
+            highlights: Vec::new(),
+        })
+    }
+
+    pub fn save(&self, job_dir: &Path) -> Result<()> {
+        write_json(&job_dir.join(REVIEWED_FILE), self)
+    }
+
+    pub fn turns(&self) -> Vec<Turn<'_>> {
+        turns(&self.words)
+    }
+
+    fn check_range(&self, first: usize, last: usize) -> Result<()> {
+        if first > last || last >= self.words.len() {
+            return Err(Error::Invalid(
+                "that passage is not in the transcript".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn assign_speaker(&mut self, first: usize, last: usize, label: Option<&str>) -> Result<()> {
+        self.check_range(first, last)?;
+        for word in &mut self.words[first..=last] {
+            word.speaker = label.map(str::to_string);
+        }
+        Ok(())
+    }
+
+    /// The labels on both sides of the change after turn `turn`, and the two turns' spans.
+    fn boundary(&self, turn: usize) -> Result<[(String, usize, usize); 2]> {
+        let turns = self.turns();
+        let side = |index: usize| {
+            let turn = turns.get(index)?;
+            Some((turn.speaker?.to_string(), turn.first, turn.words.len()))
+        };
+        match (side(turn), side(turn + 1)) {
+            (Some(a), Some(b)) => Ok([a, b]),
+            _ => Err(Error::Invalid(
+                "words move only between two turns that have speakers".into(),
+            )),
+        }
+    }
+
+    /// Gives the last `count` words of turn `turn` to the speaker who follows.
+    pub fn move_to_next(&mut self, turn: usize, count: usize) -> Result<()> {
+        let [(_, first, len), (next, ..)] = self.boundary(turn)?;
+        if count == 0 || count > len {
+            return Err(Error::Invalid(
+                "that turn does not have so many words".into(),
+            ));
+        }
+        self.assign_speaker(first + len - count, first + len - 1, Some(&next))
+    }
+
+    /// Gives the first `count` words of the turn after `turn` back to its speaker.
+    pub fn move_to_previous(&mut self, turn: usize, count: usize) -> Result<()> {
+        let [(previous, ..), (_, first, len)] = self.boundary(turn)?;
+        if count == 0 || count > len {
+            return Err(Error::Invalid(
+                "that turn does not have so many words".into(),
+            ));
+        }
+        self.assign_speaker(first, first + count - 1, Some(&previous))
+    }
+
+    /// The moment the speaker changes after turn `turn`, for replay.
+    pub fn boundary_ms(&self, turn: usize) -> Option<u64> {
+        let turns = self.turns();
+        let (before, after) = (turns.get(turn)?, turns.get(turn + 1)?);
+        Some(u64::midpoint(before.end_ms(), after.start_ms()))
+    }
+
+    /// Returns the highlight's index. It starts unchecked.
+    pub fn add_highlight(&mut self, first: usize, last: usize) -> Result<usize> {
+        self.check_range(first, last)?;
+        self.highlights.push(Highlight {
+            first,
+            last,
+            checked: false,
+        });
+        Ok(self.highlights.len() - 1)
+    }
+
+    pub fn set_checked(&mut self, highlight: usize, checked: bool) -> Result<()> {
+        self.highlights
+            .get_mut(highlight)
+            .ok_or_else(|| Error::Invalid("no such highlight".into()))?
+            .checked = checked;
+        Ok(())
+    }
+
+    pub(crate) fn highlighted(&self, highlight: &Highlight) -> Result<&[Word]> {
+        self.check_range(highlight.first, highlight.last)?;
+        Ok(&self.words[highlight.first..=highlight.last])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::parse_whisper_json;
+    use crate::manifest::plan_chunks;
+
+    fn jfk() -> Review {
+        let segments =
+            parse_whisper_json(include_bytes!("../tests/fixtures/jfk.whisper-cli.json")).unwrap();
+        let chunk = plan_chunks(11_000)[0];
+        Review {
+            words: merge_chunks(&[(chunk, segments)]).words,
+            highlights: Vec::new(),
+        }
+    }
+
+    fn shown(review: &Review) -> Vec<(Option<&str>, String)> {
+        review
+            .turns()
+            .iter()
+            .map(|t| (t.speaker, t.text()))
+            .collect()
+    }
+
+    /// Intent: move misassigned words across speaker turns, wording unchanged.
+    #[test]
+    fn words_move_across_a_speaker_boundary_both_ways() {
+        let mut review = jfk();
+        review.assign_speaker(0, 4, Some("1")).unwrap();
+        review.assign_speaker(5, 21, Some("2")).unwrap();
+
+        review.move_to_next(0, 1).unwrap();
+        assert_eq!(
+            shown(&review)[..1],
+            [(Some("1"), "And so, my fellow".to_string())]
+        );
+        assert!(shown(&review)[1].1.starts_with("Americans, ask not"));
+
+        review.move_to_previous(0, 3).unwrap();
+        assert_eq!(shown(&review)[0].1, "And so, my fellow Americans, ask not");
+        assert_eq!(join(&review.words), join(&jfk().words));
+    }
+
+    /// Intent: a word move needs two labelled turns and enough words.
+    #[test]
+    fn an_impossible_move_changes_nothing() {
+        let mut review = jfk();
+        assert!(review.move_to_next(0, 1).is_err());
+        review.assign_speaker(0, 4, Some("1")).unwrap();
+        review.assign_speaker(5, 21, Some("2")).unwrap();
+        let before = review.clone();
+        assert!(review.move_to_next(0, 6).is_err());
+        assert!(review.move_to_previous(0, 0).is_err());
+        assert_eq!(review, before);
+    }
+
+    /// Intent: overlapping chunks must not repeat or drop words at the seam.
+    /// The two chunks hear the same stretch with slightly different timing.
+    #[test]
+    fn words_heard_by_both_chunks_appear_once() {
+        let said = |offset: u64, words: &[(&str, u64)]| {
+            vec![Segment {
+                words: words
+                    .iter()
+                    .map(|(text, at)| crate::engine::TimedWord {
+                        text: (*text).into(),
+                        start_ms: at - offset,
+                        end_ms: at - offset + 300,
+                    })
+                    .collect(),
+            }]
+        };
+        let chunks = plan_chunks(400_000);
+        let first = said(0, &[("ask", 298_100), ("not", 298_800), ("what", 299_400)]);
+        let second = said(
+            298_000,
+            &[
+                ("ask", 298_150),
+                ("not", 298_900),
+                ("what", 299_350),
+                ("you", 300_200),
+            ],
+        );
+        let merged = merge_chunks(&[(chunks[0], first), (chunks[1], second)]);
+        assert_eq!(join(&merged.words), "ask not what you");
+    }
+}

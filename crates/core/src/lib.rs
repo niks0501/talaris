@@ -1,0 +1,21 @@
+//! Talaris core: offline interview recording, transcription, review and export.
+//!
+//! Nothing in this crate opens a network connection. Speech recognition runs in
+//! a local `whisper-cli` process and every output is a file or a string.
+
+pub mod audio;
+pub mod engine;
+pub mod error;
+pub mod export;
+pub mod fsutil;
+pub mod job;
+pub mod manifest;
+pub mod marks;
+pub mod models;
+pub mod playback;
+pub mod recording;
+pub mod transcript;
+#[cfg(windows)]
+mod winjob;
+
+pub use error::{Error, Result};

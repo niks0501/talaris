@@ -1,0 +1,333 @@
+//! Crash-safe recording: audio reaches disk about once a second, and a job left
+//! in the `recording` state is repaired on the next start.
+
+use std::fs::{self, File};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample};
+use serde::{Deserialize, Serialize};
+
+use crate::audio::{Resampler16k, WAV_SPEC, downmix, samples_to_ms, to_i16};
+use crate::error::{Error, IoContext, Result};
+use crate::fsutil::{FileLock, read_json, unix_ms, write_json};
+
+pub const AUDIO_FILE: &str = "audio.wav";
+pub const STATE_FILE: &str = "recording.state.json";
+const LOCK_FILE: &str = "recording.lock";
+const FLUSH_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingStatus {
+    Recording,
+    Finished,
+    Recovered,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordingState {
+    pub status: RecordingStatus,
+    pub started_unix_ms: u64,
+    /// Zero until the recording is finished or recovered.
+    pub duration_ms: u64,
+}
+
+/// One recording being written. Feed it mono audio at the rate given to `create`.
+pub struct RecordingSession {
+    dir: PathBuf,
+    writer: hound::WavWriter<BufWriter<File>>,
+    disk: File,
+    resampler: Resampler16k,
+    scratch: Vec<f32>,
+    samples: Arc<AtomicU64>,
+    state: RecordingState,
+    last_flush: Instant,
+    _lock: FileLock,
+}
+
+impl RecordingSession {
+    /// Refuses a folder that already holds audio, so no interview is overwritten.
+    pub fn create(dir: &Path, input_rate: u32) -> Result<Self> {
+        fs::create_dir_all(dir).at(dir)?;
+        let resampler = Resampler16k::new(input_rate)?;
+        let lock = FileLock::try_acquire(&dir.join(LOCK_FILE))?
+            .ok_or_else(|| Error::Invalid("this folder is already being recorded".into()))?;
+        let path = dir.join(AUDIO_FILE);
+        let file = File::create_new(&path).at(&path)?;
+        let disk = file.try_clone().at(&path)?;
+        let state = RecordingState {
+            status: RecordingStatus::Recording,
+            started_unix_ms: unix_ms(),
+            duration_ms: 0,
+        };
+        write_json(&dir.join(STATE_FILE), &state)?;
+        let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(&path)?;
+        writer.flush().at(&path)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            writer,
+            disk,
+            resampler,
+            scratch: Vec::new(),
+            samples: Arc::new(AtomicU64::new(0)),
+            state,
+            last_flush: Instant::now(),
+            _lock: lock,
+        })
+    }
+
+    pub fn duration_ms(&self) -> u64 {
+        samples_to_ms(self.samples.load(Ordering::Relaxed))
+    }
+
+    pub fn feed(&mut self, mono: &[f32]) -> Result<()> {
+        self.scratch.clear();
+        self.resampler.push(mono, &mut self.scratch)?;
+        self.write_scratch()?;
+        if self.last_flush.elapsed() >= FLUSH_EVERY {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn write_scratch(&mut self) -> Result<()> {
+        let path = self.dir.join(AUDIO_FILE);
+        for &sample in &self.scratch {
+            self.writer.write_sample(to_i16(sample)).at(&path)?;
+        }
+        self.samples
+            .fetch_add(self.scratch.len() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        let path = self.dir.join(AUDIO_FILE);
+        self.writer.flush().at(&path)?;
+        self.disk.sync_data().at(&path)?;
+        self.last_flush = Instant::now();
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<RecordingState> {
+        self.scratch.clear();
+        self.resampler.finish(&mut self.scratch)?;
+        self.write_scratch()?;
+        let path = self.dir.join(AUDIO_FILE);
+        self.writer.finalize().at(&path)?;
+        self.disk.sync_data().at(&path)?;
+        self.state.status = RecordingStatus::Finished;
+        self.state.duration_ms = samples_to_ms(self.samples.load(Ordering::Relaxed));
+        write_json(&self.dir.join(STATE_FILE), &self.state)?;
+        Ok(self.state)
+    }
+}
+
+/// Records the default microphone into a job folder.
+pub struct MicRecorder {
+    stream: cpal::Stream,
+    writer: JoinHandle<Result<RecordingState>>,
+    samples: Arc<AtomicU64>,
+    stream_error: Arc<Mutex<Option<String>>>,
+    pub device_name: String,
+    pub input_rate: u32,
+    pub input_channels: u16,
+}
+
+impl MicRecorder {
+    pub fn start(dir: &Path) -> Result<Self> {
+        let device = cpal::default_host()
+            .default_input_device()
+            .ok_or_else(|| Error::Device("no microphone was found".into()))?;
+        let device_name = device
+            .description()
+            .map_or_else(|_| "microphone".into(), |d| d.name().to_string());
+        let supported = device
+            .default_input_config()
+            .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+        let format = supported.sample_format();
+        let config: cpal::StreamConfig = supported.into();
+        let (input_rate, input_channels) = (config.sample_rate, config.channels);
+
+        let (send, receive) = mpsc::channel::<Vec<f32>>();
+        let stream_error = Arc::new(Mutex::new(None));
+        let build = match format {
+            SampleFormat::F32 => input_stream::<f32>,
+            SampleFormat::I16 => input_stream::<i16>,
+            SampleFormat::I32 => input_stream::<i32>,
+            SampleFormat::U16 => input_stream::<u16>,
+            other => {
+                return Err(Error::Device(format!(
+                    "{device_name}: unsupported sample format {other}"
+                )));
+            }
+        };
+        // The session is created only once the stream is running, so a refused
+        // microphone leaves no empty recording behind. Audio heard before the
+        // writer starts waits in the channel.
+        let stream = build(&device, config, send, stream_error.clone())?;
+        stream
+            .play()
+            .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+        let mut session = RecordingSession::create(dir, input_rate)?;
+        let samples = session.samples.clone();
+        let writer = std::thread::spawn(move || {
+            let mut mono = Vec::new();
+            for block in receive {
+                mono.clear();
+                downmix(&block, usize::from(input_channels), &mut mono);
+                session.feed(&mono)?;
+            }
+            session.finish()
+        });
+        Ok(Self {
+            stream,
+            writer,
+            samples,
+            stream_error,
+            device_name,
+            input_rate,
+            input_channels,
+        })
+    }
+
+    /// Length recorded so far; the offset to give a new mark.
+    pub fn duration_ms(&self) -> u64 {
+        samples_to_ms(self.samples.load(Ordering::Relaxed))
+    }
+
+    /// A device fault or a stopped writer that the user should hear about now.
+    pub fn problem(&self) -> Option<String> {
+        if self.writer.is_finished() {
+            return Some("recording stopped: the audio could not be saved".into());
+        }
+        self.stream_error.lock().ok().and_then(|e| e.clone())
+    }
+
+    pub fn stop(self) -> Result<RecordingState> {
+        // Dropping the stream closes the channel, which ends the writer.
+        drop(self.stream);
+        self.writer
+            .join()
+            .map_err(|_| Error::Audio("the recording writer crashed".into()))?
+    }
+}
+
+fn input_stream<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    send: mpsc::Sender<Vec<f32>>,
+    stream_error: Arc<Mutex<Option<String>>>,
+) -> Result<cpal::Stream>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    device
+        .build_input_stream(
+            config,
+            move |data: &[T], _: &_| {
+                let block = data.iter().map(|&s| s.to_sample::<f32>()).collect();
+                // The receiver is gone only after a disk error, which `problem` reports.
+                let _ = send.send(block);
+            },
+            move |e| {
+                if let Ok(mut slot) = stream_error.lock() {
+                    *slot = Some(e.to_string());
+                }
+            },
+            None,
+        )
+        .map_err(|e| Error::Device(e.to_string()))
+}
+
+#[derive(Debug)]
+pub struct Recovered {
+    pub dir: PathBuf,
+    pub duration_ms: u64,
+}
+
+/// Repairs every job under `jobs_root` whose recording never finished. Jobs still
+/// being recorded are skipped. Unfinished transcriptions are not touched here.
+pub fn recover_unfinished(jobs_root: &Path) -> Result<Vec<Recovered>> {
+    let mut recovered = Vec::new();
+    if !jobs_root.exists() {
+        return Ok(recovered);
+    }
+    for entry in fs::read_dir(jobs_root).at(jobs_root)? {
+        let dir = entry.at(jobs_root)?.path();
+        // One damaged job must not stop the others from being recovered.
+        if let Ok(Some(duration_ms)) = recover_job(&dir) {
+            recovered.push(Recovered { dir, duration_ms });
+        }
+    }
+    Ok(recovered)
+}
+
+/// `None` when the job needs no recovery.
+pub fn recover_job(dir: &Path) -> Result<Option<u64>> {
+    let state_path = dir.join(STATE_FILE);
+    if !state_path.exists() {
+        return Ok(None);
+    }
+    let mut state: RecordingState = read_json(&state_path)?;
+    if state.status != RecordingStatus::Recording {
+        return Ok(None);
+    }
+    let Some(_lock) = FileLock::try_acquire(&dir.join(LOCK_FILE))? else {
+        return Ok(None);
+    };
+    let samples = repair_wav_header(&dir.join(AUDIO_FILE))?;
+    state.status = RecordingStatus::Recovered;
+    state.duration_ms = samples_to_ms(samples);
+    write_json(&state_path, &state)?;
+    Ok(Some(state.duration_ms))
+}
+
+/// Makes the header match the audio actually on disk and returns the sample count.
+fn repair_wav_header(path: &Path) -> Result<u64> {
+    let mut file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .at(path)?;
+    let len = file.metadata().at(path)?.len();
+    let Some(data_start) = find_data(&mut file, len).at(path)? else {
+        // The process died before the header was written, so no audio exists.
+        drop(file);
+        crate::audio::write_wav(path, &[])?;
+        return Ok(0);
+    };
+    let data_len = (len - data_start) / 2 * 2;
+    file.set_len(data_start + data_len).at(path)?;
+    file.seek(SeekFrom::Start(4)).at(path)?;
+    file.write_all(&((data_start + data_len - 8) as u32).to_le_bytes())
+        .at(path)?;
+    file.seek(SeekFrom::Start(data_start - 4)).at(path)?;
+    file.write_all(&(data_len as u32).to_le_bytes()).at(path)?;
+    file.sync_all().at(path)?;
+    Ok(data_len / 2)
+}
+
+/// Offset of the first audio byte, or `None` when the header is incomplete.
+fn find_data(file: &mut File, len: u64) -> std::io::Result<Option<u64>> {
+    let mut at = 12;
+    while at + 8 <= len {
+        let mut header = [0u8; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut header)?;
+        if &header[..4] == b"data" {
+            return Ok(Some(at + 8));
+        }
+        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+        at += 8 + u64::from(size) + u64::from(size % 2);
+    }
+    Ok(None)
+}
