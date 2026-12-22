@@ -1510,6 +1510,13 @@ html:has(.review-header) {
   margin-top: var(--space-gap);
 }
 
+/* Beside the sidebar, narrower windows leave the transcript less room than its heading button needs. */
+@media (max-width: 1000px) {
+  .review-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .review-col {
   min-width: 0;
   display: flex;
