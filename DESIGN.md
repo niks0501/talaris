@@ -393,7 +393,7 @@ Glass moves like something with weight: it settles, once. Motion explains where 
 - **Alert.** Only for deleting. Names the thing, says it cannot be undone, and makes Cancel the filled button.
 - **Progress ring.** Lives in the interview's own row, with pause beside it.
 - **Passage bubble.** Listen, Quote, and Fix the change below when the next speaker differs. Fixing swaps the same bubble to: give the last word, hear the change, take the first word back.
-- **Speaker code.** Click to change who is speaking. Codes only, never names.
+- **Speaker code.** Click to change who is speaking. Codes only, never names. Under the pointer it takes a solid glass-colour backing with a hairline, never a wash, so every speaker colour stays legible.
 - **Player.** Play, the voice ribbon, marked moments as pins, time.
 - **Text leaving the PC.** The warning stays on the page, and Copy stays off until the preview matches the choices.
 

@@ -150,7 +150,9 @@ function page(theme: "light" | "dark"): string {
       onPage(`<div>
         <button class="who who-0">Interviewer</button><p class="question">What did you do after that?</p>
         <button class="who who-1">P01</button><p class="answer">We started <mark>sharing one boat</mark> with two other families.</p>
-        <button class="who who-2">P02</button></div>` + everyState((c, off) => `<button class="who who-1 ${c}" ${off}>P01${icon("chevrons-up-down")}</button>`)) +
+        <button class="who who-2">P02</button></div>` + ["Interviewer", "P01", "P02"]
+          .map((code, role) => everyState((c, off) => `<button class="who who-${role} ${c}" ${off}>${code}${icon("chevrons-up-down")}</button>`))
+          .join("")) +
         `<div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("play")}Listen</button><button class="btn btn-sm btn-quiet">${icon("quote")}Quote</button><button class="btn btn-sm btn-quiet">${icon("chevrons-up-down")}Fix the change below</button></div>
       <div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("arrow-down")}Give “families” to P02</button><button class="btn btn-sm btn-quiet">${icon("play")}Hear the change</button><button class="btn btn-sm btn-quiet">${icon("arrow-up")}Take “It” back</button><button class="round round-sm" title="Done" aria-label="Done">${icon("check")}</button></div>`,
     ),

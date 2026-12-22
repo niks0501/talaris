@@ -166,6 +166,8 @@ test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {
         ["text", "text-secondary", "danger"],
       ],
       ["solid page", colour("canvas"), ["text", "text-secondary", "selected", "danger"]],
+      ["speaker code at rest", colour("canvas"), ["text-secondary", "speaker-1", "speaker-2"]],
+      ["speaker code under the pointer", colour("glass"), ["text-secondary", "speaker-1", "speaker-2"]],
       ["primary button", colour("action"), ["on-action"]],
       ["selected fill", colour("selected"), ["on-selected"]],
       ["highlighted quote", colour("highlight"), ["text"]],

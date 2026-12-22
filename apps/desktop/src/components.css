@@ -1215,9 +1215,11 @@ kbd {
   cursor: pointer;
 }
 
+/* A solid backing: the grey wash would drop the teal code below 4.5 to 1. */
 .who:hover:not(:disabled),
 .who.is-hover {
-  background: var(--fill);
+  background: var(--glass);
+  box-shadow: var(--shadow-hairline);
 }
 
 .who:active:not(:disabled),
