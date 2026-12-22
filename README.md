@@ -6,8 +6,17 @@ Designed for local speech recognition.
 
 ## What is here
 
-`crates/core` (`talaris-core`) is the engine the tray app will sit on. It has no
-window, tray or shortcuts yet, and it opens no network connection.
+- `crates/core` (`talaris-core`) is the offline engine for recording, recovery,
+  bookmarks, import, local transcription, speaker review, and exports. It opens
+  no network connection.
+- `apps/desktop` (`talaris-desktop`) is the Tauri 2 Windows system tray shell
+  with a compact on-demand panel (`Ctrl+Shift+Space`), live moment marking
+  (`Ctrl+Shift+M`), background queue controls, private Windows clipboard copy
+  (`ClipboardContentOptions`), redacted AI chat excerpt preview, and an optional
+  expanded review view (marked-moments-first replay, boundary replay, word
+  shifting, coded quote copy, local model manager, portable export, and
+  explicit delete). Closing or hiding a window destroys its WebView2 instance so
+  the tray process stays lightweight.
 
 - Records the microphone to 16 kHz mono WAV, saved to disk about once a second,
   and repairs an unfinished recording on the next start.

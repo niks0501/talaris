@@ -1,0 +1,285 @@
+// Prevents an extra console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod clipboard;
+mod commands;
+mod queue;
+mod settings;
+mod storage;
+
+use std::sync::atomic::Ordering;
+
+use commands::AppState;
+use settings::QueueMode;
+use storage::default_app_root;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+pub const PANEL_LABEL: &str = "panel";
+pub const REVIEW_LABEL: &str = "review";
+
+pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(PANEL_LABEL) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
+        .title("Talaris")
+        .inner_size(390.0, 620.0)
+        .min_inner_size(340.0, 460.0)
+        .resizable(true)
+        .always_on_top(false)
+        .build()
+        .map_err(|e| format!("cannot open compact panel: {e}"))?;
+    Ok(())
+}
+
+pub fn destroy_panel_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(PANEL_LABEL) {
+        let _ = window.destroy();
+    }
+}
+
+pub fn toggle_panel_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(PANEL_LABEL) {
+        if window.is_focused().unwrap_or(false) {
+            destroy_panel_window(app);
+        } else {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    } else {
+        let _ = show_panel_window(app);
+    }
+}
+
+pub fn show_review_window(app: &AppHandle, job_id: Option<String>) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if let Some(id) = job_id {
+            let _ = app.emit_to(REVIEW_LABEL, "talaris://select-job", id);
+        }
+        return Ok(());
+    }
+    let url = match job_id {
+        Some(id) => format!("review.html?job={id}"),
+        None => "review.html".to_string(),
+    };
+    WebviewWindowBuilder::new(app, REVIEW_LABEL, WebviewUrl::App(url.into()))
+        .title("Talaris Review")
+        .inner_size(1080.0, 720.0)
+        .min_inner_size(760.0, 520.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("cannot open review window: {e}"))?;
+    Ok(())
+}
+
+pub fn destroy_review_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
+        let _ = window.destroy();
+    }
+}
+
+pub fn register_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    gs.on_shortcut(wake, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            toggle_panel_window(app);
+        }
+    })
+    .map_err(|e| format!("could not register wake shortcut '{wake}': {e}"))?;
+    gs.on_shortcut(mark, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed
+            && let Some(state) = app.try_state::<AppState>()
+        {
+            let _ = commands::mark_moment_inner(&state);
+            state.emit_state(app);
+        }
+    })
+    .map_err(|e| format!("could not register mark shortcut '{mark}': {e}"))?;
+    Ok(())
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show / hide panel", true, None::<&str>)?;
+    let record = MenuItem::with_id(app, "record", "Start / stop recording", true, None::<&str>)?;
+    let mark = MenuItem::with_id(app, "mark", "Mark moment", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let quiet = MenuItem::with_id(app, "quiet", "Work quietly (default)", true, None::<&str>)?;
+    let fast = MenuItem::with_id(app, "fast", "Finish faster", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pause queue", true, None::<&str>)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let review = MenuItem::with_id(app, "review", "Open review window", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Talaris", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show, &record, &mark, &sep1, &quiet, &fast, &pause, &sep2, &review, &quit,
+        ],
+    )?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("Talaris — Offline interview transcriber")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => toggle_panel_window(app),
+            "record" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let active = state
+                        .recording
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .is_some();
+                    let _ = if active {
+                        commands::stop_recording_inner(&state)
+                    } else {
+                        commands::start_recording_inner(&state, None)
+                    };
+                    state.emit_state(app);
+                }
+            }
+            "mark" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = commands::mark_moment_inner(&state);
+                    state.emit_state(app);
+                }
+            }
+            "quiet" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.queue.set_mode(QueueMode::Quiet);
+                    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                    s.mode = QueueMode::Quiet;
+                    let _ = s.save(&state.app_root);
+                    drop(s);
+                    state.emit_state(app);
+                }
+            }
+            "fast" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.queue.set_mode(QueueMode::Fast);
+                    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                    s.mode = QueueMode::Fast;
+                    let _ = s.save(&state.app_root);
+                    drop(s);
+                    state.emit_state(app);
+                }
+            }
+            "pause" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.queue.pause();
+                    state.emit_state(app);
+                }
+            }
+            "review" => {
+                let _ = show_review_window(app, None);
+            }
+            "quit" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.quitting.store(true, Ordering::SeqCst);
+                    let _ = commands::stop_recording_inner(&state);
+                    state.queue.pause();
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_panel_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+fn main() {
+    let app_state = AppState::new(default_app_root());
+    let (initial_wake, initial_mark) = {
+        let s = app_state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        (s.wake_shortcut.clone(), s.mark_shortcut.clone())
+    };
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let _ = show_panel_window(app);
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app_state)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::dismiss_recovery,
+            commands::hide_panel,
+            commands::open_review_window,
+            commands::close_review_window,
+            commands::start_recording,
+            commands::stop_recording,
+            commands::mark_moment,
+            commands::import_audio_file,
+            commands::enqueue_transcription,
+            commands::set_queue_mode,
+            commands::pause_queue,
+            commands::resume_queue,
+            commands::cancel_queue,
+            commands::save_settings,
+            commands::get_job_detail,
+            commands::assign_speaker,
+            commands::set_participant_code,
+            commands::move_words,
+            commands::add_highlight,
+            commands::set_highlight_checked,
+            commands::replay_mark,
+            commands::replay_boundary,
+            commands::stop_playback,
+            commands::export_job,
+            commands::export_highlights,
+            commands::get_job_text_preview,
+            commands::get_coded_quote,
+            commands::preview_prompt_pack,
+            commands::copy_privately,
+            commands::list_models,
+            commands::import_local_model,
+            commands::export_portable_job,
+            commands::delete_job,
+        ])
+        .setup(move |app| {
+            build_tray(app.handle())?;
+            let _ = register_shortcuts(app.handle(), &initial_wake, &initial_mark);
+            // Open compact panel on initial launch; closing/hiding destroys WebView2.
+            let _ = show_panel_window(app.handle());
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Talaris desktop application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::ExitRequested { api, .. } = event {
+            let quitting = app_handle
+                .try_state::<AppState>()
+                .is_some_and(|s| s.quitting.load(Ordering::SeqCst));
+            // Keep tray icon, single-instance lock, and global shortcuts alive
+            // with zero WebView2 windows open until the user explicitly quits.
+            if !quitting {
+                api.prevent_exit();
+            }
+        }
+    });
+}

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Talaris</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body class="panel-body">
+    <div id="app" class="panel-shell">
+      <header class="panel-header">
+        <div class="brand">
+          <span class="brand-dot" id="status-dot" aria-hidden="true"></span>
+          <span class="brand-name">Talaris</span>
+          <span class="badge badge-muted" id="mic-badge">Mic off</span>
+        </div>
+        <div class="header-actions">
+          <button class="btn-icon" id="btn-open-review" title="Open review window" aria-label="Open review window">
+            Review
+          </button>
+          <button class="btn-icon" id="btn-settings" title="Settings and shortcuts" aria-label="Settings">
+            Settings
+          </button>
+          <button class="btn-icon" id="btn-hide" title="Hide to tray (frees UI memory)" aria-label="Hide to tray">
+            Hide
+          </button>
+        </div>
+      </header>
+
+      <div id="banner-error" class="banner banner-danger hidden" role="alert"></div>
+
+      <section id="banner-recovery" class="banner banner-warn hidden" aria-label="Unfinished recording recovery">
+        <div class="banner-title">Recovered unfinished recordings</div>
+        <div id="recovery-list" class="recovery-list"></div>
+        <div class="banner-actions">
+          <button class="btn btn-sm" id="btn-dismiss-recovery">Dismiss</button>
+        </div>
+      </section>
+
+      <section class="panel-card" aria-label="Capture controls">
+        <div class="record-row">
+          <button class="btn btn-primary btn-record" id="btn-record">
+            Start recording
+          </button>
+          <button class="btn" id="btn-mark" disabled title="Mark moment (Ctrl+Shift+M)">
+            Mark
+          </button>
+          <button class="btn" id="btn-import" title="Import WAV, M4A, MP3, FLAC, or OGG">
+            Import
+          </button>
+        </div>
+        <div class="status-line">
+          <span id="capture-status">Ready. Microphone is off.</span>
+          <span id="saved-pill" class="badge badge-ok hidden">Saved</span>
+        </div>
+        <div class="shortcut-hint" id="shortcut-hint">
+          Wake: <kbd>Ctrl+Shift+Space</kbd> · Mark: <kbd>Ctrl+Shift+M</kbd>
+        </div>
+      </section>
+
+      <section class="drop-zone" id="drop-zone" aria-label="Drop audio file to import">
+        Drop WAV, M4A, MP3, FLAC, or OGG here to transcribe offline
+      </section>
+
+      <section class="panel-card" aria-label="Background queue">
+        <div class="section-head">
+          <span class="section-title">Queue</span>
+          <div class="mode-toggle" role="group" aria-label="Transcription speed mode">
+            <button class="seg-btn seg-active" id="btn-mode-quiet" data-mode="quiet">
+              Work quietly
+            </button>
+            <button class="seg-btn" id="btn-mode-fast" data-mode="fast">
+              Finish faster
+            </button>
+          </div>
+        </div>
+        <div id="queue-status" class="queue-status">Idle. Recognizer unloaded.</div>
+        <div class="queue-actions">
+          <button class="btn btn-sm" id="btn-queue-pause" disabled>Pause</button>
+          <button class="btn btn-sm" id="btn-queue-resume" disabled>Resume</button>
+          <button class="btn btn-sm btn-danger-ghost" id="btn-queue-cancel" disabled>Cancel</button>
+        </div>
+      </section>
+
+      <section class="panel-card" aria-label="Recent jobs and ready outputs">
+        <div class="section-head">
+          <span class="section-title">Recent jobs</span>
+          <button class="btn-link" id="btn-refresh">Refresh</button>
+        </div>
+        <div id="jobs-list" class="jobs-list">
+          <div class="empty-state">No interviews yet.</div>
+        </div>
+      </section>
+
+      <section id="ready-output-drawer" class="panel-card hidden" aria-label="Ready output actions">
+        <div class="section-head">
+          <span class="section-title" id="ready-title">Output</span>
+          <button class="btn-link" id="btn-close-ready">Close</button>
+        </div>
+        <div class="output-actions">
+          <button class="btn btn-sm btn-primary" id="btn-save-docx">Save DOCX</button>
+          <button class="btn btn-sm" id="btn-save-md">Save Markdown</button>
+          <button class="btn btn-sm" id="btn-copy-private">Copy privately</button>
+          <button class="btn btn-sm" id="btn-ai-preview">Copy for AI chat</button>
+        </div>
+        <div class="output-meta" id="output-meta"></div>
+        <div id="copy-fallback" class="fallback-box hidden">
+          <div class="fallback-warning" id="copy-fallback-msg"></div>
+          <textarea id="copy-fallback-text" readonly rows="4" aria-label="Text kept visible after copy failure"></textarea>
+        </div>
+      </section>
+
+      <section id="ai-chat-drawer" class="panel-card hidden" aria-label="Redacted AI chat preview">
+        <div class="section-head">
+          <span class="section-title">AI chat excerpt preview</span>
+          <button class="btn-link" id="btn-close-ai">Close</button>
+        </div>
+        <div class="banner banner-warn">
+          Do not paste restricted interviews into unapproved chats. Redaction removes listed words, emails, and long numbers only — read the preview before copying.
+        </div>
+        <label class="field">
+          <span>Words or names to redact (comma-separated)</span>
+          <input id="ai-redactions" type="text" placeholder="e.g. Maria Santos, Cebu" />
+        </label>
+        <div class="output-actions">
+          <button class="btn btn-sm" id="btn-ai-refresh">Update preview</button>
+          <button class="btn btn-sm btn-primary" id="btn-ai-copy">Copy for AI chat</button>
+        </div>
+        <textarea id="ai-preview-text" readonly rows="6" aria-label="Redacted prompt preview"></textarea>
+        <div id="ai-copy-status" class="output-meta"></div>
+      </section>
+
+      <section id="settings-drawer" class="panel-card hidden" aria-label="Settings">
+        <div class="section-head">
+          <span class="section-title">Settings</span>
+          <button class="btn-link" id="btn-close-settings">Close</button>
+        </div>
+        <label class="field">
+          <span>Wake shortcut</span>
+          <input id="set-wake" type="text" />
+        </label>
+        <label class="field">
+          <span>Mark moment shortcut</span>
+          <input id="set-mark" type="text" />
+        </label>
+        <label class="field">
+          <span>Local whisper-cli.exe path</span>
+          <div class="input-row">
+            <input id="set-whisper" type="text" placeholder="Select whisper-cli.exe" />
+            <button class="btn btn-sm" id="btn-pick-whisper">Browse</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <select id="set-model">
+            <option value="Small">Small (default, ~852 MB RAM)</option>
+            <option value="Base">Base (low RAM, ~388 MB RAM)</option>
+            <option value="Tiny">Tiny (smallest)</option>
+            <option value="Medium">Medium (largest)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Language code (use auto for Taglish/mixed)</span>
+          <input id="set-language" type="text" value="auto" />
+        </label>
+        <label class="field">
+          <span>Unsynced local notes folder (for Markdown)</span>
+          <div class="input-row">
+            <input id="set-notes" type="text" placeholder="Choose a local unsynced folder" />
+            <button class="btn btn-sm" id="btn-pick-notes">Browse</button>
+          </div>
+        </label>
+        <div class="output-actions">
+          <button class="btn btn-sm btn-primary" id="btn-save-settings">Save settings</button>
+          <button class="btn btn-sm" id="btn-open-models">Manage models</button>
+        </div>
+        <div id="settings-status" class="output-meta"></div>
+      </section>
+    </div>
+    <script type="module" src="/src/panel.ts"></script>
+  </body>
+</html>

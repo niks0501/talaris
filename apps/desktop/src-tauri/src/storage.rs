@@ -1,0 +1,320 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use talaris_core::audio::{samples_to_ms, wav_len};
+use talaris_core::export::ExportFormat;
+use talaris_core::fsutil::{read_json, synced_folder_reason};
+use talaris_core::manifest::{MANIFEST_FILE, Manifest};
+use talaris_core::marks::load_marks;
+use talaris_core::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
+use talaris_core::transcript::{RAW_FILE, Review};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecoveryItemDto {
+    pub job_id: String,
+    pub interview_id: String,
+    pub duration_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobSummaryDto {
+    pub job_id: String,
+    pub interview_id: String,
+    pub recording_status: String,
+    pub duration_ms: u64,
+    pub has_audio: bool,
+    pub has_raw_transcript: bool,
+    pub mark_count: usize,
+    pub highlight_count: usize,
+    pub checked_highlight_count: usize,
+    pub last_export_format: Option<ExportFormat>,
+    pub queued: bool,
+    pub transcribing: bool,
+    pub chunks_done: usize,
+    pub chunks_total: usize,
+}
+
+/// Default local app data directory outside cloud-synced folders: `%LOCALAPPDATA%\Talaris`.
+pub fn default_app_root() -> PathBuf {
+    if let Ok(custom) = std::env::var("TALARIS_DATA_DIR")
+        && !custom.trim().is_empty()
+    {
+        return PathBuf::from(custom);
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.trim().is_empty()
+    {
+        return PathBuf::from(local).join("Talaris");
+    }
+    std::env::temp_dir().join("Talaris")
+}
+
+pub fn jobs_root(app_root: &Path) -> PathBuf {
+    app_root.join("jobs")
+}
+
+pub fn models_root(app_root: &Path) -> PathBuf {
+    app_root.join("models")
+}
+
+pub fn check_jobs_root_sync(app_root: &Path) -> Option<String> {
+    let root = jobs_root(app_root);
+    let _ = fs::create_dir_all(&root);
+    synced_folder_reason(&root)
+}
+
+/// Validates a job id to prevent path traversal when resolving inside `jobs_root`.
+pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, String> {
+    if job_id.is_empty()
+        || job_id.contains('/')
+        || job_id.contains('\\')
+        || job_id.contains("..")
+        || job_id == "."
+    {
+        return Err("invalid job id".into());
+    }
+    let candidate = jobs_root.join(job_id);
+    Ok(candidate)
+}
+
+pub fn next_job_id(interview_id: &str) -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let slug: String = interview_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let slug = if slug.is_empty() {
+        "interview".to_string()
+    } else {
+        slug.chars().take(24).collect()
+    };
+    format!("{slug}-{millis}")
+}
+
+pub fn default_interview_id(jobs_root: &Path) -> String {
+    let count = fs::read_dir(jobs_root)
+        .map(|it| it.filter_map(Result::ok).count())
+        .unwrap_or(0);
+    format!("Interview {:02}", count + 1)
+}
+
+pub fn sanitize_interview_id(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " -_".contains(*c))
+        .take(40)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Interview".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn create_job_dir(
+    jobs_root: &Path,
+    interview_id: &str,
+) -> Result<(String, PathBuf, Manifest), String> {
+    fs::create_dir_all(jobs_root).map_err(|e| format!("{}: {e}", jobs_root.display()))?;
+    let safe_id = sanitize_interview_id(interview_id);
+    let job_id = next_job_id(&safe_id);
+    let dir = jobs_root.join(&job_id);
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let manifest = Manifest::create(&dir, &safe_id).map_err(|e| e.to_string())?;
+    Ok((job_id, dir, manifest))
+}
+
+pub fn list_jobs(
+    jobs_root: &Path,
+    queued_ids: &[String],
+    active_id: Option<&str>,
+) -> Vec<JobSummaryDto> {
+    let Ok(entries) = fs::read_dir(jobs_root) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(u64, JobSummaryDto)> = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let dir = entry.path();
+        if !dir.is_dir() || !dir.join(MANIFEST_FILE).is_file() {
+            continue;
+        }
+        let job_id = entry.file_name().to_string_lossy().to_string();
+        let Ok(manifest) = Manifest::load(&dir) else {
+            continue;
+        };
+        let state: Option<RecordingState> = dir
+            .join(STATE_FILE)
+            .is_file()
+            .then(|| read_json(&dir.join(STATE_FILE)).ok())
+            .flatten();
+        let recording_status = match state.as_ref().map(|s| s.status) {
+            Some(RecordingStatus::Recording) => "recording",
+            Some(RecordingStatus::Finished) => "finished",
+            Some(RecordingStatus::Recovered) => "recovered",
+            None => "none",
+        }
+        .to_string();
+        let audio_path = dir.join(AUDIO_FILE);
+        let has_audio = audio_path.is_file();
+        let duration_ms = state
+            .as_ref()
+            .map(|s| s.duration_ms)
+            .filter(|&ms| ms > 0)
+            .or_else(|| {
+                has_audio
+                    .then(|| wav_len(&audio_path).ok().map(samples_to_ms))
+                    .flatten()
+            })
+            .unwrap_or(0);
+        let has_raw_transcript = dir.join(RAW_FILE).is_file();
+        let mark_count = load_marks(&dir).map_or(0, |m| m.len());
+        let (highlight_count, checked_highlight_count) = if has_raw_transcript {
+            Review::load(&dir).map_or((0, 0), |r| {
+                (
+                    r.highlights.len(),
+                    r.highlights.iter().filter(|h| h.checked).count(),
+                )
+            })
+        } else {
+            (0, 0)
+        };
+        let (chunks_done, chunks_total) = manifest.transcription.as_ref().map_or((0, 0), |t| {
+            (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
+        });
+        let sort_key = state
+            .as_ref()
+            .map(|s| s.started_unix_ms)
+            .or_else(|| {
+                fs::metadata(&dir)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+            })
+            .unwrap_or(0);
+
+        rows.push((
+            sort_key,
+            JobSummaryDto {
+                queued: queued_ids.iter().any(|id| id == &job_id),
+                transcribing: active_id == Some(job_id.as_str()),
+                job_id,
+                interview_id: manifest.interview_id,
+                recording_status,
+                duration_ms,
+                has_audio,
+                has_raw_transcript,
+                mark_count,
+                highlight_count,
+                checked_highlight_count,
+                last_export_format: manifest.last_export_format,
+                chunks_done,
+                chunks_total,
+            },
+        ));
+    }
+    rows.sort_by_key(|a| std::cmp::Reverse(a.0));
+    rows.into_iter().map(|(_, dto)| dto).collect()
+}
+
+/// Copies a full job folder into `dest_parent/<job_id>` for portable transfer to another PC.
+pub fn export_portable_job(
+    jobs_root: &Path,
+    job_id: &str,
+    dest_parent: &Path,
+) -> Result<PathBuf, String> {
+    let src = resolve_job_dir(jobs_root, job_id)?;
+    if !src.is_dir() || !src.join(MANIFEST_FILE).is_file() {
+        return Err("job folder not found".into());
+    }
+    if !dest_parent.is_dir() {
+        return Err("destination folder does not exist".into());
+    }
+    let real_src = fs::canonicalize(&src).map_err(|e| e.to_string())?;
+    let real_dest_parent = fs::canonicalize(dest_parent).map_err(|e| e.to_string())?;
+    if real_dest_parent.starts_with(&real_src) {
+        return Err("choose a destination outside the job folder".into());
+    }
+    let target = dest_parent.join(job_id);
+    if target.exists() {
+        return Err(format!("{} already exists", target.display()));
+    }
+    copy_dir_recursive(&src, &target)?;
+    Ok(target)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        // Skip ephemeral lock files in portable copies.
+        if name.to_string_lossy().ends_with(".lock") {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(name);
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Explicitly deletes a job folder only if it resolves strictly inside `jobs_root`.
+pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), String> {
+    let dir = resolve_job_dir(jobs_root, job_id)?;
+    if !dir.exists() {
+        return Err("job not found".into());
+    }
+    let real_root = fs::canonicalize(jobs_root).map_err(|e| e.to_string())?;
+    let real_dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+    if real_dir == real_root || !real_dir.starts_with(&real_root) {
+        return Err("refused to delete a folder outside jobs storage".into());
+    }
+    fs::remove_dir_all(&real_dir).map_err(|e| format!("{}: {e}", real_dir.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use talaris_core::marks::append_mark;
+
+    /// Intent: portable export, explicit deletion guard, and path traversal rejection.
+    #[test]
+    fn portable_export_and_safe_delete_work_only_inside_jobs_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = jobs_root(tmp.path());
+        let (job_id, dir, _) = create_job_dir(&root, "Interview 07").unwrap();
+        append_mark(&dir, 1_500).unwrap();
+
+        let export_parent = tmp.path().join("portable");
+        fs::create_dir_all(&export_parent).unwrap();
+        let exported = export_portable_job(&root, &job_id, &export_parent).unwrap();
+        assert!(exported.join(MANIFEST_FILE).is_file());
+        assert!(exported.join("marks.json").is_file());
+
+        assert!(resolve_job_dir(&root, "..").is_err());
+        assert!(delete_job(&root, "../portable").is_err());
+
+        delete_job(&root, &job_id).unwrap();
+        assert!(!dir.exists());
+        assert!(exported.exists());
+    }
+}
