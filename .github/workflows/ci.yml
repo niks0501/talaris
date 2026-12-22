@@ -28,6 +28,8 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
+      # GitHub's hosted Windows runners have no microphone, so this test can run here.
+      - run: cargo +stable test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job
       - run: npx tauri build --no-bundle
         working-directory: apps/desktop
       - name: Verify talaris-desktop.exe exists

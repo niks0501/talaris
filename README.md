@@ -56,6 +56,13 @@ which expects the Vite development server on port 1420). For tests:
 cargo test --locked --workspace
 ```
 
+One test is skipped by default because it needs a computer with no microphone.
+CI runs it; to run it yourself on such a computer:
+
+```
+cargo test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job
+```
+
 To try the core engine directly without the tray app:
 
 ```

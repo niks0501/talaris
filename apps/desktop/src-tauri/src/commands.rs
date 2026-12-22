@@ -1201,4 +1201,17 @@ mod tests {
         assert!(!snap.recording.active);
         assert!(snap.recording.saved_banner.is_none());
     }
+
+    /// Intent: a refused Start says why and leaves no empty job behind.
+    #[test]
+    #[ignore = "needs a computer with no microphone"]
+    fn starting_without_a_microphone_is_refused_and_leaves_no_job() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        let error = start_recording_inner(&state, None).unwrap_err();
+        assert_eq!(error, "microphone or speaker: no microphone was found");
+        assert!(!state.recording_status().active);
+        let jobs = fs::read_dir(jobs_root(tmp.path())).unwrap();
+        assert_eq!(jobs.count(), 0);
+    }
 }
