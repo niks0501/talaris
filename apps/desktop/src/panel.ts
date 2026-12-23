@@ -15,6 +15,16 @@ import {
   renderPanelHtml,
 } from "./panel-view";
 import { PRACTICE_JOB_ID, TIP_IDS, withTipSeen } from "./practice";
+import {
+  SUPPORTED_AUDIO_EXTENSIONS,
+  type VoiceNoteSender,
+  describeVoiceNoteFailure,
+  moveVoiceNote,
+  nextParticipantCode,
+  parseVoiceNoteFileName,
+  shouldOpenVoiceNotesSheet,
+  sortVoiceNotes,
+} from "./voice-notes";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -66,7 +76,52 @@ const ui: PanelUiState = {
   capturingShortcut: null,
   shortcutError: null,
   recordTransitionInFlight: false,
+  voiceNotes: [],
+  voiceNotesOrderedByName: false,
+  voiceNotesParticipantCode: "P01",
+  voiceNoteFailures: [],
 };
+
+let draggingNoteIndex: number | null = null;
+
+async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  if (shouldOpenVoiceNotesSheet(paths)) {
+    const parsed = paths.map((p) => parseVoiceNoteFileName(p));
+    const { notes, allOrderedByName } = sortVoiceNotes(parsed);
+    ui.voiceNotes = notes;
+    ui.voiceNotesOrderedByName = allOrderedByName;
+    ui.voiceNotesParticipantCode = nextParticipantCode(snapshot?.jobs.length ?? 0);
+    ui.voiceNoteFailures = [];
+    ui.tab = "rec";
+    ui.sub = ["voice-notes"];
+    render();
+    return;
+  }
+  const failures = [];
+  let imported = 0;
+  for (const p of paths) {
+    try {
+      setSnapshot(await api.importAudio(p, true));
+      imported += 1;
+    } catch (e) {
+      if (paths.length > 1) {
+        failures.push(describeVoiceNoteFailure(p, String(e)));
+      } else {
+        ui.problemMessage = String(e);
+      }
+    }
+  }
+  if (failures.length > 0) ui.voiceNoteFailures = failures;
+  if (imported > 0) {
+    showToast({
+      message: imported === 1 ? "Imported. Transcribing now" : `Imported ${imported} notes. Transcribing now`,
+      iconName: "import",
+    });
+  } else {
+    render();
+  }
+}
 
 const initializedAiJobs = new Set<string>();
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -479,18 +534,106 @@ async function handleAction(el: HTMLElement): Promise<void> {
   if (action === "import-audio") {
     const picked = await open({
       multiple: true,
-      filters: [{ name: "Audio", extensions: ["wav", "m4a", "mp3", "flac", "ogg"] }],
+      filters: [{ name: "Audio", extensions: [...SUPPORTED_AUDIO_EXTENSIONS] }],
     });
     if (!picked) return;
     const paths = Array.isArray(picked) ? picked : [picked];
-    for (const p of paths) {
+    await handleIncomingAudioPaths(paths);
+    return;
+  }
+
+  if (action === "voice-note-sender") {
+    const idx = Number(el.dataset.index);
+    const sender = el.dataset.sender as VoiceNoteSender | undefined;
+    if (!ui.voiceNotes || !Number.isInteger(idx) || !ui.voiceNotes[idx]) return;
+    if (sender !== "participant" && sender !== "me") return;
+    ui.voiceNotes = ui.voiceNotes.map((n, i) => (i === idx ? { ...n, sender } : n));
+    render();
+    return;
+  }
+
+  if (action === "voice-note-move-up" || action === "voice-note-move-down") {
+    const idx = Number(el.dataset.index);
+    if (!ui.voiceNotes || !Number.isInteger(idx)) return;
+    const to = action === "voice-note-move-up" ? idx - 1 : idx + 1;
+    ui.voiceNotes = moveVoiceNote(ui.voiceNotes, idx, to);
+    render();
+    return;
+  }
+
+  if (action === "voice-note-use-remaining") {
+    ui.voiceNoteFailures = [];
+    if ((ui.voiceNotes?.length ?? 0) > 0) {
+      ui.tab = "rec";
+      ui.sub = ["voice-notes"];
+    }
+    render();
+    return;
+  }
+
+  if (action === "voice-note-leave-it") {
+    ui.voiceNoteFailures = [];
+    ui.voiceNotes = [];
+    ui.sub = [];
+    ui.tab = "rec";
+    render();
+    return;
+  }
+
+  if (action === "voice-notes-keep-separate") {
+    const notes = ui.voiceNotes ?? [];
+    if (notes.length === 0) return;
+    const failures = [];
+    let imported = 0;
+    for (const note of notes) {
       try {
-        setSnapshot(await api.importAudio(p, true));
-        showToast({ message: "Imported. Transcribing now", iconName: "import" });
+        setSnapshot(await api.importAudio(note.path, true));
+        imported += 1;
       } catch (e) {
-        ui.problemMessage = String(e);
+        failures.push(describeVoiceNoteFailure(note.fileName, String(e)));
+      }
+    }
+    ui.voiceNoteFailures = failures;
+    ui.voiceNotes = [];
+    ui.sub = [];
+    ui.tab = "rec";
+    if (imported > 0) {
+      showToast({
+        message: `Imported ${imported} ${imported === 1 ? "note" : "notes"}. Transcribing now`,
+        iconName: "import",
+      });
+    } else {
+      render();
+    }
+    return;
+  }
+
+  if (action === "voice-notes-make-one") {
+    const notes = ui.voiceNotes ?? [];
+    if (notes.length === 0) return;
+    try {
+      const result = await api.importVoiceNotes(
+        notes.map((n) => ({ path: n.path, sender: n.sender })),
+        true,
+      );
+      setSnapshot(result.snapshot);
+      ui.voiceNoteFailures = result.failures.map((f) =>
+        describeVoiceNoteFailure(f.file_name, f.reason),
+      );
+      ui.voiceNotes = [];
+      ui.sub = [];
+      ui.tab = "rec";
+      if (result.joined_count > 0) {
+        showToast({
+          message: `Joined ${result.joined_count} voice notes. Transcribing now`,
+          iconName: "import",
+        });
+      } else {
         render();
       }
+    } catch (e) {
+      ui.problemMessage = String(e);
+      render();
     }
     return;
   }
@@ -869,15 +1012,46 @@ async function init(): Promise<void> {
     } else if (event.payload.type === "drop") {
       ui.dropping = false;
       render();
-      for (const path of event.payload.paths) {
-        try {
-          setSnapshot(await api.importAudio(path, true));
-          showToast({ message: "Imported. Transcribing now", iconName: "import" });
-        } catch (err) {
-          ui.problemMessage = String(err);
-          render();
-        }
-      }
+      await handleIncomingAudioPaths(event.payload.paths);
+    }
+  });
+
+  root!.addEventListener("dragstart", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".voice-note-row[data-note-index]");
+    if (!row || row.getAttribute("draggable") !== "true") return;
+    draggingNoteIndex = Number(row.dataset.noteIndex);
+    row.classList.add("is-dragging");
+  });
+
+  root!.addEventListener("dragover", (event) => {
+    if (draggingNoteIndex === null) return;
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".voice-note-row[data-note-index]");
+    if (!row) return;
+    event.preventDefault();
+    for (const el of root!.querySelectorAll(".voice-note-row.is-drop-before")) {
+      el.classList.remove("is-drop-before");
+    }
+    row.classList.add("is-drop-before");
+  });
+
+  root!.addEventListener("drop", (event) => {
+    if (draggingNoteIndex === null) return;
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".voice-note-row[data-note-index]");
+    const from = draggingNoteIndex;
+    draggingNoteIndex = null;
+    if (!row || !ui.voiceNotes) return;
+    event.preventDefault();
+    const to = Number(row.dataset.noteIndex);
+    if (Number.isInteger(to)) {
+      ui.voiceNotes = moveVoiceNote(ui.voiceNotes, from, to);
+      render();
+    }
+  });
+
+  root!.addEventListener("dragend", () => {
+    draggingNoteIndex = null;
+    for (const el of root!.querySelectorAll(".voice-note-row.is-dragging, .voice-note-row.is-drop-before")) {
+      el.classList.remove("is-dragging", "is-drop-before");
     }
   });
 
@@ -950,6 +1124,22 @@ async function init(): Promise<void> {
         input.value = "";
         void updateAiPreview();
       }
+      return;
+    }
+
+    const noteRow = target.closest<HTMLElement>(".voice-note-row[data-note-index]");
+    if (
+      noteRow &&
+      !ui.voiceNotesOrderedByName &&
+      ui.voiceNotes &&
+      event.altKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown")
+    ) {
+      event.preventDefault();
+      const idx = Number(noteRow.dataset.noteIndex);
+      const to = event.key === "ArrowUp" ? idx - 1 : idx + 1;
+      ui.voiceNotes = moveVoiceNote(ui.voiceNotes, idx, to);
+      render();
       return;
     }
 

@@ -140,6 +140,21 @@ function page(theme: "light" | "dark"): string {
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
     group(
+      "Voice notes sheet",
+      `<div class="glass sheet sheet-demo">
+        <div class="sheet-head"><h1>2 voice notes</h1><span class="badge">2:00</span></div>
+        <p class="voice-notes-ordered">${icon("circle-check")}In order, by the time in each file name</p>
+        <div class="plate plate-stack">
+          <div class="voice-note-row"><div class="voice-note-meta"><b>Dec 20</b> · 0:42<small>WhatsApp</small></div><div class="mode-toggle" role="group" aria-label="Who sent note 1"><button class="seg-btn seg-active" aria-pressed="true">P04</button><button class="seg-btn" aria-pressed="false">Me</button></div></div>
+          <div class="voice-note-row"><div class="voice-note-meta"><b>Dec 20</b> · 1:18<small>WhatsApp</small></div><div class="mode-toggle" role="group" aria-label="Who sent note 2"><button class="seg-btn" aria-pressed="false">P04</button><button class="seg-btn seg-active" aria-pressed="true">Me</button></div></div>
+        </div>
+        <p class="voice-notes-ordered is-check">${icon("triangle-alert")}Check the order</p>
+        <div class="voice-note-actions"><button class="btn btn-primary">Make one interview</button></div>
+        <div class="voice-note-separate"><button class="btn btn-sm btn-quiet">Keep 2 separate</button></div>
+      </div>` +
+        onPage(`<div class="note-break">Dec 21, 4:00 PM</div>`),
+    ),
+    group(
       "Progress ring",
       onPage(`<div class="plate row"><span class="grow"><span class="job-title">Transcribing, 40%</span></span><svg class="ring" viewBox="0 0 26 26" role="img" aria-label="40 percent"><circle cx="13" cy="13" r="11"/><circle cx="13" cy="13" r="11" stroke-dasharray="69.1" stroke-dashoffset="41.5"/></svg><button class="round round-sm" title="Pause" aria-label="Pause">${icon("pause")}</button></div>`),
     ),

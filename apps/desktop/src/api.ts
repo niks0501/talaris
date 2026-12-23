@@ -42,6 +42,15 @@ export const api = {
 
   importAudio: (path: string, enqueue: boolean) =>
     invoke<AppSnapshotDto>("import_audio_file", { path, enqueue }),
+  importVoiceNotes: (
+    notes: { path: string; sender: "participant" | "me" }[],
+    enqueue: boolean,
+  ) =>
+    invoke<{
+      snapshot: AppSnapshotDto;
+      joined_count: number;
+      failures: { file_name: string; reason: string }[];
+    }>("import_voice_notes", { notes, enqueue }),
   enqueueTranscription: (jobId: string) =>
     invoke<AppSnapshotDto>("enqueue_transcription", { jobId }),
   setQueueMode: (mode: QueueMode) => invoke<AppSnapshotDto>("set_queue_mode", { mode }),
