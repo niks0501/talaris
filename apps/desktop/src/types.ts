@@ -13,6 +13,8 @@ export interface SettingsDto {
   last_export_format: ExportFormat;
   desktop_glass: boolean;
   input_device?: string | null;
+  mic_setup_done?: boolean;
+  tips_seen?: string[];
 }
 
 export interface InputDeviceInfoDto {
@@ -89,6 +91,8 @@ export interface AppSnapshotDto {
   models_root: string;
   jobs_root_sync_warning: string | null;
   last_error: string | null;
+  bundled_speech_ready?: boolean;
+  engine_ready?: boolean;
 }
 
 export interface MarkDto {

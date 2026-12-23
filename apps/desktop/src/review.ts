@@ -5,6 +5,7 @@ import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { bendGlass } from "./glass";
 import { type ReviewMenuKind, type ReviewToast, type ReviewUiState, renderReviewHtml } from "./review-view";
+import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
 import type { AppSnapshotDto, ExportFormat } from "./types";
 
 const rootEl = document.getElementById("review-root");
@@ -31,6 +32,8 @@ const ui: ReviewUiState = {
   activeTurnIndex: null,
   showMarkedOnly: false,
   aiOpen: false,
+  helpOpen: false,
+  isPractice: false,
   selectedAiHighlights: new Set<number>(),
   redactions: [],
   aiPreviewText: "",
@@ -178,7 +181,7 @@ function render(): void {
   const focusAction = active?.dataset.action || null;
   const prevScroll = root.querySelector<HTMLElement>(".rev-scroll")?.scrollTop ?? 0;
 
-  root.classList.toggle("has-side", ui.aiOpen && ui.view === "detail");
+  root.classList.toggle("has-side", Boolean(ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.innerHTML = renderReviewHtml(snapshot, ui, { light: logoLight, dark: logoDark });
 
   const nextScroll = root.querySelector<HTMLElement>(".rev-scroll");
@@ -230,11 +233,28 @@ function toggleMenu(kind: NonNullable<ReviewMenuKind>, anchor: HTMLElement): voi
 async function selectJob(jobId: string): Promise<void> {
   try {
     ui.errorMessage = null;
-    if (ui.detail) {
+    if (ui.detail && !ui.isPractice) {
       playPositions.set(ui.detail.job_id, ui.activePlayMs);
     }
     stopPlaybackTicker();
-    api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) api.stopPlayback().catch(() => {});
+    if (jobId === PRACTICE_JOB_ID) {
+      ui.isPractice = true;
+      ui.selectedJobId = PRACTICE_JOB_ID;
+      ui.detail = createPracticeDetail();
+      ui.view = "detail";
+      ui.aiOpen = false;
+      ui.helpOpen = false;
+      ui.menu = null;
+      ui.selectedTurnIndex = null;
+      ui.fixingBoundary = false;
+      ui.showMarkedOnly = false;
+      ui.activePlayMs = 0;
+      ui.activeTurnIndex = null;
+      render();
+      return;
+    }
+    ui.isPractice = false;
     if (ui.selectedJobId !== jobId) {
       ui.selectedAiHighlights.clear();
       invalidateAiPreview("Choose checked quotes, then update the preview.");
@@ -330,15 +350,75 @@ async function previewAi(): Promise<void> {
 async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (!snapshot) return;
 
+  if (action === "toggle-help") {
+    ui.menu = null;
+    ui.helpOpen = !ui.helpOpen;
+    if (ui.helpOpen) ui.aiOpen = false;
+    render();
+    return;
+  }
+
+  if (action === "open-practice") {
+    ui.helpOpen = false;
+    await selectJob(PRACTICE_JOB_ID);
+    return;
+  }
+
+  if (action === "open-notes-folder") {
+    await api.openNotesFolder().catch((e) => showError(String(e)));
+    return;
+  }
+
+  if (action === "reset-tips") {
+    try {
+      snapshot = await api.saveSettings({ ...snapshot.settings, tips_seen: [] });
+      showToast({ message: "The tips are back", iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "start-record-from-review") {
+    ui.helpOpen = false;
+    try {
+      snapshot = await api.startRecording();
+      showToast({ message: "Recording started.", iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "import-audio-review") {
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: "Audio", extensions: ["wav", "m4a", "mp3", "flac", "ogg"] }],
+    });
+    if (!picked) return;
+    const paths = Array.isArray(picked) ? picked : [picked];
+    for (const p of paths) {
+      try {
+        snapshot = await api.importAudio(p, true);
+        showToast({ message: "Imported. Transcribing now", iconName: "circle-check" });
+      } catch (e) {
+        showError(String(e));
+      }
+    }
+    return;
+  }
+
   if (action === "go-list") {
-    if (ui.detail) {
+    if (ui.detail && !ui.isPractice) {
       playPositions.set(ui.detail.job_id, ui.activePlayMs);
     }
     stopPlaybackTicker();
-    api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) api.stopPlayback().catch(() => {});
     ui.view = "list";
+    ui.isPractice = false;
     ui.menu = null;
     ui.aiOpen = false;
+    ui.helpOpen = false;
     ui.deleteDialogOpen = false;
     snapshot = await api.getSnapshot().catch(() => snapshot!);
     render();
@@ -469,6 +549,11 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "select-turn") {
     const idx = Number(el.dataset.turnIndex);
     ui.menu = null;
+    if (!(snapshot.settings.tips_seen ?? []).includes(TIP_IDS.reviewQuote)) {
+      const next = withTipSeen(snapshot.settings, TIP_IDS.reviewQuote);
+      snapshot.settings = next;
+      void api.saveSettings(next).catch(() => {});
+    }
     if (ui.selectedTurnIndex === idx) {
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
@@ -546,6 +631,10 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "play-turn" || action === "play-start") {
     if (!ui.detail || !ui.detail.has_audio) return;
     const startMs = action === "play-start" ? 0 : Number(el.dataset.startMs ?? 0);
+    if (ui.isPractice) {
+      startPlaybackTicker(startMs, 8_000);
+      return;
+    }
     try {
       await api.playFrom(ui.detail.job_id, startMs);
       startPlaybackTicker(startMs);
@@ -558,6 +647,10 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "replay-mark") {
     if (!ui.detail || !ui.detail.has_audio) return;
     const offsetMs = Number(el.dataset.offsetMs ?? 0);
+    if (ui.isPractice) {
+      startPlaybackTicker(Math.max(0, offsetMs - 5000), 10_000);
+      return;
+    }
     try {
       await api.replayMark(ui.detail.job_id, offsetMs);
       startPlaybackTicker(Math.max(0, offsetMs - 5000), 15_000);
@@ -584,13 +677,17 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "player-toggle") {
     if (!ui.detail || !ui.detail.has_audio) return;
     if (ui.isListening) {
-      playPositions.set(ui.detail.job_id, ui.activePlayMs);
+      if (!ui.isPractice) playPositions.set(ui.detail.job_id, ui.activePlayMs);
       stopPlaybackTicker();
-      await api.stopPlayback().catch(() => {});
+      if (!ui.isPractice) await api.stopPlayback().catch(() => {});
       render();
     } else {
+      const startMs = ui.activePlayMs >= ui.detail.duration_ms ? 0 : ui.activePlayMs;
+      if (ui.isPractice) {
+        startPlaybackTicker(startMs);
+        return;
+      }
       try {
-        const startMs = ui.activePlayMs >= ui.detail.duration_ms ? 0 : ui.activePlayMs;
         await api.playFrom(ui.detail.job_id, startMs);
         startPlaybackTicker(startMs);
       } catch (e) {
@@ -634,6 +731,21 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const turnIdx = Number(el.dataset.turnIndex);
     const turn = ui.detail.turns.find((t) => t.index === turnIdx);
     if (!turn) return;
+    if (ui.isPractice) {
+      const nextIdx = ui.detail.highlights.length;
+      ui.detail.highlights.push({
+        index: nextIdx,
+        first: turn.first_word,
+        last: turn.last_word,
+        checked: false,
+        text: turn.text,
+        speaker: turn.speaker,
+        participant_code: turn.participant_code,
+        time_range: `${Math.floor(turn.start_ms / 1000)}s`,
+      });
+      showToast({ message: "Practice quote saved only in this session.", iconName: "quote" });
+      return;
+    }
     try {
       invalidateAiPreview();
       ui.detail = await api.addHighlight(ui.detail.job_id, turn.first_word, turn.last_word, false);
@@ -888,6 +1000,11 @@ root.addEventListener("keydown", (ev) => {
       render();
       return;
     }
+    if (ui.helpOpen) {
+      ui.helpOpen = false;
+      render();
+      return;
+    }
     if (ui.selectedTurnIndex !== null) {
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
@@ -919,7 +1036,7 @@ async function init(): Promise<void> {
   snapshot = await api.getSnapshot();
   await api.onStateChanged((next) => {
     snapshot = next;
-    if (ui.detail) {
+    if (ui.detail && !ui.isPractice) {
       const updated = next.jobs.find((j) => j.job_id === ui.detail!.job_id);
       if (!updated) {
         ui.detail = null;

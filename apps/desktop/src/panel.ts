@@ -14,6 +14,7 @@ import {
   type PanelUiState,
   renderPanelHtml,
 } from "./panel-view";
+import { PRACTICE_JOB_ID, TIP_IDS, withTipSeen } from "./practice";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -178,9 +179,14 @@ async function refreshInputDevices(): Promise<void> {
 
 async function runMicrophoneTest(): Promise<void> {
   if (!snapshot) return;
+  if (!(snapshot.settings.tips_seen ?? []).includes(TIP_IDS.setupMic)) {
+    const next = withTipSeen(snapshot.settings, TIP_IDS.setupMic);
+    snapshot.settings = next;
+    void api.saveSettings(next).catch(() => {});
+  }
   ui.micTestState = "listening";
   ui.micTestPeak = 0;
-  ui.micTestMessage = "Listening for 4 seconds. Say a few words";
+  ui.micTestMessage = "Listening for four seconds. Say a few words";
   render();
   try {
     await refreshInputDevices();
@@ -662,11 +668,57 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "go-models" || action === "go-storage") {
-    const page: PanelSubpage = action === "go-models" ? "models" : "storage";
+  if (action === "go-models" || action === "go-storage" || action === "go-help") {
+    const page: PanelSubpage =
+      action === "go-models" ? "models" : action === "go-storage" ? "storage" : "help";
     ui.sub.push(page);
     render();
-    void refreshModels();
+    if (page !== "help") void refreshModels();
+    return;
+  }
+
+  if (action === "go-list-tab" || action === "go-record-tab") {
+    ui.tab = action === "go-list-tab" ? "list" : "rec";
+    ui.sub = [];
+    render();
+    return;
+  }
+
+  if (action === "finish-first-run" || action === "skip-first-run") {
+    ui.firstRunDismissed = true;
+    ui.micTestState = "idle";
+    ui.micTestMessage = null;
+    await saveSettingsNow({ mic_setup_done: true });
+    return;
+  }
+
+  if (action === "open-sound-settings") {
+    await api.openWindowsSoundSettings().catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
+  if (action === "open-practice") {
+    await api.openReviewWindow(PRACTICE_JOB_ID).catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
+  if (action === "open-notes-folder") {
+    await api.openNotesFolder().catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
+  if (action === "reset-tips") {
+    const ok = await saveSettingsNow({ tips_seen: [] });
+    if (ok) showToast({ message: "The tips are back", iconName: "circle-check" });
     return;
   }
 

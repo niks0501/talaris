@@ -161,7 +161,15 @@ function page(theme: "light" | "dark"): string {
         `<div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("play")}Listen</button><button class="btn btn-sm btn-quiet">${icon("quote")}Quote</button><button class="btn btn-sm btn-quiet">${icon("chevrons-up-down")}Fix the change below</button></div>
       <div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("arrow-down")}Give “families” to P02</button><button class="btn btn-sm btn-quiet">${icon("play")}Hear the change</button><button class="btn btn-sm btn-quiet">${icon("arrow-up")}Take “It” back</button><button class="round round-sm" title="Done" aria-label="Done">${icon("check")}</button></div>`,
     ),
-    group("Empty", onPage(`<div class="empty-state"><b>No interviews yet</b>Record one, or drop an audio file here.</div>`)),
+    group("Empty", onPage(`<div class="empty-state"><b>No interviews yet</b>Record one, or drop an audio file here.</div>` +
+      `<div class="empty-ways">
+        <div class="plate empty-way">${icon("mic")}<b>Record an interview</b><p>Talaris turns it into text by itself.</p><button class="btn btn-primary">Start recording</button></div>
+        <div class="plate empty-way">${icon("import")}<b>Bring in audio</b><p>From your phone or a groupmate.</p><button class="btn">Choose audio</button></div>
+        <div class="plate empty-way">${icon("circle-help")}<b>Practice first</b><p>Two minutes, with a sample interview.</p><button class="btn">Practice</button></div>
+      </div>`)),
+    group("Tip and help", onPage(`<p class="tip-pill">${icon("mic")}Press Test and say a few words.</p>
+      <div class="welcome-big-mic">${icon("mic")}</div>
+      <div class="welcome-big-mic is-warn">${icon("triangle-alert")}</div>`)),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }

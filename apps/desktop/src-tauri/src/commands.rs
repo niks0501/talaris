@@ -59,6 +59,8 @@ pub struct AppSnapshotDto {
     pub models_root: String,
     pub jobs_root_sync_warning: Option<String>,
     pub last_error: Option<String>,
+    pub bundled_speech_ready: bool,
+    pub engine_ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -331,6 +333,11 @@ impl AppState {
         let jobs_bytes = jobs
             .iter()
             .fold(0u64, |acc, j| acc.saturating_add(j.size_bytes));
+        let bundled = storage::bundled_speech_dir();
+        let engine_ready =
+            storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref()).is_some();
+        let bundled_speech_ready = storage::bundled_engine_path(bundled.as_deref()).is_some()
+            && storage::resolve_model_path(&m_root, bundled.as_deref(), &models::SMALL).is_some();
         AppSnapshotDto {
             settings,
             recording,
@@ -342,6 +349,8 @@ impl AppState {
             models_root: m_root.display().to_string(),
             jobs_root_sync_warning,
             last_error,
+            bundled_speech_ready,
+            engine_ready,
         }
     }
 
@@ -355,20 +364,21 @@ impl AppState {
         Arc::new(move |_job_dir| {
             #[cfg(windows)]
             {
-                let exe = PathBuf::from(&settings.whisper_cli_path);
-                if settings.whisper_cli_path.trim().is_empty() || !exe.is_file() {
-                    return Err(
-                        "Set the path to local whisper-cli.exe in Settings before transcribing."
-                            .into(),
-                    );
-                }
+                let bundled = storage::bundled_speech_dir();
+                let exe =
+                    storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
+                        .ok_or_else(|| {
+                            "Set the path to local whisper-cli.exe in Settings before transcribing."
+                                .to_string()
+                        })?;
                 let spec = find_model(&settings.model_name).unwrap_or(&models::SMALL);
-                let model_path = models::installed_path(&m_root, spec).ok_or_else(|| {
-                    format!(
-                        "Model {} is not installed. Import it under Review -> Local models.",
-                        spec.name
-                    )
-                })?;
+                let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
+                    .ok_or_else(|| {
+                        format!(
+                            "Model {} is not installed. Add it in Settings under Speech model.",
+                            spec.name
+                        )
+                    })?;
                 let engine =
                     talaris_core::engine::WhisperCli::new(&exe, &model_path, &settings.language)
                         .map_err(|e| e.to_string())?;
@@ -1304,13 +1314,11 @@ pub fn copy_privately(text: String) -> CopyResultDto {
 #[tauri::command]
 pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
     let m_root = models_root(&state.app_root);
-    let safe = storage::preflight_no_network(&m_root).is_ok();
+    let bundled = storage::bundled_speech_dir();
     MODELS
         .into_iter()
         .map(|spec| {
-            let path = safe
-                .then(|| models::installed_path(&m_root, spec))
-                .flatten();
+            let path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec);
             ModelInfoDto {
                 name: spec.name.to_string(),
                 file: spec.file.to_string(),
@@ -1386,6 +1394,42 @@ pub fn delete_job(
 pub fn open_job_folder(state: State<'_, AppState>) -> Result<(), String> {
     let dir = ensure_safe_jobs_root(&state.app_root)?;
     open_folder_in_shell(&dir)
+}
+
+#[tauri::command]
+pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let folder = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .notes_folder
+        .clone();
+    if folder.trim().is_empty() {
+        let dir = ensure_safe_jobs_root(&state.app_root)?;
+        return open_folder_in_shell(&dir);
+    }
+    let dir = PathBuf::from(&folder);
+    storage::preflight_no_network(&dir)?;
+    if !dir.is_dir() {
+        return Err("That saved folder could not be found.".into());
+    }
+    open_folder_in_shell(&dir)
+}
+
+#[tauri::command]
+pub fn open_windows_sound_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/c", "start", "", "ms-settings:sound"])
+            .spawn()
+            .map_err(|e| format!("cannot open Windows sound settings: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows sound settings are only available on Windows".into())
+    }
 }
 
 pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {

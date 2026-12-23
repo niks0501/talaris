@@ -360,3 +360,43 @@ test("Failed interview in Review waiting screen shows plain reason, says sound i
   assert.match(html, /recording is safe/);
   assert.match(html, /Go on/);
 });
+
+test("No interviews state shows Record, Bring in audio, and Practice first", () => {
+  const emptySnap = sampleSnapshot();
+  emptySnap.jobs = [];
+  const html = renderReviewHtml(emptySnap, baseUi({ view: "list" }));
+  assert.match(html, /None on this PC yet/);
+  assert.match(html, /Record an interview/);
+  assert.match(html, /Bring in audio/);
+  assert.match(html, /Practice first/);
+  assert.match(html, /data-action="open-practice"/);
+});
+
+test("Practice interview shows practice notice, no export controls, and Help sheet works", () => {
+  const practiceDetail = sampleDetail({
+    job_id: "__talaris_practice__",
+    interview_id: "P00",
+    display_name: "Practice interview",
+    duration_ms: 118_000,
+  });
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({
+      view: "detail",
+      selectedJobId: "__talaris_practice__",
+      detail: practiceDetail,
+      isPractice: true,
+    }),
+  );
+  assert.match(html, /Two minutes, only for practice\. It never enters your table\./);
+  assert.doesNotMatch(html, /data-action="export-primary"/);
+  assert.doesNotMatch(html, /data-action="open-delete"/);
+
+  const helpHtml = renderReviewHtml(sampleSnapshot(), baseUi({ view: "list", helpOpen: true }));
+  assert.match(helpHtml, /aria-label="Help"/);
+  assert.match(helpHtml, /Your next step/);
+  assert.match(helpHtml, /Keys while checking/);
+  assert.match(helpHtml, /Where things are/);
+  assert.match(helpHtml, /Practice again/);
+  assert.match(helpHtml, /Show the tips again/);
+});

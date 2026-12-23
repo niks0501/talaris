@@ -389,7 +389,12 @@ Glass moves like something with weight: it settles, once. Motion explains where 
 - **Tile.** Icon above a short verb phrase, three to a row, for the ways out of an interview.
 - **Row.** Name, one line of detail, then one trailing item. The whole row is the target.
 - **Notice.** What happened, what is safe or needed, at most two buttons. One at a time. Each problem carries its own heading in plain words. When the microphone stops mid-recording, the notice says when, says the first part is safe and offers Record part 2. When transcription fails, the notice gives the reason, says the recording is safe and offers Go on.
-- **Microphone test.** Four seconds of real level from the chosen input device. It says "Talaris hears you" once a voice level is reached, or "No sound yet" after four silent seconds with the other microphones to try.
+- **Microphone test.** Four seconds of real level from the chosen input device. It says "Talaris hears you" once a voice level is reached, or "No sound yet" after four silent seconds with the other microphones to try and a link to Windows sound settings.
+- **First open.** Keeps the welcome sheet open until the microphone has been tested or skipped. When speech to text is bundled with the installer, it shows ready to use with no file picker step. It offers a two-minute practice interview right below the setup rows.
+- **No interviews.** On Review, three quiet plates side by side: Record an interview, Bring in audio, and Practice first. On narrow widths they stack into one column.
+- **Practice interview.** A two-minute sample interview marked with a notice saying it never enters the theme table, storage count, or exported files.
+- **Help sheet.** Opened from the round `?` button in Review and from Help and practice in Settings. Shows the next step first, then the keys while checking, then where files are kept, plus Practice again and Show the tips again.
+- **Tip.** A short one-time hint beside a control, tinted with the highlight role over canvas. It appears once and leaves once the student performs the action, and can be restored with Show the tips again.
 - **Toast.** Confirms a finished action for five seconds, with Undo when the action can be undone, including taking a quote back.
 - **Alert.** Only for deleting. Names the thing, says it cannot be undone, and makes Cancel the filled button.
 - **Progress ring.** Lives in the interview's own row, with pause beside it. Minutes left appear only after the first chunk finishes, measured on this PC.

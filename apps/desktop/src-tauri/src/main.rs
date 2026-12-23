@@ -455,6 +455,8 @@ fn main() {
             commands::export_portable_job,
             commands::delete_job,
             commands::open_job_folder,
+            commands::open_notes_folder,
+            commands::open_windows_sound_settings,
         ])
         .setup(move |app| {
             if let Some(state) = app.try_state::<AppState>() {
