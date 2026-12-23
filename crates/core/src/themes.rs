@@ -1001,5 +1001,30 @@ mod tests {
         assert!(root.join("INT-9").join(MANIFEST_FILE).is_file());
         assert!(root.join("INT-9").join("marks.json").is_file());
         assert!(!root.join("INT-9").join("marks.lock").exists());
+
+        // Linked source folder (junction on Windows / symlink on Unix) is rejected
+        // without touching the target directory or leaving staging leftovers in root.
+        let linked_target = tmp.path().join("outside_target");
+        fs::create_dir_all(&linked_target).unwrap();
+        let sentinel = linked_target.join("sentinel.txt");
+        fs::write(&sentinel, "untouched").unwrap();
+        let linked_src = tmp.path().join("linked_src");
+        #[cfg(windows)]
+        let link_ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&linked_src)
+            .arg(&linked_target)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        #[cfg(unix)]
+        let link_ok = std::os::unix::fs::symlink(&linked_target, &linked_src).is_ok();
+        if link_ok {
+            let root2 = tmp.path().join("jobs_link_check");
+            fs::create_dir_all(&root2).unwrap();
+            assert!(import_interview_folder(&linked_src, &root2, &[], &[]).is_err());
+            assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
+            assert_eq!(fs::read_dir(&root2).unwrap().count(), 0);
+        }
     }
 }

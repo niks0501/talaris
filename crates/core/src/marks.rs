@@ -434,20 +434,25 @@ mod tests {
             Some(ResumeTarget::KeyMoment(after_fix[0].clone()))
         );
 
-        // Save and reload preserves last_word and pending_moments.
+        // Save and reload preserves last_word, pending_moments, and Continue selection.
         let dir = tempfile::tempdir().unwrap();
         review.save(dir.path()).unwrap();
-        let reloaded = Review::load(dir.path()).unwrap();
+        let mut reloaded = Review::load(dir.path()).unwrap();
         assert_eq!(reloaded.last_word, Some(9));
         assert_eq!(reloaded.pending_moments.len(), review.pending_moments.len());
+        let reloaded_moments = key_moments(&reloaded, &marks, DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            resume_point(&reloaded, &reloaded_moments, None),
+            Some(ResumeTarget::KeyMoment(after_fix[0].clone()))
+        );
 
-        // Locking every moment falls back to persisted review.last_word.
-        for m in &after_fix {
-            let idx = review.add_highlight(m.first_word, m.last_word).unwrap();
-            review.set_checked(idx, true).unwrap();
+        // Locking every moment on the reloaded review falls back to persisted last_word.
+        for m in &reloaded_moments {
+            let idx = reloaded.add_highlight(m.first_word, m.last_word).unwrap();
+            reloaded.set_checked(idx, true).unwrap();
         }
         assert_eq!(
-            resume_point(&review, &after_fix, None),
+            resume_point(&reloaded, &reloaded_moments, None),
             Some(ResumeTarget::LastRead(9))
         );
     }
@@ -555,7 +560,10 @@ mod tests {
     }
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives
-    /// on the real clear-speech JFK fixture (false-positive check only).
+    /// on the real clear-speech JFK fixture, while detecting a low-probability
+    /// 3-token run parsed from the same Whisper-CLI JSON format (note: repo
+    /// ships no real unclear-audio fixture, so positive detection uses a
+    /// perturbed copy of the permitted JFK JSON).
     #[test]
     fn calibrated_threshold_avoids_false_positives_on_real_jfk_fixture() {
         let segments =
@@ -567,6 +575,33 @@ mod tests {
         };
         assert!(review.words.iter().any(|w| w.p.is_some()));
         assert!(key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD).is_empty());
+
+        let mut json: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/jfk.whisper-cli.json"))
+                .unwrap();
+        let mut lowered = 0usize;
+        if let Some(tokens) = json["transcription"][0]["tokens"].as_array_mut() {
+            for tok in tokens {
+                let txt = tok["text"].as_str().unwrap_or("");
+                if !txt.starts_with('[') && txt.trim().chars().any(|c| c.is_alphanumeric()) {
+                    tok["p"] = serde_json::json!(0.20);
+                    lowered += 1;
+                    if lowered == 4 {
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(lowered, 4);
+        let pos_bytes = serde_json::to_vec(&json).unwrap();
+        let pos_segments = parse_whisper_json(&pos_bytes).unwrap();
+        let pos_review = Review {
+            words: merge_chunks(&[(chunk, pos_segments)]).words,
+            ..Review::default()
+        };
+        let detected = key_moments(&pos_review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].source, MomentKind::Unclear);
     }
 
     /// Intent: replacing every word of a pending unclear moment keeps its saved

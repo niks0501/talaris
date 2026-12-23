@@ -2854,4 +2854,66 @@ mod tests {
         review.highlights[1].id = String::new();
         assert!(review.ensure_highlight_ids().is_err());
     }
+
+    /// Intent: inserted and replaced words receive exact bounded timestamps, and
+    /// removing then restoring a highlight round-trips full metadata and masking.
+    #[test]
+    fn edit_timing_and_full_quote_metadata_round_trip() {
+        let mut review = jfk();
+        review.words.truncate(4);
+        let orig_1 = review.words[1].clone();
+        let orig_2 = review.words[2].clone();
+
+        // Replace word 1 with two words: span stays [orig_1.start_ms, orig_1.end_ms]
+        // split by character weight (3 chars for "two", 5 for "words").
+        review.replace_words(1, 1, "two words").unwrap();
+        let span_start = orig_1.start_ms;
+        let span_end = orig_1.end_ms.max(span_start);
+        let split = span_start + (span_end - span_start) * 3 / 8;
+        assert_eq!(review.words[1].start_ms, span_start);
+        assert_eq!(review.words[1].end_ms, split);
+        assert_eq!(review.words[2].start_ms, split);
+        assert_eq!(review.words[2].end_ms, span_end);
+
+        // Insert between "words" (index 2) and "my" (index 3) where there is no
+        // gap: insertion_span anchors the last 100ms of "words".
+        let expected_end = review.words[2].end_ms;
+        assert_eq!(orig_2.start_ms, expected_end);
+        let expected_start = expected_end
+            .saturating_sub(100)
+            .max(review.words[2].start_ms);
+        review.replace_words(2, 3, "words gap my").unwrap();
+        assert_eq!(review.words[3].text, "gap");
+        assert_eq!(review.words[3].start_ms, expected_start);
+        assert_eq!(review.words[3].end_ms, expected_end);
+
+        // Remove and restore a quote preserving id, labels, note, heard, checked, and hidden.
+        let hl_idx = review.add_highlight(0, 3).unwrap();
+        review.highlights[hl_idx].labels = vec!["Theme".into()];
+        review.highlights[hl_idx].note = "keep this note".into();
+        review.highlights[hl_idx].heard = true;
+        review.highlights[hl_idx].checked = true;
+        review.set_hidden(hl_idx, vec![1, 2]).unwrap();
+        let saved = review.highlights[hl_idx].clone();
+        let masked_before: Vec<String> = review
+            .masked_slice(0, 3)
+            .unwrap()
+            .iter()
+            .map(|w| w.text.clone())
+            .collect();
+        assert_eq!(masked_before[1], "[name]");
+        assert_eq!(masked_before[2], "[name]");
+
+        review.remove_highlight(hl_idx).unwrap();
+        assert!(review.highlights.is_empty());
+        review.restore_highlight(0, saved.clone()).unwrap();
+        assert_eq!(review.highlights[0], saved);
+        let masked_after: Vec<String> = review
+            .masked_slice(0, 3)
+            .unwrap()
+            .iter()
+            .map(|w| w.text.clone())
+            .collect();
+        assert_eq!(masked_after, masked_before);
+    }
 }
