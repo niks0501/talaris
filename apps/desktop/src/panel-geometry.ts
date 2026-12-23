@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 // Reports the bounding box and corner radius of every visible floating glass piece so a
 // native desktop-glass layer can align beneath each piece.
 
@@ -67,6 +69,9 @@ export function observeGlassPieces(root: HTMLElement): () => void {
     const pieces = collectGlassPieces(root);
     window.__TALARIS_GLASS_PIECES__ = pieces;
     window.dispatchEvent(new CustomEvent<GlassPieceRect[]>("talaris:glass-pieces", { detail: pieces }));
+    if (window.__TALARIS_DESKTOP_GLASS__) {
+      invoke("set_glass_pieces", { pieces }).catch(() => {});
+    }
   };
 
   const schedule = () => {

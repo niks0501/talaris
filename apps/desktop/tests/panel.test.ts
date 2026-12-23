@@ -15,6 +15,7 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
       language: "auto",
       notes_folder: "C:\\Users\\test\\Notes",
       last_export_format: "docx",
+      desktop_glass: true,
     },
     recording: {
       active: false,
@@ -291,4 +292,17 @@ test("clampCornerRadius never exceeds half the shortest side", () => {
   assert.equal(clampCornerRadius(999, 64, 64), 32);
   assert.equal(clampCornerRadius(32, 372, 200), 32);
   assert.equal(clampCornerRadius(-5, 100, 100), 0);
+});
+
+test("Settings shows the Liquid glass switch reflecting the saved setting", () => {
+  const onHtml = renderPanelHtml(makeSnapshot(), makeUi({ tab: "set" }));
+  assert.match(onHtml, /Liquid glass/);
+  assert.match(onHtml, /Bend the desktop behind the panel/);
+  assert.match(onHtml, /data-action="set-desktop-glass" data-enabled="true" aria-pressed="true"/);
+
+  const offSnap = makeSnapshot();
+  offSnap.settings.desktop_glass = false;
+  const offHtml = renderPanelHtml(offSnap, makeUi({ tab: "set" }));
+  assert.match(offHtml, /Uses the frosted window instead/);
+  assert.match(offHtml, /data-action="set-desktop-glass" data-enabled="false" aria-pressed="true"/);
 });

@@ -97,7 +97,11 @@ function render(): void {
   const nextInner = root.querySelector<HTMLElement>(".sheet-inner");
   if (nextInner && prevScroll > 0) nextInner.scrollTop = prevScroll;
 
-  if (!document.documentElement.classList.contains("frosted") && !document.documentElement.classList.contains("solid")) {
+  if (
+    !document.documentElement.classList.contains("desktop-glass") &&
+    !document.documentElement.classList.contains("frosted") &&
+    !document.documentElement.classList.contains("solid")
+  ) {
     bendGlass(root, { overText: false });
   }
 
@@ -464,6 +468,12 @@ async function handleAction(el: HTMLElement): Promise<void> {
   if (action === "set-mode") {
     const mode = el.dataset.mode as QueueMode;
     setSnapshot(await api.setQueueMode(mode));
+    return;
+  }
+
+  if (action === "set-desktop-glass") {
+    const enabled = el.dataset.enabled === "true";
+    await saveSettingsNow({ desktop_glass: enabled });
     return;
   }
 

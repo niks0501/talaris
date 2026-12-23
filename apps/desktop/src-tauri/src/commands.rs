@@ -19,6 +19,7 @@ use talaris_core::transcript::{RAW_FILE, Review};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::clipboard::{self, CopyResultDto};
+use crate::desktop_glass::{DesktopGlassController, GlassLayerStatus, GlassPiece};
 use crate::queue::{EngineFactory, QueueSnapshotDto, TranscriptionQueue};
 use crate::settings::{QueueMode, Settings};
 use crate::storage::{
@@ -130,6 +131,7 @@ pub struct AppState {
     pub queue: TranscriptionQueue,
     pub active_exports: Arc<Mutex<HashSet<String>>>,
     pub playback: Mutex<Option<Playback>>,
+    pub desktop_glass: Mutex<Option<DesktopGlassController>>,
     pub last_error: Mutex<Option<String>>,
     pub quitting: std::sync::atomic::AtomicBool,
 }
@@ -202,6 +204,7 @@ impl AppState {
             queue: TranscriptionQueue::new(initial_mode),
             active_exports: Arc::new(Mutex::new(HashSet::new())),
             playback: Mutex::new(None),
+            desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup_error),
             quitting: std::sync::atomic::AtomicBool::new(false),
         }
@@ -509,6 +512,43 @@ pub fn hide_panel(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn set_glass_pieces(state: State<'_, AppState>, pieces: Vec<GlassPiece>) {
+    if let Some(controller) = state
+        .desktop_glass
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        controller.update_pieces(pieces);
+    }
+}
+
+#[tauri::command]
+pub fn get_glass_status(state: State<'_, AppState>) -> GlassLayerStatus {
+    if let Some(controller) = state
+        .desktop_glass
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        controller.status()
+    } else {
+        GlassLayerStatus {
+            active: false,
+            mode: if cfg!(windows) {
+                "frosted".into()
+            } else {
+                "solid".into()
+            },
+            reason: None,
+            renders: 0,
+            skipped_frames: 0,
+            dpi_scale: 1.0,
+        }
+    }
+}
+
+#[tauri::command]
 pub async fn open_review_window(app: AppHandle, job_id: Option<String>) -> Result<(), String> {
     crate::show_review_window(&app, job_id)
 }
@@ -713,10 +753,15 @@ pub fn save_settings(
     settings: Settings,
 ) -> Result<AppSnapshotDto, String> {
     settings.validate()?;
-    let (prev_wake, prev_mark) = {
+    let (prev_wake, prev_mark, prev_glass) = {
         let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-        (s.wake_shortcut.clone(), s.mark_shortcut.clone())
+        (
+            s.wake_shortcut.clone(),
+            s.mark_shortcut.clone(),
+            s.desktop_glass,
+        )
     };
+    let next_glass = settings.desktop_glass;
     crate::register_shortcuts_with_rollback(
         &app,
         &settings.wake_shortcut,
@@ -733,6 +778,9 @@ pub fn save_settings(
     state.queue.set_mode(settings.mode);
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
     state.clear_error(&app);
+    if prev_glass != next_glass && app.get_webview_window(crate::PANEL_LABEL).is_some() {
+        let _ = crate::reopen_panel_window(&app);
+    }
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);
     Ok(snap)

@@ -17,6 +17,16 @@ export const api = {
   openJobFolder: () => invoke<void>("open_job_folder"),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
+  setGlassPieces: (pieces: unknown[]) => invoke<void>("set_glass_pieces", { pieces }),
+  getGlassStatus: () =>
+    invoke<{
+      active: boolean;
+      mode: string;
+      reason: string | null;
+      renders: number;
+      skipped_frames: number;
+      dpi_scale: number;
+    }>("get_glass_status"),
   openReviewWindow: (jobId?: string) =>
     invoke<void>("open_review_window", { jobId: jobId ?? null }),
   closeReviewWindow: () => invoke<void>("close_review_window"),
