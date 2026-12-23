@@ -491,9 +491,7 @@ pub fn sanitize_filename_part(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| {
-            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-                || c.is_control()
-            {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
                 ' '
             } else {
                 c
@@ -571,8 +569,8 @@ pub fn write_quote_clip(
 
     let temp = temp_sibling(dest_wav)?;
     {
-        let mut writer = hound::WavWriter::new(temp.as_file().try_clone().at(dest_wav)?, spec)
-            .at(dest_wav)?;
+        let mut writer =
+            hound::WavWriter::new(temp.as_file().try_clone().at(dest_wav)?, spec).at(dest_wav)?;
         reader
             .seek((start_frame * channels).min(u32::MAX as u64) as u32)
             .at(src_wav)?;
@@ -585,11 +583,7 @@ pub fn write_quote_clip(
                 .iter()
                 .any(|&(hs, he)| frame_ms >= hs && frame_ms <= he);
             for _ in 0..channels {
-                let sample = samples
-                    .next()
-                    .transpose()
-                    .at(src_wav)?
-                    .unwrap_or(0);
+                let sample = samples.next().transpose().at(src_wav)?.unwrap_or(0);
                 writer
                     .write_sample(if muted { 0 } else { sample })
                     .at(dest_wav)?;
@@ -647,7 +641,11 @@ pub fn save_defense_proof_pack(
             total_duration_ms += dur;
             clip_count += 1;
             clip_names.insert(
-                (row.key.clone(), q.interview_id.clone(), q.highlight_id.clone()),
+                (
+                    row.key.clone(),
+                    q.interview_id.clone(),
+                    q.highlight_id.clone(),
+                ),
                 file_name,
             );
         }
@@ -879,7 +877,10 @@ mod tests {
         // Header + 2 rows (one per label on the single locked quote).
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3);
-        assert!(lines[0].starts_with("Theme,People,Code,Interview,Start,End,Quote,First words,Note,Locked"));
+        assert!(
+            lines[0]
+                .starts_with("Theme,People,Code,Interview,Start,End,Quote,First words,Note,Locked")
+        );
     }
 
     /// Intent: formula guard prefixes =, +, -, and @.
@@ -968,7 +969,10 @@ mod tests {
         let xml = read_docx_xml(&read_back);
         assert!(xml.contains("<w:tblHeader"), "heading row must repeat");
         assert!(xml.contains("<w:cantSplit"), "rows must not split");
-        assert!(xml.contains("landscape"), "4-column table must be landscape");
+        assert!(
+            xml.contains("landscape"),
+            "4-column table must be landscape"
+        );
         assert!(xml.contains("People"), "People column missing");
         assert!(xml.contains("P01") && xml.contains("P02"));
         assert!(xml.contains("[name]"), "hidden name must be masked");

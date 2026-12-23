@@ -27,8 +27,8 @@ use talaris_core::speaker::{
     swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
 };
 use talaris_core::theme_export::{
-    CLIP_PAD_MS, PROOF_PACK_FOLDER_NAME, SaveErrorKind, THEME_CSV_NAME, THEME_DOCX_NAME,
-    WordsMode, build_theme_export_table, classify_save_error, next_copy_path, render_theme_csv,
+    CLIP_PAD_MS, PROOF_PACK_FOLDER_NAME, SaveErrorKind, THEME_CSV_NAME, THEME_DOCX_NAME, WordsMode,
+    build_theme_export_table, classify_save_error, next_copy_path, render_theme_csv,
     render_theme_docx, save_defense_proof_pack,
 };
 use talaris_core::themes::{
@@ -2862,7 +2862,10 @@ fn theme_save_err(target: &Path, err: &talaris_core::Error) -> ThemeSaveResultDt
 
 fn check_theme_dest_outside_jobs(j_root: &Path, target: &Path) -> Result<(), String> {
     storage::preflight_no_network(target)?;
-    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     if parent.exists()
         && let (Ok(real_root), Ok(real_parent)) =
             (fs::canonicalize(j_root), fs::canonicalize(parent))
