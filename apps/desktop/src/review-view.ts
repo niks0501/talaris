@@ -10,6 +10,7 @@ import {
   progressRingSvg,
   voiceRibbonSvg,
 } from "./panel-view.ts";
+import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -34,7 +35,7 @@ export type ReviewMenuKind =
 
 export interface ReviewToast {
   message: string;
-  iconName?: "circle-check" | "bookmark" | "folder" | "copy" | "rotate-ccw" | "trash-2" | "triangle-alert";
+  iconName?: "circle-check" | "bookmark" | "folder" | "copy" | "quote" | "rotate-ccw" | "trash-2" | "triangle-alert";
   actionLabel?: string;
   actionId?: string;
   isError?: boolean;
@@ -51,6 +52,8 @@ export interface ReviewUiState {
   activeTurnIndex: number | null;
   showMarkedOnly: boolean;
   aiOpen: boolean;
+  helpOpen?: boolean;
+  isPractice?: boolean;
   selectedAiHighlights: Set<number>;
   redactions: string[];
   aiPreviewText: string;
@@ -158,6 +161,8 @@ function turnOverlapsHighlight(turn: TurnDto, hl: HighlightDto): boolean {
 }
 
 function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: ReviewLogos): string {
+  const helpButton = `<button class="round rev-cap-icon" data-action="toggle-help" aria-label="Help" title="Help" aria-pressed="${Boolean(ui.helpOpen)}">${icon("circle-help")}</button>`;
+
   if (ui.view === "list") {
     return `<div class="rev-bar">
       <div class="glass rev-cap">
@@ -167,6 +172,19 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
           <span>Talaris</span>
         </button>
       </div>
+      <span class="grow"></span>
+      <div class="glass rev-cap">${helpButton}</div>
+    </div>`;
+  }
+
+  if (ui.isPractice) {
+    return `<div class="rev-bar">
+      <div class="glass rev-cap">
+        <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
+      </div>
+      <span class="grow"></span>
+      <div class="glass rev-cap">${helpButton}</div>
+      <button class="btn btn-primary rev-single-primary" data-action="go-list">Done</button>
     </div>`;
   }
 
@@ -185,6 +203,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   const rightControls = ready
     ? `<div class="glass rev-cap">
         <button class="rev-cap-btn" data-action="toggle-ai" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
+        ${helpButton}
         <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
       </div>
       <div class="split rev-split">
@@ -193,6 +212,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       </div>`
     : d
       ? `<div class="glass rev-cap">
+          ${helpButton}
           <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
         </div>
         ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
@@ -211,7 +231,26 @@ function renderListPage(snapshot: AppSnapshotDto): string {
   const count = snapshot.jobs.length;
   const body =
     count === 0
-      ? `<div class="empty-state"><b>No interviews yet</b>Record one in the Talaris panel, or drop an audio file there.</div>`
+      ? `<div class="empty-ways">
+          <div class="plate empty-way">
+            ${icon("mic")}
+            <b>Record an interview</b>
+            <p>Talaris turns it into text by itself.</p>
+            <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
+          </div>
+          <div class="plate empty-way">
+            ${icon("import")}
+            <b>Bring in audio</b>
+            <p>From your phone or a groupmate.</p>
+            <button class="btn" data-action="import-audio-review">Choose audio</button>
+          </div>
+          <div class="plate empty-way">
+            ${icon("circle-help")}
+            <b>Practice first</b>
+            <p>Two minutes, with a sample interview.</p>
+            <button class="btn" data-action="open-practice">Practice</button>
+          </div>
+        </div>`
       : `<div class="rev-lib">${snapshot.jobs
           .map((job) => {
             const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
@@ -231,7 +270,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
 
   return `<div class="rev-page">
     <h1 class="rev-display">Interviews</h1>
-    <p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC" : `${count} on this PC`)}</p>
+    <p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC yet" : `${count} on this PC`)}</p>
     ${body}
   </div>`;
 }
@@ -369,9 +408,22 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
           })
           .join("");
 
+  const practiceBanner = ui.isPractice
+    ? `<div class="glass notice practice-notice" role="status">
+        <div class="notice-title">${icon("circle-help")}Practice interview</div>
+        <p class="notice-copy">Two minutes, only for practice. It never enters your table.</p>
+      </div>`
+    : "";
+  const quoteTip =
+    ui.selectedTurnIndex === null && isTipVisible(snapshot.settings, TIP_IDS.reviewQuote)
+      ? `<p class="tip-pill" style="margin-bottom:18px">${icon("quote")}<span>Select a passage to hear it or quote it.</span></p>`
+      : "";
+
   return `<div class="rev-page">
+    ${practiceBanner}
     <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
+    ${quoteTip}
     ${filterNote}
     ${turnsHtml}
   </div>`;
@@ -607,6 +659,68 @@ function renderCopyFallback(ui: ReviewUiState): string {
   </div>`;
 }
 
+function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
+  if (!ui.helpOpen) return "";
+  const nextLabel = ui.isPractice
+    ? "Finish practice"
+    : snapshot.jobs.length === 0
+      ? "Record an interview"
+      : ui.view === "list"
+        ? "Open an interview"
+        : "Back to interviews";
+  const nextAction = ui.isPractice
+    ? "go-list"
+    : snapshot.jobs.length === 0
+      ? "start-record-from-review"
+      : ui.view === "list"
+        ? "toggle-help"
+        : "go-list";
+  const keysHtml = HELP_KEYS.map(
+    (item) => `<div class="row">
+      <div class="grow">${escapeHtml(item.label)}</div>
+      <kbd>${escapeHtml(item.key)}</kbd>
+    </div>`,
+  ).join("");
+
+  return `<aside class="glass thick rev-side" aria-label="Help">
+    <div class="rev-side-head">
+      <h2>Help</h2>
+      <button class="round round-sm" data-action="toggle-help" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">
+      <p class="section-label">Your next step</p>
+      <div class="welcome-actions">
+        <button class="btn btn-primary" data-action="${nextAction}">${escapeHtml(nextLabel)}</button>
+      </div>
+      <p class="section-label">Keys while checking</p>
+      <div class="plate plate-stack help-keys">${keysHtml}</div>
+      <p class="section-label">Where things are</p>
+      <div class="plate plate-stack">
+        <div class="row">
+          ${icon("folder")}
+          <div class="grow">
+            <span class="row-title">Sound and text</span>
+            <span class="row-sub">In the Talaris folder on this PC</span>
+          </div>
+          <button class="btn btn-sm" data-action="open-folder">Open</button>
+        </div>
+        <div class="row">
+          ${icon("folder")}
+          <div class="grow">
+            <span class="row-title">Saved files</span>
+            <span class="row-sub">Where you saved them last</span>
+          </div>
+          <button class="btn btn-sm" data-action="open-notes-folder">Open</button>
+        </div>
+      </div>
+      <div class="welcome-actions">
+        <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice again</span></button>
+        <button class="btn btn-quiet" data-action="reset-tips">Show the tips again</button>
+      </div>
+    </div>
+  </aside>`;
+}
+
 export function renderReviewHtml(
   snapshot: AppSnapshotDto,
   ui: ReviewUiState,
@@ -629,6 +743,7 @@ export function renderReviewHtml(
     ${renderPlayer(ui)}
     ${renderToast(ui)}
     ${renderAiSheet(ui)}
+    ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}
     ${renderDeleteDialog(ui)}`;
 }

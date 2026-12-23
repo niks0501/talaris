@@ -66,6 +66,64 @@ pub fn models_root(app_root: &Path) -> PathBuf {
     app_root.join("models")
 }
 
+/// Returns the bundled speech directory shipped inside the offline installer, if present.
+pub fn bundled_speech_dir() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("TALARIS_BUNDLED_SPEECH_DIR")
+        && !custom.trim().is_empty()
+    {
+        let dir = PathBuf::from(custom);
+        if dir.is_dir() && preflight_no_network(&dir).is_ok() {
+            return Some(dir);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    [
+        exe_dir.join("speech"),
+        exe_dir.join("resources").join("speech"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_dir() && preflight_no_network(candidate).is_ok())
+}
+
+/// Returns the bundled `whisper-cli.exe` path when shipped inside the installer.
+pub fn bundled_engine_path(speech_dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = speech_dir?;
+    let exe = dir.join("whisper-cli.exe");
+    exe.is_file().then_some(exe)
+}
+
+/// Picks the configured speech engine when valid, otherwise falls back to the bundled one.
+pub fn resolve_engine_path(configured: &str, speech_dir: Option<&Path>) -> Option<PathBuf> {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() {
+        let p = PathBuf::from(trimmed);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    bundled_engine_path(speech_dir)
+}
+
+/// Finds a model file in the user's models directory, or in the bundled speech directory.
+pub fn resolve_model_path(
+    models_dir: &Path,
+    bundled_dir: Option<&Path>,
+    spec: &talaris_core::models::ModelSpec,
+) -> Option<PathBuf> {
+    if preflight_no_network(models_dir).is_ok()
+        && let Some(p) = talaris_core::models::installed_path(models_dir, spec)
+    {
+        return Some(p);
+    }
+    if let Some(dir) = bundled_dir
+        && preflight_no_network(dir).is_ok()
+    {
+        return talaris_core::models::installed_path(dir, spec);
+    }
+    None
+}
+
 /// Rejects UNC or remote-drive paths before any filesystem call (`exists`,
 /// `create_dir_all`, `canonicalize`) that could touch a network share.
 pub fn preflight_no_network(path: &Path) -> Result<(), String> {
@@ -482,5 +540,28 @@ mod tests {
         fs::write(dir1.join("extra.bin"), &payload).unwrap();
         let after = dir_size_bytes(&dir1);
         assert_eq!(after, before + 4096);
+    }
+
+    /// Intent: bundled offline speech engine and model are detected cleanly without user setup.
+    #[test]
+    fn resolves_bundled_engine_and_falls_back_to_configured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundled = tmp.path().join("speech");
+        fs::create_dir_all(&bundled).unwrap();
+        let bundled_exe = bundled.join("whisper-cli.exe");
+        fs::write(&bundled_exe, b"stub").unwrap();
+
+        assert_eq!(
+            resolve_engine_path("", Some(&bundled)),
+            Some(bundled_exe.clone())
+        );
+
+        let custom_exe = tmp.path().join("custom-whisper-cli.exe");
+        fs::write(&custom_exe, b"custom").unwrap();
+        assert_eq!(
+            resolve_engine_path(&custom_exe.display().to_string(), Some(&bundled)),
+            Some(custom_exe)
+        );
+        assert_eq!(resolve_engine_path("", None), None);
     }
 }

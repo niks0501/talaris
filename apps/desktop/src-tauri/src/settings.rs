@@ -43,6 +43,10 @@ pub struct Settings {
     pub desktop_glass: bool,
     #[serde(default)]
     pub input_device: Option<String>,
+    #[serde(default)]
+    pub mic_setup_done: bool,
+    #[serde(default)]
+    pub tips_seen: Vec<String>,
 }
 
 impl Default for Settings {
@@ -58,6 +62,8 @@ impl Default for Settings {
             last_export_format: ExportFormat::Docx,
             desktop_glass: true,
             input_device: None,
+            mic_setup_done: false,
+            tips_seen: Vec::new(),
         }
     }
 }
@@ -133,5 +139,26 @@ mod tests {
         settings.mark_shortcut = DEFAULT_MARK_SHORTCUT.to_string();
         settings.language = "   ".to_string();
         assert!(settings.validate().is_err());
+    }
+
+    /// Intent: older settings.json files without mic_setup_done or tips_seen open with defaults.
+    #[test]
+    fn old_settings_json_loads_with_first_open_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = r#"{
+            "wake_shortcut": "Ctrl+Shift+Space",
+            "mark_shortcut": "Ctrl+Shift+M",
+            "mode": "quiet",
+            "whisper_cli_path": "",
+            "model_name": "Small",
+            "language": "auto",
+            "notes_folder": "",
+            "last_export_format": "docx"
+        }"#;
+        std::fs::write(Settings::path(dir.path()), legacy).unwrap();
+        let loaded = Settings::load(dir.path());
+        assert!(!loaded.mic_setup_done);
+        assert!(loaded.tips_seen.is_empty());
+        assert!(loaded.desktop_glass);
     }
 }

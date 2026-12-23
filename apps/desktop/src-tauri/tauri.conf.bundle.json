@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": {
+      "resources/speech/": "speech/",
+      "resources/licenses/": "licenses/"
+    }
+  }
+}

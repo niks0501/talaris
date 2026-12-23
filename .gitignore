@@ -30,6 +30,7 @@ target/
 apps/desktop/node_modules/
 apps/desktop/dist/
 apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/resources/
 
 # Public-domain speech used by the tests
 !crates/core/tests/fixtures/*

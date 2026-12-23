@@ -215,7 +215,7 @@ test("first run shows logo, two setup steps, and visible reason why Test is disa
   assert.match(html, /Welcome to Talaris/);
   assert.match(html, /welcome-logo-light/);
   assert.match(html, /welcome-logo-dark/);
-  assert.match(html, /Add a speech model first/);
+  assert.match(html, /After speech to text is ready/);
   assert.equal(countPrimaryButtons(html), 1);
 });
 
@@ -459,4 +459,59 @@ test("storage displays real jobs_bytes and waiting hides minutes left before fir
     makeUi({ tab: "rec" }),
   );
   assert.match(afterFirst, /about 9 minutes left/);
+});
+
+test("first open stays until microphone is tested or skipped, with bundled speech ready", () => {
+  const readySnap = makeSnapshot({ jobs: [], bundled_speech_ready: true });
+  const welcomeHtml = renderPanelHtml(readySnap, makeUi());
+  assert.match(welcomeHtml, /Came with Talaris, ready to use/);
+  assert.doesNotMatch(welcomeHtml, /Choose file/);
+  assert.match(welcomeHtml, /Press Test and say a few words/);
+  assert.match(welcomeHtml, /Try a practice interview/);
+  assert.match(welcomeHtml, /Skip for now/);
+  assert.equal(countPrimaryButtons(welcomeHtml), 1);
+
+  const heardHtml = renderPanelHtml(
+    readySnap,
+    makeUi({ micTestState: "heard", micTested: true, micTestPeak: 0.5 }),
+  );
+  assert.match(heardHtml, /Talaris hears you/);
+  assert.match(heardHtml, /data-action="finish-first-run">Done<\/button>/);
+
+  const silentHtml = renderPanelHtml(
+    readySnap,
+    makeUi({ micTestState: "silent", micTested: false }),
+  );
+  assert.match(silentHtml, /No sound yet/);
+  assert.match(silentHtml, /Open Windows sound settings/);
+
+  const tipSeenSnap = makeSnapshot({
+    jobs: [],
+    bundled_speech_ready: true,
+    settings: { ...makeSnapshot().settings, tips_seen: ["setup-mic"] },
+  });
+  const noTipHtml = renderPanelHtml(tipSeenSnap, makeUi());
+  assert.doesNotMatch(noTipHtml, /Press Test and say a few words/);
+
+  const doneSnap = makeSnapshot({
+    jobs: [],
+    bundled_speech_ready: true,
+    settings: { ...makeSnapshot().settings, mic_setup_done: true },
+  });
+  const afterHtml = renderPanelHtml(doneSnap, makeUi());
+  assert.doesNotMatch(afterHtml, /Welcome to Talaris/);
+  assert.match(afterHtml, /Start recording/);
+});
+
+test("Settings shows Help and practice and Help subpage lists next step, keys, files, and tips reset", () => {
+  const settingsHtml = renderPanelHtml(makeSnapshot(), makeUi({ tab: "set" }));
+  assert.match(settingsHtml, /Help and practice/);
+
+  const helpHtml = renderPanelHtml(makeSnapshot(), makeUi({ tab: "set", sub: ["help"] }));
+  assert.match(helpHtml, /Your next step/);
+  assert.match(helpHtml, /Keys while checking/);
+  assert.match(helpHtml, /Where things are/);
+  assert.match(helpHtml, /Practice again/);
+  assert.match(helpHtml, /Show the tips again/);
+  assert.equal(countPrimaryButtons(helpHtml), 1);
 });

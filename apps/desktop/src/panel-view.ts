@@ -1,5 +1,6 @@
 import { formatBytes, formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
+import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -18,7 +19,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage";
+export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -226,8 +227,8 @@ export function currentPanelView(ui: PanelUiState): PanelTab | PanelSubpage {
 
 export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {
   if (ui.firstRunDismissed || snapshot.recording.active || snapshot.jobs.length > 0) return false;
-  if (!ui.modelsLoaded) return false;
-  return !ui.models.some((m) => m.installed);
+  if (snapshot.settings.mic_setup_done) return false;
+  return true;
 }
 
 export function voiceRibbonSvg(seed: string, barCount = 16, className = "ribbon"): string {
@@ -386,41 +387,79 @@ function renderOtherMicrophones(snapshot: AppSnapshotDto, ui: PanelUiState): str
 
 function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: PanelLogos): string {
   if (isFirstRun(snapshot, ui)) {
-    const hasModel = ui.models.some((m) => m.installed);
+    const hasModel = Boolean(
+      snapshot.bundled_speech_ready || ui.models.some((m) => m.installed),
+    );
     const micState = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
+
+    if (micState === "heard") {
+      return `<div class="welcome-hero">
+        <div class="welcome-big-mic row-icon-ok">${icon("circle-check")}</div>
+        <h1>Talaris hears you</h1>
+        <p aria-live="polite">This microphone is ready for the interview.</p>
+      </div>
+      <div class="welcome-actions">
+        <button class="btn btn-primary" data-action="finish-first-run">Done</button>
+        <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Try a practice interview</span></button>
+      </div>`;
+    }
+
+    if (micState === "silent") {
+      return `<div class="welcome-hero">
+        <div class="welcome-big-mic is-warn">${icon("triangle-alert")}</div>
+        <h1>No sound yet</h1>
+        <p aria-live="polite">Try another microphone, or check that this one is not muted.</p>
+      </div>
+      ${renderOtherMicrophones(snapshot, ui)}
+      <div class="welcome-actions">
+        <button class="btn btn-primary" data-action="first-run-mic">Test again</button>
+        <button class="btn btn-quiet" data-action="open-sound-settings">Open Windows sound settings</button>
+        <button class="btn btn-quiet" data-action="skip-first-run">Skip for now</button>
+      </div>`;
+    }
+
     const micSub =
       micState === "listening"
-        ? "Listening for 4 seconds. Say a few words"
+        ? "Listening for four seconds. Say a few words"
         : ui.micTestMessage
           ? ui.micTestMessage
           : hasModel
             ? "Say something to check it"
-            : "Add a speech model first";
+            : "After speech to text is ready";
+    const speechSub = hasModel
+      ? "Came with Talaris, ready to use"
+      : "Turns speech into text here";
+    const showMicTip = hasModel && micState === "idle" && isTipVisible(snapshot.settings, TIP_IDS.setupMic);
+
     return `<div class="welcome-hero">
       <img class="welcome-logo welcome-logo-light" src="${escapeHtml(logos.light)}" alt="Talaris" />
       <img class="welcome-logo welcome-logo-dark" src="${escapeHtml(logos.dark)}" alt="Talaris" />
       <h1>Welcome to Talaris</h1>
-      <p>Two steps, then you can record. Nothing leaves this PC.</p>
+      <p>${hasModel ? "One check, then you can record." : "Two steps, then you can record."} Nothing you record leaves this PC.</p>
     </div>
     <div class="plate plate-stack">
       <div class="row">
         <span class="${hasModel ? "row-icon-ok" : ""}">${icon(hasModel ? "circle-check" : "circle-dashed")}</span>
         <div class="grow">
-          <span class="row-title">Speech model</span>
-          <span class="row-sub">${hasModel ? escapeHtml(snapshot.settings.model_name) : "Turns speech into text here"}</span>
+          <span class="row-title">Speech to text</span>
+          <span class="row-sub">${escapeHtml(speechSub)}</span>
         </div>
         ${hasModel ? "" : `<button class="btn btn-sm btn-primary" data-action="first-run-model">Choose file</button>`}
       </div>
       <div class="row">
-        <span class="${micState === "heard" ? "row-icon-ok" : micState === "silent" ? "danger-icon" : ""}">${icon(micState === "heard" ? "circle-check" : micState === "silent" ? "triangle-alert" : "mic")}</span>
+        <span class="${micState === "listening" ? "row-icon-warn" : ""}">${icon("mic")}</span>
         <div class="grow">
           <span class="row-title">Microphone</span>
           <span class="row-sub">${escapeHtml(micSub)}</span>
           ${renderMicTestMeter(ui)}
-          ${renderOtherMicrophones(snapshot, ui)}
         </div>
         <button class="btn btn-sm${hasModel ? " btn-primary" : ""}" data-action="first-run-mic"${hasModel && micState !== "listening" ? "" : " disabled"}>${micState === "listening" ? "Listening" : "Test"}</button>
       </div>
+    </div>
+    ${showMicTip ? `<div class="welcome-center"><p class="tip-pill">${icon("mic")}<span>Press Test and say a few words.</span></p></div>` : ""}
+    <div class="welcome-center">
+      <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Try a practice interview</span></button>
+      <button class="btn btn-quiet" data-action="skip-first-run">Skip for now</button>
     </div>`;
   }
 
@@ -441,7 +480,12 @@ function renderListPage(snapshot: AppSnapshotDto): string {
   let rows = "";
   if (showActive) rows += renderActiveQueueRow(snapshot);
   if (otherJobs.length === 0 && !showActive) {
-    rows = `<div class="empty-state"><b>No interviews yet</b>Record one, or drop an audio file here.</div>`;
+    rows = `<div class="empty-state"><b>No interviews yet</b>Record one, bring in audio, or practise.
+      <div class="welcome-actions" style="margin-top:12px">
+        <button class="btn btn-sm" data-action="import-audio">${icon("import")}<span>Bring in audio</span></button>
+        <button class="btn btn-sm btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice first</span></button>
+      </div>
+    </div>`;
   } else {
     rows += otherJobs
       .map(
@@ -622,6 +666,16 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
   const jobsBytes = snapshot.jobs_bytes ?? 0;
 
   return `${renderSheetHead("Settings")}
+    <div class="plate plate-stack">
+      <button class="row" data-action="go-help">
+        ${icon("circle-help")}
+        <div class="grow">
+          <span class="row-title">Help and practice</span>
+          <span class="row-sub">Your next step, the keys, a sample interview</span>
+        </div>
+        <span class="row-chevron">${icon("chevron-right")}</span>
+      </button>
+    </div>
     <p class="section-label">Microphone</p>
     <div class="plate plate-stack">
       <button class="row" data-action="menu-mic">
@@ -735,6 +789,49 @@ function renderModelsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   return `${renderSheetHead("Speech model", "back")}
     <div class="plate plate-stack" role="radiogroup" aria-label="Speech model">${rows}</div>
     <p class="footnote">Larger models hear more and use more memory.</p>`;
+}
+
+function renderHelpPage(snapshot: AppSnapshotDto): string {
+  const hasJobs = snapshot.jobs.length > 0;
+  const nextLabel = hasJobs ? "Open Interviews" : "Record an interview";
+  const nextAction = hasJobs ? "go-list-tab" : "go-record-tab";
+  const keysHtml = HELP_KEYS.map(
+    (item) => `<div class="row">
+      <div class="grow">${escapeHtml(item.label)}</div>
+      <kbd>${escapeHtml(item.key)}</kbd>
+    </div>`,
+  ).join("");
+
+  return `${renderSheetHead("Help", "back")}
+    <p class="section-label">Your next step</p>
+    <div class="welcome-actions">
+      <button class="btn btn-primary" data-action="${nextAction}">${escapeHtml(nextLabel)}</button>
+    </div>
+    <p class="section-label">Keys while checking</p>
+    <div class="plate plate-stack help-keys">${keysHtml}</div>
+    <p class="section-label">Where things are</p>
+    <div class="plate plate-stack">
+      <div class="row">
+        ${icon("folder")}
+        <div class="grow">
+          <span class="row-title">Sound and text</span>
+          <span class="row-sub">In the Talaris folder on this PC</span>
+        </div>
+        <button class="btn btn-sm" data-action="open-folder">Open</button>
+      </div>
+      <div class="row">
+        ${icon("folder")}
+        <div class="grow">
+          <span class="row-title">Saved files</span>
+          <span class="row-sub">Where you saved them last</span>
+        </div>
+        <button class="btn btn-sm" data-action="open-notes-folder">Open</button>
+      </div>
+    </div>
+    <div class="welcome-actions">
+      <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice again</span></button>
+      <button class="btn btn-quiet" data-action="reset-tips">Show the tips again</button>
+    </div>`;
 }
 
 function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
@@ -970,6 +1067,7 @@ export function renderPanelHtml(
     } else if (view === "set") inner = renderSettingsPage(snapshot, ui);
     else if (view === "models") inner = renderModelsPage(snapshot, ui);
     else if (view === "storage") inner = renderStoragePage(snapshot, ui);
+    else if (view === "help") inner = renderHelpPage(snapshot);
 
     mainPiece = `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
       <div class="sheet-inner${footer ? " has-footer" : ""}">${inner}</div>
