@@ -254,6 +254,7 @@ pub struct JobDetailDto {
     pub last_export_format: Option<ExportFormat>,
     pub word_matches: Vec<talaris_core::my_words::WordMatch>,
     pub applied_word_matches: Vec<talaris_core::my_words::AppliedWordMatch>,
+    pub second_listen: Option<talaris_core::second_listen::SecondListenState>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1550,6 +1551,9 @@ fn build_job_detail_with_words(
         last_export_format: manifest.last_export_format,
         word_matches,
         applied_word_matches,
+        second_listen: talaris_core::second_listen::load_second_listen(&dir)
+            .ok()
+            .flatten(),
     })
 }
 
@@ -1560,6 +1564,259 @@ fn current_my_words(state: &AppState) -> Vec<talaris_core::my_words::MyWordEntry
         .unwrap_or_else(|e| e.into_inner())
         .my_words
         .clone()
+}
+
+#[tauri::command]
+pub fn start_second_listen(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<JobDetailDto, String> {
+    use talaris_core::engine::{Control, Mode, TranscriptionEngine, WhisperCli, whisper_language};
+    use talaris_core::models::{LARGE_V3_TURBO_Q5_0, installed_path};
+    use talaris_core::second_listen::{
+        ListenProof, SecondListenWindowStatus, group_and_order_windows, load_second_listen,
+        next_pending_window, record_window_result, save_second_listen,
+    };
+
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let mut sl_state = load_second_listen(&dir)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+
+    if !settings.second_listen_enabled {
+        sl_state.enabled = false;
+        sl_state.skipped_reason = Some("disabled".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    }
+    if settings.listening_choice == crate::settings::ListeningChoice::Accurate {
+        sl_state.enabled = false;
+        sl_state.skipped_reason = Some("accurate_first_listen".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    }
+    if state
+        .recording
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+    {
+        sl_state.enabled = true;
+        sl_state.paused_reason = Some("recording".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    }
+    if crate::storage::is_low_battery() {
+        sl_state.enabled = true;
+        sl_state.paused_reason = Some("low_battery".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    }
+    if !crate::storage::has_memory_for_accurate(
+        crate::storage::available_memory_bytes(),
+        crate::storage::ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES,
+    ) {
+        sl_state.enabled = true;
+        sl_state.paused_reason = Some("low_memory".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    }
+
+    let models_dir = state.app_root.join("models");
+    let Some(turbo_path) = installed_path(&models_dir, &LARGE_V3_TURBO_Q5_0) else {
+        sl_state.enabled = true;
+        sl_state.skipped_reason = Some("missing_accurate_model".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    };
+    let cli_path = if !settings.whisper_cli_path.trim().is_empty() {
+        PathBuf::from(settings.whisper_cli_path.trim())
+    } else {
+        state.app_root.join("whisper-cli.exe")
+    };
+    if !cli_path.is_file() {
+        sl_state.enabled = true;
+        sl_state.skipped_reason = Some("missing_engine".into());
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        return build_job_detail(&j_root, &job_id);
+    }
+
+    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
+    let _ = &manifest;
+    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let marks = talaris_core::marks::load_marks(&dir).unwrap_or_default();
+    let audio_path = dir.join(AUDIO_FILE);
+    if !audio_path.is_file() {
+        return Err("The sound file for this interview is missing.".into());
+    }
+    let duration_ms = talaris_core::audio::wav_len(&audio_path)
+        .map(talaris_core::audio::samples_to_ms)
+        .unwrap_or(0);
+
+    // Never pass "auto" to the second listen; fall back to "tl" for Taglish.
+    let lang = {
+        let mapped = whisper_language(&settings.language);
+        if mapped.eq_ignore_ascii_case("auto") {
+            "tl".to_string()
+        } else {
+            mapped.to_string()
+        }
+    };
+
+    sl_state.enabled = true;
+    sl_state.paused_reason = None;
+    sl_state.skipped_reason = None;
+    if sl_state.windows.is_empty() {
+        sl_state.windows = group_and_order_windows(
+            &review,
+            &marks,
+            talaris_core::marks::DEFAULT_UNCLEAR_THRESHOLD,
+            duration_ms,
+        );
+    }
+    sl_state.second_proof = Some(ListenProof {
+        model_file: LARGE_V3_TURBO_Q5_0.file.to_string(),
+        model_sha256: LARGE_V3_TURBO_Q5_0.sha256.to_string(),
+        language: lang.clone(),
+        threads: std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1)),
+        quiet_mode: true,
+    });
+    save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+
+    let next_id = next_pending_window(&sl_state);
+    if let Some(win_id) = next_id {
+        let (start_ms, end_ms) = {
+            let win = sl_state
+                .windows
+                .iter_mut()
+                .find(|w| w.id == win_id)
+                .ok_or_else(|| "window missing".to_string())?;
+            win.status = SecondListenWindowStatus::Running;
+            (win.start_ms, win.end_ms)
+        };
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+
+        let clip_dir = dir.join("second_listen_tmp");
+        std::fs::create_dir_all(&clip_dir).map_err(|e| e.to_string())?;
+        let clip_wav = clip_dir.join(format!("win-{win_id}.wav"));
+        let slice_res = (|| -> Result<(), talaris_core::Error> {
+            let total = talaris_core::audio::wav_len(&audio_path)?;
+            let s0 = talaris_core::audio::ms_to_samples(start_ms).min(total);
+            let s1 = talaris_core::audio::ms_to_samples(end_ms)
+                .min(total)
+                .max(s0);
+            let samples = talaris_core::audio::read_samples(&audio_path, s0, s1)?;
+            talaris_core::audio::write_wav(&clip_wav, &samples)
+        })();
+        if let Err(err) = slice_res {
+            if let Some(win) = sl_state.windows.iter_mut().find(|w| w.id == win_id) {
+                win.status = SecondListenWindowStatus::Failed;
+                win.error = Some(err.to_string());
+            }
+            save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+            state.emit_job_changed(&app, &job_id);
+            return build_job_detail(&j_root, &job_id);
+        }
+
+        let engine = WhisperCli::new(&cli_path, &turbo_path, &lang).map_err(|e| e.to_string())?;
+        let control = Control::new(Mode::Quiet);
+        match engine.transcribe(&clip_wav, &control) {
+            Ok(Some(segments)) => {
+                let text = segments
+                    .iter()
+                    .flat_map(|s| s.words.iter().map(|w| w.text.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let _ = record_window_result(&mut sl_state, win_id, &text);
+            }
+            Ok(None) => {
+                if let Some(win) = sl_state.windows.iter_mut().find(|w| w.id == win_id) {
+                    win.status = SecondListenWindowStatus::Pending;
+                }
+            }
+            Err(err) => {
+                if let Some(win) = sl_state.windows.iter_mut().find(|w| w.id == win_id) {
+                    win.status = SecondListenWindowStatus::Failed;
+                    win.error = Some(err.to_string());
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&clip_wav);
+        save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+        state.emit_job_changed(&app, &job_id);
+    }
+
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn mark_second_listen_heard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    window_id: usize,
+    side: String,
+) -> Result<JobDetailDto, String> {
+    use talaris_core::second_listen::{load_second_listen, save_second_listen};
+
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut sl_state = load_second_listen(&dir)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Second listen data was not found for this interview.".to_string())?;
+    let win = sl_state
+        .windows
+        .iter_mut()
+        .find(|w| w.id == window_id)
+        .ok_or_else(|| "Second listen window was not found.".to_string())?;
+    match side.as_str() {
+        "first" => win.heard_first = true,
+        "second" => win.heard_second = true,
+        _ => return Err("side must be 'first' or 'second'".into()),
+    }
+    save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn choose_second_listen(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    window_id: usize,
+    choice: String,
+) -> Result<JobDetailDto, String> {
+    use talaris_core::second_listen::{
+        SecondListenDecision, apply_second_listen_choice, load_second_listen, save_second_listen,
+    };
+
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let mut sl_state = load_second_listen(&dir)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Second listen data was not found for this interview.".to_string())?;
+    let decision = match choice.as_str() {
+        "first" => SecondListenDecision::First,
+        "second" => SecondListenDecision::Second,
+        _ => return Err("choice must be 'first' or 'second'".into()),
+    };
+    apply_second_listen_choice(&mut review, &mut sl_state, window_id, decision)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
 }
 
 #[tauri::command]
@@ -3008,6 +3265,8 @@ mod tests {
                         end_ms: (cursor as u64) * 200 + 180,
                         segment: 0,
                         speaker: Some("S1".into()),
+                        speaker_source: None,
+                        speaker_unsure: false,
                         p: Some(0.95),
                     });
                     cursor += 1;

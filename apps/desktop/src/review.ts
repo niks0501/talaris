@@ -1404,6 +1404,44 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "sl-hear") {
+    if (!ui.detail) return;
+    const winId = Number(el.dataset.windowId);
+    const side = el.dataset.side === "second" ? "second" : "first";
+    const win = ui.detail.second_listen?.windows.find((w) => w.id === winId);
+    if (!win) return;
+    ui.secondListenSelection = { ...(ui.secondListenSelection ?? {}), [winId]: side };
+    try {
+      if (ui.detail.has_audio) {
+        await api.playRange(ui.detail.job_id, win.start_ms, win.end_ms);
+      }
+      ui.detail = await api.markSecondListenHeard(ui.detail.job_id, winId, side);
+      render();
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "sl-choose") {
+    if (!ui.detail) return;
+    const winId = Number(el.dataset.windowId);
+    const choice = el.dataset.choice === "second" ? "second" : el.dataset.choice === "first" ? "first" : null;
+    if (!choice) return;
+    try {
+      invalidateAiPreview();
+      ui.detail = await api.chooseSecondListen(ui.detail.job_id, winId, choice);
+      showToast({
+        message: choice === "second" ? "Second listen applied. First words kept." : "Kept first listen.",
+        iconName: "circle-check",
+      });
+      render();
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
   if (action === "undo-fix") {
     if (!ui.detail) return;
     const fixIdx = Number(el.dataset.fixIndex);
@@ -2361,6 +2399,34 @@ root.addEventListener("keydown", (ev) => {
     if (k === "enter" && heard && target?.dataset.action !== "refuse-current-match" && target?.dataset.action !== "play-current-match") {
       ev.preventDefault();
       void acceptCurrentWordMatch();
+      return;
+    }
+  }
+
+  if (
+    (ev.key === "1" || ev.key === "2") &&
+    !ev.ctrlKey &&
+    !ev.metaKey &&
+    !ev.altKey &&
+    !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+    ui.detail &&
+    ui.selectedTurnIndex !== null
+  ) {
+    const win = ui.detail.second_listen?.windows.find(
+      (w) =>
+        w.status === "done" &&
+        w.outcome &&
+        w.outcome !== "agree" &&
+        w.decision === "none" &&
+        w.turn_indices.includes(ui.selectedTurnIndex!),
+    );
+    if (win) {
+      ev.preventDefault();
+      const side = ev.key === "1" ? "first" : "second";
+      const btn = root.querySelector<HTMLElement>(
+        `[data-action="sl-hear"][data-window-id="${win.id}"][data-side="${side}"]`,
+      );
+      if (btn) void handleAction("sl-hear", btn);
       return;
     }
   }

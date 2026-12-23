@@ -15,6 +15,7 @@ pub mod models;
 pub mod my_words;
 pub mod playback;
 pub mod recording;
+pub mod second_listen;
 pub mod speaker;
 pub mod themes;
 pub mod transcript;

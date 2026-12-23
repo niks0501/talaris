@@ -180,6 +180,28 @@ pub fn has_memory_for_accurate(free_bytes: Option<u64>, min_bytes: u64) -> bool 
     free_bytes.is_none_or(|free| free >= min_bytes)
 }
 
+/// True when the PC is running on battery and charge is at or below 20%.
+#[cfg(windows)]
+pub fn is_low_battery() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+
+    let mut status = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut status).is_err() } {
+        return false;
+    }
+    // ACLineStatus == 0 means offline (on battery); 255 means unknown.
+    if status.ACLineStatus != 0 {
+        return false;
+    }
+    let pct = status.BatteryLifePercent;
+    pct != 255 && pct <= 20
+}
+
+#[cfg(not(windows))]
+pub fn is_low_battery() -> bool {
+    false
+}
+
 /// Finds a model file in the user's models directory, or in the bundled speech directory.
 pub fn resolve_model_path(
     models_dir: &Path,

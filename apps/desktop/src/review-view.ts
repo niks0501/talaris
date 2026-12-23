@@ -95,6 +95,7 @@ export interface ReviewUiState {
   fixDraftText?: string;
   selectedWordRange?: { first: number; last: number } | null;
   heardTurns?: Set<number>;
+  secondListenSelection?: Record<number, "first" | "second">;
   suggestedLabels?: string[];
   askingWhoForTurn?: number | null;
   audioLengthWarning?: string | null;
@@ -483,6 +484,66 @@ function renderWhoScreen(detail: JobDetailDto): string {
   </div>`;
 }
 
+export function secondListenWindowForTurn(detail: JobDetailDto, turnIndex: number) {
+  return (
+    detail.second_listen?.windows.find(
+      (w) => w.status === "done" && w.turn_indices.includes(turnIndex),
+    ) ?? null
+  );
+}
+
+function renderSecondListenCard(
+  turn: TurnDto,
+  detail: JobDetailDto,
+  ui: ReviewUiState,
+): string {
+  const win = secondListenWindowForTurn(detail, turn.index);
+  if (!win || !win.outcome) return "";
+
+  if (win.outcome === "agree") {
+    return `<div class="sl-agree">${icon("circle-check")}<span>Both listens agree</span></div>`;
+  }
+
+  if (win.decision !== "none") {
+    return `<div class="sl-card">
+      <div class="sl-card-head">${icon("circle-check")}<span>${win.decision === "second" ? "Second listen chosen" : "First listen kept"}</span></div>
+      <p class="sl-done-note">${win.decision === "second" ? "First listen kept so you can put it back. Hear again before locking." : "Kept as first heard."}</p>
+    </div>`;
+  }
+
+  const isWhole = win.outcome === "whole_line_diff";
+  const picked = ui.secondListenSelection?.[win.id] ?? null;
+  const firstLabel = isWhole
+    ? win.first_text
+    : (win.diffs.filter((d) => !d.same && d.first_text).map((d) => d.first_text).join(" ") || win.first_text);
+  const secondText = win.second_text ?? "";
+  const secondLabel = isWhole
+    ? secondText
+    : (win.diffs.filter((d) => !d.same && d.second_text).map((d) => d.second_text).join(" ") || secondText);
+  const heardPicked =
+    (picked === "first" && win.heard_first) ||
+    (picked === "second" && win.heard_second);
+  const canPlay = detail.has_audio;
+
+  return `<div class="sl-card" data-sl-window="${win.id}">
+    <div class="sl-card-head">${icon("audio-lines")}<span>${isWhole ? "Two listens differ" : "Two listens, two words"}</span></div>
+    <button class="sl-opt" data-action="sl-hear" data-window-id="${win.id}" data-side="first" aria-pressed="${picked === "first"}"${canPlay ? "" : " disabled"}>
+      ${icon("play")}
+      <span class="sl-opt-body"><b>${escapeHtml(firstLabel)}</b><small>First listen${win.heard_first ? " · Heard" : ""}</small></span>
+      <kbd>1</kbd>
+    </button>
+    <button class="sl-opt" data-action="sl-hear" data-window-id="${win.id}" data-side="second" aria-pressed="${picked === "second"}"${canPlay ? "" : " disabled"}>
+      ${icon("play")}
+      <span class="sl-opt-body"><b>${escapeHtml(secondLabel)}</b><small>Second listen${win.heard_second ? " · Heard" : ""}</small></span>
+      <kbd>2</kbd>
+    </button>
+    <div class="sl-actions">
+      <button class="btn btn-sm" data-action="sl-choose" data-window-id="${win.id}" data-choice="${picked ?? ""}"${picked && heardPicked ? "" : " disabled"}>${icon("check")}<span>${picked === "second" ? "Use second listen" : picked === "first" ? "Keep first listen" : "Use choice"}</span></button>
+    </div>
+    <p class="sl-hint">${picked && heardPicked ? "You heard it. Confirm your choice, or hear the other one." : "Press one to hear it. You decide by ear."}</p>
+  </div>`;
+}
+
 function renderTurnTextContent(
   turn: TurnDto,
   detail: JobDetailDto,
@@ -492,12 +553,20 @@ function renderTurnTextContent(
   const words = turnWords(detail, turn);
   const activeSel = ui.selectedWordRange;
   const activeWord = ui.isListening ? (ui.activeWordIndex ?? null) : null;
+  const slWin = secondListenWindowForTurn(detail, turn.index);
+  const diffWordIndices = new Set<number>();
+  if (slWin && slWin.outcome === "diff" && slWin.decision === "none") {
+    for (const d of slWin.diffs) {
+      if (!d.same && d.first_word_index !== null) diffWordIndices.add(d.first_word_index);
+    }
+  }
   if (words.length === 0) return highlightTurnText(turn.text, turnHighlights);
 
   return words
     .map((w) => {
       const classes = ["rev-word"];
       if (w.unclear) classes.push("is-unclear");
+      if (diffWordIndices.has(w.index)) classes.push("is-diff");
       if (w.fixed) classes.push("is-fixed");
       if (w.hidden) classes.push("is-hidden");
       if (activeWord === w.index) classes.push("is-now");
@@ -517,7 +586,8 @@ function renderMarginCard(
   isSelected: boolean,
 ): string {
   const moment = keyMomentForTurn(detail, turn.index);
-  if (!hl && !moment && !isSelected) return "";
+  const slHtml = renderSecondListenCard(turn, detail, ui);
+  if (!hl && !moment && !isSelected && !slHtml) return "";
 
   const isLocked = Boolean(hl?.checked);
   const isHeard = Boolean(hl?.heard || ui.heardTurns?.has(turn.index));
@@ -589,6 +659,7 @@ function renderMarginCard(
   return `<div class="rev-card${isSelected ? " is-cur" : ""}">
     <div class="rev-card-head">${lockState}</div>
     ${sourceHint}
+    ${slHtml}
     ${whoPrompt}
     ${chipsHtml || suggestHtml || labelInputHtml ? `<div class="rev-card-chips">${chipsHtml}${suggestHtml}${labelInputHtml}</div>` : ""}
     ${noteHtml}
