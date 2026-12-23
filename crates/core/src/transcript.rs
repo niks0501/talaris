@@ -894,39 +894,44 @@ impl Review {
                     (abs_old_start, abs_old_start + new_len - 1, was)
                 };
 
-                // Snapshot genuine same-turn pending moments before any edit that
-                // introduces [inaudible], skipping temporary markers created by
-                // edits so they never overwrite or revive as original confidence.
-                if new_slice.iter().any(|w| crate::marks::is_inaudible_word(w)) {
-                    if let Some(anchor) =
-                        insertion_anchor(&self.words, abs_old_start, first, line_last)
-                    {
-                        for pm in &self.pending_moments {
-                            let is_current_temp = !overlapping.is_empty()
-                                && is_temp_marker_span(
-                                    pm,
-                                    abs_old_start,
-                                    abs_old_end.saturating_sub(1),
-                                    &was,
-                                    &self.words,
-                                );
-                            let is_sibling_temp = self
-                                .fixes
-                                .iter()
-                                .any(|fx| is_temp_marker_moment(pm, fx, &self.words));
-                            if pm.source == MomentKind::Unclear
-                                && !is_current_temp
-                                && !is_sibling_temp
-                                && (same_turn(&self.words, anchor, pm.first)
-                                    || same_turn(&self.words, anchor, pm.last))
-                                && !carried_saved_pending.iter().any(|e| {
-                                    e.first == pm.first
-                                        && e.last == pm.last
-                                        && e.source == pm.source
-                                })
-                            {
-                                carried_saved_pending.push(pm.clone());
-                            }
+                // Snapshot genuine overlapping or displaced same-turn pending
+                // moments in pre-edit coordinates so Undo restores exact bounds
+                // and original confidence without keeping temporary markers.
+                let introduces_marker =
+                    new_slice.iter().any(|w| crate::marks::is_inaudible_word(w));
+                if introduces_marker || old_len > 0 {
+                    let anchor = introduces_marker
+                        .then(|| insertion_anchor(&self.words, abs_old_start, first, line_last))
+                        .flatten();
+                    for pm in &self.pending_moments {
+                        let overlaps_edit = pm.first < abs_old_end && pm.last >= abs_old_start;
+                        let same_turn_marker = anchor.is_some_and(|a| {
+                            same_turn(&self.words, a, pm.first)
+                                || same_turn(&self.words, a, pm.last)
+                        });
+                        if !(overlaps_edit || same_turn_marker) || pm.source != MomentKind::Unclear
+                        {
+                            continue;
+                        }
+                        let is_current_temp = !overlapping.is_empty()
+                            && is_temp_marker_span(
+                                pm,
+                                abs_old_start,
+                                abs_old_end.saturating_sub(1),
+                                &was,
+                                &self.words,
+                            );
+                        let is_sibling_temp = self
+                            .fixes
+                            .iter()
+                            .any(|fx| is_temp_marker_moment(pm, fx, &self.words));
+                        if !is_current_temp
+                            && !is_sibling_temp
+                            && !carried_saved_pending.iter().any(|e| {
+                                e.first == pm.first && e.last == pm.last && e.source == pm.source
+                            })
+                        {
+                            carried_saved_pending.push(pm.clone());
                         }
                     }
                 }
@@ -1116,8 +1121,17 @@ impl Review {
                     self.highlights
                         .retain(|hl| !(hl.first >= fix.first && hl.last < end));
                 }
-                self.pending_moments
-                    .retain(|pm| !is_temp_marker_moment(pm, &fix, &self.words));
+                let restored_end = fix.first + new_len;
+                let has_saved_in_restored = fix
+                    .saved_pending
+                    .iter()
+                    .any(|sp| sp.first < restored_end && sp.last >= fix.first);
+                self.pending_moments.retain(|pm| {
+                    if has_saved_in_restored && pm.first >= fix.first && pm.last <= fix.last {
+                        return false;
+                    }
+                    !is_temp_marker_moment(pm, &fix, &self.words)
+                });
                 self.words.splice(fix.first..=fix.last, fix.was.clone());
                 self.shift_after_splice(
                     fix.first,
@@ -1641,29 +1655,6 @@ fn merge_highlight_fragment(target: &mut Highlight, first: usize, last: usize, h
     target.heard = false;
 }
 
-fn orig_qualifies_as_pending(orig: &[Word]) -> bool {
-    if orig
-        .iter()
-        .any(|w| crate::marks::is_inaudible_word(&w.text))
-    {
-        return true;
-    }
-    let mut run = 0usize;
-    for w in orig {
-        if w.p
-            .is_some_and(|p| p < crate::marks::DEFAULT_UNCLEAR_THRESHOLD)
-        {
-            run += 1;
-            if run >= 3 {
-                return true;
-            }
-        } else {
-            run = 0;
-        }
-    }
-    false
-}
-
 fn is_temp_marker_span(
     pm: &PendingMoment,
     first: usize,
@@ -1676,9 +1667,6 @@ fn is_temp_marker_span(
     }
     if was.is_empty() {
         return true;
-    }
-    if orig_qualifies_as_pending(was) {
-        return false;
     }
     pm.score == Some(0.0)
         || words[first..=last]

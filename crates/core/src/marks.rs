@@ -484,6 +484,39 @@ mod tests {
             resume_point(&review, &moments, Some(5)),
             Some(ResumeTarget::LastRead(5))
         );
+
+        // Replacing the whole 6-word turn with one marker or one ordinary word,
+        // syncing and undoing must restore the exact 4-word run (1..=4), not 0..=5.
+        for replacement in ["[inaudible]", "fixed"] {
+            let mut r = Review {
+                words: vec![
+                    make_word("clear", 0, 200, 0, Some(0.95)),
+                    make_word("one", 300, 500, 0, Some(0.10)),
+                    make_word("two", 600, 800, 0, Some(0.20)),
+                    make_word("three", 900, 1100, 0, Some(0.30)),
+                    make_word("four", 1200, 1400, 0, Some(0.40)),
+                    make_word("end", 1500, 1700, 0, Some(0.95)),
+                ],
+                ..Review::default()
+            };
+            sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            let fx = r.replace_words(0, 5, replacement).unwrap();
+            sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            r.undo_fix(fx[0]).unwrap();
+            sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            assert_eq!(r.pending_moments.len(), 1);
+            assert_eq!(
+                (r.pending_moments[0].first, r.pending_moments[0].last),
+                (1, 4)
+            );
+            let lock = r.add_highlight(1, 4).unwrap();
+            r.set_checked(lock, true).unwrap();
+            let ms = key_moments(&r, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            assert_eq!(
+                resume_point(&r, &ms, Some(5)),
+                Some(ResumeTarget::LastRead(5))
+            );
+        }
     }
 
     /// Intent: splitting a pending 4-word unclear spot across two speakers keeps
