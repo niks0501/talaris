@@ -1,0 +1,593 @@
+import { formatClock } from "./api.ts";
+import { icon } from "./icons.ts";
+import {
+  EXPORT_FORMATS,
+  escapeHtml,
+  formatExportButtonLabel,
+  pluralize,
+  progressRingSvg,
+  voiceRibbonSvg,
+} from "./panel-view.ts";
+import type {
+  AppSnapshotDto,
+  ExportFormat,
+  HighlightDto,
+  JobDetailDto,
+  JobSummaryDto,
+  TurnDto,
+} from "./types.ts";
+
+export interface ReviewLogos {
+  light: string;
+  dark: string;
+}
+
+const DEFAULT_LOGOS: ReviewLogos = { light: "", dark: "" };
+
+export type ReviewMenuKind =
+  | { type: "fmt" }
+  | { type: "more" }
+  | { type: "speaker"; turnIndex: number }
+  | null;
+
+export interface ReviewToast {
+  message: string;
+  iconName?: "circle-check" | "bookmark" | "folder" | "copy" | "rotate-ccw" | "trash-2" | "triangle-alert";
+  actionLabel?: string;
+  actionId?: string;
+  isError?: boolean;
+}
+
+export interface ReviewUiState {
+  view: "list" | "detail";
+  selectedJobId: string | null;
+  detail: JobDetailDto | null;
+  selectedTurnIndex: number | null;
+  fixingBoundary: boolean;
+  isListening: boolean;
+  activePlayMs: number;
+  activeTurnIndex: number | null;
+  showMarkedOnly: boolean;
+  aiOpen: boolean;
+  selectedAiHighlights: Set<number>;
+  redactions: string[];
+  aiPreviewText: string;
+  aiPreviewReady: boolean;
+  aiPreviewStatus: string;
+  aiCopyFailedText: string | null;
+  copyFailedText: string | null;
+  menu: ReviewMenuKind;
+  menuStyle: string;
+  deleteDialogOpen: boolean;
+  toast: ReviewToast | null;
+  errorMessage: string | null;
+}
+
+const MARK_WINDOW_MS = 10_000;
+
+export function speakerRoleIndex(turn: TurnDto, speakers: string[]): 0 | 1 | 2 {
+  const label = (turn.speaker ?? "").toLowerCase();
+  const code = (turn.participant_code ?? "").toLowerCase();
+  if (label === "interviewer" || code === "int" || (!label && !code)) return 0;
+  const participants = speakers.filter((s) => s.toLowerCase() !== "interviewer");
+  const pos = participants.indexOf(turn.speaker ?? "");
+  if (pos >= 0) return pos % 2 === 0 ? 1 : 2;
+  return 1;
+}
+
+export function speakerDisplayCode(turn: TurnDto): string {
+  return turn.participant_code || turn.speaker || "Speaker";
+}
+
+function durationWord(ms: number): string {
+  const totalSec = Math.max(0, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec} second${totalSec === 1 ? "" : "s"}`;
+  const mins = Math.round(totalSec / 60);
+  return `${mins} minute${mins === 1 ? "" : "s"}`;
+}
+
+function jobSubtitle(job: JobSummaryDto): string {
+  if (job.recording_status === "recording") return "Recording";
+  if (job.transcribing) {
+    const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
+    return `Transcribing, ${pct}%`;
+  }
+  if (job.paused) {
+    const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
+    return `Paused, ${pct}%`;
+  }
+  if (job.queued) return "Waiting to transcribe";
+  const parts: string[] = [durationWord(job.duration_ms)];
+  if (job.mark_count > 0) parts.push(pluralize(job.mark_count, "mark"));
+  if (job.has_raw_transcript) {
+    if (job.checked_highlight_count > 0) parts.push(pluralize(job.checked_highlight_count, "quote"));
+  } else if (job.recording_status === "recovered") {
+    parts.push("Recovered");
+  } else {
+    parts.push("Saved");
+  }
+  return parts.join(", ");
+}
+
+function detailSubtitle(detail: JobDetailDto, summary: JobSummaryDto | undefined): string {
+  const parts: string[] = [durationWord(detail.duration_ms)];
+  const participants = detail.speakers.filter((s) => s.toLowerCase() !== "interviewer").length;
+  if (participants > 0) parts.push(pluralize(participants, "participant"));
+  if (detail.marks.length > 0) parts.push(pluralize(detail.marks.length, "mark"));
+  if (summary?.has_raw_transcript === false && summary.transcribing) {
+    const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
+    parts.push(`Transcribing, ${pct}%`);
+  }
+  return parts.join(", ");
+}
+
+function highlightTurnText(text: string, highlights: HighlightDto[]): string {
+  let out = escapeHtml(text);
+  for (const hl of highlights) {
+    const needle = escapeHtml(hl.text);
+    if (needle && out.includes(needle)) {
+      out = out.replace(needle, `<mark>${needle}</mark>`);
+    }
+  }
+  return out;
+}
+
+function lastWord(text: string): string {
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  return parts[parts.length - 1] ?? "";
+}
+
+function firstWord(text: string): string {
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  return parts[0] ?? "";
+}
+
+function turnOverlapsHighlight(turn: TurnDto, hl: HighlightDto): boolean {
+  return hl.first <= turn.last_word && hl.last >= turn.first_word;
+}
+
+function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: ReviewLogos): string {
+  if (ui.view === "list") {
+    return `<div class="rev-bar">
+      <div class="glass rev-cap">
+        <button class="rev-cap-btn" data-action="go-list" aria-label="Talaris interviews">
+          <img class="rev-logo rev-logo-light" src="${escapeHtml(logos.light)}" alt="" />
+          <img class="rev-logo rev-logo-dark" src="${escapeHtml(logos.dark)}" alt="" />
+          <span>Talaris</span>
+        </button>
+      </div>
+    </div>`;
+  }
+
+  const d = ui.detail;
+  const summary = d ? snapshot.jobs.find((j) => j.job_id === d.job_id) : undefined;
+  const ready = Boolean(d?.has_raw_transcript);
+  const lastFmt: ExportFormat = d?.last_export_format ?? snapshot.settings.last_export_format;
+  const showTranscribe = Boolean(d && d.has_audio && !d.has_raw_transcript && !summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording");
+
+  const rightControls = ready
+    ? `<div class="glass rev-cap">
+        <button class="rev-cap-btn" data-action="toggle-ai" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
+        <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
+      </div>
+      <div class="split rev-split">
+        <button class="btn btn-primary" data-action="export-primary">${escapeHtml(formatExportButtonLabel(lastFmt))}</button>
+        <button class="btn btn-primary" data-action="menu-fmt" aria-label="Other formats and notes folder" title="Other formats and notes folder" aria-expanded="${ui.menu?.type === "fmt"}">${icon("chevron-down")}</button>
+      </div>`
+    : d
+      ? `<div class="glass rev-cap">
+          <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
+        </div>
+        ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused ? "Resume" : "Transcribe"}</button>` : ""}`
+      : "";
+
+  return `<div class="rev-bar">
+    <div class="glass rev-cap">
+      <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
+    </div>
+    <span class="grow"></span>
+    ${rightControls}
+  </div>`;
+}
+
+function renderListPage(snapshot: AppSnapshotDto): string {
+  const count = snapshot.jobs.length;
+  const body =
+    count === 0
+      ? `<div class="empty-state"><b>No interviews yet</b>Record one in the Talaris panel, or drop an audio file there.</div>`
+      : `<div class="rev-lib">${snapshot.jobs
+          .map((job) => {
+            const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
+            const trailing = job.transcribing || job.paused
+              ? progressRingSvg(pct)
+              : `<span class="row-chevron">${icon("chevron-right")}</span>`;
+            return `<button class="rev-lib-row" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
+              ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
+              <div class="grow">
+                <span class="rev-lib-title">${escapeHtml(job.interview_id)}</span>
+                <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job))}</span>
+              </div>
+              ${trailing}
+            </button>`;
+          })
+          .join("")}</div>`;
+
+  return `<div class="rev-page">
+    <h1 class="rev-display">Interviews</h1>
+    <p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC" : `${count} on this PC`)}</p>
+    ${body}
+  </div>`;
+}
+
+function renderTurnBubble(
+  turn: TurnDto,
+  nextTurn: TurnDto | undefined,
+  detail: JobDetailDto,
+  ui: ReviewUiState,
+): string {
+  const canFixBoundary = Boolean(nextTurn && nextTurn.speaker !== turn.speaker);
+  if (ui.fixingBoundary && nextTurn && canFixBoundary) {
+    const nextCode = speakerDisplayCode(nextTurn);
+    const giveWord = lastWord(turn.text);
+    const takeWord = firstWord(nextTurn.text);
+    return `<div class="glass bubble rev-bubble" role="group" aria-label="Fix the speaker change">
+      <button data-action="move-word-next" data-turn-index="${turn.index}"${giveWord ? "" : " disabled"}>${icon("arrow-down")}<span>Give \u201c${escapeHtml(giveWord)}\u201d to ${escapeHtml(nextCode)}</span></button>
+      <button data-action="replay-boundary" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}>${icon("play")}<span>Hear the change</span></button>
+      <button data-action="move-word-prev" data-turn-index="${turn.index}"${takeWord ? "" : " disabled"}>${icon("arrow-up")}<span>Take \u201c${escapeHtml(takeWord)}\u201d back</span></button>
+      <button data-action="toggle-fix" aria-label="Done" title="Done">${icon("check")}</button>
+    </div>`;
+  }
+
+  return `<div class="glass bubble rev-bubble" role="group" aria-label="This passage">
+    <button data-action="play-turn" data-start-ms="${turn.start_ms}" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}>${icon("play")}<span>Listen</span></button>
+    <button data-action="quote-turn" data-turn-index="${turn.index}">${icon("quote")}<span>Quote</span></button>
+    ${canFixBoundary ? `<button data-action="toggle-fix">${icon("chevrons-up-down")}<span>Fix the change below</span></button>` : ""}
+  </div>`;
+}
+
+function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
+  const d = ui.detail;
+  if (!d) return renderListPage(snapshot);
+  const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
+
+  // Screen 7: Still transcribing / no transcript yet
+  if (!d.has_raw_transcript) {
+    let statusLine = "No transcript yet. Transcribe it on this PC to read and quote it.";
+    if (summary?.transcribing) {
+      const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
+      statusLine = `Transcribing, ${pct}%. The text appears here when it is ready.`;
+    } else if (summary?.paused) {
+      const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
+      statusLine = `Paused at ${pct}%. Resume transcription to finish the text.`;
+    } else if (summary?.queued) {
+      statusLine = "Waiting to transcribe. The text appears here when it is ready.";
+    }
+
+    const waitAction = d.has_audio
+      ? `<div class="rev-wait-actions">
+          <button class="btn" data-action="play-start">${icon("play")}<span>Listen while you wait</span></button>
+        </div>`
+      : "";
+
+    return `<div class="rev-page">
+      <h1 class="rev-display">${escapeHtml(d.interview_id)}</h1>
+      <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
+      ${waitAction}
+    </div>`;
+  }
+
+  const visibleTurns =
+    ui.showMarkedOnly && d.marks.length > 0
+      ? d.turns.filter((turn) =>
+          d.marks.some(
+            (m) =>
+              turn.end_ms >= Math.max(0, m.offset_ms - MARK_WINDOW_MS) &&
+              turn.start_ms <= m.offset_ms + MARK_WINDOW_MS,
+          ),
+        )
+      : d.turns;
+
+  const filterNote =
+    ui.showMarkedOnly && d.marks.length > 0
+      ? `<div class="rev-filter-note">Showing marked moments only. <button class="btn-link" data-action="toggle-marked-only">Show full transcript</button></div>`
+      : "";
+
+  const turnsHtml =
+    visibleTurns.length === 0
+      ? `<div class="empty-state"><b>No passages match</b>${
+          ui.showMarkedOnly
+            ? "No passages overlap the marked moments. Show the full transcript to read everything."
+            : "This transcript has no words yet."
+        }</div>`
+      : visibleTurns
+          .map((turn) => {
+            const role = speakerRoleIndex(turn, d.speakers);
+            const isQuestion = role === 0;
+            const isSelected = ui.selectedTurnIndex === turn.index;
+            const isNow = ui.isListening && ui.activeTurnIndex === turn.index;
+            const nextTurn = d.turns.find((t) => t.index === turn.index + 1);
+            const turnHighlights = d.highlights.filter((h) => turnOverlapsHighlight(turn, h));
+
+            const marginHtml = turnHighlights
+              .map(
+                (hl) => `<div class="rev-margin-item">
+                  <button class="rev-check" role="checkbox" aria-checked="${hl.checked}" data-action="toggle-highlight" data-highlight-index="${hl.index}">
+                    <span class="rev-checkbox">${icon("check")}</span>
+                    <span>${hl.checked ? "Checked quote" : "Check by ear"}</span>
+                  </button>
+                  ${
+                    hl.checked
+                      ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>`
+                      : `<p class="rev-margin-hint">Listen, then tick it to copy.</p>`
+                  }
+                </div>`,
+              )
+              .join("");
+
+            return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
+              <div class="rev-turn-main">
+                <button class="who who-${role} rev-who" data-action="menu-speaker" data-turn-index="${turn.index}" title="Change speaker">
+                  <span>${escapeHtml(speakerDisplayCode(turn))}</span>
+                  <time class="mono">${formatClock(turn.start_ms)}</time>
+                </button>
+                <button class="rev-text ${isQuestion ? "question" : "answer"}" data-action="select-turn" data-turn-index="${turn.index}" aria-expanded="${isSelected}">${highlightTurnText(turn.text, turnHighlights)}</button>
+                ${isSelected ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
+              </div>
+              <div class="rev-margin">${marginHtml}</div>
+            </div>`;
+          })
+          .join("");
+
+  return `<div class="rev-page">
+    <h1 class="rev-display">${escapeHtml(d.interview_id)}</h1>
+    <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
+    ${filterNote}
+    ${turnsHtml}
+  </div>`;
+}
+
+function renderPlayer(ui: ReviewUiState): string {
+  const d = ui.detail;
+  if (ui.view !== "detail" || !d) return "";
+  const duration = Math.max(1, d.duration_ms);
+  const progressPct = Math.max(0, Math.min(100, (ui.activePlayMs / duration) * 100));
+
+  const pinsHtml = d.has_raw_transcript
+    ? d.marks
+        .map((mark, idx) => {
+          const left = Math.max(0, Math.min(100, (mark.offset_ms / duration) * 100));
+          return `<button class="pin rev-pin" data-action="replay-mark" data-offset-ms="${mark.offset_ms}" style="left:${left.toFixed(2)}%" aria-label="Moment ${idx + 1}, ${formatClock(mark.offset_ms)}" title="Moment ${idx + 1}, ${formatClock(mark.offset_ms)}"${d.has_audio ? "" : " disabled"}>${icon("bookmark")}</button>`;
+        })
+        .join("")
+    : "";
+
+  return `<div class="glass player rev-player" role="group" aria-label="Player">
+    <button class="play" data-action="player-toggle" aria-label="${ui.isListening ? "Pause" : "Play"}" title="${ui.isListening ? "Pause" : "Play"}"${d.has_audio ? "" : " disabled"}>${icon(ui.isListening ? "pause" : "play")}</button>
+    <div class="track rev-track">
+      <button class="rev-seek" data-action="player-seek" aria-label="Interview timeline, click to jump"${d.has_audio ? "" : " disabled"}>
+        ${voiceRibbonSvg(d.job_id, 110, "ribbon")}
+      </button>
+      ${pinsHtml}
+      <i class="playhead rev-playhead" style="left:${progressPct.toFixed(2)}%"></i>
+    </div>
+    <time class="mono">${formatClock(ui.activePlayMs)} / ${formatClock(d.duration_ms)}</time>
+  </div>`;
+}
+
+function renderAiSheet(ui: ReviewUiState): string {
+  if (!ui.aiOpen || ui.view !== "detail" || !ui.detail) return "";
+  const checked = ui.detail.highlights.filter((h) => h.checked);
+
+  const quotesHtml =
+    checked.length === 0
+      ? `<div class="empty-state">Check a quote by ear first to include it here.</div>`
+      : checked
+          .map((hl) => {
+            const isChecked = ui.selectedAiHighlights.has(hl.index);
+            return `<label class="row rev-ai-row">
+              <input type="checkbox" data-ai-highlight="${hl.index}"${isChecked ? " checked" : ""} />
+              <div class="grow">
+                <span class="panel-quote-text">${escapeHtml(hl.text)}</span>
+                <span class="row-sub">${escapeHtml(`${hl.participant_code ?? hl.speaker ?? "Speaker"} · ${hl.time_range}`)}</span>
+              </div>
+            </label>`;
+          })
+          .join("");
+
+  const tagsHtml = ui.redactions
+    .map(
+      (term, idx) =>
+        `<button class="tag" data-action="remove-redaction" data-index="${idx}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
+    )
+    .join("");
+
+  const copyFailHtml = ui.aiCopyFailedText
+    ? `<div class="plate plate-stack">
+        <div class="warning">
+          ${icon("triangle-alert")}
+          <div class="grow">
+            <span class="row-title">Windows did not accept the copy</span>
+            <span class="row-sub">The text stays visible below so you can copy it manually.</span>
+          </div>
+        </div>
+        <div class="panel-textarea-wrap">
+          <textarea readonly rows="4" aria-label="AI chat text kept visible after copy failure">${escapeHtml(ui.aiCopyFailedText)}</textarea>
+        </div>
+      </div>`
+    : "";
+
+  const quoteCount = ui.selectedAiHighlights.size;
+  const wordCount = ui.redactions.length;
+  const footerStatus = ui.aiPreviewReady
+    ? `${pluralize(quoteCount, "quote")}, ${pluralize(wordCount, "word")} hidden`
+    : ui.aiPreviewStatus || "Preview before copying";
+
+  return `<aside class="glass thick rev-side" aria-label="Prepare for AI chat">
+    <div class="rev-side-head">
+      <h2>AI chat</h2>
+      <button class="round round-sm" data-action="toggle-ai" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">
+      <div class="plate plate-stack">
+        <div class="warning">
+          ${icon("triangle-alert")}
+          <div class="grow">
+            <span class="row-title">This text leaves your PC when you paste it</span>
+            <span class="row-sub">Redaction only removes listed words, emails, and long numbers.</span>
+          </div>
+        </div>
+      </div>
+      ${copyFailHtml}
+      <p class="section-label">Quotes to include</p>
+      <div class="plate plate-stack">${quotesHtml}</div>
+      <p class="section-label">Words to hide</p>
+      <div class="plate plate-stack">
+        <div class="tags">
+          ${tagsHtml}
+          <input id="rev-ai-redaction-input" type="text" placeholder="Add a name" aria-label="Add a word to hide" />
+        </div>
+      </div>
+      <div class="rev-side-preview-head">
+        <p class="section-label">Preview</p>
+        <button class="btn btn-sm" data-action="preview-ai">Update preview</button>
+      </div>
+      <div class="plate plate-stack">
+        <div class="preview" tabindex="0" aria-label="Redacted AI chat preview">${escapeHtml(ui.aiPreviewText || ui.aiPreviewStatus || "Choose checked quotes, then update the preview.")}</div>
+      </div>
+    </div>
+    <div class="rev-side-footer">
+      <span>${escapeHtml(footerStatus)}</span>
+      <button class="btn btn-primary" data-action="copy-ai"${ui.aiPreviewReady ? "" : " disabled"}>Copy</button>
+    </div>
+  </aside>`;
+}
+
+function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
+  if (!ui.menu) return "";
+  let body = "";
+
+  if (ui.menu.type === "fmt") {
+    const notesName = snapshot.settings.notes_folder
+      ? snapshot.settings.notes_folder.split(/[\\/]/).pop() || snapshot.settings.notes_folder
+      : "Choose folder";
+    body = `${EXPORT_FORMATS.map(
+      (item) => `<button role="menuitem" data-action="export-format" data-format="${item.format}">
+        <span class="panel-menu-icon-spacer"></span>${escapeHtml(item.label)}<small>${escapeHtml(item.ext)}</small>
+      </button>`,
+    ).join("")}
+    <hr />
+    <button role="menuitem" data-action="pick-notes-folder">${icon("folder")}<span>Notes folder</span><small>${escapeHtml(notesName)}</small></button>`;
+  } else if (ui.menu.type === "more") {
+    const hasMarks = Boolean(ui.detail && ui.detail.marks.length > 0 && ui.detail.has_raw_transcript);
+    const hasAudio = Boolean(ui.detail?.has_audio && !ui.detail.has_raw_transcript);
+    body = `<button role="menuitem" data-action="open-folder">${icon("folder")}<span>Open interview folder</span></button>
+      <button role="menuitem" data-action="export-portable">${icon("copy")}<span>Copy interview to a folder</span></button>
+      ${hasMarks ? `<button role="menuitem" data-action="toggle-marked-only">${ui.showMarkedOnly ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}<span>Marked moments only</span></button>` : ""}
+      ${hasAudio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe audio</span></button>` : ""}
+      <hr />
+      <button role="menuitem" class="rev-menu-danger" data-action="open-delete">${icon("trash-2")}<span>Delete interview</span></button>`;
+  } else if (ui.menu.type === "speaker" && ui.detail) {
+    const turnIndex = ui.menu.turnIndex;
+    const turn = ui.detail.turns.find((t) => t.index === turnIndex);
+    if (!turn) return "";
+    const options = ["Interviewer", "Participant 1", "Participant 2", ...ui.detail.speakers];
+    const uniqueOptions = [...new Set(options)];
+    const currentLabel = turn.speaker ?? "Interviewer";
+    const currentCode = ui.detail.participant_codes[currentLabel] ?? "";
+
+    body = `<p class="section-label">Who is speaking</p>
+      ${uniqueOptions
+        .map((label) => {
+          const active = (turn.speaker ?? "") === label;
+          const code = ui.detail?.participant_codes[label] ?? "";
+          return `<button role="menuitem" data-action="assign-speaker" data-turn-index="${turn.index}" data-speaker="${escapeHtml(label)}">
+            ${active ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}<span>${escapeHtml(label)}</span>${code ? `<small>${escapeHtml(code)}</small>` : ""}
+          </button>`;
+        })
+        .join("")}
+      <hr />
+      <p class="section-label">Code for ${escapeHtml(currentLabel)}</p>
+      <div class="rev-menu-field">
+        <input id="rev-speaker-code-input" type="text" value="${escapeHtml(currentCode)}" placeholder="P01" aria-label="Participant code for ${escapeHtml(currentLabel)}" data-speaker="${escapeHtml(currentLabel)}" />
+        <button class="btn btn-sm" data-action="save-speaker-code" data-speaker="${escapeHtml(currentLabel)}">Save</button>
+      </div>`;
+  }
+
+  return `<div class="glass thick menu panel-menu rev-menu" role="menu" style="${ui.menuStyle}">${body}</div>`;
+}
+
+function renderDeleteDialog(ui: ReviewUiState): string {
+  if (!ui.deleteDialogOpen || !ui.detail) return "";
+  const quoteCount = ui.detail.highlights.length;
+  const quoteWord = quoteCount > 0 ? `, transcript and ${pluralize(quoteCount, "quote")}` : " and transcript";
+  return `<div class="modal-backdrop" role="presentation" data-action="cancel-delete-backdrop">
+    <div class="glass thick modal-card" role="alertdialog" aria-modal="true" aria-labelledby="rev-del-title">
+      <h2 id="rev-del-title">Delete ${escapeHtml(ui.detail.interview_id)}?</h2>
+      <p>The recording${escapeHtml(quoteWord)} are removed from this PC. This cannot be undone.</p>
+      <div class="modal-actions">
+        <button class="btn btn-primary" data-action="cancel-delete">Cancel</button>
+        <button class="btn btn-danger" data-action="confirm-delete">Delete</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderToast(ui: ReviewUiState): string {
+  if (!ui.toast) return "";
+  const iconCls = ui.toast.isError ? "danger-icon" : "ok-icon";
+  return `<div class="glass toast rev-toast" role="${ui.toast.isError ? "alert" : "status"}">
+    ${icon(ui.toast.iconName ?? (ui.toast.isError ? "triangle-alert" : "circle-check")).replace('class="icon"', `class="icon ${iconCls}"`)}
+    <span class="grow">${escapeHtml(ui.toast.message)}</span>
+    ${ui.toast.actionLabel && ui.toast.actionId ? `<button class="btn btn-sm" data-action="${escapeHtml(ui.toast.actionId)}">${escapeHtml(ui.toast.actionLabel)}</button>` : ""}
+  </div>`;
+}
+
+function renderErrorBanner(ui: ReviewUiState): string {
+  if (!ui.errorMessage) return "";
+  return `<div class="rev-error-wrap">
+    <div class="banner banner-danger" role="alert">
+      <span class="banner-title">Something went wrong</span>
+      <span>${escapeHtml(ui.errorMessage)}</span>
+    </div>
+  </div>`;
+}
+
+function renderCopyFallback(ui: ReviewUiState): string {
+  if (!ui.copyFailedText) return "";
+  return `<div class="rev-error-wrap">
+    <div class="banner banner-warn" role="alert">
+      <span class="banner-title">Windows did not accept the copy</span>
+      <span>The text stays visible below so you can copy it manually.</span>
+      <textarea readonly rows="3" aria-label="Text kept visible after copy failure">${escapeHtml(ui.copyFailedText)}</textarea>
+      <div class="banner-actions">
+        <button class="btn btn-sm" data-action="dismiss-copy-fallback">Dismiss</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+export function renderReviewHtml(
+  snapshot: AppSnapshotDto,
+  ui: ReviewUiState,
+  logos: ReviewLogos = DEFAULT_LOGOS,
+): string {
+  const scrollClasses = ["rev-scroll"];
+  if (ui.isListening) scrollClasses.push("is-listening");
+
+  const pageBody =
+    ui.view === "list"
+      ? renderListPage(snapshot)
+      : renderDetailPage(snapshot, ui);
+
+  return `<div class="${scrollClasses.join(" ")}">
+      ${renderErrorBanner(ui)}
+      ${renderCopyFallback(ui)}
+      ${pageBody}
+    </div>
+    ${renderTopBar(snapshot, ui, logos)}
+    ${renderPlayer(ui)}
+    ${renderToast(ui)}
+    ${renderAiSheet(ui)}
+    ${renderMenu(snapshot, ui)}
+    ${renderDeleteDialog(ui)}`;
+}

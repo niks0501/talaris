@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type ReviewUiState, renderReviewHtml, speakerRoleIndex } from "../src/review-view.ts";
+import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
+
+function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
+  return {
+    settings: {
+      wake_shortcut: "Ctrl+Shift+Space",
+      mark_shortcut: "Ctrl+Shift+M",
+      mode: "quiet",
+      whisper_cli_path: "whisper-cli.exe",
+      model_name: "Small",
+      language: "taglish",
+      notes_folder: "C:\\Users\\Demo\\Notes",
+      last_export_format: "docx",
+    },
+    recording: {
+      active: false,
+      job_id: null,
+      interview_id: null,
+      duration_ms: 0,
+      input_level: 0,
+      saved_banner: null,
+      problem: null,
+    },
+    queue: {
+      active_job_id: "int-clinic-04",
+      active_interview_id: "INT-Clinic-04",
+      paused_job_id: null,
+      status: "running",
+      mode: "quiet",
+      done_chunks: 5,
+      total_chunks: 8,
+      queued_job_ids: [],
+      last_error: null,
+    },
+    recovery: [],
+    jobs: [
+      {
+        job_id: "int-market-02",
+        interview_id: "INT-Market-02",
+        recording_status: "finished",
+        duration_ms: 134_000,
+        has_audio: true,
+        has_raw_transcript: true,
+        mark_count: 2,
+        highlight_count: 3,
+        checked_highlight_count: 2,
+        last_export_format: "docx",
+        queued: false,
+        transcribing: false,
+        paused: false,
+        chunks_done: 4,
+        chunks_total: 4,
+      },
+      {
+        job_id: "int-clinic-04",
+        interview_id: "INT-Clinic-04",
+        recording_status: "finished",
+        duration_ms: 920_000,
+        has_audio: true,
+        has_raw_transcript: false,
+        mark_count: 1,
+        highlight_count: 0,
+        checked_highlight_count: 0,
+        last_export_format: null,
+        queued: true,
+        transcribing: true,
+        paused: false,
+        chunks_done: 5,
+        chunks_total: 8,
+      },
+    ],
+    jobs_root: "C:\\Users\\Demo\\jobs",
+    models_root: "C:\\Users\\Demo\\models",
+    jobs_root_sync_warning: null,
+    last_error: null,
+    ...overrides,
+  };
+}
+
+function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
+  return {
+    job_id: "int-market-02",
+    interview_id: "INT-Market-02",
+    duration_ms: 134_000,
+    has_audio: true,
+    has_raw_transcript: true,
+    marks: [
+      { offset_ms: 39_000, created_unix_ms: 1_700_000_039_000 },
+      { offset_ms: 107_000, created_unix_ms: 1_700_000_107_000 },
+    ],
+    turns: [
+      {
+        index: 0,
+        first_word: 0,
+        last_word: 16,
+        speaker: "Interviewer",
+        participant_code: "INT",
+        start_ms: 0,
+        end_ms: 8_500,
+        text: "Thank you for making time today. Can you tell me what happened?",
+        boundary_ms_after: 9_000,
+      },
+      {
+        index: 1,
+        first_word: 17,
+        last_word: 30,
+        speaker: "Participant 1",
+        participant_code: "P01",
+        start_ms: 9_000,
+        end_ms: 33_500,
+        text: "The water reached our knees by six in the morning. So",
+        boundary_ms_after: 34_000,
+      },
+      {
+        index: 2,
+        first_word: 31,
+        last_word: 38,
+        speaker: "Interviewer",
+        participant_code: "INT",
+        start_ms: 34_000,
+        end_ms: 38_500,
+        text: "how long before you could open again?",
+        boundary_ms_after: 39_000,
+      },
+    ],
+    highlights: [
+      {
+        index: 0,
+        first: 17,
+        last: 26,
+        checked: true,
+        text: "The water reached our knees by six in the morning.",
+        speaker: "Participant 1",
+        participant_code: "P01",
+        time_range: "0:09–0:18",
+      },
+      {
+        index: 1,
+        first: 31,
+        last: 38,
+        checked: false,
+        text: "how long before you could open again?",
+        speaker: "Interviewer",
+        participant_code: "INT",
+        time_range: "0:34–0:38",
+      },
+    ],
+    participant_codes: { Interviewer: "INT", "Participant 1": "P01" },
+    speakers: ["Interviewer", "Participant 1"],
+    last_export_format: "docx",
+    ...overrides,
+  };
+}
+
+function baseUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
+  return {
+    view: "list",
+    selectedJobId: null,
+    detail: null,
+    selectedTurnIndex: null,
+    fixingBoundary: false,
+    isListening: false,
+    activePlayMs: 0,
+    activeTurnIndex: null,
+    showMarkedOnly: false,
+    aiOpen: false,
+    selectedAiHighlights: new Set<number>([0]),
+    redactions: ["Aling Rosa"],
+    aiPreviewText: "",
+    aiPreviewReady: false,
+    aiPreviewStatus: "",
+    aiCopyFailedText: null,
+    copyFailedText: null,
+    menu: null,
+    menuStyle: "",
+    deleteDialogOpen: false,
+    toast: null,
+    errorMessage: null,
+    ...overrides,
+  };
+}
+
+test("All interviews page shows logo at top left, no sidebar, and removes Local models and Storage tabs", () => {
+  const html = renderReviewHtml(sampleSnapshot(), baseUi({ view: "list" }), {
+    light: "/logo-light.svg",
+    dark: "/logo-dark.svg",
+  });
+  assert.match(html, /class="rev-logo rev-logo-light"/);
+  assert.match(html, /class="rev-logo rev-logo-dark"/);
+  assert.match(html, /<h1 class="rev-display">Interviews<\/h1>/);
+  assert.match(html, /2 on this PC/);
+  assert.match(html, /INT-Market-02/);
+  assert.match(html, /INT-Clinic-04/);
+  assert.match(html, /class="ring"/);
+  assert.doesNotMatch(html, /Local models/);
+  assert.doesNotMatch(html, /data-tab="storage"/);
+  assert.doesNotMatch(html, /review-sidebar/);
+});
+
+test("Reading page uses quiet questions, larger answers, margin quotes, Save as Word split button and floating player", () => {
+  const html = renderReviewHtml(sampleSnapshot(), baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail() }));
+  assert.match(html, /<h1 class="rev-display">INT-Market-02<\/h1>/);
+  assert.match(html, /class="rev-turn is-ask"/);
+  assert.match(html, /class="rev-text question"/);
+  assert.match(html, /class="rev-text answer"/);
+  assert.match(html, /<mark>The water reached our knees by six in the morning\.<\/mark>/);
+  assert.match(html, /Checked quote/);
+  assert.match(html, /Check by ear/);
+  assert.match(html, /Listen, then tick it to copy\./);
+  assert.match(html, /Save as Word/);
+  assert.match(html, /class="glass player rev-player"/);
+  assert.match(html, /data-action="replay-mark"/);
+  assert.equal(speakerRoleIndex(sampleDetail().turns[0], ["Interviewer", "Participant 1"]), 0);
+  assert.equal(speakerRoleIndex(sampleDetail().turns[1], ["Interviewer", "Participant 1"]), 1);
+});
+
+test("One passage bubble shows Listen, Quote and Fix the change below; fixing swaps to word shift actions", () => {
+  const bubbleHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), selectedTurnIndex: 1 }),
+  );
+  assert.match(bubbleHtml, /<span>Listen<\/span>/);
+  assert.match(bubbleHtml, /<span>Quote<\/span>/);
+  assert.match(bubbleHtml, /<span>Fix the change below<\/span>/);
+
+  const fixHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({
+      view: "detail",
+      selectedJobId: "int-market-02",
+      detail: sampleDetail(),
+      selectedTurnIndex: 1,
+      fixingBoundary: true,
+    }),
+  );
+  assert.match(fixHtml, /Give “So” to INT/);
+  assert.match(fixHtml, /Hear the change/);
+  assert.match(fixHtml, /Take “how” back/);
+});
+
+test("Listening dims non-active passages and marks active turn", () => {
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({
+      view: "detail",
+      selectedJobId: "int-market-02",
+      detail: sampleDetail(),
+      isListening: true,
+      activePlayMs: 12_000,
+      activeTurnIndex: 1,
+    }),
+  );
+  assert.match(html, /class="rev-scroll is-listening"/);
+  assert.match(html, /class="rev-turn is-sel|rev-turn is-now"/);
+  assert.match(html, /aria-label="Pause"/);
+});
+
+test("AI chat sheet stays beside the page, keeps warning visible, and disables Copy until preview is ready", () => {
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), aiOpen: true }),
+  );
+  assert.match(html, /class="glass thick rev-side"/);
+  assert.match(html, /This text leaves your PC when you paste it/);
+  assert.match(html, /Aling Rosa/);
+  assert.match(html, /data-action="copy-ai" disabled/);
+});
+
+test("Still transcribing screen shows progress percentage and Listen while you wait", () => {
+  const pendingDetail = sampleDetail({
+    job_id: "int-clinic-04",
+    interview_id: "INT-Clinic-04",
+    has_raw_transcript: false,
+    turns: [],
+    highlights: [],
+  });
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-clinic-04", detail: pendingDetail }),
+  );
+  assert.match(html, /Transcribing, 63%/);
+  assert.match(html, /Listen while you wait/);
+});
+
+test("Export arrow menu includes other formats and Notes folder; More menu holds Delete opening alert dialog with Cancel filled", () => {
+  const fmtHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), menu: { type: "fmt" } }),
+  );
+  assert.match(fmtHtml, /Markdown/);
+  assert.match(fmtHtml, /Notes folder/);
+
+  const moreHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), menu: { type: "more" } }),
+  );
+  assert.match(moreHtml, /Delete interview/);
+
+  const delHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), deleteDialogOpen: true }),
+  );
+  assert.match(delHtml, /role="alertdialog"/);
+  assert.match(delHtml, /Delete INT-Market-02\?/);
+  assert.match(delHtml, /This cannot be undone\./);
+  assert.match(delHtml, /class="btn btn-primary" data-action="cancel-delete">Cancel<\/button>/);
+  assert.match(delHtml, /class="btn btn-danger" data-action="confirm-delete">Delete<\/button>/);
+});
