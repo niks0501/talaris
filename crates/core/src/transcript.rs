@@ -967,6 +967,8 @@ impl Review {
                 || !old_fx.saved_pending.is_empty();
             if has_snapshots {
                 let own_meta = tagged_meta.iter().find(|(i, _, _, _)| *i == idx).copied();
+                let own_offset = own_meta
+                    .map(|(_, os, oe, ol)| (oe, ol as isize - oe.saturating_sub(os) as isize));
                 let others: Vec<(usize, usize, usize)> = tagged_meta
                     .iter()
                     .filter(|(i, s, e, _)| {
@@ -976,11 +978,13 @@ impl Review {
                                 Some((_, os, oe, _)) if *s == os && *e == oe && *s == *e && *i > idx
                             )
                     })
-                    .map(|(_, s, e, l)| match own_meta {
-                        // A zero-width deletion's snapshots use pre-deletion coordinates,
-                        // so sibling edits at or after its slot sit past the removed run.
-                        Some((_, os, oe, ol)) if os == oe && (*s > os || (*s == os && *e > *s)) => {
-                            (*s + ol, *e + ol, *l)
+                    .map(|(_, s, e, l)| match own_offset {
+                        // A fix's snapshots use restored coordinates, so sibling edits
+                        // at or after its live end shift by restored minus live width.
+                        Some((oe, offset)) if offset != 0 && (*s > oe || (*s == oe && *e > *s)) => {
+                            let ns = (*s as isize + offset).max(0) as usize;
+                            let ne = (*e as isize + offset).max(0) as usize;
+                            (ns, ne, *l)
                         }
                         _ => (*s, *e, *l),
                     })
@@ -1238,39 +1242,42 @@ impl Review {
         }
 
         for (i, existing) in self.fixes.iter_mut().enumerate() {
-            let existing_zero_width = match existing.mode {
-                FixMode::DeleteAt => Some((existing.first, existing.was.len())),
-                FixMode::DeleteAfterAnchor => {
-                    Some((existing.first + 1, existing.was.len().saturating_sub(1)))
-                }
-                FixMode::DeleteBeforeAnchor => {
-                    Some((existing.first, existing.was.len().saturating_sub(1)))
-                }
-                FixMode::Replace => None,
+            let (live_start, live_end, orig_len) = match existing.mode {
+                FixMode::DeleteAt => (existing.first, existing.first, existing.was.len()),
+                FixMode::DeleteAfterAnchor => (
+                    existing.first + 1,
+                    existing.first + 1,
+                    existing.was.len().saturating_sub(1),
+                ),
+                FixMode::DeleteBeforeAnchor => (
+                    existing.first,
+                    existing.first,
+                    existing.was.len().saturating_sub(1),
+                ),
+                FixMode::Replace => (existing.first, existing.last + 1, existing.was.len()),
             };
-            let (same_slot_older, same_slot_newer) = match (undo_ctx, existing_zero_width) {
-                (Some((undone_idx, true)), Some((existing_slot, _)))
-                    if old_len == 0 && new_len > 0 && existing_slot == start =>
+            let is_zero_width = live_start == live_end;
+            let snap_offset = orig_len as isize - live_end.saturating_sub(live_start) as isize;
+            let (same_slot_older, same_slot_newer) = match undo_ctx {
+                Some((undone_idx, true))
+                    if is_zero_width && old_len == 0 && new_len > 0 && live_start == start =>
                 {
                     let orig_idx = if i < undone_idx { i } else { i + 1 };
                     (orig_idx < undone_idx, orig_idx > undone_idx)
                 }
                 _ => (false, false),
             };
-            // Snapshots on a zero-width deletion use pre-deletion coordinates.
-            // Any splice at or after its slot (unless it is a newer same-slot undo)
-            // happens past the entire removed run, so offsets inside it stay put
-            // while surviving bounds, masks and pending spans map through the splice.
-            let (snap_start, snap_end) = match existing_zero_width {
-                Some((slot, removed_len)) if !same_slot_newer && start >= slot => {
-                    (start + removed_len, old_end + removed_len)
-                }
-                _ => (start, old_end),
+            // Snapshots on any fix use restored coordinates. Translate later
+            // splice positions and snapshot lengths by restored minus live width.
+            let (snap_start, snap_end) = if !same_slot_newer && start >= live_end {
+                (
+                    (start as isize + snap_offset).max(0) as usize,
+                    (old_end as isize + snap_offset).max(0) as usize,
+                )
+            } else {
+                (start, old_end)
             };
-            let snap_words_len = match existing_zero_width {
-                Some((_, removed_len)) => new_words_len + removed_len,
-                None => new_words_len,
-            };
+            let snap_words_len = (new_words_len as isize + snap_offset).max(0) as usize;
             let map_snap_bounds = |f: &mut usize, l: &mut usize| {
                 if snap_words_len == 0 {
                     *f = 0;
@@ -2396,6 +2403,33 @@ mod tests {
         assert_eq!((r21.highlights[0].first, r21.highlights[0].last), (2, 2));
         assert_eq!(r21.masked_words()[1].text, "my");
         assert_eq!(r21.masked_words()[2].text, "[name]");
+    }
+
+    /// Intent: when a replacement absorbs a deletion and holds more restored
+    /// words than live words, deleting a following word keeps the hidden word
+    /// offset intact when undoing the replacement.
+    #[test]
+    fn replacement_absorbing_deletion_keeps_mask_on_later_edit() {
+        // r22: quote/hide D alone in A B C D E, delete D, replace C with X,
+        // delete E, undo only X.
+        let mut r22 = jfk();
+        r22.words.truncate(5);
+        let q22 = r22.add_highlight(3, 3).unwrap();
+        r22.set_hidden(q22, vec![3]).unwrap();
+        r22.replace_words(0, 4, "And so, my Americans,").unwrap();
+        let rep_x = r22.replace_words(0, 3, "And so, X Americans,").unwrap();
+        r22.replace_words(0, 3, "And so, X").unwrap();
+        r22.undo_fix(rep_x[0]).unwrap();
+        assert_eq!(
+            r22.words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["And", "so,", "my", "fellow"]
+        );
+        assert_eq!((r22.highlights[0].first, r22.highlights[0].last), (3, 3));
+        assert_eq!(r22.masked_words()[2].text, "my");
+        assert_eq!(r22.masked_words()[3].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
