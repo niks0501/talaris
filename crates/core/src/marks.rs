@@ -755,6 +755,22 @@ mod tests {
             (0, 0, Some(0.05))
         );
 
+        // Replacing "lead" with a temporary marker and undoing it must discard
+        // the marker's zero score and restore word 0 at its original 0.05 score.
+        let rep = review.replace_words(0, 1, "clear [inaudible]").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].first, 1);
+        review.undo_fix(rep[0]).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last,
+                review.pending_moments[0].score
+            ),
+            (0, 0, Some(0.05))
+        );
+
         // Ordinary insertion must not snapshot and revive a separately deleted marker.
         let mut plain_rev = Review {
             words: vec![
@@ -777,5 +793,38 @@ mod tests {
             resume_point(&plain_rev, &pm, None),
             Some(ResumeTarget::LastRead(1))
         );
+
+        // Two independent marker insertions undone in creation order (and reverse)
+        // must both discard their saved targets and fall back to last_read.
+        for creation_order in [true, false] {
+            let mut two = Review {
+                words: vec![
+                    make_word("A", 0, 200, 0, Some(0.95)),
+                    make_word("B", 200, 400, 0, Some(0.95)),
+                ],
+                last_word: Some(1),
+                ..Review::default()
+            };
+            let first_ins = two.replace_words(0, 1, "A [inaudible] B").unwrap();
+            sync_pending_moments(&mut two, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            let second_ins = two
+                .replace_words(0, 2, "[inaudible] A [inaudible] B")
+                .unwrap();
+            sync_pending_moments(&mut two, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            if creation_order {
+                two.undo_fix(first_ins[0]).unwrap();
+                two.undo_fix(0).unwrap();
+            } else {
+                two.undo_fix(second_ins[0]).unwrap();
+                two.undo_fix(first_ins[0]).unwrap();
+            }
+            sync_pending_moments(&mut two, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            assert!(two.pending_moments.is_empty());
+            let moments = key_moments(&two, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            assert_eq!(
+                resume_point(&two, &moments, None),
+                Some(ResumeTarget::LastRead(1))
+            );
+        }
     }
 }

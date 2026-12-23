@@ -889,32 +889,33 @@ impl Review {
                     let was = if old_len > 0 {
                         self.words[abs_old_start..abs_old_end].to_vec()
                     } else {
-                        // Snapshot same-turn pending moments before an [inaudible]
-                        // insertion so undoing or removing a marker that displaces
-                        // one in sync restores it with its original confidence.
-                        if new_slice.iter().any(|w| crate::marks::is_inaudible_word(w)) {
-                            if let Some(anchor) =
-                                insertion_anchor(&self.words, abs_old_start, first, line_last)
-                            {
-                                for pm in &self.pending_moments {
-                                    if pm.source == MomentKind::Unclear
-                                        && (same_turn(&self.words, anchor, pm.first)
-                                            || same_turn(&self.words, anchor, pm.last))
-                                        && !carried_saved_pending.iter().any(|e| {
-                                            e.first == pm.first
-                                                && e.last == pm.last
-                                                && e.source == pm.source
-                                        })
-                                    {
-                                        carried_saved_pending.push(pm.clone());
-                                    }
-                                }
-                            }
-                        }
                         Vec::new()
                     };
                     (abs_old_start, abs_old_start + new_len - 1, was)
                 };
+
+                // Snapshot same-turn pending moments before any edit that introduces
+                // [inaudible] so undoing or removing the marker restores a displaced
+                // passage with its original confidence score until Lock.
+                if new_slice.iter().any(|w| crate::marks::is_inaudible_word(w)) {
+                    if let Some(anchor) =
+                        insertion_anchor(&self.words, abs_old_start, first, line_last)
+                    {
+                        for pm in &self.pending_moments {
+                            if pm.source == MomentKind::Unclear
+                                && (same_turn(&self.words, anchor, pm.first)
+                                    || same_turn(&self.words, anchor, pm.last))
+                                && !carried_saved_pending.iter().any(|e| {
+                                    e.first == pm.first
+                                        && e.last == pm.last
+                                        && e.source == pm.source
+                                })
+                            {
+                                carried_saved_pending.push(pm.clone());
+                            }
+                        }
+                    }
+                }
 
                 self.words.splice(abs_old_start..abs_old_end, replacement);
                 self.shift_after_splice(abs_old_start, old_len, new_len, first, line_last, None);
@@ -1094,13 +1095,25 @@ impl Review {
             FixMode::Replace => {
                 let old_len = fix.last - fix.first + 1;
                 let new_len = fix.was.len();
+                let end = fix.last + 1;
                 if new_len == 0 {
                     // Undoing an insertion removes any quote or pending moment
                     // covering only those words rather than clamping it onto an
                     // unrelated neighbor.
-                    let end = fix.last + 1;
                     self.highlights
                         .retain(|hl| !(hl.first >= fix.first && hl.last < end));
+                    self.pending_moments
+                        .retain(|pm| !(pm.first >= fix.first && pm.last < end));
+                } else if self.words[fix.first..=fix.last]
+                    .iter()
+                    .any(|w| crate::marks::is_inaudible_word(&w.text))
+                    && !fix
+                        .was
+                        .iter()
+                        .any(|w| crate::marks::is_inaudible_word(&w.text))
+                {
+                    // Discard only the pending moment created by this temporary
+                    // marker replacement so saved_pending restores the displaced one.
                     self.pending_moments
                         .retain(|pm| !(pm.first >= fix.first && pm.last < end));
                 }
@@ -1408,8 +1421,7 @@ impl Review {
             for pm in &mut existing.removed_pending {
                 map_snap_bounds(&mut pm.first, &mut pm.last);
             }
-            if !is_undo
-                && new_len == 0
+            if new_len == 0
                 && old_len > 0
                 && existing.mode == FixMode::Replace
                 && existing.was.is_empty()
@@ -1807,8 +1819,8 @@ fn lcs_len_row(a: &[&str], b: &[&str], reverse: bool) -> Vec<usize> {
     prev
 }
 
-/// Time span, speaker, and segment for inserted words. Inherits attribution
-/// from the edited line (`line_first..=line_last`), never an earlier speaker.
+/// Index of the word whose speaker and segment inserted words inherit,
+/// preferring the edited line (`line_first..=line_last`) over an adjacent speaker.
 fn insertion_anchor(
     words: &[Word],
     at: usize,
@@ -1828,6 +1840,7 @@ fn insertion_anchor(
     }
 }
 
+/// Time span, speaker, and segment for inserted words.
 fn insertion_span(
     words: &[Word],
     at: usize,
