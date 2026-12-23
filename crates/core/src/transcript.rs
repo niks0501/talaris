@@ -1093,15 +1093,23 @@ impl Review {
             }
         }
         for (at, hl) in &fix.removed_highlights {
-            if !self.highlights.iter().any(|existing| existing.id == hl.id) {
+            if let Some((_, existing)) = self.highlight_by_id_mut(&hl.id) {
+                existing.first = existing.first.min(hl.first);
+                existing.last = existing.last.max(hl.last);
+                existing.hidden.extend(hl.hidden.iter().copied());
+                existing.hidden.sort_unstable();
+                existing.hidden.dedup();
+                existing.checked = false;
+                existing.heard = false;
+            } else {
                 let pos = (*at).min(self.highlights.len());
                 self.highlights.insert(pos, hl.clone());
             }
         }
         for saved in &fix.saved_highlights {
             if let Some((_, hl)) = self.highlight_by_id_mut(&saved.id) {
-                hl.first = saved.first;
-                hl.last = saved.last;
+                hl.first = hl.first.min(saved.first);
+                hl.last = hl.last.max(saved.last);
                 // Merge restored masks with any newer masks added after deletion
                 // so Undo never exposes a newly hidden word.
                 hl.hidden.extend(saved.hidden.iter().copied());
@@ -1109,14 +1117,43 @@ impl Review {
                 hl.hidden.dedup();
                 hl.checked = false;
                 hl.heard = false;
+            } else {
+                // Quote is still held as a removed fragment in another remaining fix;
+                // reconcile this restored fragment into it so later Undo keeps both.
+                for other in &mut self.fixes {
+                    if let Some((_, rem)) = other
+                        .removed_highlights
+                        .iter_mut()
+                        .find(|(_, hl)| hl.id == saved.id)
+                    {
+                        rem.first = rem.first.min(saved.first);
+                        rem.last = rem.last.max(saved.last);
+                        rem.hidden.extend(saved.hidden.iter().copied());
+                        rem.hidden.sort_unstable();
+                        rem.hidden.dedup();
+                        rem.checked = false;
+                        rem.heard = false;
+                        break;
+                    }
+                }
             }
         }
         self.pending_moments
             .extend(fix.removed_pending.iter().cloned());
         for saved in &fix.saved_pending {
-            self.pending_moments
-                .retain(|pm| !(pm.time_ms == saved.time_ms && pm.source == saved.source));
-            self.pending_moments.push(saved.clone());
+            if let Some(existing) = self
+                .pending_moments
+                .iter_mut()
+                .find(|pm| pm.time_ms == saved.time_ms && pm.source == saved.source)
+            {
+                existing.first = existing.first.min(saved.first);
+                existing.last = existing.last.max(saved.last);
+                if existing.score.is_none() {
+                    existing.score = saved.score;
+                }
+            } else {
+                self.pending_moments.push(saved.clone());
+            }
         }
         Ok(fix)
     }
@@ -2472,6 +2509,55 @@ mod tests {
         assert_eq!((r24.highlights[0].first, r24.highlights[0].last), (2, 2));
         assert_eq!(r24.masked_words()[1].text, "so,");
         assert_eq!(r24.masked_words()[2].text, "[name]");
+    }
+
+    /// Intent: when a quote spanning B C with B hidden is split across separate
+    /// deletions of B and C, undoing B then C, C then B, or a combined A deletion
+    /// all restore the full B C quote with B masked and C unmasked.
+    #[test]
+    fn partial_quote_fragments_reconcile_in_every_undo_order() {
+        // Order 1: undo B then C.
+        let mut bc = jfk();
+        bc.words.truncate(4);
+        let orig = bc.words.clone();
+        let q = bc.add_highlight(1, 2).unwrap();
+        bc.set_hidden(q, vec![1]).unwrap();
+        let del_b = bc.replace_words(0, 3, "And my fellow").unwrap();
+        let _del_c = bc.replace_words(0, 2, "And fellow").unwrap();
+        bc.undo_fix(del_b[0]).unwrap();
+        bc.undo_fix(0).unwrap();
+        assert_eq!(bc.words, orig);
+        assert_eq!((bc.highlights[0].first, bc.highlights[0].last), (1, 2));
+        assert_eq!(bc.masked_words()[1].text, "[name]");
+        assert_eq!(bc.masked_words()[2].text, "my");
+
+        // Order 2: undo C then B.
+        let mut cb = jfk();
+        cb.words.truncate(4);
+        let q2 = cb.add_highlight(1, 2).unwrap();
+        cb.set_hidden(q2, vec![1]).unwrap();
+        let del_b2 = cb.replace_words(0, 3, "And my fellow").unwrap();
+        let del_c2 = cb.replace_words(0, 2, "And fellow").unwrap();
+        cb.undo_fix(del_c2[0]).unwrap();
+        cb.undo_fix(del_b2[0]).unwrap();
+        assert_eq!(cb.words, orig);
+        assert_eq!((cb.highlights[0].first, cb.highlights[0].last), (1, 2));
+        assert_eq!(cb.masked_words()[1].text, "[name]");
+        assert_eq!(cb.masked_words()[2].text, "my");
+
+        // Order 3: delete A and undo combined fix.
+        let mut comb = jfk();
+        comb.words.truncate(4);
+        let q3 = comb.add_highlight(1, 2).unwrap();
+        comb.set_hidden(q3, vec![1]).unwrap();
+        comb.replace_words(0, 3, "And my fellow").unwrap();
+        comb.replace_words(0, 2, "And fellow").unwrap();
+        let del_a = comb.replace_words(0, 1, "fellow").unwrap();
+        comb.undo_fix(del_a[0]).unwrap();
+        assert_eq!(comb.words, orig);
+        assert_eq!((comb.highlights[0].first, comb.highlights[0].last), (1, 2));
+        assert_eq!(comb.masked_words()[1].text, "[name]");
+        assert_eq!(comb.masked_words()[2].text, "my");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
