@@ -721,6 +721,17 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   </aside>`;
 }
 
+/** Builds the Undo metadata payload saved when removing a highlight. */
+export function highlightRestoreMeta(hl: HighlightDto) {
+  return {
+    id: hl.id,
+    labels: hl.labels,
+    note: hl.note,
+    heard: hl.heard,
+    hidden: hl.hidden,
+  };
+}
+
 export function renderReviewHtml(
   snapshot: AppSnapshotDto,
   ui: ReviewUiState,

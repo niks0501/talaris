@@ -2933,7 +2933,18 @@ mod tests {
         assert!(review.highlights.is_empty());
         review.restore_highlight(0, saved.clone()).unwrap();
         assert_eq!(review.highlights[0], saved);
-        let masked_after: Vec<String> = review
+
+        let dir = tempfile::tempdir().unwrap();
+        review.save(dir.path()).unwrap();
+        let reloaded = Review::load(dir.path()).unwrap();
+        assert_eq!(reloaded.highlights[0], saved);
+        let masked_after_words = reloaded.masked_words();
+        let reloaded_turns = turns(&masked_after_words);
+        assert_eq!(reloaded_turns.len(), 1);
+        assert!(reloaded_turns[0].text().contains("[name]"));
+        assert!(!reloaded_turns[0].text().contains(&reloaded.words[1].text));
+        assert!(!reloaded_turns[0].text().contains(&reloaded.words[2].text));
+        let masked_after: Vec<String> = reloaded
             .masked_slice(0, 3)
             .unwrap()
             .iter()

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ReviewUiState, renderReviewHtml, speakerRoleIndex } from "../src/review-view.ts";
+import {
+  type ReviewUiState,
+  highlightRestoreMeta,
+  renderReviewHtml,
+  speakerRoleIndex,
+} from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
 function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
@@ -402,25 +407,57 @@ test("Practice interview shows practice notice, no export controls, and Help she
 });
 
 test("api.restoreHighlight invokes Tauri with the full quote metadata payload", async () => {
+  const saved = {
+    index: 2,
+    first: 4,
+    last: 8,
+    checked: true,
+    id: "q-42",
+    labels: ["Privacy", "Policy"],
+    note: "keep this note",
+    heard: true,
+    hidden: [5, 7],
+    text: "She met [name] at [name] clinic.",
+    speaker: "Participant",
+    participant_code: "P01",
+    time_range: "0:04–0:08",
+  };
   const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
   const prevWindow = (globalThis as Record<string, unknown>).window;
   (globalThis as Record<string, unknown>).window = {
     __TAURI_INTERNALS__: {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         calls.push({ cmd, args });
-        return sampleDetail();
+        return sampleDetail({
+          turns: [
+            {
+              index: 0,
+              first_word: 0,
+              last_word: 8,
+              speaker: "Participant",
+              participant_code: "P01",
+              start_ms: 0,
+              end_ms: 8_000,
+              text: "She met [name] at [name] clinic.",
+              boundary_ms_after: null,
+            },
+          ],
+          highlights: [saved],
+        });
       },
     },
   };
+  let restored: JobDetailDto;
   try {
     const { api } = await import("../src/api.ts");
-    await api.restoreHighlight("job-1", 2, 4, 8, true, {
-      id: "q-42",
-      labels: ["Privacy", "Policy"],
-      note: "keep this note",
-      heard: true,
-      hidden: [5, 7],
-    });
+    restored = await api.restoreHighlight(
+      "job-1",
+      saved.index,
+      saved.first,
+      saved.last,
+      saved.checked,
+      highlightRestoreMeta(saved),
+    );
   } finally {
     if (prevWindow === undefined) {
       delete (globalThis as Record<string, unknown>).window;
@@ -442,4 +479,9 @@ test("api.restoreHighlight invokes Tauri with the full quote metadata payload", 
     heard: true,
     hidden: [5, 7],
   });
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: restored.job_id, detail: restored }),
+  );
+  assert.match(html, /\[name\]/);
 });

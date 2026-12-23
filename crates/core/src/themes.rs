@@ -1065,5 +1065,25 @@ mod tests {
             "unexpected staging copy error: {nested_err}"
         );
         assert_eq!(fs::read_dir(&root3).unwrap().count(), 0);
+
+        // Overwrite the linked target's manifest with malformed JSON: if either
+        // public path called Manifest::load before preflight_local_folder, it
+        // would return a JSON parse error instead of refusing the link.
+        fs::write(linked_target.join(MANIFEST_FILE), "{not json").unwrap();
+        let bad_clash_err = check_import_clashes(&linked_src, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            bad_clash_err.contains("refused to access linked path"),
+            "expected preflight refusal before reading malformed manifest: {bad_clash_err}"
+        );
+        let bad_import_err = import_interview_folder(&linked_src, &root2, &[], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            bad_import_err.contains("refused to access linked path"),
+            "expected preflight refusal before reading malformed manifest: {bad_import_err}"
+        );
+        assert_eq!(fs::read_dir(&root2).unwrap().count(), 0);
     }
 }

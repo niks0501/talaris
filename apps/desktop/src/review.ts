@@ -4,7 +4,13 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { bendGlass } from "./glass";
-import { type ReviewMenuKind, type ReviewToast, type ReviewUiState, renderReviewHtml } from "./review-view";
+import {
+  type ReviewMenuKind,
+  type ReviewToast,
+  type ReviewUiState,
+  highlightRestoreMeta,
+  renderReviewHtml,
+} from "./review-view";
 import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
 import type { AppSnapshotDto, ExportFormat } from "./types";
 
@@ -616,13 +622,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
             saved.first,
             saved.last,
             saved.checked,
-            {
-              id: saved.id,
-              labels: saved.labels,
-              note: saved.note,
-              heard: saved.heard,
-              hidden: saved.hidden,
-            },
+            highlightRestoreMeta(saved),
           );
           syncAiSelection();
           clearToast();
