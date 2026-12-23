@@ -454,6 +454,8 @@ fn main() {
             commands::play_range,
             commands::replace_job_audio,
             commands::save_who_in_interview,
+            commands::swap_voices,
+            commands::play_voice_sample,
             commands::rename_job,
             commands::list_input_devices,
             commands::test_microphone,

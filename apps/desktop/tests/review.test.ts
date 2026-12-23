@@ -465,3 +465,77 @@ test("api.restoreHighlight invokes Tauri with the full quote metadata payload", 
     hidden: [5, 7],
   });
 });
+
+// Intent: TALA-27 soft speaker guessing shows ? marks on doubtful turns and
+// offers Hear voice / Swap the voices on the Who is speaking screen, while
+// falling back silently to asking when speakers were not guessed.
+test("doubtful speaker code shows ? mark when unlocked and hides it when locked", () => {
+  const detail = sampleDetail({ highlights: [] });
+  detail.turns[1].speaker_unsure = true;
+  detail.turns[1].speaker_guessed = true;
+  const unlockedHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail, selectedTurnIndex: 1 }),
+  );
+  assert.match(unlockedHtml, />P01\?</);
+  assert.match(unlockedHtml, /Speaker not certain/);
+
+  // Mark the quote overlapping turn 1 as locked; ? should disappear.
+  detail.highlights = [
+    {
+      index: 0,
+      first: detail.turns[1].first_word,
+      last: detail.turns[1].last_word,
+      checked: true,
+      text: detail.turns[1].text,
+      speaker: detail.turns[1].speaker,
+      participant_code: detail.turns[1].participant_code,
+      time_range: "0:04–0:10",
+    },
+  ];
+  const lockedHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail, selectedTurnIndex: 1 }),
+  );
+  assert.doesNotMatch(lockedHtml, />P01\?</);
+  assert.doesNotMatch(lockedHtml, /speaker not certain/i);
+});
+
+test("Who is speaking screen shows guessed voices with Hear and Swap, and falls back without error", () => {
+  const guessedDetail = sampleDetail({
+    display_name: "Interview 02",
+    speakers: ["Interviewer", "Participant 1"],
+    participant_codes: { Interviewer: "INT", "Participant 1": "P02" },
+    speakers_guessed: true,
+    speaker_samples: {
+      Interviewer: { start_ms: 0, end_ms: 2500, text: "What made transcribing hard?" },
+      "Participant 1": { start_ms: 3000, end_ms: 6000, text: "Campus Wi-Fi kept dropping…" },
+    },
+  });
+  const guessedHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: guessedDetail, whoOpen: true }),
+  );
+  assert.match(guessedHtml, /Who is in Interview 02\?/);
+  assert.match(guessedHtml, /Talaris heard two voices\. Check them once\./);
+  assert.match(guessedHtml, /aria-label="Hear voice 1"/);
+  assert.match(guessedHtml, /aria-label="Hear voice 2"/);
+  assert.match(guessedHtml, /class="who-badge">INT</);
+  assert.match(guessedHtml, /Swap the voices/);
+  assert.match(guessedHtml, /Start checking/);
+  assert.match(guessedHtml, /Codes go into the table and every saved file\./);
+
+  const fallbackDetail = sampleDetail({
+    display_name: "Interview 02",
+    speakers: ["Interviewer", "Participant 1"],
+    participant_codes: { Interviewer: "INT", "Participant 1": "P02" },
+    speakers_guessed: false,
+  });
+  const fallbackHtml = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: fallbackDetail, whoOpen: true }),
+  );
+  assert.match(fallbackHtml, /Give each person a code\. You confirm who spoke each time you lock a quote\./);
+  assert.doesNotMatch(fallbackHtml, /Swap the voices/);
+  assert.doesNotMatch(fallbackHtml, /error|failed/i);
+});

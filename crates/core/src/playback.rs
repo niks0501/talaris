@@ -96,6 +96,8 @@ mod tests {
             segment: 0,
             speaker: Some(speaker.into()),
             p: None,
+            speaker_source: None,
+            speaker_unsure: false,
         };
         let review = Review {
             words: vec![word("1", 3_500, 4_000), word("2", 5_000, 5_400)],

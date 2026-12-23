@@ -738,6 +738,30 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "swap-voices") {
+    if (!ui.detail) return;
+    try {
+      ui.detail = await api.swapVoices(ui.detail.job_id);
+      showToast({ message: "Swapped the voices.", iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "play-voice-sample") {
+    if (!ui.detail) return;
+    const speaker = el.dataset.speaker ?? "";
+    if (!speaker) return;
+    try {
+      await api.playVoiceSample(ui.detail.job_id, speaker);
+      showToast({ message: "Playing voice sample.", iconName: "circle-check" });
+    } catch {
+      // Sample playback failure is non-blocking; the student can still label speakers.
+    }
+    return;
+  }
+
   if (action === "save-who") {
     if (!ui.detail) return;
     const inputs = [...root.querySelectorAll<HTMLInputElement>("input[data-who-label]")];

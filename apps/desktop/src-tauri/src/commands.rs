@@ -22,6 +22,10 @@ use talaris_core::recording::{
     RecordingStatus, STATE_FILE, list_input_devices as core_list_input_devices, recover_job,
     test_input_device,
 };
+use talaris_core::speaker::{
+    Diarizer, SherpaOnnxDiarizer, apply_speaker_guess, has_guessed_speakers, speaker_samples,
+    swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
+};
 use talaris_core::themes::{
     DEFAULT_SUGGESTION_LIMIT, InterviewData, clean_label, label_key, move_quote,
     suggest_labels as core_suggest_labels,
@@ -87,6 +91,15 @@ pub struct TurnDto {
     pub end_ms: u64,
     pub text: String,
     pub boundary_ms_after: Option<u64>,
+    pub speaker_unsure: bool,
+    pub speaker_guessed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpeakerSampleDto {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +184,8 @@ pub struct JobDetailDto {
     pub highlights: Vec<HighlightDto>,
     pub participant_codes: BTreeMap<String, String>,
     pub speakers: Vec<String>,
+    pub speakers_guessed: bool,
+    pub speaker_samples: BTreeMap<String, SpeakerSampleDto>,
     pub last_export_format: Option<ExportFormat>,
     pub word_matches: Vec<talaris_core::my_words::WordMatch>,
     pub applied_word_matches: Vec<talaris_core::my_words::AppliedWordMatch>,
@@ -633,12 +648,75 @@ fn notify_cb(app: AppHandle) -> Arc<dyn Fn() + Send + Sync> {
 }
 
 pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
-    state.queue.set_on_completed(Arc::new(move |_job_id, name| {
+    let app_for_guess = app.clone();
+    state.queue.set_on_completed(Arc::new(move |job_id, name| {
+        spawn_speaker_guess(app_for_guess.clone(), job_id.to_string());
         if app.get_webview_window(crate::PANEL_LABEL).is_some() {
             return;
         }
         send_windows_ready_notification(name);
     }));
+}
+
+fn find_speaker_diarizer(app: &AppHandle, app_root: &Path) -> Option<SherpaOnnxDiarizer> {
+    let mut candidates = vec![app_root.join("speaker")];
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("speaker"));
+        candidates.push(res_dir.join("resources").join("speaker"));
+    }
+    for dir in candidates {
+        let exe = if cfg!(windows) {
+            dir.join("talaris-speaker.exe")
+        } else {
+            dir.join("talaris-speaker")
+        };
+        let seg = dir.join("segmentation.onnx");
+        let emb = dir.join("embedding.onnx");
+        let diarizer = SherpaOnnxDiarizer::new(exe, seg, emb);
+        if diarizer.is_ready() {
+            return Some(diarizer);
+        }
+    }
+    None
+}
+
+/// Runs offline speaker guessing in a separate background thread after
+/// transcription completes. Any missing file or failure falls back silently
+/// to asking per quote with no error recorded or shown.
+pub fn spawn_speaker_guess(app: AppHandle, job_id: String) {
+    let _ = std::thread::Builder::new()
+        .name("talaris-speaker-worker".into())
+        .spawn(move || {
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            let Some(diarizer) = find_speaker_diarizer(&app, &state.app_root) else {
+                return;
+            };
+            let Ok(j_root) = ensure_safe_jobs_root(&state.app_root) else {
+                return;
+            };
+            let Ok(dir) = resolve_job_dir(&j_root, &job_id) else {
+                return;
+            };
+            let wav = dir.join(AUDIO_FILE);
+            if !wav.is_file() {
+                return;
+            }
+            let Ok(segments) = diarizer.diarize(&wav) else {
+                return;
+            };
+            let Ok(mut review) = Review::load(&dir) else {
+                return;
+            };
+            if apply_speaker_guess(&mut review, &segments) == 0 {
+                return;
+            }
+            if review.save(&dir).is_ok() {
+                state.emit_job_changed(&app, &job_id);
+                state.emit_state(&app);
+            }
+        });
 }
 
 fn send_windows_ready_notification(interview_name: &str) {
@@ -1225,6 +1303,8 @@ fn build_job_detail_with_words(
     let mut speakers: Vec<String> = Vec::new();
     let mut word_matches = Vec::new();
     let mut applied_word_matches = Vec::new();
+    let mut speakers_guessed = false;
+    let mut samples_dto = BTreeMap::new();
 
     if has_raw_transcript {
         let review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -1304,6 +1384,17 @@ fn build_job_detail_with_words(
                 now_text,
             });
         }
+        speakers_guessed = has_guessed_speakers(&review);
+        for (k, v) in speaker_samples(&review) {
+            samples_dto.insert(
+                k,
+                SpeakerSampleDto {
+                    start_ms: v.start_ms,
+                    end_ms: v.end_ms,
+                    text: v.text,
+                },
+            );
+        }
         let turns = talaris_core::transcript::turns(&masked_words);
         for (index, turn) in turns.iter().enumerate() {
             let code = turn
@@ -1328,6 +1419,8 @@ fn build_job_detail_with_words(
                 end_ms: turn.end_ms(),
                 text: turn.text(),
                 boundary_ms_after,
+                speaker_unsure: turn_is_unsure(turn),
+                speaker_guessed: turn_is_guessed(turn),
             });
         }
         for (index, hl) in review.highlights.iter().enumerate() {
@@ -1387,6 +1480,8 @@ fn build_job_detail_with_words(
         highlights,
         participant_codes: manifest.participant_codes,
         speakers,
+        speakers_guessed,
+        speaker_samples: samples_dto,
         last_export_format: manifest.last_export_format,
         word_matches,
         applied_word_matches,
@@ -2014,6 +2109,49 @@ pub fn save_who_in_interview(
 }
 
 #[tauri::command]
+pub fn swap_voices(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    if core_swap_voices(&mut review) {
+        review.save(&dir).map_err(|e| e.to_string())?;
+        state.emit_job_changed(&app, &job_id);
+        state.emit_state(&app);
+    }
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn play_voice_sample(
+    state: State<'_, AppState>,
+    job_id: String,
+    speaker: String,
+) -> Result<(), String> {
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
+    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let samples = speaker_samples(&review);
+    let sample = samples
+        .get(&speaker)
+        .ok_or_else(|| "no sample available for that voice".to_string())?;
+    let wav = dir.join(AUDIO_FILE);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let clamped_end = sample.end_ms.min(total_ms);
+    let clamped_start = sample.start_ms.min(clamped_end);
+    let window = playback::Window {
+        start_ms: clamped_start,
+        end_ms: clamped_end,
+    };
+    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn play_from(state: State<'_, AppState>, job_id: String, start_ms: u64) -> Result<(), String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = dir.join(AUDIO_FILE);
@@ -2328,6 +2466,8 @@ mod tests {
                     segment: 0,
                     speaker: Some("S1".into()),
                     p: Some(0.95),
+                    speaker_source: None,
+                    speaker_unsure: false,
                 },
                 talaris_core::transcript::Word {
                     text: "Maria".into(),
@@ -2336,6 +2476,8 @@ mod tests {
                     segment: 0,
                     speaker: Some("S1".into()),
                     p: Some(0.95),
+                    speaker_source: None,
+                    speaker_unsure: false,
                 },
                 talaris_core::transcript::Word {
                     text: "today.".into(),
@@ -2344,6 +2486,8 @@ mod tests {
                     segment: 0,
                     speaker: Some("S1".into()),
                     p: Some(0.95),
+                    speaker_source: None,
+                    speaker_unsure: false,
                 },
             ],
             ..Review::default()

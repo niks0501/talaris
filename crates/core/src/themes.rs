@@ -667,6 +667,8 @@ mod tests {
                 segment: 0,
                 speaker: Some(speaker.to_string()),
                 p: Some(0.95),
+                speaker_source: None,
+                speaker_unsure: false,
             })
             .collect();
         let last = word_vec.len() - 1;
