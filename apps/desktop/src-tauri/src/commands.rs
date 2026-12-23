@@ -2157,8 +2157,8 @@ pub fn move_theme_quote(
     let known = known_labels_from(&interviews);
     let (joined_existing, canonical_name) = match to.as_deref() {
         Some(target) => {
-            let (canon, joined) = talaris_core::themes::unify_label(&known, target)
-                .map_err(|e| e.to_string())?;
+            let (canon, joined) =
+                talaris_core::themes::unify_label(&known, target).map_err(|e| e.to_string())?;
             (joined, canon)
         }
         None => (false, String::new()),
