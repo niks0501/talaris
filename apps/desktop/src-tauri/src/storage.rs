@@ -241,21 +241,7 @@ pub fn check_jobs_root_sync(app_root: &Path) -> Option<String> {
 }
 
 pub fn is_link_or_reparse(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
+    talaris_core::fsutil::is_link_or_reparse(path).unwrap_or(false)
 }
 
 /// Validates a job id to prevent path traversal, drive-prefixed paths, or linked targets.
@@ -508,33 +494,8 @@ pub fn export_portable_job(
     if target.exists() {
         return Err(format!("{} already exists", target.display()));
     }
-    copy_dir_recursive(&src, &target)?;
+    talaris_core::fsutil::copy_dir_no_links(&src, &target).map_err(|e| e.to_string())?;
     Ok(target)
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
-    for entry in fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(".lock") {
-            continue;
-        }
-        let from = entry.path();
-        if is_link_or_reparse(&from) {
-            return Err(format!(
-                "refused to copy linked entry inside job folder: {}",
-                from.display()
-            ));
-        }
-        let to = dst.join(name);
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else if from.is_file() {
-            fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
-        }
-    }
-    Ok(())
 }
 
 /// Explicitly deletes a job folder only if it resolves strictly inside `jobs_root`

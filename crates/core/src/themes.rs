@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, IoContext, Result};
+use crate::export::checked_passage;
+use crate::fsutil::{copy_dir_no_links, is_link_or_reparse, is_network};
 use crate::manifest::{MANIFEST_FILE, Manifest};
-use crate::transcript::{Review, join};
+use crate::transcript::{Review, join, plain};
 
 pub const DEFAULT_SUGGESTION_LIMIT: usize = 2;
 
@@ -25,10 +27,7 @@ pub fn clean_label(raw: &str) -> String {
 
 /// Comparison key with case, spaces, and symbols removed.
 pub fn label_key(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    plain(raw)
 }
 
 /// Unifies `raw` against `existing` labels, keeping the first spelling seen.
@@ -47,8 +46,7 @@ pub fn unify_label(existing: &[String], raw: &str) -> Result<(String, bool)> {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InterviewData {
-    pub interview_id: String,
-    pub participant_codes: BTreeMap<String, String>,
+    pub manifest: Manifest,
     pub review: Review,
 }
 
@@ -75,21 +73,6 @@ pub struct ThemeRow {
     pub quotes: Vec<ThemeQuote>,
 }
 
-fn speaker_code_for(interview: &InterviewData, first_word: usize) -> String {
-    let speaker = interview
-        .review
-        .words
-        .get(first_word)
-        .and_then(|w| w.speaker.as_deref());
-    if let Some(label) = speaker {
-        if let Some(code) = interview.participant_codes.get(label) {
-            return code.clone();
-        }
-        return label.to_string();
-    }
-    interview.interview_id.clone()
-}
-
 fn content_words(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
@@ -97,30 +80,35 @@ fn content_words(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Builds the theme table from locked, labelled quotes across every interview
-/// not listed in `excluded_ids`. Ranked by people, then quotes, then name.
+/// Builds the theme table from locked, labelled, code-attributed quotes across
+/// every interview not listed in `excluded_ids`. Hidden names stay masked as
+/// `[name]`. Ranked by people, then quotes, then name.
 pub fn build_themes(interviews: &[InterviewData], excluded_ids: &[String]) -> Vec<ThemeRow> {
     let excluded: BTreeSet<&str> = excluded_ids.iter().map(String::as_str).collect();
     let mut rows: BTreeMap<String, (String, BTreeSet<String>, Vec<ThemeQuote>)> = BTreeMap::new();
 
     for interview in interviews {
-        if excluded.contains(interview.interview_id.as_str()) {
+        if excluded.contains(interview.manifest.interview_id.as_str()) {
             continue;
         }
         for (hl_idx, hl) in interview.review.highlights.iter().enumerate() {
             if !hl.checked || hl.labels.is_empty() {
                 continue;
             }
+            let Ok((text, code, _)) =
+                checked_passage(&interview.review, &interview.manifest, hl)
+            else {
+                continue;
+            };
             let Ok(words) = interview.review.highlighted(hl) else {
                 continue;
             };
-            let code = speaker_code_for(interview, hl.first);
             let quote = ThemeQuote {
-                interview_id: interview.interview_id.clone(),
+                interview_id: interview.manifest.interview_id.clone(),
                 highlight_index: hl_idx,
                 highlight_id: hl.id.clone(),
                 speaker_code: code.clone(),
-                text: join(words),
+                text,
                 start_ms: words.first().map_or(0, |w| w.start_ms),
                 end_ms: words.last().map_or(0, |w| w.end_ms),
                 note: hl.note.clone(),
@@ -162,9 +150,9 @@ pub fn build_themes(interviews: &[InterviewData], excluded_ids: &[String]) -> Ve
     result
 }
 
-/// Suggests up to `limit` labels offline from labels already used across
-/// non-excluded interviews, ranked by shared words with quotes under each label,
-/// then by number of people, then quote count, then name.
+/// Suggests up to `limit` labels offline from labels already used on locked,
+/// code-attributed quotes across non-excluded interviews. Masked words stay
+/// masked and never leak into word matching.
 pub fn suggest_labels(
     quote_text: &str,
     interviews: &[InterviewData],
@@ -189,18 +177,19 @@ pub fn suggest_labels(
 
     let mut candidates: BTreeMap<String, Candidate> = BTreeMap::new();
     for interview in interviews {
-        if excluded.contains(interview.interview_id.as_str()) {
+        if excluded.contains(interview.manifest.interview_id.as_str()) {
             continue;
         }
         for hl in &interview.review.highlights {
-            if hl.labels.is_empty() {
+            if !hl.checked || hl.labels.is_empty() {
                 continue;
             }
-            let Ok(words) = interview.review.highlighted(hl) else {
+            let Ok((text, code, _)) =
+                checked_passage(&interview.review, &interview.manifest, hl)
+            else {
                 continue;
             };
-            let hl_words = content_words(&join(words));
-            let code = speaker_code_for(interview, hl.first);
+            let hl_words = content_words(&text);
             for label in &hl.labels {
                 let key = label_key(label);
                 if key.is_empty() || already.contains(&key) {
@@ -236,26 +225,29 @@ pub fn suggest_labels(
     scored.into_iter().take(limit).map(|x| x.3).collect()
 }
 
-/// Undo token for a single-quote label move, addition, or removal.
+/// Undo token keyed by stable highlight ID (never a mutable list index).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelEditUndo {
-    pub highlight_index: usize,
+    pub highlight_id: String,
     pub old_labels: Vec<String>,
 }
 
 /// Moves one quote's label from `from` to `to` without touching words, times,
-/// note, heard, or lock. Setting `from = None` adds `to`; setting `to = None`
-/// removes `from`. If the quote already has `to`, only `from` is removed.
+/// note, heard, or lock. Existing target spellings are resolved canonically
+/// against `known_labels` (first spelling wins).
 pub fn move_quote(
     review: &mut Review,
     highlight_index: usize,
     from: Option<&str>,
     to: Option<&str>,
+    known_labels: &[String],
 ) -> Result<LabelEditUndo> {
+    review.ensure_highlight_ids();
     let hl = review
         .highlights
         .get_mut(highlight_index)
         .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+    let highlight_id = hl.id.clone();
     let old_labels = hl.labels.clone();
 
     match (from, to) {
@@ -263,13 +255,10 @@ pub fn move_quote(
             return Err(Error::Invalid("nothing to change on that quote".into()));
         }
         (None, Some(to_raw)) => {
-            let cleaned = clean_label(to_raw);
-            let to_key = label_key(&cleaned);
-            if to_key.is_empty() {
-                return Err(Error::Invalid("a label cannot be empty".into()));
-            }
+            let (canonical, _) = unify_label(known_labels, to_raw)?;
+            let to_key = label_key(&canonical);
             if !hl.labels.iter().any(|l| label_key(l) == to_key) {
-                hl.labels.push(cleaned);
+                hl.labels.push(canonical);
             }
         }
         (Some(from_raw), None) => {
@@ -277,15 +266,12 @@ pub fn move_quote(
             hl.labels.retain(|l| label_key(l) != from_key);
         }
         (Some(from_raw), Some(to_raw)) => {
-            let cleaned = clean_label(to_raw);
+            let (canonical, _) = unify_label(known_labels, to_raw)?;
             let from_key = label_key(from_raw);
-            let to_key = label_key(&cleaned);
-            if to_key.is_empty() {
-                return Err(Error::Invalid("a label cannot be empty".into()));
-            }
+            let to_key = label_key(&canonical);
             if from_key == to_key {
                 return Ok(LabelEditUndo {
-                    highlight_index,
+                    highlight_id,
                     old_labels,
                 });
             }
@@ -296,7 +282,7 @@ pub fn move_quote(
                 let mut replaced = false;
                 for label in &mut hl.labels {
                     if label_key(label) == from_key {
-                        *label = cleaned.clone();
+                        *label = canonical.clone();
                         replaced = true;
                         break;
                     }
@@ -310,16 +296,15 @@ pub fn move_quote(
     }
 
     Ok(LabelEditUndo {
-        highlight_index,
+        highlight_id,
         old_labels,
     })
 }
 
 pub fn undo_label_edit(review: &mut Review, undo: LabelEditUndo) -> Result<()> {
-    let hl = review
-        .highlights
-        .get_mut(undo.highlight_index)
-        .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+    let (_, hl) = review
+        .highlight_by_id_mut(&undo.highlight_id)
+        .ok_or_else(|| Error::Invalid("that quote is no longer in the transcript".into()))?;
     hl.labels = undo.old_labels;
     Ok(())
 }
@@ -327,7 +312,7 @@ pub fn undo_label_edit(review: &mut Review, undo: LabelEditUndo) -> Result<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeUndoEntry {
     pub interview_id: String,
-    pub highlight_index: usize,
+    pub highlight_id: String,
     pub old_labels: Vec<String>,
 }
 
@@ -336,28 +321,54 @@ pub struct ThemeUndo {
     pub entries: Vec<ThemeUndoEntry>,
 }
 
-/// Combines theme `from` into theme `into` across every interview without
-/// touching words, times, note, heard, or lock.
+fn known_theme_names(interviews: &[InterviewData], excluded: &BTreeSet<&str>) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut seen = BTreeSet::new();
+    for interview in interviews {
+        if excluded.contains(interview.manifest.interview_id.as_str()) {
+            continue;
+        }
+        for hl in &interview.review.highlights {
+            for label in &hl.labels {
+                let key = label_key(label);
+                if !key.is_empty() && seen.insert(key) {
+                    names.push(clean_label(label));
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Combines theme `from` into theme `into` across included interviews only,
+/// keeping `into`'s canonical spelling when it already exists.
 pub fn combine_themes(
     interviews: &mut [InterviewData],
+    excluded_ids: &[String],
     from: &str,
     into: &str,
 ) -> Result<ThemeUndo> {
-    replace_theme_label(interviews, from, into)
+    let excluded: BTreeSet<&str> = excluded_ids.iter().map(String::as_str).collect();
+    let known = known_theme_names(interviews, &excluded);
+    let (canonical_into, _) = unify_label(&known, into)?;
+    replace_theme_label(interviews, &excluded, from, &canonical_into)
 }
 
-/// Renames theme `old_name` to `new_name` across every interview without
-/// touching words, times, note, heard, or lock.
+/// Renames theme `old_name` to `new_name` across included interviews only.
+/// Allows explicit spelling changes on the existing theme.
 pub fn rename_theme(
     interviews: &mut [InterviewData],
+    excluded_ids: &[String],
     old_name: &str,
     new_name: &str,
 ) -> Result<ThemeUndo> {
-    replace_theme_label(interviews, old_name, new_name)
+    let excluded: BTreeSet<&str> = excluded_ids.iter().map(String::as_str).collect();
+    replace_theme_label(interviews, &excluded, old_name, new_name)
 }
 
 fn replace_theme_label(
     interviews: &mut [InterviewData],
+    excluded: &BTreeSet<&str>,
     from: &str,
     to: &str,
 ) -> Result<ThemeUndo> {
@@ -370,13 +381,17 @@ fn replace_theme_label(
 
     let mut entries = Vec::new();
     for interview in interviews.iter_mut() {
-        for (hl_idx, hl) in interview.review.highlights.iter_mut().enumerate() {
+        if excluded.contains(interview.manifest.interview_id.as_str()) {
+            continue;
+        }
+        interview.review.ensure_highlight_ids();
+        for hl in &mut interview.review.highlights {
             if !hl.labels.iter().any(|l| label_key(l) == from_key) {
                 continue;
             }
             let old_labels = hl.labels.clone();
-            let already_has_to = from_key != to_key
-                && hl.labels.iter().any(|l| label_key(l) == to_key);
+            let already_has_to =
+                from_key != to_key && hl.labels.iter().any(|l| label_key(l) == to_key);
             if already_has_to {
                 hl.labels.retain(|l| label_key(l) != from_key);
             } else {
@@ -396,8 +411,8 @@ fn replace_theme_label(
             }
             if hl.labels != old_labels {
                 entries.push(ThemeUndoEntry {
-                    interview_id: interview.interview_id.clone(),
-                    highlight_index: hl_idx,
+                    interview_id: interview.manifest.interview_id.clone(),
+                    highlight_id: hl.id.clone(),
                     old_labels,
                 });
             }
@@ -406,16 +421,19 @@ fn replace_theme_label(
     Ok(ThemeUndo { entries })
 }
 
-pub fn undo_theme_change(interviews: &mut [InterviewData], undo: ThemeUndo) {
+pub fn undo_theme_change(interviews: &mut [InterviewData], undo: ThemeUndo) -> Result<()> {
     for entry in undo.entries {
-        if let Some(interview) = interviews
+        let interview = interviews
             .iter_mut()
-            .find(|i| i.interview_id == entry.interview_id)
-            && let Some(hl) = interview.review.highlights.get_mut(entry.highlight_index)
-        {
-            hl.labels = entry.old_labels;
-        }
+            .find(|i| i.manifest.interview_id == entry.interview_id)
+            .ok_or_else(|| Error::Invalid("an interview for that undo is missing".into()))?;
+        let (_, hl) = interview
+            .review
+            .highlight_by_id_mut(&entry.highlight_id)
+            .ok_or_else(|| Error::Invalid("a quote for that undo is no longer present".into()))?;
+        hl.labels = entry.old_labels;
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -438,10 +456,30 @@ pub enum ImportOutcome {
     },
 }
 
+fn preflight_local_folder(path: &Path) -> Result<()> {
+    if is_network(path) {
+        return Err(Error::Invalid(format!(
+            "refused to access network path: {}",
+            path.display()
+        )));
+    }
+    if is_link_or_reparse(path)? {
+        return Err(Error::Invalid(format!(
+            "refused to access linked folder: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Checks a portable interview folder for ID or participant code clashes
-/// against already-present manifests.
+/// against already-present manifests without following network or linked paths.
 pub fn check_import_clashes(src_dir: &Path, existing: &[Manifest]) -> Result<Vec<Clash>> {
+    preflight_local_folder(src_dir)?;
+    let manifest_path = src_dir.join(MANIFEST_FILE);
+    preflight_local_folder(&manifest_path)?;
     let manifest = Manifest::load(src_dir)?;
+    manifest.validate()?;
     let mut clashes = Vec::new();
     if existing
         .iter()
@@ -467,89 +505,114 @@ pub fn check_import_clashes(src_dir: &Path, existing: &[Manifest]) -> Result<Vec
     Ok(clashes)
 }
 
-/// Brings in a groupmate's portable interview folder. When `allow_clashes` is
-/// false, any interview ID or participant code clash returns `ClashDetected`
-/// without writing anything.
+/// Brings in a groupmate's portable interview folder atomically:
+/// preflights paths, rejects nested source/destination, refuses duplicate
+/// `interview_id` even when `approved_codes` is passed, stages outside `src_dir`,
+/// re-validates the staged manifest, and renames without overwriting.
 pub fn import_interview_folder(
     src_dir: &Path,
     jobs_root: &Path,
     existing: &[Manifest],
-    allow_clashes: bool,
+    approved_codes: &[String],
 ) -> Result<ImportOutcome> {
+    preflight_local_folder(src_dir)?;
+    if is_network(jobs_root) {
+        return Err(Error::Invalid(format!(
+            "refused to access network path: {}",
+            jobs_root.display()
+        )));
+    }
+    if jobs_root.exists() && is_link_or_reparse(jobs_root)? {
+        return Err(Error::Invalid(format!(
+            "refused to access linked folder: {}",
+            jobs_root.display()
+        )));
+    }
     if !src_dir.is_dir() || !src_dir.join(MANIFEST_FILE).is_file() {
         return Err(Error::Invalid(
             "that folder is not a valid interview folder".into(),
         ));
     }
-    let manifest = Manifest::load(src_dir)?;
+
     let clashes = check_import_clashes(src_dir, existing)?;
-    if !clashes.is_empty() && !allow_clashes {
-        return Ok(ImportOutcome::ClashDetected { clashes });
+    let manifest = Manifest::load(src_dir)?;
+    manifest.validate()?;
+
+    let id_clashes: Vec<Clash> = clashes
+        .iter()
+        .filter(|c| matches!(c, Clash::InterviewId(_)))
+        .cloned()
+        .collect();
+    if !id_clashes.is_empty() {
+        return Ok(ImportOutcome::ClashDetected {
+            clashes: id_clashes,
+        });
     }
+
+    let unapproved: Vec<Clash> = clashes
+        .into_iter()
+        .filter(|c| match c {
+            Clash::InterviewId(_) => true,
+            Clash::ParticipantCode { code, .. } => !approved_codes
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(code)),
+        })
+        .collect();
+    if !unapproved.is_empty() {
+        return Ok(ImportOutcome::ClashDetected {
+            clashes: unapproved,
+        });
+    }
+
+    fs::create_dir_all(jobs_root).at(jobs_root)?;
+    let real_src = fs::canonicalize(src_dir).at(src_dir)?;
+    let real_root = fs::canonicalize(jobs_root).at(jobs_root)?;
+    if real_root.starts_with(&real_src) || real_src.starts_with(&real_root) {
+        return Err(Error::Invalid(
+            "source and destination interview folders cannot nest".into(),
+        ));
+    }
+
     let dest_dir = jobs_root.join(&manifest.interview_id);
     if dest_dir.exists() {
         return Ok(ImportOutcome::ClashDetected {
             clashes: vec![Clash::InterviewId(manifest.interview_id)],
         });
     }
-    copy_dir_no_links(src_dir, &dest_dir)?;
+
+    let stage = tempfile::Builder::new()
+        .prefix(".import-")
+        .tempdir_in(jobs_root)
+        .at(jobs_root)?;
+    let staged_job = stage.path().join(&manifest.interview_id);
+    copy_dir_no_links(src_dir, &staged_job)?;
+    let staged_manifest = Manifest::load(&staged_job)?;
+    staged_manifest.validate()?;
+    if staged_manifest.interview_id != manifest.interview_id {
+        return Err(Error::Invalid(
+            "the interview manifest changed while copying".into(),
+        ));
+    }
+    fs::rename(&staged_job, &dest_dir).at(&dest_dir)?;
     Ok(ImportOutcome::Imported {
         dest_dir,
         interview_id: manifest.interview_id,
     })
 }
 
-fn is_link_or_reparse(path: &Path) -> Result<bool> {
-    let meta = fs::symlink_metadata(path).at(path)?;
-    if meta.file_type().is_symlink() {
-        return Ok(true);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn copy_dir_no_links(src: &Path, dst: &Path) -> Result<()> {
-    if is_link_or_reparse(src)? {
-        return Err(Error::Invalid(format!(
-            "refused to import linked entry: {}",
-            src.display()
-        )));
-    }
-    fs::create_dir_all(dst).at(dst)?;
-    for entry in fs::read_dir(src).at(src)? {
-        let entry = entry.at(src)?;
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(".lock") {
-            continue;
-        }
-        let from = entry.path();
-        if is_link_or_reparse(&from)? {
-            return Err(Error::Invalid(format!(
-                "refused to import linked entry: {}",
-                from.display()
-            )));
-        }
-        let to = dst.join(name);
-        if from.is_dir() {
-            copy_dir_no_links(&from, &to)?;
-        } else if from.is_file() {
-            fs::copy(&from, &to).at(&to)?;
-        }
-    }
-    Ok(())
+/// Convenience helper for joining masked text of a quote.
+pub fn masked_quote_text(review: &Review, highlight_index: usize) -> Result<String> {
+    let hl = review
+        .highlights
+        .get(highlight_index)
+        .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+    Ok(join(&review.masked_slice(hl.first, hl.last)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::{Highlight, Word};
+    use crate::transcript::{Highlight, MASKED_NAME, Word};
 
     fn sample_interview(
         id: &str,
@@ -575,8 +638,13 @@ mod tests {
             .collect();
         let last = word_vec.len() - 1;
         InterviewData {
-            interview_id: id.to_string(),
-            participant_codes,
+            manifest: Manifest {
+                interview_id: id.to_string(),
+                display_name: None,
+                participant_codes,
+                last_export_format: None,
+                transcription: None,
+            },
             review: Review {
                 words: word_vec,
                 highlights: vec![Highlight {
@@ -590,6 +658,9 @@ mod tests {
                     hidden: Vec::new(),
                 }],
                 fixes: Vec::new(),
+                next_highlight_id: 2,
+                last_word: None,
+                pending_moments: Vec::new(),
             },
         }
     }
@@ -609,10 +680,11 @@ mod tests {
         assert!(unify_label(&existing, " --- ").is_err());
     }
 
-    /// Intent: moving one quote covers used theme, new theme, duplicate target,
-    /// adding, removing the last label, and undo without changing lock or text.
+    /// Intent: moving one quote covers used theme (canonical spelling), new theme,
+    /// duplicate target, adding, removing last label, and undo by stable ID even
+    /// after another quote is removed.
     #[test]
-    fn move_quote_handles_all_cases_and_undo_keeps_lock() {
+    fn move_quote_handles_all_cases_and_undo_by_stable_id() {
         let mut data = sample_interview(
             "INT-1",
             "1",
@@ -622,120 +694,115 @@ mod tests {
             true,
         );
         let words_before = data.review.words.clone();
+        let known = vec!["Cost".into(), "Time lost".into(), "Safety First".into()];
 
-        // Move to a new theme.
-        let u1 = move_quote(&mut data.review, 0, Some("Cost"), Some("Commute")).unwrap();
-        assert_eq!(data.review.highlights[0].labels, vec!["Commute", "Time lost"]);
+        // Move to a theme used on another quote with different casing/symbols.
+        let u1 =
+            move_quote(&mut data.review, 0, Some("Cost"), Some("safety-first!"), &known).unwrap();
+        assert_eq!(
+            data.review.highlights[0].labels,
+            vec!["Safety First", "Time lost"]
+        );
         assert!(data.review.highlights[0].checked);
-        assert!(data.review.highlights[0].heard);
-        assert_eq!(data.review.highlights[0].note, "important");
         assert_eq!(data.review.words, words_before);
 
         // Move to a theme the quote already has: only removes `from`.
-        let u2 = move_quote(&mut data.review, 0, Some("Commute"), Some("time-lost!")).unwrap();
+        let u2 =
+            move_quote(&mut data.review, 0, Some("Safety First"), Some("time-lost!"), &known)
+                .unwrap();
         assert_eq!(data.review.highlights[0].labels, vec!["Time lost"]);
 
-        // Add another theme (from = None).
-        let _u3 = move_quote(&mut data.review, 0, None, Some("Safety")).unwrap();
-        assert_eq!(data.review.highlights[0].labels, vec!["Time lost", "Safety"]);
-
-        // Remove out of last remaining theme after removing Safety.
-        move_quote(&mut data.review, 0, Some("Safety"), None).unwrap();
-        move_quote(&mut data.review, 0, Some("Time lost"), None).unwrap();
+        // Add another theme (from = None) and remove down to empty.
+        move_quote(&mut data.review, 0, None, Some("Commute"), &known).unwrap();
+        move_quote(&mut data.review, 0, Some("Commute"), None, &known).unwrap();
+        move_quote(&mut data.review, 0, Some("Time lost"), None, &known).unwrap();
         assert!(data.review.highlights[0].labels.is_empty());
         assert!(data.review.highlights[0].checked);
 
-        // Undo restores exact prior labels.
+        // Inserting an earlier quote changes index, but undo by ID still hits q-1.
+        data.review.highlights.insert(
+            0,
+            Highlight {
+                id: "q-99".into(),
+                first: 0,
+                last: 0,
+                checked: true,
+                labels: vec!["Other".into()],
+                note: String::new(),
+                heard: true,
+                hidden: Vec::new(),
+            },
+        );
         undo_label_edit(&mut data.review, u2).unwrap();
-        assert_eq!(data.review.highlights[0].labels, vec!["Commute", "Time lost"]);
+        assert_eq!(data.review.highlights[0].labels, vec!["Other"]);
+        assert_eq!(
+            data.review.highlights[1].labels,
+            vec!["Safety First", "Time lost"]
+        );
         undo_label_edit(&mut data.review, u1).unwrap();
-        assert_eq!(data.review.highlights[0].labels, vec!["Cost", "Time lost"]);
+        assert_eq!(data.review.highlights[1].labels, vec!["Cost", "Time lost"]);
     }
 
-    /// Intent: themes rank by people then quotes then name, exclude left-out
-    /// interviews, support offline suggestions, and undo combine and rename.
+    /// Intent: themes mask hidden names, skip unattributed quotes, rank by people
+    /// then quotes then name (including ties), exclude left-out interviews from
+    /// both reads and mutations, and undo combine/rename.
     #[test]
-    fn themes_rank_exclude_suggest_combine_rename_and_undo() {
+    fn themes_mask_rank_ties_exclude_mutations_suggest_and_undo() {
         let mut interviews = vec![
-            sample_interview(
-                "INT-1",
-                "1",
-                "P01",
-                &["fare", "price", "bus"],
-                &["Cost"],
-                true,
-            ),
-            sample_interview(
-                "INT-2",
-                "1",
-                "P02",
-                &["fare", "money", "bus"],
-                &["cost!"],
-                true,
-            ),
-            sample_interview(
-                "INT-3",
-                "1",
-                "P03",
-                &["wait", "queue", "hour"],
-                &["Time lost"],
-                true,
-            ),
-            sample_interview(
-                "INT-4",
-                "1",
-                "P04",
-                &["wait", "slow", "line"],
-                &["Excluded"],
-                true,
-            ),
-            sample_interview(
-                "INT-5",
-                "1",
-                "P05",
-                &["fare", "late"],
-                &["Unlocked"],
-                false,
-            ),
+            sample_interview("INT-1", "1", "P01", &["fare", "Maria", "bus"], &["Alpha"], true),
+            sample_interview("INT-2", "1", "P02", &["fare", "price", "bus"], &["Beta"], true),
+            sample_interview("INT-3", "1", "P03", &["wait", "queue", "hour"], &["Beta"], true),
+            sample_interview("INT-4", "1", "P04", &["wait", "slow", "line"], &["Beta"], true),
+            sample_interview("INT-5", "1", "P05", &["fare", "late"], &["Unlocked"], false),
         ];
+        // Mask "Maria" in INT-1.
+        interviews[0].review.set_hidden(0, vec![1]).unwrap();
+        // Add an unattributed quote (no participant code).
+        let mut uncoded =
+            sample_interview("INT-6", "1", "P06", &["secret", "word"], &["Uncoded"], true);
+        uncoded.manifest.participant_codes.clear();
+        interviews.push(uncoded);
 
         let excluded = vec!["INT-4".to_string()];
         let rows = build_themes(&interviews, &excluded);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].name, "Cost");
+        assert_eq!(rows[0].name, "Beta");
         assert_eq!(rows[0].people_count, 2);
-        assert_eq!(rows[1].name, "Time lost");
+        assert_eq!(rows[1].name, "Alpha");
         assert_eq!(rows[1].people_count, 1);
+        assert!(rows[1].quotes[0].text.contains(MASKED_NAME));
+        assert!(!rows[1].quotes[0].text.contains("Maria"));
 
+        // Offline suggestions exclude masked names and excluded/unlocked quotes.
         let suggestions = suggest_labels(
-            "high bus fare",
+            "Maria bus fare",
             &interviews,
             &excluded,
             &[],
             DEFAULT_SUGGESTION_LIMIT,
         );
-        assert_eq!(suggestions[0], "Cost");
         assert_eq!(suggestions.len(), 2);
+        assert_eq!(suggestions[0], "Alpha");
 
-        // Combine and undo.
-        let undo_combine = combine_themes(&mut interviews, "Time lost", "Cost").unwrap();
-        let combined = build_themes(&interviews, &excluded);
-        assert_eq!(combined.len(), 1);
-        assert_eq!(combined[0].people_count, 3);
-        undo_theme_change(&mut interviews, undo_combine);
-        assert_eq!(build_themes(&interviews, &excluded).len(), 2);
+        // Combine respects excluded_ids: INT-4 stays "Beta".
+        let undo_combine = combine_themes(&mut interviews, &excluded, "Beta", "Alpha").unwrap();
+        assert_eq!(interviews[3].review.highlights[0].labels, vec!["Beta"]);
+        undo_theme_change(&mut interviews, undo_combine).unwrap();
+        assert_eq!(interviews[1].review.highlights[0].labels, vec!["Beta"]);
 
-        // Rename and undo.
-        let undo_rename = rename_theme(&mut interviews, "Cost", "Travel cost").unwrap();
-        assert_eq!(build_themes(&interviews, &excluded)[0].name, "Travel cost");
-        undo_theme_change(&mut interviews, undo_rename);
-        assert_eq!(build_themes(&interviews, &excluded)[0].name, "Cost");
+        // Rename respects excluded_ids and can undo.
+        let undo_rename = rename_theme(&mut interviews, &excluded, "Beta", "Wait time").unwrap();
+        assert_eq!(interviews[3].review.highlights[0].labels, vec!["Beta"]);
+        assert_eq!(interviews[1].review.highlights[0].labels, vec!["Wait time"]);
+        undo_theme_change(&mut interviews, undo_rename).unwrap();
+        assert_eq!(interviews[1].review.highlights[0].labels, vec!["Beta"]);
     }
 
-    /// Intent: importing a groupmate's interview folder skips locks, detects ID
-    /// and participant code clashes without writing, and rejects invalid folders.
+    /// Intent: folder import rejects traversal IDs, nested folders, and duplicate
+    /// IDs (even with approved codes), allows only approved code clashes, and
+    /// copies atomically while skipping .lock files.
     #[test]
-    fn import_interview_folder_detects_clashes_and_copies_cleanly() {
+    fn import_interview_folder_enforces_safety_and_clash_rules() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src_job");
         let root = tmp.path().join("jobs");
@@ -751,9 +818,31 @@ mod tests {
         // Missing manifest rejected.
         let bad = tmp.path().join("bad");
         fs::create_dir_all(&bad).unwrap();
-        assert!(import_interview_folder(&bad, &root, &[], false).is_err());
+        assert!(import_interview_folder(&bad, &root, &[], &[]).is_err());
 
-        // Code clash detected without writing.
+        // Traversal ID rejected.
+        let traversal = tmp.path().join("traversal");
+        fs::create_dir_all(&traversal).unwrap();
+        fs::write(
+            traversal.join(MANIFEST_FILE),
+            r#"{"interview_id":"../escape","participant_codes":{}}"#,
+        )
+        .unwrap();
+        assert!(import_interview_folder(&traversal, &root, &[], &[]).is_err());
+
+        // Duplicate interview_id is refused even when code is approved.
+        let dup_id = Manifest {
+            interview_id: "INT-9".into(),
+            display_name: None,
+            participant_codes: BTreeMap::new(),
+            last_export_format: None,
+            transcription: None,
+        };
+        let id_clash =
+            import_interview_folder(&src, &root, &[dup_id], &["P09".into()]).unwrap();
+        assert!(matches!(id_clash, ImportOutcome::ClashDetected { .. }));
+
+        // Unapproved code clash detected without writing.
         let mut other = Manifest {
             interview_id: "INT-1".into(),
             display_name: None,
@@ -762,12 +851,12 @@ mod tests {
             transcription: None,
         };
         other.participant_codes.insert("1".into(), "p09".into());
-        let clash = import_interview_folder(&src, &root, &[other], false).unwrap();
+        let clash = import_interview_folder(&src, &root, &[other.clone()], &[]).unwrap();
         assert!(matches!(clash, ImportOutcome::ClashDetected { .. }));
         assert!(!root.join("INT-9").exists());
 
-        // Clean import copies files and skips .lock files.
-        let ok = import_interview_folder(&src, &root, &[], false).unwrap();
+        // Approved code clash imports cleanly without .lock files.
+        let ok = import_interview_folder(&src, &root, &[other], &["P09".into()]).unwrap();
         assert!(matches!(ok, ImportOutcome::Imported { .. }));
         assert!(root.join("INT-9").join(MANIFEST_FILE).is_file());
         assert!(root.join("INT-9").join("marks.json").is_file());

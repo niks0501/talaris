@@ -128,9 +128,9 @@ struct Token {
 }
 
 #[derive(Deserialize, Clone, Copy)]
-struct Offsets {
-    from: u64,
-    to: u64,
+pub(crate) struct Offsets {
+    pub(crate) from: u64,
+    pub(crate) to: u64,
 }
 
 /// Reads the file `whisper-cli --output-json-full` writes.
@@ -190,7 +190,7 @@ fn segment_words(segment: &OutputSegment) -> Segment {
 }
 
 /// Shares a segment's time among its words by length, when tokens do not line up.
-fn spread(words: &[&str], span: Offsets) -> Vec<Offsets> {
+pub(crate) fn spread(words: &[&str], span: Offsets) -> Vec<Offsets> {
     let total: u64 = words.iter().map(|w| w.chars().count() as u64).sum();
     let length = span.to.saturating_sub(span.from);
     let mut before = 0;

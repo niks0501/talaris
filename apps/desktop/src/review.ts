@@ -616,6 +616,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
             saved.first,
             saved.last,
             saved.checked,
+            {
+              id: saved.id,
+              labels: saved.labels,
+              note: saved.note,
+              heard: saved.heard,
+              hidden: saved.hidden,
+            },
           );
           syncAiSelection();
           clearToast();

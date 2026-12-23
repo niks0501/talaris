@@ -1,4 +1,4 @@
-//! Live interview bookmarks. A mark is only ever added.
+//! Live interview bookmarks, key moments, and resume point.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -7,10 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::fsutil::{FileLock, read_json, unix_ms, write_json};
-use crate::transcript::{Review, Turn};
+use crate::transcript::{MomentKind, PendingMoment, Review, Turn};
 
 pub const MARKS_FILE: &str = "marks.json";
-/// Starting probability cutoff for unclear words; calibrate from real recordings.
+/// Probability cutoff chosen from the real `jfk.whisper-cli.json` fixture:
+/// clear English words score 0.597-0.998 (median 0.969 in seg 0, 0.996 in seg 1)
+/// with only one comma-merged word at 0.243, so 0.55 with a 3-word run yields
+/// zero false positives on clear speech. Recalibrate once noisy Taglish
+/// recordings are available.
 pub const DEFAULT_UNCLEAR_THRESHOLD: f32 = 0.55;
 pub const UNCLEAR_MIN_RUN: usize = 3;
 pub const MAX_UNCLEAR_SPOTS: usize = 12;
@@ -38,7 +42,6 @@ pub fn load_marks(job_dir: &Path) -> Result<Vec<Mark>> {
 
 /// Adds a mark. A file that cannot be read is left as it is and reported.
 pub fn append_mark(job_dir: &Path, offset_ms: u64) -> Result<Mark> {
-    // Two shortcut presses may race; each must keep the other's mark.
     let _lock = FileLock::acquire(&job_dir.join("marks.lock"))?;
     let mut marks = load_marks(job_dir)?;
     let mark = Mark {
@@ -55,6 +58,24 @@ pub fn append_mark(job_dir: &Path, offset_ms: u64) -> Result<Mark> {
 pub enum KeyMomentSource {
     Marked,
     Unclear,
+}
+
+impl From<MomentKind> for KeyMomentSource {
+    fn from(kind: MomentKind) -> Self {
+        match kind {
+            MomentKind::Marked => Self::Marked,
+            MomentKind::Unclear => Self::Unclear,
+        }
+    }
+}
+
+impl From<KeyMomentSource> for MomentKind {
+    fn from(source: KeyMomentSource) -> Self {
+        match source {
+            KeyMomentSource::Marked => Self::Marked,
+            KeyMomentSource::Unclear => Self::Unclear,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +112,6 @@ pub fn is_inaudible_word(text: &str) -> bool {
     INAUDIBLE_MARKERS.contains(&lower.as_str())
 }
 
-/// Finds the turn being spoken at `target_ms`, or the closest preceding turn.
 fn turn_at_ms(turns: &[Turn<'_>], target_ms: u64) -> Option<usize> {
     if turns.is_empty() {
         return None;
@@ -108,7 +128,6 @@ fn turn_at_ms(turns: &[Turn<'_>], target_ms: u64) -> Option<usize> {
         .or(Some(0))
 }
 
-/// Returns the lowest probability score for an unclear turn, or `None` if clear.
 fn unclear_score(turn: &Turn<'_>, threshold: f32) -> Option<(f32, u64)> {
     let mut best: Option<(f32, u64)> = None;
     let mut run_len = 0usize;
@@ -148,9 +167,27 @@ fn unclear_score(turn: &Turn<'_>, threshold: f32) -> Option<(f32, u64)> {
     best
 }
 
-/// Combines live marks (2 s lookback) and up to 12 lowest-confidence unclear
-/// spots (at most one per turn), sorted chronologically.
-pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMoment> {
+/// Persists key moments into `review.pending_moments` so an unlocked unclear
+/// spot survives word edits that clear token probabilities.
+pub fn sync_pending_moments(review: &mut Review, marks: &[Mark], threshold: f32) {
+    let fresh = compute_key_moments(review, marks, threshold);
+    for moment in fresh {
+        let already = review.pending_moments.iter().any(|pm| {
+            pm.first <= moment.last_word && pm.last >= moment.first_word
+        });
+        if !already {
+            review.pending_moments.push(PendingMoment {
+                first: moment.first_word,
+                last: moment.last_word,
+                time_ms: moment.time_ms,
+                source: moment.source.into(),
+            });
+        }
+    }
+    review.pending_moments.sort_by_key(|pm| (pm.time_ms, pm.first));
+}
+
+fn compute_key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMoment> {
     let turns = review.turns();
     if turns.is_empty() {
         return Vec::new();
@@ -207,7 +244,42 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
     moments
 }
 
-/// First key moment without an overlapping locked quote; else the last read word.
+/// Returns live marks (2 s lookback), unclear spots (up to 12 lowest-first),
+/// and any persisted `review.pending_moments` still unlocked.
+pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMoment> {
+    let mut moments = compute_key_moments(review, marks, threshold);
+    let turns = review.turns();
+    for pm in &review.pending_moments {
+        let already = moments
+            .iter()
+            .any(|m| m.first_word <= pm.last && m.last_word >= pm.first);
+        if !already {
+            let turn_index = turns
+                .iter()
+                .position(|t| {
+                    let t_last = t.first + t.words.len().saturating_sub(1);
+                    t.first <= pm.last && t_last >= pm.first
+                })
+                .unwrap_or(0);
+            moments.push(KeyMoment {
+                turn_index,
+                first_word: pm.first,
+                last_word: pm.last,
+                time_ms: pm.time_ms,
+                source: pm.source.into(),
+            });
+        }
+    }
+    moments.sort_by(|a, b| {
+        a.time_ms
+            .cmp(&b.time_ms)
+            .then_with(|| a.turn_index.cmp(&b.turn_index))
+    });
+    moments
+}
+
+/// First key moment not yet covered by a locked quote; else `last_word` or
+/// the persisted `review.last_word`.
 pub fn resume_point(
     review: &Review,
     moments: &[KeyMoment],
@@ -215,13 +287,13 @@ pub fn resume_point(
 ) -> Option<ResumeTarget> {
     for moment in moments {
         let locked = review.highlights.iter().any(|hl| {
-            hl.checked && hl.first <= moment.last_word && hl.last >= moment.first_word
+            hl.checked && hl.first <= moment.first_word && hl.last >= moment.last_word
         });
         if !locked {
             return Some(ResumeTarget::KeyMoment(moment.clone()));
         }
     }
-    last_word.map(ResumeTarget::LastRead)
+    last_word.or(review.last_word).map(ResumeTarget::LastRead)
 }
 
 #[cfg(test)]
@@ -237,18 +309,17 @@ mod tests {
             start_ms,
             end_ms,
             segment,
-            speaker: Some("1".into()),
+            speaker: Some(format!("S{segment}")),
             p,
         }
     }
 
-    /// Intent: unclear spots detect 3+ low-p words or [inaudible], cap at one per
-    /// turn and 12 total lowest-first, marks look back 2s, and resume picks the
-    /// first unlocked moment before falling back to last read.
+    /// Intent: marks use 2s lookback onto the distinct spoken turn, unclear spots
+    /// cap at 12 lowest-first including [inaudible], persisted moments survive
+    /// edits that clear p, and resume requires full coverage of the moment.
     #[test]
-    fn key_moments_combine_marks_and_unclear_spots_and_resume_picks_first_unlocked() {
+    fn key_moments_distinguish_turns_persist_across_edits_and_require_full_lock() {
         let mut words = Vec::new();
-        // 14 turns with low probability runs; turn 0 is also marked.
         for seg in 0u32..14 {
             let base = u64::from(seg) * 5_000;
             let p = 0.1 + f32::from(seg as u8) * 0.03;
@@ -261,64 +332,70 @@ mod tests {
                     Some(p),
                 ));
             }
-            // Break speaker so turns stay separate.
-            for w in words.iter_mut().rev().take(3) {
-                w.speaker = Some(format!("S{seg}"));
-            }
         }
-        // Add one clear turn with [inaudible].
-        words.push(Word {
-            text: "[inaudible]".into(),
-            start_ms: 80_000,
-            end_ms: 80_500,
-            segment: 14,
-            speaker: Some("S14".into()),
-            p: Some(0.95),
-        });
+        words.push(make_word("[inaudible]", 80_000, 80_500, 14, Some(0.95)));
         let mut review = Review {
             words,
             highlights: Vec::new(),
             fixes: Vec::new(),
+            next_highlight_id: 1,
+            last_word: Some(9),
+            pending_moments: Vec::new(),
         };
+        // Turn 1 speaks at 5000..5800ms; mark pressed at 7500ms looks back 2s to 5500ms (turn 1).
         let marks = vec![Mark {
-            offset_ms: 2_500,
+            offset_ms: 7_500,
             created_unix_ms: 1,
         }];
+        sync_pending_moments(&mut review, &marks, DEFAULT_UNCLEAR_THRESHOLD);
         let moments = key_moments(&review, &marks, DEFAULT_UNCLEAR_THRESHOLD);
-        let marked_count = moments
+
+        let marked: Vec<_> = moments
             .iter()
             .filter(|m| m.source == KeyMomentSource::Marked)
-            .count();
+            .collect();
         let unclear_count = moments
             .iter()
             .filter(|m| m.source == KeyMomentSource::Unclear)
             .count();
-        assert_eq!(marked_count, 1);
-        assert_eq!(unclear_count, MAX_UNCLEAR_SPOTS);
-        assert_eq!(moments[0].source, KeyMomentSource::Marked);
-        assert_eq!(moments[0].turn_index, 0);
-        // [inaudible] has score 0.0 so it must be selected among the 12 lowest.
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].turn_index, 1);
+        assert_eq!(unclear_count, 12);
         assert!(moments.iter().any(|m| m.turn_index == 14));
 
-        // Resume starts at the first key moment.
+        // Locking only one word of the first moment does NOT satisfy resume_point.
+        let partial = review
+            .add_highlight(moments[0].first_word, moments[0].first_word)
+            .unwrap();
+        review.set_checked(partial, true).unwrap();
         assert_eq!(
-            resume_point(&review, &moments, Some(9)),
+            resume_point(&review, &moments, None),
             Some(ResumeTarget::KeyMoment(moments[0].clone()))
         );
-        // Locking all key moments falls back to last_word.
-        for m in &moments {
+
+        // Fixing one low-p word clears p, but persisted pending_moments keeps the moment.
+        let target = moments.iter().find(|m| m.turn_index == 0).unwrap();
+        review
+            .replace_words(target.first_word, target.last_word, "clear mumble mumble")
+            .unwrap();
+        let after_fix = key_moments(&review, &marks, DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(after_fix.iter().any(|m| m.turn_index == 0));
+
+        // Locking every moment falls back to persisted review.last_word.
+        for m in &after_fix {
             let idx = review.add_highlight(m.first_word, m.last_word).unwrap();
             review.set_checked(idx, true).unwrap();
         }
         assert_eq!(
-            resume_point(&review, &moments, Some(9)),
+            resume_point(&review, &after_fix, None),
             Some(ResumeTarget::LastRead(9))
         );
     }
 
-    /// Intent: real whisper-cli JSON fixture probabilities flow into unclear detection.
+    /// Intent: calibrated default threshold (0.55) produces zero false unclear
+    /// spots on the real clear-speech JFK fixture, while detecting genuine low-p runs.
     #[test]
-    fn unclear_spots_read_from_real_engine_fixture() {
+    fn calibrated_threshold_avoids_false_positives_on_real_jfk_fixture() {
         let segments =
             parse_whisper_json(include_bytes!("../tests/fixtures/jfk.whisper-cli.json")).unwrap();
         let chunk = plan_chunks(11_000)[0];
@@ -326,11 +403,11 @@ mod tests {
             words: merge_chunks(&[(chunk, segments)]).words,
             highlights: Vec::new(),
             fixes: Vec::new(),
+            next_highlight_id: 1,
+            last_word: None,
+            pending_moments: Vec::new(),
         };
         assert!(review.words.iter().any(|w| w.p.is_some()));
-        // With threshold 1.0, every turn with 3+ words becomes an unclear spot.
-        let high = key_moments(&review, &[], 1.0);
-        assert!(!high.is_empty());
-        assert!(high.iter().all(|m| m.source == KeyMomentSource::Unclear));
+        assert!(key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD).is_empty());
     }
 }

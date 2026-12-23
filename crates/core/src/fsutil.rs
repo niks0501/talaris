@@ -200,3 +200,53 @@ pub fn is_network(path: &Path) -> bool {
 pub fn is_network(_: &Path) -> bool {
     false
 }
+
+/// True when `path` is a symlink or (on Windows) a reparse point / junction.
+pub fn is_link_or_reparse(path: &Path) -> Result<bool> {
+    let meta = fs::symlink_metadata(path).at(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(true);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Copies a directory recursively while skipping `.lock` files and refusing
+/// symlinks or reparse points so unrelated files cannot leak.
+pub fn copy_dir_no_links(src: &Path, dst: &Path) -> Result<()> {
+    if is_link_or_reparse(src)? {
+        return Err(Error::Invalid(format!(
+            "refused to copy linked entry: {}",
+            src.display()
+        )));
+    }
+    fs::create_dir_all(dst).at(dst)?;
+    for entry in fs::read_dir(src).at(src)? {
+        let entry = entry.at(src)?;
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(".lock") {
+            continue;
+        }
+        let from = entry.path();
+        if is_link_or_reparse(&from)? {
+            return Err(Error::Invalid(format!(
+                "refused to copy linked entry: {}",
+                from.display()
+            )));
+        }
+        let to = dst.join(name);
+        if from.is_dir() {
+            copy_dir_no_links(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to).at(&to)?;
+        }
+    }
+    Ok(())
+}

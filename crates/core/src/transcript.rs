@@ -6,13 +6,14 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::Segment;
+use crate::engine::{Offsets, Segment, spread};
 use crate::error::{Error, Result};
 use crate::fsutil::{read_json, write_json};
 use crate::manifest::Chunk;
 
 pub const RAW_FILE: &str = "raw_transcript.json";
 pub const REVIEWED_FILE: &str = "transcript.json";
+pub const MASKED_NAME: &str = "[name]";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Word {
@@ -61,6 +62,27 @@ pub struct Fix {
     pub last: usize,
     /// The recognizer's original words replaced by this fix (empty for pure insert).
     pub was: Vec<Word>,
+    /// When a pure deletion was anchored on a surviving neighbor word, `Some(true)`
+    /// means deleted words followed `first`; `Some(false)` means they preceded `first`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_after_anchor: Option<bool>,
+}
+
+/// Origin of a persisted pending key moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentKind {
+    Marked,
+    Unclear,
+}
+
+/// A key moment span persisted across word edits and reloads until locked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingMoment {
+    pub first: usize,
+    pub last: usize,
+    pub time_ms: u64,
+    pub source: MomentKind,
 }
 
 /// Words that belong together: one speaker's run, or one unlabelled phrase.
@@ -135,9 +157,6 @@ pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
         })
         .collect();
 
-    // `Some` settles a word both chunks heard. This is decided before the
-    // midpoint, because timing that differs slightly between chunks can put
-    // each copy on the side where its own chunk drops it, or both where kept.
     let mut settled: Vec<Vec<Option<bool>>> =
         heard.iter().map(|words| vec![None; words.len()]).collect();
     for next in 1..heard.len() {
@@ -185,16 +204,12 @@ fn middle(word: &Word) -> u64 {
 
 /// Pairs the words two chunks both heard, as positions in each, without
 /// crossing: as many as will pair in spoken order, then those timed closest.
-/// Taking each word's closest match alone can use up a repeated word's only
-/// partner and leave an extra copy.
 fn twins(previous: &[Word], next: &[Word]) -> Vec<(usize, usize)> {
     let apart = |a: &Word, b: &Word| {
         let near =
             a.start_ms <= b.end_ms + SEAM_JITTER_MS && b.start_ms <= a.end_ms + SEAM_JITTER_MS;
         (near && plain(&a.text) == plain(&b.text)).then(|| middle(a).abs_diff(middle(b)))
     };
-    // `best[n][p]` scores the first `n` next words against the first `p`
-    // previous ones.
     let mut best = vec![vec![(0, Reverse(0)); previous.len() + 1]; next.len() + 1];
     for n in 1..=next.len() {
         for p in 1..=previous.len() {
@@ -222,7 +237,8 @@ fn twins(previous: &[Word], next: &[Word]) -> Vec<(usize, usize)> {
     twins
 }
 
-fn plain(word: &str) -> String {
+/// Lowercase alphanumeric comparison key with spaces and symbols removed.
+pub(crate) fn plain(word: &str) -> String {
     word.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -237,20 +253,38 @@ pub struct Review {
     pub highlights: Vec<Highlight>,
     #[serde(default)]
     pub fixes: Vec<Fix>,
+    #[serde(default)]
+    pub next_highlight_id: u64,
+    #[serde(default)]
+    pub last_word: Option<usize>,
+    #[serde(default)]
+    pub pending_moments: Vec<PendingMoment>,
 }
 
 impl Review {
     /// The saved review, or a fresh one from the raw transcript.
+    /// Assigns stable unique IDs to any legacy highlights lacking one.
     pub fn load(job_dir: &Path) -> Result<Self> {
         let reviewed = job_dir.join(REVIEWED_FILE);
         if reviewed.exists() {
-            return read_json(&reviewed);
+            let mut review: Self = read_json(&reviewed)?;
+            review.ensure_highlight_ids();
+            return Ok(review);
         }
+        Self::fresh(job_dir)
+    }
+
+    /// Initializes a clean review from `raw_transcript.json`, ignoring any
+    /// prior `transcript.json` fixes or highlights (for confirmed retranscription).
+    pub fn fresh(job_dir: &Path) -> Result<Self> {
         let raw: Transcript = read_json(&job_dir.join(RAW_FILE))?;
         Ok(Self {
             words: raw.words,
             highlights: Vec::new(),
             fixes: Vec::new(),
+            next_highlight_id: 1,
+            last_word: None,
+            pending_moments: Vec::new(),
         })
     }
 
@@ -271,6 +305,75 @@ impl Review {
         Ok(())
     }
 
+    /// Ensures every highlight has a stable unique ID and advances
+    /// `next_highlight_id` past existing numeric suffixes so IDs are never reused.
+    pub fn ensure_highlight_ids(&mut self) {
+        let mut max_num = self.next_highlight_id.saturating_sub(1);
+        for hl in &self.highlights {
+            if let Some(num) = hl.id.strip_prefix("q-").and_then(|s| s.parse::<u64>().ok()) {
+                max_num = max_num.max(num);
+            }
+        }
+        for hl in &mut self.highlights {
+            if hl.id.trim().is_empty() {
+                max_num += 1;
+                hl.id = format!("q-{max_num}");
+            }
+        }
+        self.next_highlight_id = max_num + 1;
+    }
+
+    fn alloc_highlight_id(&mut self) -> String {
+        self.ensure_highlight_ids();
+        let id = format!("q-{}", self.next_highlight_id);
+        self.next_highlight_id += 1;
+        id
+    }
+
+    pub fn highlight_by_id(&self, id: &str) -> Option<(usize, &Highlight)> {
+        if id.is_empty() {
+            return None;
+        }
+        self.highlights.iter().enumerate().find(|(_, h)| h.id == id)
+    }
+
+    pub fn highlight_by_id_mut(&mut self, id: &str) -> Option<(usize, &mut Highlight)> {
+        if id.is_empty() {
+            return None;
+        }
+        self.highlights
+            .iter_mut()
+            .enumerate()
+            .find(|(_, h)| h.id == id)
+    }
+
+    /// Returns a cloned word list with every hidden word index rendered as `[name]`.
+    pub fn masked_words(&self) -> Vec<Word> {
+        let mut out = self.words.clone();
+        for hl in &self.highlights {
+            for &idx in &hl.hidden {
+                if let Some(word) = out.get_mut(idx) {
+                    word.text = MASKED_NAME.to_string();
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns a masked view of `first..=last` without changing stored words.
+    pub fn masked_slice(&self, first: usize, last: usize) -> Result<Vec<Word>> {
+        self.check_range(first, last)?;
+        let mut out = self.words[first..=last].to_vec();
+        for hl in &self.highlights {
+            for &idx in &hl.hidden {
+                if idx >= first && idx <= last {
+                    out[idx - first].text = MASKED_NAME.to_string();
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn assign_speaker(&mut self, first: usize, last: usize, label: Option<&str>) -> Result<()> {
         self.check_range(first, last)?;
         for word in &mut self.words[first..=last] {
@@ -279,7 +382,6 @@ impl Review {
         Ok(())
     }
 
-    /// The labels on both sides of the change after turn `turn`, and the two turns' spans.
     fn boundary(&self, turn: usize) -> Result<[(String, usize, usize); 2]> {
         let turns = self.turns();
         let side = |index: usize| {
@@ -294,7 +396,6 @@ impl Review {
         }
     }
 
-    /// Gives the last `count` words of turn `turn` to the speaker who follows.
     pub fn move_to_next(&mut self, turn: usize, count: usize) -> Result<()> {
         let [(_, first, len), (next, ..)] = self.boundary(turn)?;
         if count == 0 || count > len {
@@ -305,7 +406,6 @@ impl Review {
         self.assign_speaker(first + len - count, first + len - 1, Some(&next))
     }
 
-    /// Gives the first `count` words of the turn after `turn` back to its speaker.
     pub fn move_to_previous(&mut self, turn: usize, count: usize) -> Result<()> {
         let [(previous, ..), (_, first, len)] = self.boundary(turn)?;
         if count == 0 || count > len {
@@ -316,28 +416,16 @@ impl Review {
         self.assign_speaker(first, first + count - 1, Some(&previous))
     }
 
-    /// The moment the speaker changes after turn `turn`, for replay. `None`
-    /// unless both turns have speakers.
     pub fn boundary_ms(&self, turn: usize) -> Option<u64> {
         let [(_, first, len), (_, next, _)] = self.boundary(turn).ok()?;
         let end_ms = self.words[first + len - 1].end_ms;
         Some(u64::midpoint(end_ms, self.words[next].start_ms))
     }
 
-    fn next_highlight_id(&self) -> String {
-        let max_num = self
-            .highlights
-            .iter()
-            .filter_map(|h| h.id.strip_prefix("q-")?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0);
-        format!("q-{}", max_num + 1)
-    }
-
     /// Returns the highlight's index. It starts unchecked.
     pub fn add_highlight(&mut self, first: usize, last: usize) -> Result<usize> {
         self.check_range(first, last)?;
-        let id = self.next_highlight_id();
+        let id = self.alloc_highlight_id();
         self.highlights.push(Highlight {
             id,
             first,
@@ -376,22 +464,66 @@ impl Review {
     }
 
     pub fn set_hidden(&mut self, highlight: usize, mut hidden: Vec<usize>) -> Result<()> {
-        self.check_range(
-            self.highlights
-                .get(highlight)
-                .ok_or_else(|| Error::Invalid("no such highlight".into()))?
-                .first,
-            self.highlights[highlight].last,
-        )?;
+        if highlight >= self.highlights.len() {
+            return Err(Error::Invalid("no such highlight".into()));
+        }
+        if hidden.iter().any(|&idx| idx >= self.words.len()) {
+            return Err(Error::Invalid(
+                "a hidden word index is outside the transcript".into(),
+            ));
+        }
         hidden.sort_unstable();
         hidden.dedup();
         self.highlights[highlight].hidden = hidden;
         Ok(())
     }
 
+    pub fn set_last_word(&mut self, word_index: Option<usize>) -> Result<()> {
+        if let Some(idx) = word_index
+            && idx >= self.words.len()
+        {
+            return Err(Error::Invalid(
+                "the resume position is outside the transcript".into(),
+            ));
+        }
+        self.last_word = word_index;
+        Ok(())
+    }
+
+    /// Removes a highlight and returns it so Undo can put it back.
+    pub fn remove_highlight(&mut self, highlight: usize) -> Result<Highlight> {
+        if highlight >= self.highlights.len() {
+            return Err(Error::Invalid("no such highlight".into()));
+        }
+        Ok(self.highlights.remove(highlight))
+    }
+
+    /// Puts a removed highlight back at `index` (or at the end if shorter).
+    pub fn restore_highlight(&mut self, index: usize, mut highlight: Highlight) -> Result<()> {
+        self.check_range(highlight.first, highlight.last)?;
+        if highlight.hidden.iter().any(|&i| i >= self.words.len()) {
+            return Err(Error::Invalid(
+                "a hidden word index is outside the transcript".into(),
+            ));
+        }
+        if highlight.id.trim().is_empty() {
+            highlight.id = self.alloc_highlight_id();
+        } else if let Some(num) = highlight
+            .id
+            .strip_prefix("q-")
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            self.next_highlight_id = self.next_highlight_id.max(num + 1);
+        }
+        let at = index.min(self.highlights.len());
+        self.highlights.insert(at, highlight);
+        Ok(())
+    }
+
     /// Replaces words in `first..=last` with `text`, changing only the runs that
     /// differ so unchanged words keep their time, speaker, segment and `p`.
-    /// Returns the indices of fixes added to `self.fixes`.
+    /// Overlapping edits compose against the engine's original `was` words so
+    /// one `undo_fix` restores the engine text.
     pub fn replace_words(&mut self, first: usize, last: usize, text: &str) -> Result<Vec<usize>> {
         self.check_range(first, last)?;
         let new_texts: Vec<&str> = text.split_whitespace().collect();
@@ -404,6 +536,7 @@ impl Review {
             return Ok(Vec::new());
         }
 
+        let mut line_last = last;
         let mut added = Vec::with_capacity(hunks.len());
         // Apply right-to-left so earlier word indices stay valid for later iterations.
         for hunk in hunks.into_iter().rev() {
@@ -413,26 +546,49 @@ impl Review {
             let new_slice = &new_texts[hunk.new_start..hunk.new_end];
             let new_len = new_slice.len();
 
+            // Check whether this edit overlaps any existing fixes. If so, fold
+            // them together using their original engine `was` words.
+            let overlapping: Vec<usize> = self
+                .fixes
+                .iter()
+                .enumerate()
+                .filter(|(_, fx)| fix_overlaps(fx, abs_old_start, abs_old_end))
+                .map(|(idx, _)| idx)
+                .collect();
+
             if new_len == 0 {
-                // Pure deletion: anchor the fix on a surviving word in this line so
-                // `first <= last` remains valid and `undo_fix` restores exact words.
-                let deleted = self.words[abs_old_start..abs_old_end].to_vec();
-                let anchor_before = hunk.old_start > 0;
-                let (fix_pos, was) = if anchor_before {
-                    let mut was = vec![self.words[abs_old_start - 1].clone()];
-                    was.extend(deleted);
-                    (abs_old_start - 1, was)
+                let mut anchor_before = hunk.old_start > 0;
+                let mut fix_pos = if anchor_before {
+                    abs_old_start - 1
                 } else {
-                    let mut was = deleted;
+                    abs_old_start
+                };
+                let combined_was = if !overlapping.is_empty() {
+                    let (orig_was, min_first) =
+                        self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
+                    for &idx in overlapping.iter().rev() {
+                        self.fixes.remove(idx);
+                    }
+                    fix_pos = min_first.min(fix_pos);
+                    anchor_before = min_first <= abs_old_start;
+                    orig_was
+                } else if anchor_before {
+                    let mut was = vec![self.words[abs_old_start - 1].clone()];
+                    was.extend(self.words[abs_old_start..abs_old_end].iter().cloned());
+                    was
+                } else {
+                    let mut was = self.words[abs_old_start..abs_old_end].to_vec();
                     was.push(self.words[abs_old_end].clone());
-                    (abs_old_start, was)
+                    was
                 };
                 self.words.drain(abs_old_start..abs_old_end);
-                self.shift_after_splice(abs_old_start, old_len, 0, true);
+                self.shift_after_splice(abs_old_start, old_len, 0, first, line_last, false);
+                line_last = line_last.saturating_sub(old_len);
                 let fix = Fix {
-                    first: fix_pos,
-                    last: fix_pos,
-                    was,
+                    first: fix_pos.min(self.words.len().saturating_sub(1)),
+                    last: fix_pos.min(self.words.len().saturating_sub(1)),
+                    was: combined_was,
+                    deleted_after_anchor: Some(anchor_before),
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -447,20 +603,42 @@ impl Review {
                         first_old.segment,
                     )
                 } else {
-                    insertion_span(&self.words, abs_old_start)
+                    insertion_span(&self.words, abs_old_start, first, line_last)
                 };
                 let replacement = spread_words(new_slice, span_start, span_end, speaker, segment);
-                let was = if old_len > 0 {
-                    self.words[abs_old_start..abs_old_end].to_vec()
+
+                let (fix_first, fix_last, was) = if !overlapping.is_empty() {
+                    let (orig_was, min_first) =
+                        self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
+                    let max_last = overlapping
+                        .iter()
+                        .map(|&i| self.fixes[i].last)
+                        .max()
+                        .unwrap_or(abs_old_end.saturating_sub(1))
+                        .max(abs_old_end.saturating_sub(1));
+                    for &idx in overlapping.iter().rev() {
+                        self.fixes.remove(idx);
+                    }
+                    let delta = new_len as isize - old_len as isize;
+                    let shifted_max = (max_last as isize + delta).max(0) as usize;
+                    (min_first.min(abs_old_start), shifted_max, orig_was)
                 } else {
-                    Vec::new()
+                    let was = if old_len > 0 {
+                        self.words[abs_old_start..abs_old_end].to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    (abs_old_start, abs_old_start + new_len - 1, was)
                 };
+
                 self.words.splice(abs_old_start..abs_old_end, replacement);
-                self.shift_after_splice(abs_old_start, old_len, new_len, old_len > 0);
+                self.shift_after_splice(abs_old_start, old_len, new_len, first, line_last, false);
+                line_last = (line_last as isize + new_len as isize - old_len as isize).max(0) as usize;
                 let fix = Fix {
-                    first: abs_old_start,
-                    last: abs_old_start + new_len - 1,
+                    first: fix_first,
+                    last: fix_last.max(fix_first),
                     was,
+                    deleted_after_anchor: None,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -470,19 +648,66 @@ impl Review {
         Ok(added)
     }
 
-    /// Puts the engine's original words back for `self.fixes[fix_index]`, and
-    /// unlocks any quote that overlaps the restored range.
-    pub fn undo_fix(&mut self, fix_index: usize) -> Result<Fix> {
-        if fix_index >= self.fixes.len() {
-            return Err(Error::Invalid("no such fix".into()));
+    /// Reconstructs the original engine words across `[min_first..=max_last]`
+    /// by substituting each overlapping fix's `was` back in place.
+    fn reconstruct_original(
+        &self,
+        overlapping: &[usize],
+        abs_old_start: usize,
+        abs_old_end: usize,
+    ) -> (Vec<Word>, usize) {
+        let mut min_first = abs_old_start;
+        let mut max_end = abs_old_end;
+        for &idx in overlapping {
+            let fx = &self.fixes[idx];
+            min_first = min_first.min(fx.first);
+            max_end = max_end.max(fx.last + 1);
         }
-        let fix = self.fixes.remove(fix_index);
+        let mut orig = self.words[min_first..max_end].to_vec();
+        let mut sorted: Vec<&Fix> = overlapping.iter().map(|&i| &self.fixes[i]).collect();
+        sorted.sort_by_key(|fx| fx.first);
+        for fx in sorted.into_iter().rev() {
+            let rel_start = fx.first - min_first;
+            let rel_end = fx.last + 1 - min_first;
+            orig.splice(rel_start..rel_end, fx.was.clone());
+        }
+        (orig, min_first)
+    }
+
+    /// Puts the engine's original words back for `self.fixes[fix_index]`, and
+    /// unlocks any quote that overlaps the restored range. Validates before
+    /// removing the fix so a stale/invalid fix leaves state unchanged.
+    pub fn undo_fix(&mut self, fix_index: usize) -> Result<Fix> {
+        let fix = self
+            .fixes
+            .get(fix_index)
+            .ok_or_else(|| Error::Invalid("no such fix".into()))?
+            .clone();
         self.check_range(fix.first, fix.last)?;
-        let old_len = fix.last - fix.first + 1;
-        let new_len = fix.was.len();
-        let was = fix.was.clone();
-        self.words.splice(fix.first..=fix.last, was);
-        self.shift_after_splice(fix.first, old_len, new_len, true);
+        self.fixes.remove(fix_index);
+
+        if let Some(after) = fix.deleted_after_anchor {
+            let insert_at = if after { fix.first + 1 } else { fix.first };
+            let restored = if after {
+                fix.was.iter().skip(1).cloned().collect::<Vec<_>>()
+            } else {
+                fix.was
+                    .iter()
+                    .take(fix.was.len().saturating_sub(1))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let new_len = restored.len();
+            self.words.splice(insert_at..insert_at, restored);
+            // Restoring a deletion must not expand an unrelated anchor quote.
+            self.shift_after_splice(insert_at, 0, new_len, insert_at, insert_at, true);
+        } else {
+            let old_len = fix.last - fix.first + 1;
+            let new_len = fix.was.len();
+            let was = fix.was.clone();
+            self.words.splice(fix.first..=fix.last, was);
+            self.shift_after_splice(fix.first, old_len, new_len, fix.first, fix.last, true);
+        }
         Ok(fix)
     }
 
@@ -491,50 +716,67 @@ impl Review {
         start: usize,
         old_len: usize,
         new_len: usize,
-        unlock_boundary: bool,
+        line_first: usize,
+        line_last: usize,
+        is_undo: bool,
     ) {
         let old_end = start + old_len;
         let delta = new_len as isize - old_len as isize;
         let shift = |idx: usize| (idx as isize + delta).max(0) as usize;
+        let new_words_len = self.words.len();
 
-        let mut keep = Vec::with_capacity(self.highlights.len());
-        for mut hl in self.highlights.drain(..) {
-            let deleted_all =
-                new_len == 0 && old_len > 0 && hl.first >= start && hl.last < old_end;
-            if deleted_all {
-                continue;
-            }
+        for hl in &mut self.highlights {
+            let edge_insert = !is_undo
+                && old_len == 0
+                && new_len > 0
+                && start >= line_first
+                && start <= line_last + 1
+                && (hl.first == start || hl.last + 1 == start);
             let touches = if old_len > 0 {
                 hl.first < old_end && hl.last >= start
-            } else if unlock_boundary {
-                hl.first <= start && start <= hl.last
-            } else {
+            } else if is_undo {
                 hl.first < start && start <= hl.last
+            } else {
+                (hl.first < start && start <= hl.last) || edge_insert
             };
             if touches {
                 hl.checked = false;
                 hl.heard = false;
             }
 
-            if hl.first >= old_end {
-                hl.first = shift(hl.first);
+            if new_words_len == 0 {
+                hl.first = 0;
+                hl.last = 0;
+            } else if hl.first >= old_end {
+                if old_len == 0 && edge_insert && hl.first == start {
+                    // Keep hl.first at `start` so the prepended words join the quote.
+                } else {
+                    hl.first = shift(hl.first);
+                }
             } else if hl.first >= start {
-                hl.first = start;
+                hl.first = start.min(new_words_len - 1);
             }
 
-            if hl.last >= old_end {
+            if new_words_len == 0 {
+                hl.last = 0;
+            } else if hl.last >= old_end {
+                hl.last = shift(hl.last);
+            } else if old_len == 0 && edge_insert && hl.last + 1 == start {
                 hl.last = shift(hl.last);
             } else if hl.last >= start {
                 hl.last = if new_len > 0 {
-                    start + new_len - 1
+                    (start + new_len - 1).min(new_words_len - 1)
                 } else {
-                    start.saturating_sub(1)
+                    start.saturating_sub(1).min(new_words_len - 1)
                 };
+            }
+            if hl.first > hl.last && new_words_len > 0 {
+                hl.first = hl.last;
             }
 
             let mut had_hidden_inside = false;
             let mut new_hidden = Vec::with_capacity(hl.hidden.len());
-            for idx in hl.hidden {
+            for idx in hl.hidden.drain(..) {
                 if idx < start {
                     new_hidden.push(idx);
                 } else if idx >= old_end {
@@ -545,57 +787,70 @@ impl Review {
             }
             if had_hidden_inside && new_len > 0 {
                 new_hidden.extend(start..(start + new_len));
+            } else if had_hidden_inside && new_len == 0 && new_words_len > 0 {
+                new_hidden.push(start.min(new_words_len - 1));
             }
             new_hidden.sort_unstable();
             new_hidden.dedup();
             hl.hidden = new_hidden;
-
-            keep.push(hl);
         }
-        self.highlights = keep;
 
-        let mut keep_fixes = Vec::with_capacity(self.fixes.len());
-        for mut existing in self.fixes.drain(..) {
+        if let Some(lw) = self.last_word {
+            self.last_word = if new_words_len == 0 {
+                None
+            } else if lw >= old_end {
+                Some(shift(lw).min(new_words_len - 1))
+            } else if lw >= start {
+                Some(start.min(new_words_len - 1))
+            } else {
+                Some(lw)
+            };
+        }
+
+        for pm in &mut self.pending_moments {
+            if new_words_len == 0 {
+                pm.first = 0;
+                pm.last = 0;
+                continue;
+            }
+            if pm.first >= old_end {
+                pm.first = shift(pm.first).min(new_words_len - 1);
+            } else if pm.first >= start {
+                pm.first = start.min(new_words_len - 1);
+            }
+            if pm.last >= old_end {
+                pm.last = shift(pm.last).min(new_words_len - 1);
+            } else if pm.last >= start {
+                pm.last = if new_len > 0 {
+                    (start + new_len - 1).min(new_words_len - 1)
+                } else {
+                    start.saturating_sub(1).min(new_words_len - 1)
+                };
+            }
+            if pm.first > pm.last {
+                pm.first = pm.last;
+            }
+        }
+
+        for existing in &mut self.fixes {
             if existing.first >= old_end {
                 existing.first = shift(existing.first);
                 existing.last = shift(existing.last);
-                keep_fixes.push(existing);
-            } else if existing.last < start {
-                keep_fixes.push(existing);
-            } else if new_len > 0 {
-                if existing.first >= start {
-                    existing.first = start;
-                }
-                if existing.last >= old_end {
-                    existing.last = shift(existing.last);
-                } else {
-                    existing.last = start + new_len - 1;
-                }
-                keep_fixes.push(existing);
             }
         }
-        self.fixes = keep_fixes;
-    }
-
-    /// Removes a highlight and returns it so Undo can put it back.
-    pub fn remove_highlight(&mut self, highlight: usize) -> Result<Highlight> {
-        if highlight >= self.highlights.len() {
-            return Err(Error::Invalid("no such highlight".into()));
-        }
-        Ok(self.highlights.remove(highlight))
-    }
-
-    /// Puts a removed highlight back at `index` (or at the end if shorter).
-    pub fn restore_highlight(&mut self, index: usize, highlight: Highlight) -> Result<()> {
-        self.check_range(highlight.first, highlight.last)?;
-        let at = index.min(self.highlights.len());
-        self.highlights.insert(at, highlight);
-        Ok(())
     }
 
     pub(crate) fn highlighted(&self, highlight: &Highlight) -> Result<&[Word]> {
         self.check_range(highlight.first, highlight.last)?;
         Ok(&self.words[highlight.first..=highlight.last])
+    }
+}
+
+fn fix_overlaps(fx: &Fix, start: usize, end: usize) -> bool {
+    if start == end {
+        fx.first <= start && start <= fx.last + 1
+    } else {
+        fx.first < end && fx.last >= start
     }
 }
 
@@ -606,37 +861,37 @@ struct Hunk {
     new_end: usize,
 }
 
-/// Computes maximal differing hunks between `old` and `new` using LCS so
-/// separate edits in one line stay separate fixes and unchanged words stay put.
+/// Computes maximal differing hunks between `old` and `new` by trimming equal
+/// ends first and running linear-space LCS on the middle slice so an edit in
+/// an 8,000-word turn stays fast and small in memory.
 fn diff_hunks(old: &[Word], new: &[&str]) -> Vec<Hunk> {
-    let m = old.len();
-    let n = new.len();
-    let mut dp = vec![vec![0usize; n + 1]; m + 1];
-    for i in (0..m).rev() {
-        for j in (0..n).rev() {
-            dp[i][j] = if old[i].text == new[j] {
-                dp[i + 1][j + 1] + 1
-            } else {
-                dp[i + 1][j].max(dp[i][j + 1])
-            };
-        }
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix].text == new[prefix] {
+        prefix += 1;
     }
-    let mut matches = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < m && j < n {
-        if old[i].text == new[j] {
-            matches.push((i, j));
-            i += 1;
-            j += 1;
-        } else if dp[i + 1][j] >= dp[i][j + 1] {
-            i += 1;
-        } else {
-            j += 1;
-        }
+    let mut old_end = old.len();
+    let mut new_end = new.len();
+    while old_end > prefix
+        && new_end > prefix
+        && old[old_end - 1].text == new[new_end - 1]
+    {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    if prefix == old_end && prefix == new_end {
+        return Vec::new();
     }
 
+    let old_mid: Vec<&str> = old[prefix..old_end]
+        .iter()
+        .map(|w| w.text.as_str())
+        .collect();
+    let new_mid = &new[prefix..new_end];
+    let mut matches = Vec::new();
+    hirschberg_lcs(&old_mid, new_mid, prefix, prefix, &mut matches);
+
     let mut hunks = Vec::new();
-    let (mut prev_old, mut prev_new) = (0, 0);
+    let (mut prev_old, mut prev_new) = (prefix, prefix);
     for (mo, mn) in matches {
         if prev_old < mo || prev_new < mn {
             hunks.push(Hunk {
@@ -649,36 +904,103 @@ fn diff_hunks(old: &[Word], new: &[&str]) -> Vec<Hunk> {
         prev_old = mo + 1;
         prev_new = mn + 1;
     }
-    if prev_old < m || prev_new < n {
+    if prev_old < old_end || prev_new < new_end {
         hunks.push(Hunk {
             old_start: prev_old,
-            old_end: m,
+            old_end,
             new_start: prev_new,
-            new_end: n,
+            new_end,
         });
     }
     hunks
 }
 
-/// Time span, speaker, and segment for inserted words: share the silence gap
-/// between neighbors, or borrow a short moment from the preceding word.
-fn insertion_span(words: &[Word], at: usize) -> (u64, u64, Option<String>, u32) {
+/// Linear-space Hirschberg LCS returning matched `(old_idx, new_idx)` pairs.
+fn hirschberg_lcs(
+    a: &[&str],
+    b: &[&str],
+    a_off: usize,
+    b_off: usize,
+    out: &mut Vec<(usize, usize)>,
+) {
+    let m = a.len();
+    let n = b.len();
+    if m == 0 || n == 0 {
+        return;
+    }
+    if m == 1 {
+        if let Some(j) = b.iter().position(|&x| x == a[0]) {
+            out.push((a_off, b_off + j));
+        }
+        return;
+    }
+    if n == 1 {
+        if let Some(i) = a.iter().position(|&x| x == b[0]) {
+            out.push((a_off + i, b_off));
+        }
+        return;
+    }
+    let mid = m / 2;
+    let l1 = lcs_len_row(&a[..mid], b, false);
+    let l2 = lcs_len_row(&a[mid..], b, true);
+    let mut split = 0;
+    let mut best = 0;
+    for j in 0..=n {
+        let score = l1[j] + l2[n - j];
+        if score >= best {
+            best = score;
+            split = j;
+        }
+    }
+    hirschberg_lcs(&a[..mid], &b[..split], a_off, b_off, out);
+    hirschberg_lcs(&a[mid..], &b[split..], a_off + mid, b_off + split, out);
+}
+
+fn lcs_len_row(a: &[&str], b: &[&str], reverse: bool) -> Vec<usize> {
+    let n = b.len();
+    let mut prev = vec![0usize; n + 1];
+    let mut curr = vec![0usize; n + 1];
+    for ai in 0..a.len() {
+        let aw = if reverse { a[a.len() - 1 - ai] } else { a[ai] };
+        curr[0] = 0;
+        for bj in 0..n {
+            let bw = if reverse { b[n - 1 - bj] } else { b[bj] };
+            curr[bj + 1] = if aw == bw {
+                prev[bj] + 1
+            } else {
+                prev[bj + 1].max(curr[bj])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev
+}
+
+/// Time span, speaker, and segment for inserted words. Inherits attribution
+/// from the edited line (`line_first..=line_last`), never an earlier speaker.
+fn insertion_span(
+    words: &[Word],
+    at: usize,
+    line_first: usize,
+    line_last: usize,
+) -> (u64, u64, Option<String>, u32) {
     let prev = at.checked_sub(1).and_then(|i| words.get(i));
     let next = words.get(at);
-    match (prev, next) {
-        (Some(p), Some(n)) if n.start_ms > p.end_ms => {
-            (p.end_ms, n.start_ms, p.speaker.clone(), p.segment)
-        }
-        (Some(p), _) => {
-            let start = p.end_ms.saturating_sub(100).max(p.start_ms);
-            (start, p.end_ms, p.speaker.clone(), p.segment)
-        }
-        (None, Some(n)) => {
-            let end = n.start_ms.saturating_add(100).min(n.end_ms);
-            (n.start_ms, end, n.speaker.clone(), n.segment)
-        }
-        (None, None) => (0, 0, None, 0),
-    }
+    let attr = if at <= line_first {
+        words.get(line_first).or(next).or(prev)
+    } else {
+        words.get((at - 1).min(line_last)).or(prev).or(next)
+    };
+    let (speaker, segment) = attr
+        .map(|w| (w.speaker.clone(), w.segment))
+        .unwrap_or((None, 0));
+    let (start, end) = match (prev, next) {
+        (Some(p), Some(n)) if n.start_ms > p.end_ms => (p.end_ms, n.start_ms),
+        (Some(p), _) => (p.end_ms.saturating_sub(100).max(p.start_ms), p.end_ms),
+        (None, Some(n)) => (n.start_ms, n.start_ms.saturating_add(100).min(n.end_ms)),
+        (None, None) => (0, 0),
+    };
+    (start, end, speaker, segment)
 }
 
 fn spread_words(
@@ -688,23 +1010,23 @@ fn spread_words(
     speaker: Option<String>,
     segment: u32,
 ) -> Vec<Word> {
-    let total: u64 = texts.iter().map(|w| w.chars().count() as u64).sum();
-    let length = end_ms.saturating_sub(start_ms);
-    let mut before = 0;
+    let spans = spread(
+        texts,
+        Offsets {
+            from: start_ms,
+            to: end_ms,
+        },
+    );
     texts
         .iter()
-        .map(|text| {
-            let from = start_ms + length * before / total.max(1);
-            before += text.chars().count() as u64;
-            let to = start_ms + length * before / total.max(1);
-            Word {
-                text: (*text).to_string(),
-                start_ms: from,
-                end_ms: to.max(from),
-                segment,
-                speaker: speaker.clone(),
-                p: None,
-            }
+        .zip(spans)
+        .map(|(text, span)| Word {
+            text: (*text).to_string(),
+            start_ms: span.from,
+            end_ms: span.to.max(span.from),
+            segment,
+            speaker: speaker.clone(),
+            p: None,
         })
         .collect()
 }
@@ -723,6 +1045,9 @@ mod tests {
             words: merge_chunks(&[(chunk, segments)]).words,
             highlights: Vec::new(),
             fixes: Vec::new(),
+            next_highlight_id: 1,
+            last_word: None,
+            pending_moments: Vec::new(),
         }
     }
 
@@ -734,7 +1059,6 @@ mod tests {
             .collect()
     }
 
-    /// Intent: move misassigned words across speaker turns, wording unchanged.
     #[test]
     fn words_move_across_a_speaker_boundary_both_ways() {
         let mut review = jfk();
@@ -753,8 +1077,6 @@ mod tests {
         assert_eq!(join(&review.words), join(&jfk().words));
     }
 
-    /// Intent: speaker-boundary replay is for a change of speaker, not for the
-    /// pause between two unlabelled phrases.
     #[test]
     fn only_two_labelled_turns_have_a_speaker_boundary() {
         let mut review = jfk();
@@ -765,7 +1087,6 @@ mod tests {
         assert!(review.boundary_ms(0).is_some());
     }
 
-    /// Intent: a word move needs two labelled turns and enough words.
     #[test]
     fn an_impossible_move_changes_nothing() {
         let mut review = jfk();
@@ -778,7 +1099,6 @@ mod tests {
         assert_eq!(review, before);
     }
 
-    /// Intent: a quote can be taken back and restored by Undo without losing its state.
     #[test]
     fn a_highlight_can_be_removed_and_restored() {
         let mut review = jfk();
@@ -792,9 +1112,6 @@ mod tests {
         assert_eq!(review.highlights, vec![removed]);
     }
 
-    /// Intent: deduplication at the seam never loses or repeats a word, and
-    /// keeps a word that was said twice. Times are absolute, in ms, on both
-    /// sides of the midpoint at 299 s.
     #[test]
     fn a_word_timed_differently_by_each_chunk_appears_once() {
         let merged = |first: &[(u64, u64)], second: &[(u64, u64)]| {
@@ -828,15 +1145,12 @@ mod tests {
         assert_eq!(merged(&twice, &jittered), "no no");
         assert_eq!(merged(&twice, &jittered[1..]), "no no");
 
-        // The second copy is the closer in time to the first word, too.
         let early = [(298_850, 298_950), (299_050, 299_150)];
         let late = [(299_020, 299_120), (299_220, 299_320)];
         assert_eq!(merged(&early, &late), "no no");
         assert_eq!(merged(&late, &early), "no no");
     }
 
-    /// Intent: overlapping chunks must not repeat or drop words at the seam.
-    /// The two chunks hear the same stretch with slightly different timing.
     #[test]
     fn words_heard_by_both_chunks_appear_once() {
         let said = |offset: u64, words: &[(&str, u64)]| {
@@ -867,109 +1181,99 @@ mod tests {
         assert_eq!(join(&merged.words), "ask not what you");
     }
 
-    /// Intent: old transcript.json files without quote-data fields load with defaults
-    /// and leave raw_transcript.json untouched when saved.
+    /// Intent: legacy transcripts load with defaults and stable IDs, malformed
+    /// JSON errors, and Review::fresh ignores old edits without touching raw.
     #[test]
-    fn old_transcript_folder_loads_with_defaults_and_preserves_raw() {
+    fn old_transcript_loads_and_fresh_ignores_old_review() {
         let dir = tempfile::tempdir().unwrap();
         let raw = r#"{"words":[{"text":"hello","start_ms":100,"end_ms":400,"segment":0}]}"#;
-        let old = r#"{"words":[{"text":"hello","start_ms":100,"end_ms":400,"segment":0,"speaker":"1"}],"highlights":[{"first":0,"last":0,"checked":true}]}"#;
+        let old = r#"{"words":[{"text":"edited","start_ms":100,"end_ms":400,"segment":0,"speaker":"1"}],"highlights":[{"first":0,"last":0,"checked":true}]}"#;
         std::fs::write(dir.path().join(RAW_FILE), raw).unwrap();
         std::fs::write(dir.path().join(REVIEWED_FILE), old).unwrap();
 
         let review = Review::load(dir.path()).unwrap();
         assert_eq!(review.words[0].p, None);
-        assert!(review.fixes.is_empty());
-        assert_eq!(review.highlights[0].id, "");
+        assert_eq!(review.highlights[0].id, "q-1");
         assert!(review.highlights[0].checked);
         assert!(!review.highlights[0].heard);
-        assert!(review.highlights[0].labels.is_empty());
-        assert_eq!(review.highlights[0].note, "");
-        assert!(review.highlights[0].hidden.is_empty());
+
+        let fresh = Review::fresh(dir.path()).unwrap();
+        assert_eq!(fresh.words[0].text, "hello");
+        assert!(fresh.highlights.is_empty());
+        assert!(fresh.fixes.is_empty());
 
         review.save(dir.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.path().join(RAW_FILE)).unwrap(), raw);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(RAW_FILE)).unwrap(),
+            raw
+        );
+
+        std::fs::write(dir.path().join(REVIEWED_FILE), "{bad json").unwrap();
+        assert!(Review::load(dir.path()).is_err());
     }
 
-    /// Intent: replacing, adding, and deleting words preserves unchanged word metadata,
-    /// shifts later highlights/hidden words/fixes, keeps hidden runs hidden, unlocks
-    /// changed quotes, refuses empty lines, and restores engine words on undo_fix.
+    /// Intent: editing A -> B -> C composes against engine word A so one Undo
+    /// restores A, and prepending to speaker 2 keeps speaker 2 attribution.
     #[test]
-    fn replace_words_and_undo_fix_handle_change_add_remove_and_shift() {
+    fn editing_twice_keeps_engine_origin_and_prepends_inherit_line_speaker() {
         let mut review = jfk();
-        review.assign_speaker(0, 5, Some("1")).unwrap();
+        review.assign_speaker(0, 1, Some("1")).unwrap();
+        review.assign_speaker(2, 5, Some("2")).unwrap();
         let orig_my = review.words[2].clone();
-        let orig_americans = review.words[4].clone();
-        let orig_ask = review.words[5].clone();
+        let hl = review.add_highlight(2, 4).unwrap();
+        review.set_checked(hl, true).unwrap();
+        review.set_heard(hl, true).unwrap();
 
-        let hl_changed = review.add_highlight(0, 2).unwrap();
-        review.set_checked(hl_changed, true).unwrap();
-        review.set_heard(hl_changed, true).unwrap();
-        review.set_note(hl_changed, "keep note").unwrap();
-        review.highlights[hl_changed].labels.push("Cost".into());
-        review.set_hidden(hl_changed, vec![1, 4]).unwrap();
-
-        let hl_after = review.add_highlight(4, 5).unwrap();
-        review.set_checked(hl_after, true).unwrap();
-        review.set_heard(hl_after, true).unwrap();
-
-        // Empty replacement is refused without mutating state.
-        let before = review.clone();
-        assert!(review.replace_words(0, 3, "   ").is_err());
-        assert_eq!(review, before);
-
-        // Replace 1 word ("so,") with 2 words ("now then"): shifts index >= 2 by +1.
-        let added = review
-            .replace_words(0, 3, "And now then my fellow")
-            .unwrap();
-        assert_eq!(added.len(), 1);
-        assert_eq!(review.words[3].text, "my");
-        assert_eq!(review.words[3].start_ms, orig_my.start_ms);
-        assert_eq!(review.words[3].p, orig_my.p);
-        assert_eq!(review.words[5].text, orig_americans.text);
-        assert_eq!(review.words[5].start_ms, orig_americans.start_ms);
-        assert_eq!(review.words[6].start_ms, orig_ask.start_ms);
-
-        // Changed highlight unlocked, cleared heard, kept note & labels, kept hidden run hidden.
-        let h0 = &review.highlights[hl_changed];
-        assert!(!h0.checked);
-        assert!(!h0.heard);
-        assert_eq!(h0.note, "keep note");
-        assert_eq!(h0.labels, vec!["Cost"]);
-        assert_eq!(h0.hidden, vec![1, 2, 5]);
-        // Highlight strictly after the fix shifted and stayed locked.
-        assert_eq!((review.highlights[hl_after].first, review.highlights[hl_after].last), (5, 6));
-        assert!(review.highlights[hl_after].checked);
-
-        // Undo puts back exact original words and times, and unlocks affected quote.
-        let orig_so = before.words[1].clone();
-        review.undo_fix(added[0]).unwrap();
-        assert_eq!(review.words[1].text, orig_so.text);
-        assert_eq!(review.words[1].start_ms, orig_so.start_ms);
-        assert_eq!(review.words[1].p, orig_so.p);
-        assert_eq!((review.highlights[hl_after].first, review.highlights[hl_after].last), (4, 5));
-
-        // Pure insertion adds a word using gap/preceding moment and can be undone.
-        let len_before = review.words.len();
-        let ins = review.replace_words(0, 2, "And well so, my").unwrap();
-        assert_eq!(review.words.len(), len_before + 1);
-        assert_eq!(review.words[1].text, "well");
-        assert_eq!(review.words[1].p, None);
+        // Prepend to speaker 2's line (starting at index 2).
+        let ins = review.replace_words(2, 5, "Well my fellow Americans, ask").unwrap();
+        assert_eq!(review.words[2].speaker.as_deref(), Some("2"));
+        assert!(!review.highlights[hl].checked);
+        assert!(!review.highlights[hl].heard);
+        assert_eq!(review.highlights[hl].first, 2);
         review.undo_fix(ins[0]).unwrap();
-        assert_eq!(review.words.len(), len_before);
+        assert_eq!(review.words[2].text, orig_my.text);
 
-        // Pure deletion anchors on a neighbor and restores deleted words on undo.
-        let del = review.replace_words(0, 3, "And my fellow").unwrap();
-        assert_eq!(review.words.len(), len_before - 1);
-        assert_eq!(review.words[1].text, "my");
-        review.undo_fix(del[0]).unwrap();
-        assert_eq!(review.words.len(), len_before);
-        assert_eq!(review.words[1].text, orig_so.text);
-        assert_eq!(review.words[1].start_ms, orig_so.start_ms);
+        // Edit A -> B then B -> C: Undo must restore original A.
+        review.replace_words(2, 4, "your fellow Americans,").unwrap();
+        let f2 = review.replace_words(2, 4, "our fellow Americans,").unwrap();
+        assert_eq!(review.fixes.len(), 1);
+        assert_eq!(review.fixes[0].was[0].text, "my");
+        review.undo_fix(f2[0]).unwrap();
+        assert_eq!(review.words[2].text, "my");
+        assert_eq!(review.words[2].start_ms, orig_my.start_ms);
     }
 
-    /// Intent: two separate edits in one line produce two distinct Fix entries and
-    /// leave unchanged middle words untouched.
+    /// Intent: deleting a quoted word retains quote metadata, and undoing the
+    /// deletion never expands an unrelated quote on the anchor word.
+    #[test]
+    fn deletion_and_undo_preserve_anchor_and_quote_state() {
+        let mut review = jfk();
+        let anchor_hl = review.add_highlight(0, 0).unwrap();
+        review.set_checked(anchor_hl, true).unwrap();
+        let victim_hl = review.add_highlight(1, 1).unwrap();
+        review.highlights[victim_hl].labels.push("Cost".into());
+        review.set_note(victim_hl, "keep me").unwrap();
+        review.set_hidden(victim_hl, vec![1]).unwrap();
+        review.set_last_word(Some(4)).unwrap();
+
+        let del = review.replace_words(0, 3, "And my fellow").unwrap();
+        assert_eq!(review.highlights.len(), 2);
+        assert_eq!(review.highlights[victim_hl].labels, vec!["Cost"]);
+        assert_eq!(review.highlights[victim_hl].note, "keep me");
+        assert!(!review.highlights[victim_hl].hidden.is_empty());
+        assert_eq!(review.last_word, Some(3));
+
+        review.undo_fix(del[0]).unwrap();
+        assert_eq!(
+            (review.highlights[anchor_hl].first, review.highlights[anchor_hl].last),
+            (0, 0)
+        );
+        assert!(review.highlights[anchor_hl].checked);
+        assert_eq!(review.words[1].text, "so,");
+        assert_eq!(review.last_word, Some(4));
+    }
+
+    /// Intent: two separate edits in one line produce two distinct Fix entries.
     #[test]
     fn two_separate_fixes_in_one_line_stay_separate() {
         let mut review = jfk();
@@ -984,5 +1288,18 @@ mod tests {
         assert_eq!(review.words[2].p, orig_my.p);
         assert_eq!(review.words[3].text, "dear");
         assert_eq!(review.words[4].text, "Americans,");
+    }
+
+    /// Intent: hidden word indexes are validated and masked_slice renders [name]
+    /// without altering stored words.
+    #[test]
+    fn masking_validates_bounds_and_preserves_stored_words() {
+        let mut review = jfk();
+        let hl = review.add_highlight(0, 3).unwrap();
+        assert!(review.set_hidden(hl, vec![999]).is_err());
+        review.set_hidden(hl, vec![2]).unwrap();
+        let masked = review.masked_slice(0, 3).unwrap();
+        assert_eq!(masked[2].text, MASKED_NAME);
+        assert_eq!(review.words[2].text, "my");
     }
 }

@@ -85,9 +85,14 @@ pub struct TurnDto {
 #[derive(Debug, Clone, Serialize)]
 pub struct HighlightDto {
     pub index: usize,
+    pub id: String,
     pub first: usize,
     pub last: usize,
     pub checked: bool,
+    pub labels: Vec<String>,
+    pub note: String,
+    pub heard: bool,
+    pub hidden: Vec<usize>,
     pub text: String,
     pub speaker: Option<String>,
     pub participant_code: Option<String>,
@@ -1180,7 +1185,10 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                         hl.first, hl.last
                     )
                 })?;
-            let text = talaris_core::transcript::join(slice);
+            let masked = review
+                .masked_slice(hl.first, hl.last)
+                .unwrap_or_else(|_| slice.to_vec());
+            let text = talaris_core::transcript::join(&masked);
             let speaker = slice.first().and_then(|w| w.speaker.clone());
             let code = speaker
                 .as_ref()
@@ -1189,9 +1197,14 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
             let end = slice.last().map_or(0, |w| w.end_ms);
             highlights.push(HighlightDto {
                 index,
+                id: hl.id.clone(),
                 first: hl.first,
                 last: hl.last,
                 checked: hl.checked,
+                labels: hl.labels.clone(),
+                note: hl.note.clone(),
+                heard: hl.heard,
+                hidden: hl.hidden.clone(),
                 text,
                 speaker,
                 participant_code: code,
@@ -1390,6 +1403,7 @@ pub fn remove_highlight(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn restore_highlight(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1398,6 +1412,11 @@ pub fn restore_highlight(
     first: usize,
     last: usize,
     checked: bool,
+    id: Option<String>,
+    labels: Option<Vec<String>>,
+    note: Option<String>,
+    heard: Option<bool>,
+    hidden: Option<Vec<usize>>,
 ) -> Result<JobDetailDto, String> {
     let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
@@ -1407,14 +1426,14 @@ pub fn restore_highlight(
         .restore_highlight(
             index,
             talaris_core::transcript::Highlight {
-                id: String::new(),
+                id: id.unwrap_or_default(),
                 first,
                 last,
                 checked,
-                labels: Vec::new(),
-                note: String::new(),
-                heard: false,
-                hidden: Vec::new(),
+                labels: labels.unwrap_or_default(),
+                note: note.unwrap_or_default(),
+                heard: heard.unwrap_or(false),
+                hidden: hidden.unwrap_or_default(),
             },
         )
         .map_err(|e| e.to_string())?;

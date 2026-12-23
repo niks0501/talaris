@@ -127,9 +127,14 @@ export interface TurnDto {
 
 export interface HighlightDto {
   index: number;
+  id?: string;
   first: number;
   last: number;
   checked: boolean;
+  labels?: string[];
+  note?: string;
+  heard?: boolean;
+  hidden?: number[];
   text: string;
   speaker: string | null;
   participant_code: string | null;
