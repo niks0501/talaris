@@ -45,9 +45,9 @@ pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
     // title bar is hidden. DWM frosts no window that lacks those frame styles.
     let builder = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
         .title("Talaris")
-        .inner_size(400.0, 650.0)
-        .min_inner_size(340.0, 480.0)
-        .resizable(true)
+        .inner_size(372.0, 620.0)
+        .min_inner_size(372.0, 140.0)
+        .resizable(false)
         .always_on_top(false)
         .decorations(false);
     #[cfg(windows)]
@@ -168,24 +168,25 @@ pub fn register_shortcuts_with_rollback(
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show / hide panel", true, None::<&str>)?;
     let record = MenuItem::with_id(app, "record", "Start / stop recording", true, None::<&str>)?;
     let mark = MenuItem::with_id(app, "mark", "Mark moment", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let quiet = MenuItem::with_id(app, "quiet", "Work quietly (default)", true, None::<&str>)?;
-    let fast = MenuItem::with_id(app, "fast", "Finish faster", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause", "Pause queue", true, None::<&str>)?;
-    let resume = MenuItem::with_id(app, "resume", "Resume queue", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Open Talaris", true, None::<&str>)?;
+    let review = MenuItem::with_id(app, "review", "Open Review", true, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let review = MenuItem::with_id(app, "review", "Open review window", true, None::<&str>)?;
-    let folder = MenuItem::with_id(app, "folder", "Open job folder", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pause transcription", true, None::<&str>)?;
+    let resume = MenuItem::with_id(app, "resume", "Resume transcription", true, None::<&str>)?;
+    let quiet = MenuItem::with_id(app, "quiet", "Work quietly", true, None::<&str>)?;
+    let fast = MenuItem::with_id(app, "fast", "Finish faster", true, None::<&str>)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let folder = MenuItem::with_id(app, "folder", "Open interviews folder", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Talaris", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
-            &show, &record, &mark, &sep1, &quiet, &fast, &pause, &resume, &sep2, &review, &folder,
-            &quit,
+            &record, &mark, &sep1, &show, &review, &sep2, &pause, &resume, &quiet, &fast, &sep3,
+            &folder, &quit,
         ],
     )?;
 
