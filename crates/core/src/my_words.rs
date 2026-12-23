@@ -409,10 +409,10 @@ pub fn find_word_matches(
                 break;
             }
             // Do not cross speaker/segment boundaries.
-            if words[first..=last]
-                .windows(2)
-                .any(|w| w[0].speaker != w[1].speaker || (w[0].speaker.is_none() && w[0].segment != w[1].segment))
-            {
+            if words[first..=last].windows(2).any(|w| {
+                w[0].speaker != w[1].speaker
+                    || (w[0].speaker.is_none() && w[0].segment != w[1].segment)
+            }) {
                 break;
             }
             if span_overlaps_locked(first, last, locked_ranges) {
@@ -543,24 +543,53 @@ mod tests {
     #[test]
     fn parser_enforces_limits_dedup_and_title_hiding() {
         let long = "A".repeat(75);
-        let raw = format!(
-            "GCash, gcash\nAte Liwayway; Prof. Dimaculangan, {long}, Brgy. San Roque"
-        );
+        let raw =
+            format!("GCash, gcash\nAte Liwayway; Prof. Dimaculangan, {long}, Brgy. San Roque");
         let parsed = parse_my_words(&raw, &[]);
         assert_eq!(parsed.len(), 5);
-        assert_eq!(parsed[0], MyWordEntry { text: "GCash".into(), hidden: false });
-        assert_eq!(parsed[1], MyWordEntry { text: "Ate Liwayway".into(), hidden: true });
-        assert_eq!(parsed[2], MyWordEntry { text: "Prof. Dimaculangan".into(), hidden: true });
+        assert_eq!(
+            parsed[0],
+            MyWordEntry {
+                text: "GCash".into(),
+                hidden: false
+            }
+        );
+        assert_eq!(
+            parsed[1],
+            MyWordEntry {
+                text: "Ate Liwayway".into(),
+                hidden: true
+            }
+        );
+        assert_eq!(
+            parsed[2],
+            MyWordEntry {
+                text: "Prof. Dimaculangan".into(),
+                hidden: true
+            }
+        );
         assert_eq!(parsed[3].text.chars().count(), 60);
-        assert_eq!(parsed[4], MyWordEntry { text: "Brgy. San Roque".into(), hidden: false });
+        assert_eq!(
+            parsed[4],
+            MyWordEntry {
+                text: "Brgy. San Roque".into(),
+                hidden: false
+            }
+        );
 
         // Existing toggle overrides default title hiding.
-        let toggled = vec![MyWordEntry { text: "Ate Liwayway".into(), hidden: false }];
+        let toggled = vec![MyWordEntry {
+            text: "Ate Liwayway".into(),
+            hidden: false,
+        }];
         let reparsed = parse_my_words("Ate Liwayway", &toggled);
         assert!(!reparsed[0].hidden);
 
         // Enforce 60 entry maximum.
-        let many = (1..=80).map(|i| format!("Term{i}")).collect::<Vec<_>>().join(", ");
+        let many = (1..=80)
+            .map(|i| format!("Term{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let capped = parse_my_words(&many, &[]);
         assert_eq!(capped.len(), 60);
         assert_eq!(capped[0].text, "Term1");
@@ -588,9 +617,18 @@ mod tests {
     #[test]
     fn phonetic_matcher_handles_sounds_lookalikes_locks_and_refusals() {
         let entries = vec![
-            MyWordEntry { text: "GCash".into(), hidden: false },
-            MyWordEntry { text: "Ate Liwayway".into(), hidden: true },
-            MyWordEntry { text: "Brgy. San Roque".into(), hidden: false },
+            MyWordEntry {
+                text: "GCash".into(),
+                hidden: false,
+            },
+            MyWordEntry {
+                text: "Ate Liwayway".into(),
+                hidden: true,
+            },
+            MyWordEntry {
+                text: "Brgy. San Roque".into(),
+                hidden: false,
+            },
         ];
         let words = vec![
             word("pwede", 0, 200, 0),
@@ -608,15 +646,24 @@ mod tests {
         ];
 
         let matches = find_word_matches(&words, &entries, &[], &[]);
-        let gcash = matches.iter().find(|m| m.text == "ji kash").expect("should find ji kash");
+        let gcash = matches
+            .iter()
+            .find(|m| m.text == "ji kash")
+            .expect("should find ji kash");
         assert_eq!(gcash.entry, "GCash");
         assert!(gcash.auto_safe, "ji kash should be auto_safe for GCash");
 
-        let lookalike = matches.iter().find(|m| m.text == "nag-cash").expect("should offer nag-cash");
+        let lookalike = matches
+            .iter()
+            .find(|m| m.text == "nag-cash")
+            .expect("should offer nag-cash");
         assert_eq!(lookalike.entry, "GCash");
         assert!(!lookalike.auto_safe, "nag-cash must never be auto-replaced");
 
-        let liway = matches.iter().find(|m| m.entry == "Ate Liwayway").expect("should find Ate Liwayway");
+        let liway = matches
+            .iter()
+            .find(|m| m.entry == "Ate Liwayway")
+            .expect("should find Ate Liwayway");
         assert!(liway.auto_safe);
 
         // Locked quote prevents matching.
@@ -657,7 +704,10 @@ mod tests {
         };
         crate::fsutil::write_json(&dir.path().join(crate::transcript::RAW_FILE), &raw).unwrap();
 
-        let entries = vec![MyWordEntry { text: "GCash".into(), hidden: false }];
+        let entries = vec![MyWordEntry {
+            text: "GCash".into(),
+            hidden: false,
+        }];
         let mut review = Review::load(dir.path()).unwrap();
 
         // Auto mode changes "ji kash" -> "GCash" and leaves "nag-cash" untouched.
@@ -686,8 +736,14 @@ mod tests {
         assert!(remaining.iter().all(|m| m.text != "ji kash"));
 
         // Refuse "nag-cash" too and confirm it stays refused.
-        let look = remaining.iter().find(|m| m.text == "nag-cash").unwrap().clone();
-        reloaded.refuse_word_match(look.first, look.last, &look.entry).unwrap();
+        let look = remaining
+            .iter()
+            .find(|m| m.text == "nag-cash")
+            .unwrap()
+            .clone();
+        reloaded
+            .refuse_word_match(look.first, look.last, &look.entry)
+            .unwrap();
         reloaded.save(dir.path()).unwrap();
         let reloaded2 = Review::load(dir.path()).unwrap();
         assert!(reloaded2.word_matches(&entries).is_empty());
@@ -708,11 +764,11 @@ mod tests {
     /// even if the engine provides a different prompt on resume.
     #[test]
     fn resumed_job_keeps_original_prompt() {
-        use std::path::Path;
         use crate::audio::write_wav;
         use crate::engine::{Control, Mode, Segment, TimedWord, TranscriptionEngine};
         use crate::job::{Outcome, transcribe_job};
         use crate::manifest::Manifest;
+        use std::path::Path;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         struct FakeEngine {
@@ -721,17 +777,32 @@ mod tests {
             stop_after: usize,
         }
         impl TranscriptionEngine for FakeEngine {
-            fn model(&self) -> String { "m1".into() }
-            fn language(&self) -> String { "tl".into() }
-            fn prompt(&self) -> Option<&str> { self.prompt.as_deref() }
-            fn transcribe(&self, _wav: &Path, control: &Control) -> crate::error::Result<Option<Vec<Segment>>> {
+            fn model(&self) -> String {
+                "m1".into()
+            }
+            fn language(&self) -> String {
+                "tl".into()
+            }
+            fn prompt(&self) -> Option<&str> {
+                self.prompt.as_deref()
+            }
+            fn transcribe(
+                &self,
+                _wav: &Path,
+                control: &Control,
+            ) -> crate::error::Result<Option<Vec<Segment>>> {
                 let n = self.calls.fetch_add(1, Ordering::SeqCst);
                 if n >= self.stop_after {
                     control.request(crate::engine::Stop::Pause);
                     return Ok(None);
                 }
                 Ok(Some(vec![Segment {
-                    words: vec![TimedWord { text: "GCash".into(), start_ms: 0, end_ms: 300, p: Some(0.95) }],
+                    words: vec![TimedWord {
+                        text: "GCash".into(),
+                        start_ms: 0,
+                        end_ms: 300,
+                        p: Some(0.95),
+                    }],
                 }]))
             }
         }
@@ -748,9 +819,15 @@ mod tests {
             stop_after: 0,
         };
         let control = Control::new(Mode::Fast);
-        assert!(matches!(transcribe_job(dir.path(), &first, &control, |_, _| {}).unwrap(), Outcome::Paused));
+        assert!(matches!(
+            transcribe_job(dir.path(), &first, &control, |_, _| {}).unwrap(),
+            Outcome::Paused
+        ));
         let m1 = Manifest::load(dir.path()).unwrap();
-        assert_eq!(m1.transcription.as_ref().unwrap().prompt.as_deref(), Some("GCash, Brgy. San Roque"));
+        assert_eq!(
+            m1.transcription.as_ref().unwrap().prompt.as_deref(),
+            Some("GCash, Brgy. San Roque")
+        );
 
         // Resume with a different prompt on the engine: manifest keeps the original prompt.
         let second = FakeEngine {
@@ -759,8 +836,14 @@ mod tests {
             stop_after: 10,
         };
         let control2 = Control::new(Mode::Fast);
-        assert!(matches!(transcribe_job(dir.path(), &second, &control2, |_, _| {}).unwrap(), Outcome::Completed(_)));
+        assert!(matches!(
+            transcribe_job(dir.path(), &second, &control2, |_, _| {}).unwrap(),
+            Outcome::Completed(_)
+        ));
         let m2 = Manifest::load(dir.path()).unwrap();
-        assert_eq!(m2.transcription.as_ref().unwrap().prompt.as_deref(), Some("GCash, Brgy. San Roque"));
+        assert_eq!(
+            m2.transcription.as_ref().unwrap().prompt.as_deref(),
+            Some("GCash, Brgy. San Roque")
+        );
     }
 }

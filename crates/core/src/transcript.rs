@@ -422,27 +422,26 @@ impl Review {
         let new_count = entry.split_whitespace().count();
         let added = self.replace_words(first, last, entry)?;
         let new_last = first + new_count.saturating_sub(1);
-        let id = format!("wm-{}-{start_ms}-{end_ms}", self.applied_word_matches.len() + 1);
-        self.applied_word_matches.push(crate::my_words::AppliedWordMatch {
-            id,
-            entry: entry.to_string(),
-            original_text,
-            first,
-            last: new_last,
-            start_ms,
-            end_ms,
-            undone: false,
-        });
+        let id = format!(
+            "wm-{}-{start_ms}-{end_ms}",
+            self.applied_word_matches.len() + 1
+        );
+        self.applied_word_matches
+            .push(crate::my_words::AppliedWordMatch {
+                id,
+                entry: entry.to_string(),
+                original_text,
+                first,
+                last: new_last,
+                start_ms,
+                end_ms,
+                undone: false,
+            });
         Ok(added)
     }
 
     /// Records a refused match so it is not offered again for this place.
-    pub fn refuse_word_match(
-        &mut self,
-        first: usize,
-        last: usize,
-        entry: &str,
-    ) -> Result<()> {
+    pub fn refuse_word_match(&mut self, first: usize, last: usize, entry: &str) -> Result<()> {
         self.check_range(first, last)?;
         let start_ms = self.words[first].start_ms;
         let end_ms = self.words[last].end_ms;
@@ -458,14 +457,15 @@ impl Review {
                     || (r.start_ms == start_ms && r.end_ms == end_ms))
         });
         if !already {
-            self.rejected_word_matches.push(crate::my_words::RejectedWordMatch {
-                entry: entry.to_string(),
-                first,
-                last,
-                start_ms,
-                end_ms,
-                text,
-            });
+            self.rejected_word_matches
+                .push(crate::my_words::RejectedWordMatch {
+                    entry: entry.to_string(),
+                    first,
+                    last,
+                    start_ms,
+                    end_ms,
+                    text,
+                });
         }
         Ok(())
     }
@@ -535,14 +535,15 @@ impl Review {
                 other.last = (other.last as isize + delta).max(0) as usize;
             }
         }
-        self.rejected_word_matches.push(crate::my_words::RejectedWordMatch {
-            entry: record.entry,
-            first: record.first,
-            last: restored_last,
-            start_ms: record.start_ms,
-            end_ms: record.end_ms,
-            text: record.original_text,
-        });
+        self.rejected_word_matches
+            .push(crate::my_words::RejectedWordMatch {
+                entry: record.entry,
+                first: record.first,
+                last: restored_last,
+                start_ms: record.start_ms,
+                end_ms: record.end_ms,
+                text: record.original_text,
+            });
         Ok(())
     }
 
