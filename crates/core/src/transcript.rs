@@ -898,21 +898,18 @@ impl Review {
                 // introduces [inaudible], skipping temporary markers created by
                 // edits so they never overwrite or revive as original confidence.
                 if new_slice.iter().any(|w| crate::marks::is_inaudible_word(w)) {
-                    let current_orig_has_zero_or_marker = was
-                        .iter()
-                        .any(|w| crate::marks::is_inaudible_word(&w.text) || w.p == Some(0.0));
                     if let Some(anchor) =
                         insertion_anchor(&self.words, abs_old_start, first, line_last)
                     {
                         for pm in &self.pending_moments {
                             let is_current_temp = !overlapping.is_empty()
-                                && pm.first >= abs_old_start
-                                && pm.last < abs_old_end
-                                && !current_orig_has_zero_or_marker
-                                && (pm.score == Some(0.0)
-                                    || self.words[abs_old_start..abs_old_end]
-                                        .iter()
-                                        .any(|w| crate::marks::is_inaudible_word(&w.text)));
+                                && is_temp_marker_span(
+                                    pm,
+                                    abs_old_start,
+                                    abs_old_end.saturating_sub(1),
+                                    &was,
+                                    &self.words,
+                                );
                             let is_sibling_temp = self
                                 .fixes
                                 .iter()
@@ -1644,24 +1641,56 @@ fn merge_highlight_fragment(target: &mut Highlight, first: usize, last: usize, h
     target.heard = false;
 }
 
-fn is_temp_marker_moment(pm: &PendingMoment, fix: &Fix, words: &[Word]) -> bool {
-    if fix.mode != FixMode::Replace || pm.first < fix.first || pm.last > fix.last {
-        return false;
-    }
-    if fix.was.is_empty() {
+fn orig_qualifies_as_pending(orig: &[Word]) -> bool {
+    if orig
+        .iter()
+        .any(|w| crate::marks::is_inaudible_word(&w.text))
+    {
         return true;
     }
-    let orig_has_zero_or_marker = fix
-        .was
-        .iter()
-        .any(|w| crate::marks::is_inaudible_word(&w.text) || w.p == Some(0.0));
-    if orig_has_zero_or_marker {
+    let mut run = 0usize;
+    for w in orig {
+        if w.p
+            .is_some_and(|p| p < crate::marks::DEFAULT_UNCLEAR_THRESHOLD)
+        {
+            run += 1;
+            if run >= 3 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+fn is_temp_marker_span(
+    pm: &PendingMoment,
+    first: usize,
+    last: usize,
+    was: &[Word],
+    words: &[Word],
+) -> bool {
+    if pm.first < first || pm.last > last {
+        return false;
+    }
+    if was.is_empty() {
+        return true;
+    }
+    if orig_qualifies_as_pending(was) {
         return false;
     }
     pm.score == Some(0.0)
-        || words[fix.first..=fix.last]
+        || words[first..=last]
             .iter()
             .any(|w| crate::marks::is_inaudible_word(&w.text))
+}
+
+fn is_temp_marker_moment(pm: &PendingMoment, fix: &Fix, words: &[Word]) -> bool {
+    if fix.mode != FixMode::Replace {
+        return false;
+    }
+    is_temp_marker_span(pm, fix.first, fix.last, &fix.was, words)
 }
 
 fn same_turn(words: &[Word], a: usize, b: usize) -> bool {

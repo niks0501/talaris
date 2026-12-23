@@ -875,5 +875,27 @@ mod tests {
                 Some(ResumeTarget::LastRead(1))
             );
         }
+
+        // An isolated p == 0.0 word (without a 3-word run or marker) does not
+        // qualify originally, so replacing it with [inaudible] and undoing must
+        // discard the temporary zero and fall back to last_read.
+        let mut lone_zero = Review {
+            words: vec![
+                make_word("A", 0, 200, 0, Some(0.95)),
+                make_word("B", 200, 400, 0, Some(0.0)),
+            ],
+            last_word: Some(1),
+            ..Review::default()
+        };
+        let fix_lz = lone_zero.replace_words(0, 1, "A [inaudible]").unwrap();
+        sync_pending_moments(&mut lone_zero, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        lone_zero.undo_fix(fix_lz[0]).unwrap();
+        sync_pending_moments(&mut lone_zero, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(lone_zero.pending_moments.is_empty());
+        let lz_moments = key_moments(&lone_zero, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            resume_point(&lone_zero, &lz_moments, None),
+            Some(ResumeTarget::LastRead(1))
+        );
     }
 }
