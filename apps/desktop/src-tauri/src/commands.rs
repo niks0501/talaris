@@ -11,7 +11,14 @@ use talaris_core::engine::TranscriptionEngine;
 use talaris_core::export::{self, ExportFormat};
 use talaris_core::fsutil::read_json;
 use talaris_core::manifest::Manifest;
-use talaris_core::marks::{Mark, append_mark, load_marks};
+use talaris_core::marks::{
+    DEFAULT_UNCLEAR_THRESHOLD, KeyMomentSource, Mark, ResumeTarget, append_mark, is_inaudible_word,
+    key_moments, load_marks, resume_point,
+};
+use talaris_core::themes::{
+    DEFAULT_SUGGESTION_LIMIT, InterviewData, clean_label, label_key, move_quote,
+    suggest_labels as core_suggest_labels,
+};
 use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
@@ -100,6 +107,52 @@ pub struct HighlightDto {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct WordDto {
+    pub index: usize,
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub speaker: Option<String>,
+    pub p: Option<f32>,
+    pub hidden: bool,
+    pub unclear: bool,
+    pub fixed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KeyMomentDto {
+    pub turn_index: usize,
+    pub first_word: usize,
+    pub last_word: usize,
+    pub time_ms: u64,
+    pub source: &'static str,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FixDto {
+    pub index: usize,
+    pub first: usize,
+    pub last: usize,
+    pub was_text: String,
+    pub now_text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplaceAudioResultDto {
+    pub detail: JobDetailDto,
+    pub length_mismatch: bool,
+    pub old_duration_ms: u64,
+    pub new_duration_ms: u64,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SpeakerCodeEntryDto {
+    pub label: String,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct JobDetailDto {
     pub job_id: String,
     pub interview_id: String,
@@ -108,6 +161,12 @@ pub struct JobDetailDto {
     pub has_audio: bool,
     pub has_raw_transcript: bool,
     pub marks: Vec<Mark>,
+    pub words: Vec<WordDto>,
+    pub key_moments: Vec<KeyMomentDto>,
+    pub fixes: Vec<FixDto>,
+    pub last_word: Option<usize>,
+    pub resume_word: Option<usize>,
+    pub has_locked_labelled_quote: bool,
     pub turns: Vec<TurnDto>,
     pub highlights: Vec<HighlightDto>,
     pub participant_codes: BTreeMap<String, String>,
@@ -1137,10 +1196,17 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
     let marks = load_marks(&dir).map_err(|e| e.to_string())?;
     let mut turns_dto = Vec::new();
     let mut highlights = Vec::new();
+    let mut words_dto = Vec::new();
+    let mut key_moments_dto = Vec::new();
+    let mut fixes_dto = Vec::new();
+    let mut last_word = None;
+    let mut resume_word = None;
+    let mut has_locked_labelled_quote = false;
     let mut speakers: Vec<String> = Vec::new();
 
     if has_raw_transcript {
         let review = Review::load(&dir).map_err(|e| e.to_string())?;
+        last_word = review.last_word;
         for w in &review.words {
             if let Some(s) = &w.speaker
                 && !speakers.contains(s)
@@ -1148,7 +1214,75 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                 speakers.push(s.clone());
             }
         }
+        let mut hidden_set = HashSet::new();
+        for hl in &review.highlights {
+            for &wi in &hl.hidden {
+                hidden_set.insert(wi);
+            }
+        }
+        let mut fixed_set = HashSet::new();
+        for fx in &review.fixes {
+            if fx.first <= fx.last && fx.last < review.words.len() {
+                for wi in fx.first..=fx.last {
+                    fixed_set.insert(wi);
+                }
+            }
+        }
         let masked_words = review.masked_words();
+        for (idx, w) in review.words.iter().enumerate() {
+            let unclear = is_inaudible_word(&w.text)
+                || w.p.is_some_and(|prob| prob < DEFAULT_UNCLEAR_THRESHOLD);
+            words_dto.push(WordDto {
+                index: idx,
+                text: masked_words
+                    .get(idx)
+                    .map_or_else(|| w.text.clone(), |mw| mw.text.clone()),
+                start_ms: w.start_ms,
+                end_ms: w.end_ms,
+                speaker: w.speaker.clone(),
+                p: w.p,
+                hidden: hidden_set.contains(&idx),
+                unclear,
+                fixed: fixed_set.contains(&idx),
+            });
+        }
+        let moments = key_moments(&review, &marks, DEFAULT_UNCLEAR_THRESHOLD);
+        resume_word = resume_point(&review, &moments, review.last_word).map(|t| match t {
+            ResumeTarget::KeyMoment(m) => m.first_word,
+            ResumeTarget::LastRead(idx) => idx,
+        });
+        for m in moments {
+            let locked = review
+                .highlights
+                .iter()
+                .any(|hl| hl.checked && hl.first <= m.first_word && hl.last >= m.last_word);
+            key_moments_dto.push(KeyMomentDto {
+                turn_index: m.turn_index,
+                first_word: m.first_word,
+                last_word: m.last_word,
+                time_ms: m.time_ms,
+                source: match m.source {
+                    KeyMomentSource::Marked => "marked",
+                    KeyMomentSource::Unclear => "unclear",
+                },
+                locked,
+            });
+        }
+        for (index, fx) in review.fixes.iter().enumerate() {
+            let was_text = talaris_core::transcript::join(&fx.was);
+            let now_slice = review
+                .words
+                .get(fx.first..=fx.last)
+                .unwrap_or(&[]);
+            let now_text = talaris_core::transcript::join(now_slice);
+            fixes_dto.push(FixDto {
+                index,
+                first: fx.first,
+                last: fx.last,
+                was_text,
+                now_text,
+            });
+        }
         let turns = talaris_core::transcript::turns(&masked_words);
         for (index, turn) in turns.iter().enumerate() {
             let code = turn
@@ -1208,6 +1342,10 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                 time_range: format!("{}–{}", export::clock(start), export::clock(end)),
             });
         }
+        has_locked_labelled_quote = review
+            .highlights
+            .iter()
+            .any(|hl| hl.checked && !hl.labels.is_empty());
     }
 
     Ok(JobDetailDto {
@@ -1218,6 +1356,12 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
         has_audio,
         has_raw_transcript,
         marks,
+        words: words_dto,
+        key_moments: key_moments_dto,
+        fixes: fixes_dto,
+        last_word,
+        resume_word,
+        has_locked_labelled_quote,
         turns: turns_dto,
         highlights,
         participant_codes: manifest.participant_codes,
@@ -1436,6 +1580,289 @@ pub fn restore_highlight(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+fn load_all_interviews_data(j_root: &Path) -> Vec<InterviewData> {
+    let Ok(entries) = fs::read_dir(j_root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let dir = entry.path();
+        if storage::is_link_or_reparse(&dir) || !dir.is_dir() {
+            continue;
+        }
+        let Ok(manifest) = Manifest::load(&dir) else {
+            continue;
+        };
+        if !dir.join(RAW_FILE).is_file() {
+            continue;
+        }
+        let Ok(review) = Review::load(&dir) else {
+            continue;
+        };
+        out.push(InterviewData { manifest, review });
+    }
+    out
+}
+
+fn known_labels_from(interviews: &[InterviewData]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for iv in interviews {
+        for hl in &iv.review.highlights {
+            for label in &hl.labels {
+                let key = label_key(label);
+                if !key.is_empty() && seen.insert(key) {
+                    out.push(clean_label(label));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn set_highlight_heard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    index: usize,
+    heard: bool,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review.set_heard(index, heard).map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn set_highlight_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    index: usize,
+    note: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review.set_note(index, &note).map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn move_quote_label(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    index: usize,
+    from: Option<String>,
+    to: Option<String>,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let known = known_labels_from(&load_all_interviews_data(&j_root));
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    move_quote(&mut review, index, from.as_deref(), to.as_deref(), &known)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn toggle_hidden_word(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    index: usize,
+    word_index: usize,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let hl = review
+        .highlights
+        .get(index)
+        .ok_or_else(|| "that quote is no longer in the transcript".to_string())?;
+    let mut hidden = hl.hidden.clone();
+    if let Some(pos) = hidden.iter().position(|&w| w == word_index) {
+        hidden.remove(pos);
+    } else {
+        hidden.push(word_index);
+    }
+    review
+        .set_hidden(index, hidden)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn set_last_word(
+    state: State<'_, AppState>,
+    job_id: String,
+    word_index: Option<usize>,
+) -> Result<(), String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .set_last_word(word_index)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn replace_words(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    first: usize,
+    last: usize,
+    text: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .replace_words(first, last, &text)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn undo_fix(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    fix_index: usize,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review.undo_fix(fix_index).map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn suggest_labels(
+    state: State<'_, AppState>,
+    quote_text: String,
+    existing: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let interviews = load_all_interviews_data(&j_root);
+    Ok(core_suggest_labels(
+        &quote_text,
+        &interviews,
+        &[],
+        &existing,
+        DEFAULT_SUGGESTION_LIMIT,
+    ))
+}
+
+#[tauri::command]
+pub fn play_range(
+    state: State<'_, AppState>,
+    job_id: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<(), String> {
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
+    let wav = dir.join(AUDIO_FILE);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let clamped_end = end_ms.min(total_ms);
+    let clamped_start = start_ms.min(clamped_end);
+    let window = playback::Window {
+        start_ms: clamped_start,
+        end_ms: clamped_end,
+    };
+    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn replace_job_audio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    src_path: String,
+) -> Result<ReplaceAudioResultDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let old_duration_ms = Review::load(&dir)
+        .ok()
+        .and_then(|r| r.words.last().map(|w| w.end_ms))
+        .unwrap_or(0);
+    let src = PathBuf::from(src_path);
+    let dir_clone = dir.clone();
+    let new_duration_ms = tauri::async_runtime::spawn_blocking(move || {
+        import_audio(&src, &dir_clone.join(AUDIO_FILE)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("failed to replace audio: {e}"))??;
+    let length_mismatch = old_duration_ms > 0 && new_duration_ms.abs_diff(old_duration_ms) > 2_000;
+    state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
+    let detail = build_job_detail(&j_root, &job_id)?;
+    Ok(ReplaceAudioResultDto {
+        detail,
+        length_mismatch,
+        old_duration_ms,
+        new_duration_ms,
+    })
+}
+
+#[tauri::command]
+pub fn save_who_in_interview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    entries: Vec<SpeakerCodeEntryDto>,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    Manifest::update(&dir, |m| {
+        for entry in entries {
+            let label = entry.label.trim().to_string();
+            let code = entry.code.trim().to_string();
+            if label.is_empty() {
+                continue;
+            }
+            if code.is_empty() {
+                m.participant_codes.remove(&label);
+            } else {
+                m.participant_codes.insert(label, code);
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 

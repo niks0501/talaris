@@ -8,7 +8,9 @@ use talaris_core::audio::{samples_to_ms, wav_len};
 use talaris_core::export::ExportFormat;
 use talaris_core::fsutil::{read_json, synced_folder_reason};
 use talaris_core::manifest::{MANIFEST_FILE, Manifest};
-use talaris_core::marks::load_marks;
+use talaris_core::marks::{
+    DEFAULT_UNCLEAR_THRESHOLD, ResumeTarget, key_moments, load_marks, resume_point,
+};
 use talaris_core::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
 use talaris_core::transcript::{RAW_FILE, Review};
 
@@ -35,6 +37,9 @@ pub struct JobSummaryDto {
     pub mark_count: usize,
     pub highlight_count: usize,
     pub checked_highlight_count: usize,
+    pub total_key_moments: usize,
+    pub remaining_key_moments: usize,
+    pub resume_word: Option<usize>,
     pub last_export_format: Option<ExportFormat>,
     pub queued: bool,
     pub transcribing: bool,
@@ -417,16 +422,40 @@ pub fn list_jobs(
             })
             .unwrap_or(0);
         let has_raw_transcript = dir.join(RAW_FILE).is_file();
-        let mark_count = load_marks(&dir).map_or(0, |m| m.len());
-        let (highlight_count, checked_highlight_count) = if has_raw_transcript {
-            Review::load(&dir).map_or((0, 0), |r| {
+        let marks = load_marks(&dir).unwrap_or_default();
+        let mark_count = marks.len();
+        let (
+            highlight_count,
+            checked_highlight_count,
+            total_key_moments,
+            remaining_key_moments,
+            resume_word,
+        ) = if has_raw_transcript {
+            Review::load(&dir).map_or((0, 0, 0, 0, None), |r| {
+                let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
+                let total = moments.len();
+                let remaining = moments
+                    .iter()
+                    .filter(|m| {
+                        !r.highlights
+                            .iter()
+                            .any(|h| h.checked && h.first <= m.first_word && h.last >= m.last_word)
+                    })
+                    .count();
+                let resume = resume_point(&r, &moments, r.last_word).map(|t| match t {
+                    ResumeTarget::KeyMoment(m) => m.first_word,
+                    ResumeTarget::LastRead(idx) => idx,
+                });
                 (
                     r.highlights.len(),
                     r.highlights.iter().filter(|h| h.checked).count(),
+                    total,
+                    remaining,
+                    resume,
                 )
             })
         } else {
-            (0, 0)
+            (0, 0, 0, 0, None)
         };
         let (chunks_done, chunks_total) = manifest.transcription.as_ref().map_or((0, 0), |t| {
             (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
@@ -461,6 +490,9 @@ pub fn list_jobs(
                 mark_count,
                 highlight_count,
                 checked_highlight_count,
+                total_key_moments,
+                remaining_key_moments,
+                resume_word,
                 last_export_format: manifest.last_export_format,
                 chunks_done,
                 chunks_total,

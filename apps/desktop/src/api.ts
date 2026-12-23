@@ -10,7 +10,9 @@ import type {
   ModelInfoDto,
   QueueMode,
   RecordingStatusDto,
+  ReplaceAudioResultDto,
   SettingsDto,
+  SpeakerCodeEntryDto,
 } from "./types";
 
 export const api = {
@@ -102,6 +104,28 @@ export const api = {
     }),
   renameJob: (jobId: string, name: string) =>
     invoke<JobDetailDto>("rename_job", { jobId, name }),
+  setHighlightHeard: (jobId: string, index: number, heard: boolean) =>
+    invoke<JobDetailDto>("set_highlight_heard", { jobId, index, heard }),
+  setHighlightNote: (jobId: string, index: number, note: string) =>
+    invoke<JobDetailDto>("set_highlight_note", { jobId, index, note }),
+  moveQuoteLabel: (jobId: string, index: number, from: string | null, to: string | null) =>
+    invoke<JobDetailDto>("move_quote_label", { jobId, index, from, to }),
+  toggleHiddenWord: (jobId: string, index: number, wordIndex: number) =>
+    invoke<JobDetailDto>("toggle_hidden_word", { jobId, index, wordIndex }),
+  setLastWord: (jobId: string, wordIndex: number | null) =>
+    invoke<void>("set_last_word", { jobId, wordIndex }),
+  replaceWords: (jobId: string, first: number, last: number, text: string) =>
+    invoke<JobDetailDto>("replace_words", { jobId, first, last, text }),
+  undoFix: (jobId: string, fixIndex: number) =>
+    invoke<JobDetailDto>("undo_fix", { jobId, fixIndex }),
+  suggestLabels: (quoteText: string, existing: string[]) =>
+    invoke<string[]>("suggest_labels", { quoteText, existing }),
+  playRange: (jobId: string, startMs: number, endMs: number) =>
+    invoke<void>("play_range", { jobId, startMs, endMs }),
+  replaceJobAudio: (jobId: string, srcPath: string) =>
+    invoke<ReplaceAudioResultDto>("replace_job_audio", { jobId, srcPath }),
+  saveWhoInInterview: (jobId: string, entries: SpeakerCodeEntryDto[]) =>
+    invoke<JobDetailDto>("save_who_in_interview", { jobId, entries }),
 
   listInputDevices: () => invoke<InputDeviceInfoDto[]>("list_input_devices"),
   testMicrophone: (deviceName?: string | null) =>

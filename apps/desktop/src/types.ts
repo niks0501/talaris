@@ -71,6 +71,9 @@ export interface JobSummaryDto {
   mark_count: number;
   highlight_count: number;
   checked_highlight_count: number;
+  total_key_moments?: number;
+  remaining_key_moments?: number;
+  resume_word?: number | null;
   last_export_format: ExportFormat | null;
   queued: boolean;
   transcribing: boolean;
@@ -141,6 +144,47 @@ export interface HighlightDto {
   time_range: string;
 }
 
+export interface WordDto {
+  index: number;
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  speaker: string | null;
+  p: number | null;
+  hidden: boolean;
+  unclear: boolean;
+  fixed: boolean;
+}
+
+export interface KeyMomentDto {
+  turn_index: number;
+  first_word: number;
+  last_word: number;
+  time_ms: number;
+  source: "marked" | "unclear";
+  locked: boolean;
+}
+
+export interface FixDto {
+  index: number;
+  first: number;
+  last: number;
+  was_text: string;
+  now_text: string;
+}
+
+export interface ReplaceAudioResultDto {
+  detail: JobDetailDto;
+  length_mismatch: boolean;
+  old_duration_ms: number;
+  new_duration_ms: number;
+}
+
+export interface SpeakerCodeEntryDto {
+  label: string;
+  code: string;
+}
+
 export interface JobDetailDto {
   job_id: string;
   interview_id: string;
@@ -149,6 +193,12 @@ export interface JobDetailDto {
   has_audio: boolean;
   has_raw_transcript: boolean;
   marks: MarkDto[];
+  words?: WordDto[];
+  key_moments?: KeyMomentDto[];
+  fixes?: FixDto[];
+  last_word?: number | null;
+  resume_word?: number | null;
+  has_locked_labelled_quote?: boolean;
   turns: TurnDto[];
   highlights: HighlightDto[];
   participant_codes: Record<string, string>;
