@@ -348,12 +348,9 @@ impl AppState {
             storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref()).is_some();
         let has_small =
             storage::resolve_model_path(&m_root, bundled.as_deref(), &models::SMALL).is_some();
-        let has_accurate = storage::resolve_model_path(
-            &m_root,
-            bundled.as_deref(),
-            &models::LARGE_V3_TURBO_Q5_0,
-        )
-        .is_some();
+        let has_accurate =
+            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::LARGE_V3_TURBO_Q5_0)
+                .is_some();
         let check = self
             .bundled_check
             .lock()
@@ -363,9 +360,7 @@ impl AppState {
             .as_ref()
             .map(|c| c.damaged_files.clone())
             .unwrap_or_default();
-        let small_damaged = damaged_model_files
-            .iter()
-            .any(|f| f == models::SMALL.file);
+        let small_damaged = damaged_model_files.iter().any(|f| f == models::SMALL.file);
         let accurate_damaged = damaged_model_files
             .iter()
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);

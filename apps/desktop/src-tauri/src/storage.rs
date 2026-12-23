@@ -133,10 +133,7 @@ pub fn bundled_benchmark_sample_path(speech_dir: Option<&Path>) -> Option<PathBu
 
 /// Verifies bundled Small and Large v3 Turbo q5_0 model files by SHA-256.
 /// A damaged file is named and does not block the other model.
-pub fn verify_bundled_models(
-    models_dir: &Path,
-    bundled_dir: Option<&Path>,
-) -> BundledModelCheck {
+pub fn verify_bundled_models(models_dir: &Path, bundled_dir: Option<&Path>) -> BundledModelCheck {
     let mut check = BundledModelCheck::default();
     for (spec, ok_slot) in [
         (&talaris_core::models::SMALL, &mut check.small_ok),
