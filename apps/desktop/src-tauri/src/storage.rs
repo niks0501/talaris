@@ -105,6 +105,75 @@ pub fn resolve_engine_path(configured: &str, speech_dir: Option<&Path>) -> Optio
     bundled_engine_path(speech_dir)
 }
 
+/// Minimum free physical RAM required before running the accurate model.
+pub const ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BundledModelCheck {
+    pub small_ok: bool,
+    pub accurate_ok: bool,
+    pub damaged_files: Vec<String>,
+    pub notice: Option<String>,
+}
+
+/// Verifies bundled Small and Large v3 Turbo q5_0 model files by SHA-256.
+/// A damaged file is named and does not block the other model.
+pub fn verify_bundled_models(models_dir: &Path, bundled_dir: Option<&Path>) -> BundledModelCheck {
+    let mut check = BundledModelCheck::default();
+    for (spec, ok_slot) in [
+        (&talaris_core::models::SMALL, &mut check.small_ok),
+        (
+            &talaris_core::models::LARGE_V3_TURBO_Q5_0,
+            &mut check.accurate_ok,
+        ),
+    ] {
+        if let Some(path) = resolve_model_path(models_dir, bundled_dir, spec) {
+            if talaris_core::models::verify(&path, spec).is_ok() {
+                *ok_slot = true;
+            } else {
+                check.damaged_files.push(spec.file.to_string());
+            }
+        }
+    }
+    if !check.damaged_files.is_empty() {
+        let joined = check.damaged_files.join(", ");
+        check.notice = Some(if check.small_ok {
+            format!(
+                "A speech file did not pass verification ({joined}). Fast is still ready to use."
+            )
+        } else {
+            format!(
+                "A speech file did not pass verification ({joined}). Reinstall Talaris or add the file in Settings."
+            )
+        });
+    }
+    check
+}
+
+/// Reads available physical memory on Windows via `GlobalMemoryStatusEx`.
+#[cfg(windows)]
+pub fn available_memory_bytes() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    unsafe { GlobalMemoryStatusEx(&mut status).ok()? };
+    Some(status.ullAvailPhys)
+}
+
+#[cfg(not(windows))]
+pub fn available_memory_bytes() -> Option<u64> {
+    None
+}
+
+/// True when there is enough free memory (or free memory cannot be read) to run
+/// the accurate model safely.
+pub fn has_memory_for_accurate(free_bytes: Option<u64>, min_bytes: u64) -> bool {
+    free_bytes.is_none_or(|free| free >= min_bytes)
+}
+
 /// Finds a model file in the user's models directory, or in the bundled speech directory.
 pub fn resolve_model_path(
     models_dir: &Path,
@@ -563,5 +632,38 @@ mod tests {
             Some(custom_exe)
         );
         assert_eq!(resolve_engine_path("", None), None);
+    }
+
+    /// Intent: TALA-28 part 2 checks free memory before using More accurate.
+    #[test]
+    fn memory_guard_blocks_accurate_only_below_threshold() {
+        let min = ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES;
+        assert!(has_memory_for_accurate(Some(min), min));
+        assert!(has_memory_for_accurate(Some(min + 1), min));
+        assert!(!has_memory_for_accurate(Some(min - 1), min));
+        assert!(has_memory_for_accurate(None, min));
+    }
+
+    /// Intent: TALA-28 part 2 names a damaged model file without blocking Fast.
+    #[test]
+    fn verify_bundled_models_names_damaged_file_without_blocking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundled = tmp.path().join("speech");
+        fs::create_dir_all(&bundled).unwrap();
+        // Write a file of the exact expected size for Large v3 Turbo with wrong bytes.
+        let bad_path = bundled.join(talaris_core::models::LARGE_V3_TURBO_Q5_0.file);
+        let f = fs::File::create(&bad_path).unwrap();
+        f.set_len(talaris_core::models::LARGE_V3_TURBO_Q5_0.size)
+            .unwrap();
+        drop(f);
+
+        let check = verify_bundled_models(&models_root(tmp.path()), Some(&bundled));
+        assert!(!check.accurate_ok);
+        assert_eq!(
+            check.damaged_files,
+            vec![talaris_core::models::LARGE_V3_TURBO_Q5_0.file.to_string()]
+        );
+        let notice = check.notice.expect("expected damaged file notice");
+        assert!(notice.contains(talaris_core::models::LARGE_V3_TURBO_Q5_0.file));
     }
 }

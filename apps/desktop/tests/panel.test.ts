@@ -5,9 +5,12 @@ import {
   type PanelUiState,
   classifyMicTest,
   describeTranscriptionError,
+  formatMeasuredDuration,
+  listeningSummaryText,
   nextPartName,
   problemHeading,
   renderPanelHtml,
+  suggestedListeningChoice,
 } from "../src/panel-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
 
@@ -514,4 +517,98 @@ test("Settings shows Help and practice and Help subpage lists next step, keys, f
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
   assert.equal(countPrimaryButtons(helpHtml), 1);
+});
+
+test("listening duration rounding and 1-hour suggestion threshold match TALA-28 part 2", () => {
+  assert.equal(formatMeasuredDuration(null), null);
+  assert.equal(formatMeasuredDuration(0), null);
+  assert.equal(formatMeasuredDuration(60), "5 min");
+  assert.equal(formatMeasuredDuration(31 * 60), "30 min");
+  assert.equal(formatMeasuredDuration(88 * 60), "90 min");
+  assert.equal(formatMeasuredDuration(94 * 60), "1½ hours");
+  assert.equal(formatMeasuredDuration(120 * 60), "2 hours");
+  assert.equal(formatMeasuredDuration(60 * 60), "60 min");
+
+  assert.equal(suggestedListeningChoice(null), null);
+  assert.equal(suggestedListeningChoice(3600), "accurate");
+  assert.equal(suggestedListeningChoice(3601), "fast");
+  assert.equal(suggestedListeningChoice(94 * 60), "fast");
+});
+
+test("first-open listening picker avoids guesses, model names, and sizes, and respects first_open none", () => {
+  const baseSnap = makeSnapshot({
+    jobs: [],
+    bundled_speech_ready: true,
+    bundled_both_ready: true,
+    settings: {
+      ...makeSnapshot().settings,
+      mic_setup_done: true,
+      listening_setup_done: false,
+      first_open_listening: "minutes",
+    },
+  });
+
+  const unmeasuredHtml = renderPanelHtml(baseSnap, makeUi());
+  assert.match(unmeasuredHtml, /How should Talaris listen\?/);
+  assert.match(unmeasuredHtml, /Timing this PC/);
+  assert.doesNotMatch(unmeasuredHtml, /Suggested for this PC/);
+  assert.doesNotMatch(unmeasuredHtml, /ggml-|MB|GB|\bengine\b/i);
+
+  const slowPcSnap = makeSnapshot({
+    ...baseSnap,
+    settings: {
+      ...baseSnap.settings,
+      measured_fast_seconds_per_hour: 31 * 60,
+      measured_accurate_seconds_per_hour: 94 * 60,
+    },
+  });
+  const slowHtml = renderPanelHtml(slowPcSnap, makeUi());
+  assert.match(slowHtml, /30 min/);
+  assert.match(slowHtml, /1½ hours/);
+  assert.match(slowHtml, /Suggested for this PC/);
+  assert.match(slowHtml, /listen-way is-rec" data-action="pick-listening" data-choice="fast"/);
+
+  const fastPcSnap = makeSnapshot({
+    ...baseSnap,
+    settings: {
+      ...baseSnap.settings,
+      measured_fast_seconds_per_hour: 10 * 60,
+      measured_accurate_seconds_per_hour: 60 * 60,
+    },
+  });
+  const fastHtml = renderPanelHtml(fastPcSnap, makeUi());
+  assert.match(fastHtml, /listen-way is-rec" data-action="pick-listening" data-choice="accurate"/);
+
+  const autoSkipSnap = makeSnapshot({
+    ...fastPcSnap,
+    settings: { ...fastPcSnap.settings, first_open_listening: "none" },
+  });
+  const autoHtml = renderPanelHtml(autoSkipSnap, makeUi());
+  assert.match(autoHtml, /Talaris is ready/);
+  assert.match(autoHtml, /It uses More accurate on this PC/);
+  assert.equal(countPrimaryButtons(autoHtml), 1);
+});
+
+test("Settings shows Listening row and Listening subpage displays verification or memory notices", () => {
+  const snap = makeSnapshot({
+    bundled_speech_ready: true,
+    bundled_both_ready: true,
+    listening_notice: "Not enough free memory for More accurate right now. Using Fast for this interview.",
+    settings: {
+      ...makeSnapshot().settings,
+      listening_choice: "fast",
+      measured_fast_seconds_per_hour: 31 * 60,
+    },
+  });
+  assert.equal(listeningSummaryText(snap.settings), "Fast, 30 min for 1 hour");
+
+  const settingsHtml = renderPanelHtml(snap, makeUi({ tab: "set" }));
+  assert.match(settingsHtml, /data-action="go-listening"/);
+  assert.match(settingsHtml, /Listening/);
+  assert.match(settingsHtml, /Fast, 30 min for 1 hour/);
+
+  const listeningHtml = renderPanelHtml(snap, makeUi({ tab: "set", sub: ["listening"] }));
+  assert.match(listeningHtml, /Not enough free memory for More accurate right now/);
+  assert.match(listeningHtml, /data-action="pick-listening" data-choice="fast"/);
+  assert.match(listeningHtml, /data-action="pick-listening" data-choice="accurate"/);
 });

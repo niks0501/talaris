@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::clipboard::{self, CopyResultDto};
 use crate::desktop_glass::{DesktopGlassController, GlassLayerStatus, GlassPiece};
 use crate::queue::{EngineFactory, QueueSnapshotDto, TranscriptionQueue};
-use crate::settings::{QueueMode, Settings};
+use crate::settings::{ListeningChoice, QueueMode, Settings};
 use crate::storage::{
     self, JobSummaryDto, RecoveryItemDto, create_job_dir, ensure_safe_jobs_root, jobs_root,
     models_root, resolve_job_dir,
@@ -60,7 +60,11 @@ pub struct AppSnapshotDto {
     pub jobs_root_sync_warning: Option<String>,
     pub last_error: Option<String>,
     pub bundled_speech_ready: bool,
+    pub bundled_both_ready: bool,
     pub engine_ready: bool,
+    pub listening_notice: Option<String>,
+    pub damaged_model_files: Vec<String>,
+    pub timing_in_progress: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -139,6 +143,9 @@ pub struct AppState {
     pub playback: Mutex<Option<Playback>>,
     pub desktop_glass: Mutex<Option<DesktopGlassController>>,
     pub last_error: Mutex<Option<String>>,
+    pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
+    pub listening_notice: Mutex<Option<String>>,
+    pub timing_in_progress: std::sync::atomic::AtomicBool,
     pub quitting: std::sync::atomic::AtomicBool,
 }
 
@@ -212,6 +219,9 @@ impl AppState {
             playback: Mutex::new(None),
             desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup_error),
+            bundled_check: Mutex::new(None),
+            listening_notice: Mutex::new(None),
+            timing_in_progress: std::sync::atomic::AtomicBool::new(false),
             quitting: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -336,8 +346,37 @@ impl AppState {
         let bundled = storage::bundled_speech_dir();
         let engine_ready =
             storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref()).is_some();
+        let has_small =
+            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::SMALL).is_some();
+        let has_accurate =
+            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::LARGE_V3_TURBO_Q5_0)
+                .is_some();
+        let check = self
+            .bundled_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let damaged_model_files = check
+            .as_ref()
+            .map(|c| c.damaged_files.clone())
+            .unwrap_or_default();
+        let small_damaged = damaged_model_files.iter().any(|f| f == models::SMALL.file);
+        let accurate_damaged = damaged_model_files
+            .iter()
+            .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
         let bundled_speech_ready = storage::bundled_engine_path(bundled.as_deref()).is_some()
-            && storage::resolve_model_path(&m_root, bundled.as_deref(), &models::SMALL).is_some();
+            && has_small
+            && !small_damaged;
+        let bundled_both_ready = bundled_speech_ready && has_accurate && !accurate_damaged;
+        let runtime_notice = self
+            .listening_notice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let listening_notice = runtime_notice.or_else(|| check.and_then(|c| c.notice));
+        let timing_in_progress = self
+            .timing_in_progress
+            .load(std::sync::atomic::Ordering::SeqCst);
         AppSnapshotDto {
             settings,
             recording,
@@ -350,7 +389,11 @@ impl AppState {
             jobs_root_sync_warning,
             last_error,
             bundled_speech_ready,
+            bundled_both_ready,
             engine_ready,
+            listening_notice,
+            damaged_model_files,
+            timing_in_progress,
         }
     }
 
@@ -361,6 +404,24 @@ impl AppState {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let m_root = models_root(&self.app_root);
+        let damaged = self
+            .bundled_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|c| c.damaged_files.clone())
+            .unwrap_or_default();
+        let accurate_damaged = damaged
+            .iter()
+            .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
+        let free_bytes = storage::available_memory_bytes();
+        let resolved_spec = select_model_for_settings(&settings, accurate_damaged, free_bytes);
+        if resolved_spec.1.is_some() {
+            *self
+                .listening_notice
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = resolved_spec.1.clone();
+        }
         Arc::new(move |_job_dir| {
             #[cfg(windows)]
             {
@@ -371,7 +432,7 @@ impl AppState {
                             "Set the path to local whisper-cli.exe in Settings before transcribing."
                                 .to_string()
                         })?;
-                let spec = find_model(&settings.model_name).unwrap_or(&models::SMALL);
+                let spec = resolved_spec.0;
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
                     .ok_or_else(|| {
                         format!(
@@ -386,7 +447,7 @@ impl AppState {
             }
             #[cfg(not(windows))]
             {
-                let _ = (&settings, &m_root);
+                let _ = (&settings, &m_root, &resolved_spec);
                 Err("local whisper-cli.exe transcription is only supported on Windows".into())
             }
         })
@@ -404,6 +465,80 @@ impl AppState {
     pub fn emit_job_changed(&self, app: &AppHandle, job_id: &str) {
         let _ = app.emit("talaris://job-changed", job_id);
     }
+}
+
+/// Selects the Whisper model for a new transcription job. Honors
+/// `settings.listening_choice` unless the user explicitly chose another model
+/// such as Tiny, Base, or Medium. Falls back to Small if Large v3 Turbo is
+/// damaged or free memory is below the required headroom.
+pub fn select_model_for_settings(
+    settings: &Settings,
+    accurate_damaged: bool,
+    free_memory_bytes: Option<u64>,
+) -> (&'static ModelSpec, Option<String>) {
+    let explicit = find_model(&settings.model_name).unwrap_or(&models::SMALL);
+    let is_listening_pair =
+        explicit.file == models::SMALL.file || explicit.file == models::LARGE_V3_TURBO_Q5_0.file;
+    if !is_listening_pair {
+        return (explicit, None);
+    }
+    match settings.listening_choice {
+        ListeningChoice::Fast => (&models::SMALL, None),
+        ListeningChoice::Accurate => {
+            if accurate_damaged {
+                return (
+                    &models::SMALL,
+                    Some(
+                        "More accurate did not pass verification. Using Fast so you can still transcribe."
+                            .into(),
+                    ),
+                );
+            }
+            if !storage::has_memory_for_accurate(
+                free_memory_bytes,
+                storage::ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES,
+            ) {
+                return (
+                    &models::SMALL,
+                    Some(
+                        "Not enough free memory for More accurate right now. Using Fast for this interview."
+                            .into(),
+                    ),
+                );
+            }
+            (&models::LARGE_V3_TURBO_Q5_0, None)
+        }
+    }
+}
+
+/// Suggests More accurate only when its measured time for one hour is one hour or less.
+#[cfg(test)]
+pub fn suggested_listening_choice(accurate_seconds_per_hour: Option<u32>) -> ListeningChoice {
+    match accurate_seconds_per_hour {
+        Some(secs) if secs <= 3600 => ListeningChoice::Accurate,
+        _ => ListeningChoice::Fast,
+    }
+}
+
+/// Verifies bundled speech model checksums on a background thread during startup
+/// and emits updated state when finished.
+pub fn spawn_bundled_verification(app: AppHandle) {
+    std::thread::spawn(move || {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let m_root = models_root(&state.app_root);
+        let bundled = storage::bundled_speech_dir();
+        if bundled.is_none() {
+            return;
+        }
+        let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
+        *state
+            .bundled_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(check);
+        state.emit_state(&app);
+    });
 }
 
 fn find_model(name: &str) -> Option<&'static ModelSpec> {
@@ -1473,5 +1608,48 @@ mod tests {
         assert!(!state.recording_status().active);
         let jobs = fs::read_dir(jobs_root(tmp.path())).unwrap();
         assert_eq!(jobs.count(), 0);
+    }
+
+    /// Intent: TALA-28 part 2 suggests More accurate only when 1 hour takes <= 1 hour,
+    /// and falls back to Fast when accurate is damaged or memory is short.
+    #[test]
+    fn listening_choice_suggestion_and_memory_fallback() {
+        assert_eq!(suggested_listening_choice(None), ListeningChoice::Fast);
+        assert_eq!(
+            suggested_listening_choice(Some(3600)),
+            ListeningChoice::Accurate
+        );
+        assert_eq!(
+            suggested_listening_choice(Some(3601)),
+            ListeningChoice::Fast
+        );
+        assert_eq!(
+            suggested_listening_choice(Some(5640)),
+            ListeningChoice::Fast
+        );
+
+        let mut settings = Settings {
+            listening_choice: ListeningChoice::Accurate,
+            ..Settings::default()
+        };
+        let min = storage::ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES;
+
+        let (spec, notice) = select_model_for_settings(&settings, false, Some(min));
+        assert_eq!(spec.file, models::LARGE_V3_TURBO_Q5_0.file);
+        assert!(notice.is_none());
+
+        let (spec, notice) = select_model_for_settings(&settings, false, Some(min - 1));
+        assert_eq!(spec.file, models::SMALL.file);
+        assert!(notice.is_some());
+
+        let (spec, notice) = select_model_for_settings(&settings, true, Some(min * 2));
+        assert_eq!(spec.file, models::SMALL.file);
+        assert!(notice.is_some());
+
+        // Explicit Tiny/Base/Medium selection is respected unchanged.
+        settings.model_name = "Base".to_string();
+        let (spec, notice) = select_model_for_settings(&settings, false, Some(min - 1));
+        assert_eq!(spec.file, models::BASE.file);
+        assert!(notice.is_none());
     }
 }

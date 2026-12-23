@@ -170,6 +170,12 @@ function page(theme: "light" | "dark"): string {
     group("Tip and help", onPage(`<p class="tip-pill">${icon("mic")}Press Test and say a few words.</p>
       <div class="welcome-big-mic">${icon("mic")}</div>
       <div class="welcome-big-mic is-warn">${icon("triangle-alert")}</div>`)),
+    group(
+      "Listening choice",
+      `<div class="glass sheet sheet-demo">` +
+        everyState((c, off) => `<button class="listen-way ${c === "is-hover" ? "is-rec " : ""}${c}" ${off}><b>Fast</b><span class="listen-way-min">30 min</span><span class="listen-way-desc">For regular laptops. Text comes soon.</span>${c === "is-hover" ? '<span class="listen-way-tag">Suggested for this PC</span>' : ""}</button>`) +
+        `</div>`,
+    ),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }

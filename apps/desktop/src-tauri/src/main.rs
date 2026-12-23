@@ -462,6 +462,7 @@ fn main() {
             if let Some(state) = app.try_state::<AppState>() {
                 commands::install_completion_notifier(app.handle().clone(), &state);
             }
+            commands::spawn_bundled_verification(app.handle().clone());
             build_tray(app.handle())?;
             if let Err(err) =
                 register_shortcuts_with_rollback(app.handle(), &initial_wake, &initial_mark, None)

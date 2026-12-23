@@ -7,8 +7,10 @@ import type {
   InputDeviceInfoDto,
   JobDetailDto,
   JobSummaryDto,
+  ListeningChoice,
   ModelInfoDto,
   QueueMode,
+  SettingsDto,
 } from "./types.ts";
 
 export interface PanelLogos {
@@ -19,7 +21,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help";
+export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help" | "listening";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -225,9 +227,55 @@ export function currentPanelView(ui: PanelUiState): PanelTab | PanelSubpage {
   return ui.sub.length > 0 ? ui.sub[ui.sub.length - 1] : ui.tab;
 }
 
+export function formatMeasuredDuration(secondsPerHour: number | null | undefined): string | null {
+  if (secondsPerHour == null || !Number.isFinite(secondsPerHour) || secondsPerHour <= 0) {
+    return null;
+  }
+  const minutes = secondsPerHour / 60;
+  if (minutes < 90) {
+    return `${Math.max(5, Math.round(minutes / 5) * 5)} min`;
+  }
+  const quarters = Math.round(minutes / 15);
+  const hours = Math.floor(quarters / 4);
+  const frac = ["", "¼", "½", "¾"][quarters % 4];
+  const unit = hours === 1 && frac === "" ? "hour" : "hours";
+  return `${hours}${frac} ${unit}`;
+}
+
+export function suggestedListeningChoice(
+  accurateSecondsPerHour: number | null | undefined,
+): ListeningChoice | null {
+  if (
+    accurateSecondsPerHour == null ||
+    !Number.isFinite(accurateSecondsPerHour) ||
+    accurateSecondsPerHour <= 0
+  ) {
+    return null;
+  }
+  return accurateSecondsPerHour <= 3600 ? "accurate" : "fast";
+}
+
+export function listeningChoiceLabel(choice: ListeningChoice | undefined): string {
+  return choice === "accurate" ? "More accurate" : "Fast";
+}
+
+export function listeningSummaryText(settings: SettingsDto): string {
+  const choice: ListeningChoice = settings.listening_choice ?? "fast";
+  const label = listeningChoiceLabel(choice);
+  const measured = formatMeasuredDuration(
+    choice === "accurate"
+      ? settings.measured_accurate_seconds_per_hour
+      : settings.measured_fast_seconds_per_hour,
+  );
+  return measured ? `${label}, ${measured} for 1 hour` : label;
+}
+
 export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {
   if (ui.firstRunDismissed || snapshot.recording.active || snapshot.jobs.length > 0) return false;
-  if (snapshot.settings.mic_setup_done) return false;
+  if (snapshot.settings.mic_setup_done && (!snapshot.bundled_both_ready || snapshot.settings.listening_setup_done)) {
+    return false;
+  }
+  if (snapshot.settings.mic_setup_done && !snapshot.bundled_both_ready) return false;
   return true;
 }
 
@@ -385,8 +433,76 @@ function renderOtherMicrophones(snapshot: AppSnapshotDto, ui: PanelUiState): str
     .join("")}</div>`;
 }
 
+function renderListeningPage(
+  snapshot: AppSnapshotDto,
+  isFirstOpen: boolean,
+): string {
+  const s = snapshot.settings;
+  const fastTime = formatMeasuredDuration(s.measured_fast_seconds_per_hour);
+  const accTime = formatMeasuredDuration(s.measured_accurate_seconds_per_hour);
+  const suggested = suggestedListeningChoice(s.measured_accurate_seconds_per_hour);
+  const autoChoice: ListeningChoice = suggested ?? "fast";
+
+  if (isFirstOpen && s.first_open_listening === "none") {
+    return `<div class="welcome-hero">
+      <h1>Talaris is ready</h1>
+      <p>It uses ${escapeHtml(listeningChoiceLabel(autoChoice))} on this PC. You can change that in Settings.</p>
+    </div>
+    <div class="welcome-actions">
+      <button class="btn btn-primary" data-action="pick-listening" data-choice="${autoChoice}">Go on</button>
+    </div>`;
+  }
+
+  const subText =
+    fastTime && accTime
+      ? "Time for a 1-hour interview, tried on this PC just now."
+      : "Pick how Talaris listens. Time updates once this PC is measured.";
+
+  const noticeHtml = snapshot.listening_notice
+    ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(snapshot.listening_notice)}</span></div></div></div>`
+    : "";
+
+  const way = (choice: ListeningChoice, name: string, time: string | null, desc: string): string => {
+    const isSuggested = suggested === choice;
+    const isCurrent = !isFirstOpen && (s.listening_choice ?? "fast") === choice;
+    const cls = isSuggested || isCurrent ? "listen-way is-rec" : "listen-way";
+    const minText = time ?? "Timing this PC";
+    const badge = isSuggested
+      ? `<span class="listen-way-tag">Suggested for this PC</span>`
+      : isCurrent
+        ? `<span class="listen-way-tag">Selected now</span>`
+        : "";
+    return `<button class="${cls}" data-action="pick-listening" data-choice="${choice}">
+      <b>${escapeHtml(name)}</b>
+      <span class="listen-way-min">${escapeHtml(minText)}</span>
+      <span class="listen-way-desc">${escapeHtml(desc)}</span>
+      ${badge}
+    </button>`;
+  };
+
+  return `${renderSheetHead("How should Talaris listen?", isFirstOpen ? undefined : "back")}
+    <p class="listen-sub">${escapeHtml(subText)}</p>
+    ${noticeHtml}
+    ${way(
+      "fast",
+      "Fast",
+      fastTime,
+      "For regular laptops. Text comes soon, then Talaris listens again to the parts you will quote.",
+    )}
+    ${way(
+      "accurate",
+      "More accurate",
+      accTime,
+      "Listens carefully to every minute. Good for a night when the PC is plugged in.",
+    )}
+    <p class="listen-foot">Both are already on this PC. Nothing is downloaded.</p>`;
+}
+
 function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: PanelLogos): string {
   if (isFirstRun(snapshot, ui)) {
+    if (snapshot.settings.mic_setup_done && snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) {
+      return renderListeningPage(snapshot, true);
+    }
     const hasModel = Boolean(
       snapshot.bundled_speech_ready || ui.models.some((m) => m.installed),
     );
@@ -399,7 +515,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         <p aria-live="polite">This microphone is ready for the interview.</p>
       </div>
       <div class="welcome-actions">
-        <button class="btn btn-primary" data-action="finish-first-run">Done</button>
+        <button class="btn btn-primary" data-action="finish-first-run">${snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done ? "Go on" : "Done"}</button>
         <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Try a practice interview</span></button>
       </div>`;
     }
@@ -712,6 +828,13 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
     </div>
     <p class="section-label">Transcription</p>
     <div class="plate plate-stack">
+      <button class="row" data-action="go-listening">
+        <div class="grow">
+          <span class="row-title">Listening</span>
+          <span class="row-sub">${escapeHtml(listeningSummaryText(s))}</span>
+        </div>
+        <span class="row-chevron">${icon("chevron-right")}</span>
+      </button>
       <button class="row" data-action="go-models">
         <div class="grow">Speech model</div>
         <span class="row-value">${escapeHtml(s.model_name)}</span>
@@ -1066,6 +1189,7 @@ export function renderPanelHtml(
       footer = renderAiFooter(ui);
     } else if (view === "set") inner = renderSettingsPage(snapshot, ui);
     else if (view === "models") inner = renderModelsPage(snapshot, ui);
+    else if (view === "listening") inner = renderListeningPage(snapshot, false);
     else if (view === "storage") inner = renderStoragePage(snapshot, ui);
     else if (view === "help") inner = renderHelpPage(snapshot);
 

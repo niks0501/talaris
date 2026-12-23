@@ -16,6 +16,22 @@ pub enum QueueMode {
     Fast,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ListeningChoice {
+    #[default]
+    Fast,
+    Accurate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FirstOpenListeningMode {
+    #[default]
+    Minutes,
+    None,
+}
+
 impl From<QueueMode> for Mode {
     fn from(value: QueueMode) -> Self {
         match value {
@@ -47,6 +63,16 @@ pub struct Settings {
     pub mic_setup_done: bool,
     #[serde(default)]
     pub tips_seen: Vec<String>,
+    #[serde(default)]
+    pub listening_choice: ListeningChoice,
+    #[serde(default)]
+    pub listening_setup_done: bool,
+    #[serde(default)]
+    pub first_open_listening: FirstOpenListeningMode,
+    #[serde(default)]
+    pub measured_fast_seconds_per_hour: Option<u32>,
+    #[serde(default)]
+    pub measured_accurate_seconds_per_hour: Option<u32>,
 }
 
 impl Default for Settings {
@@ -64,6 +90,11 @@ impl Default for Settings {
             input_device: None,
             mic_setup_done: false,
             tips_seen: Vec::new(),
+            listening_choice: ListeningChoice::Fast,
+            listening_setup_done: false,
+            first_open_listening: FirstOpenListeningMode::Minutes,
+            measured_fast_seconds_per_hour: None,
+            measured_accurate_seconds_per_hour: None,
         }
     }
 }
@@ -160,5 +191,10 @@ mod tests {
         assert!(!loaded.mic_setup_done);
         assert!(loaded.tips_seen.is_empty());
         assert!(loaded.desktop_glass);
+        assert_eq!(loaded.listening_choice, ListeningChoice::Fast);
+        assert!(!loaded.listening_setup_done);
+        assert_eq!(loaded.first_open_listening, FirstOpenListeningMode::Minutes);
+        assert_eq!(loaded.measured_fast_seconds_per_hour, None);
+        assert_eq!(loaded.measured_accurate_seconds_per_hour, None);
     }
 }
