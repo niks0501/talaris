@@ -1,4 +1,15 @@
 import { formatClock } from "./api.ts";
+import {
+  checkQuotesRemainingText,
+  fixesForTurn,
+  highlightForTurn,
+  keyMomentForTurn,
+  keyMomentSourceText,
+  layoutPins,
+  resolveKeyMoments,
+  turnNeedsSpeaker,
+  turnWords,
+} from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import {
   EXPORT_FORMATS,
@@ -50,10 +61,20 @@ export interface ReviewUiState {
   isListening: boolean;
   activePlayMs: number;
   activeTurnIndex: number | null;
+  activeWordIndex?: number | null;
   showMarkedOnly: boolean;
   aiOpen: boolean;
   helpOpen?: boolean;
+  whoOpen?: boolean;
   isPractice?: boolean;
+  fixWordsEnabled?: boolean;
+  fixTurnIndex?: number | null;
+  fixDraftText?: string;
+  selectedWordRange?: { first: number; last: number } | null;
+  heardTurns?: Set<number>;
+  suggestedLabels?: string[];
+  askingWhoForTurn?: number | null;
+  audioLengthWarning?: string | null;
   selectedAiHighlights: Set<number>;
   redactions: string[];
   aiPreviewText: string;
@@ -112,9 +133,16 @@ function jobSubtitle(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
   }
   if (job.queued) return "Waiting to transcribe";
   const parts: string[] = [durationWord(job.duration_ms)];
-  if (job.mark_count > 0) parts.push(pluralize(job.mark_count, "mark"));
+  const kmText = job.has_raw_transcript
+    ? checkQuotesRemainingText(job.total_key_moments, job.remaining_key_moments)
+    : null;
+  if (kmText) {
+    parts.push(kmText);
+  } else if (job.mark_count > 0) {
+    parts.push(pluralize(job.mark_count, "key moment"));
+  }
   if (job.has_raw_transcript) {
-    if (job.checked_highlight_count > 0) parts.push(pluralize(job.checked_highlight_count, "quote"));
+    if (job.checked_highlight_count > 0) parts.push(`${job.checked_highlight_count} locked`);
   } else if (job.recording_status === "recovered") {
     parts.push("Recovered");
   } else {
@@ -254,17 +282,30 @@ function renderListPage(snapshot: AppSnapshotDto): string {
       : `<div class="rev-lib">${snapshot.jobs
           .map((job) => {
             const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
-            const trailing = job.transcribing || job.paused
-              ? progressRingSvg(pct)
-              : `<span class="row-chevron">${icon("chevron-right")}</span>`;
-            return `<button class="rev-lib-row" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
-              ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
-              <div class="grow">
-                <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
-                <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job, snapshot))}</span>
-              </div>
+            const hasRemaining =
+              job.has_raw_transcript && (job.remaining_key_moments ?? 0) > 0;
+            const allChecked =
+              job.has_raw_transcript &&
+              (job.total_key_moments ?? 0) > 0 &&
+              (job.remaining_key_moments ?? 0) === 0;
+            const trailing =
+              job.transcribing || job.paused
+                ? progressRingSvg(pct)
+                : hasRemaining
+                  ? `<button class="btn btn-primary btn-sm" data-action="continue-job" data-job-id="${escapeHtml(job.job_id)}">Continue</button>`
+                  : allChecked
+                    ? `<span class="km-done">${icon("circle-check")}<span>All checked</span></span>`
+                    : `<span class="row-chevron">${icon("chevron-right")}</span>`;
+            return `<div class="rev-lib-row rev-lib-row-wrap">
+              <button class="rev-lib-main" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
+                ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
+                <div class="grow">
+                  <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
+                  <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job, snapshot))}</span>
+                </div>
+              </button>
               ${trailing}
-            </button>`;
+            </div>`;
           })
           .join("")}</div>`;
 
@@ -294,16 +335,162 @@ function renderTurnBubble(
     </div>`;
   }
 
+  const hl = highlightForTurn(detail, turn);
+  const isLocked = Boolean(hl?.checked);
+  const fixWordsEnabled = ui.fixWordsEnabled ?? true;
+  const fixBtn = fixWordsEnabled
+    ? `<button data-action="open-fix-words" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}><span>Fix</span></button>`
+    : "";
+
   return `<div class="glass bubble rev-bubble" role="group" aria-label="This passage">
-    <button data-action="play-turn" data-start-ms="${turn.start_ms}" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}>${icon("play")}<span>Listen</span></button>
-    <button data-action="quote-turn" data-turn-index="${turn.index}">${icon("quote")}<span>Quote</span></button>
+    <button data-action="play-turn" data-start-ms="${turn.start_ms}" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}>${icon("play")}<span>Replay</span></button>
+    <button data-action="lock-turn" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}>${icon(isLocked ? "circle-check" : "check")}<span>${isLocked ? "Locked" : "Lock"}</span></button>
+    <button data-action="focus-label" data-turn-index="${turn.index}">${icon("quote")}<span>Label</span></button>
+    ${fixBtn}
     ${canFixBoundary ? `<button data-action="toggle-fix">${icon("chevrons-up-down")}<span>Fix the change below</span></button>` : ""}
+  </div>`;
+}
+
+function renderWhoScreen(detail: JobDetailDto): string {
+  const speakers =
+    detail.speakers.length > 0 ? detail.speakers : ["Interviewer", "Participant 1"];
+  const rows = speakers
+    .map((label, idx) => {
+      const fallback = idx === 0 && label.toLowerCase() === "interviewer" ? "INT" : `P${String(idx === 0 ? 1 : idx).padStart(2, "0")}`;
+      const code = detail.participant_codes[label] ?? fallback;
+      return `<div class="who-row">
+        <span class="row-title">${escapeHtml(label)}</span>
+        <input class="who-code" type="text" maxlength="12" value="${escapeHtml(code)}" data-who-label="${escapeHtml(label)}" aria-label="Code for ${escapeHtml(label)}" />
+      </div>`;
+    })
+    .join("");
+  return `<div class="rev-page">
+    <h1 class="rev-display">Who is in this interview?</h1>
+    <p class="rev-subtitle">Use short codes only, never real names.</p>
+    <div class="who-form">
+      <div class="plate plate-stack">${rows}</div>
+      <div class="rev-state-actions">
+        <button class="btn btn-primary" data-action="save-who">Save</button>
+        <button class="btn" data-action="close-who">Cancel</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderTurnTextContent(
+  turn: TurnDto,
+  detail: JobDetailDto,
+  ui: ReviewUiState,
+  turnHighlights: HighlightDto[],
+): string {
+  const words = turnWords(detail, turn);
+  const activeSel = ui.selectedWordRange;
+  const activeWord = ui.isListening ? (ui.activeWordIndex ?? null) : null;
+  if (words.length === 0) return highlightTurnText(turn.text, turnHighlights);
+
+  return words
+    .map((w) => {
+      const classes = ["rev-word"];
+      if (w.unclear) classes.push("is-unclear");
+      if (w.fixed) classes.push("is-fixed");
+      if (w.hidden) classes.push("is-hidden");
+      if (activeWord === w.index) classes.push("is-now");
+      const inQuote = turnHighlights.some((h) => w.index >= h.first && w.index <= h.last);
+      const inSel = activeSel && w.index >= activeSel.first && w.index <= activeSel.last;
+      if (inQuote || inSel) classes.push("is-sel");
+      return `<span class="${classes.join(" ")}" data-word-index="${w.index}" data-turn-index="${turn.index}">${escapeHtml(w.text)}</span>`;
+    })
+    .join(" ");
+}
+
+function renderMarginCard(
+  turn: TurnDto,
+  detail: JobDetailDto,
+  ui: ReviewUiState,
+  hl: HighlightDto | null,
+  isSelected: boolean,
+): string {
+  const moment = keyMomentForTurn(detail, turn.index);
+  if (!hl && !moment && !isSelected) return "";
+
+  const isLocked = Boolean(hl?.checked);
+  const isHeard = Boolean(hl?.heard || ui.heardTurns?.has(turn.index));
+  const askingWho = ui.askingWhoForTurn === turn.index && turnNeedsSpeaker(turn);
+  const labels = hl?.labels ?? [];
+  const suggestions = (isSelected ? (ui.suggestedLabels ?? []) : []).filter(
+    (s) => !labels.some((l) => l.toLowerCase() === s.toLowerCase()),
+  );
+
+  const lockState = isLocked
+    ? `<span class="rev-card-lock is-locked">${icon("circle-check")}<span>Locked</span></span>`
+    : `<span class="rev-card-lock">${icon("check")}<span>${isHeard ? "Ready to lock" : "Listen to lock"}</span></span>`;
+
+  const sourceHint = moment
+    ? `<p class="km-why is-${moment.locked ? "locked" : moment.source}">${icon(moment.locked ? "circle-check" : moment.source === "marked" ? "bookmark" : "audio-lines")}<span>${escapeHtml(keyMomentSourceText(moment.source))}</span></p>`
+    : "";
+
+  const whoPrompt = askingWho
+    ? `<div class="rev-who-ask" role="group" aria-label="Who said this?">
+        <b>Who said this?</b>
+        <div class="rev-who-ask-actions">
+          ${[...new Set(["Interviewer", "Participant 1", "Participant 2", ...detail.speakers])]
+            .map(
+              (sp) =>
+                `<button class="btn btn-sm" data-action="assign-speaker" data-turn-index="${turn.index}" data-speaker="${escapeHtml(sp)}">${escapeHtml(detail.participant_codes[sp] || sp)}</button>`,
+            )
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  const chipsHtml = labels
+    .map(
+      (lbl) =>
+        `<button class="rev-chip is-on" data-action="remove-label" data-highlight-index="${hl!.index}" data-label="${escapeHtml(lbl)}" aria-label="Remove label ${escapeHtml(lbl)}">${escapeHtml(lbl)}${icon("x")}</button>`,
+    )
+    .join("");
+
+  const suggestHtml = suggestions
+    .slice(0, 2)
+    .map(
+      (lbl) =>
+        `<button class="rev-chip is-suggest" data-action="add-label" data-turn-index="${turn.index}" data-label="${escapeHtml(lbl)}">+ ${escapeHtml(lbl)}</button>`,
+    )
+    .join("");
+
+  const labelInputHtml = isSelected
+    ? `<input class="rev-chip-input" id="rev-label-input-${turn.index}" data-label-turn="${turn.index}" type="text" placeholder="Add label" aria-label="Add label" />`
+    : "";
+
+  const noteHtml =
+    hl && isSelected
+      ? `<input class="rev-note-input" id="rev-note-input-${hl.index}" data-note-highlight="${hl.index}" type="text" value="${escapeHtml(hl.note ?? "")}" placeholder="Add a note" aria-label="Quote note" />`
+      : hl?.note
+        ? `<p class="rev-note-text">${escapeHtml(hl.note)}</p>`
+        : "";
+
+  const actionsHtml = hl
+    ? `<div class="rev-margin-actions">
+        ${isLocked ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>` : ""}
+        ${isLocked ? `<button class="btn btn-sm btn-quiet" data-action="unlock-highlight" data-highlight-index="${hl.index}">Unlock</button>` : ""}
+        <button class="btn btn-sm btn-quiet" data-action="remove-highlight" data-highlight-index="${hl.index}">${icon("rotate-ccw")}<span>Take back</span></button>
+      </div>`
+    : "";
+
+  return `<div class="rev-card${isSelected ? " is-cur" : ""}">
+    <div class="rev-card-head">${lockState}</div>
+    ${sourceHint}
+    ${whoPrompt}
+    ${chipsHtml || suggestHtml || labelInputHtml ? `<div class="rev-card-chips">${chipsHtml}${suggestHtml}${labelInputHtml}</div>` : ""}
+    ${noteHtml}
+    ${actionsHtml}
   </div>`;
 }
 
 function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   const d = ui.detail;
   if (!d) return renderListPage(snapshot);
+  if (ui.whoOpen) return renderWhoScreen(d);
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
 
   // Screen 7: Still transcribing / failed / no transcript yet
@@ -359,6 +546,47 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       ? `<div class="rev-filter-note">Showing marked moments only. <button class="btn-link" data-action="toggle-marked-only">Show full transcript</button></div>`
       : "";
 
+  const moments = resolveKeyMoments(d);
+  const remainingMoments = moments.filter((m) => !m.locked);
+  const activeMomentPos =
+    ui.selectedTurnIndex !== null
+      ? moments.findIndex((m) => m.turn_index === ui.selectedTurnIndex)
+      : -1;
+  const activeMoment = activeMomentPos >= 0 ? moments[activeMomentPos] : null;
+
+  const missingAudioBanner = !d.has_audio
+    ? `<div class="rev-state-card" role="alert">
+        <h2>Sound file missing</h2>
+        <p>Quotes cannot be replayed or fixed until the sound file is found.</p>
+        ${ui.audioLengthWarning ? `<p class="km-why is-unclear">${icon("triangle-alert")}<span>${escapeHtml(ui.audioLengthWarning)}</span></p>` : ""}
+        <div class="rev-state-actions">
+          <button class="btn btn-primary" data-action="find-audio">Find sound file</button>
+        </div>
+      </div>`
+    : ui.audioLengthWarning
+      ? `<div class="rev-state-card" role="status">
+          <p class="km-why is-unclear">${icon("triangle-alert")}<span>${escapeHtml(ui.audioLengthWarning)}</span></p>
+        </div>`
+      : "";
+
+  const kmBarHtml =
+    moments.length === 0
+      ? `<div class="km-bar">
+          <span class="km-pill">No key moments in this interview</span>
+        </div>`
+      : remainingMoments.length === 0
+        ? `<div class="km-bar">
+            <span class="km-done">${icon("circle-check")}<span>All key moments locked</span></span>
+          </div>`
+        : `<div class="km-bar">
+            <button class="km-pill" data-action="next-key-moment">${activeMoment ? `Key moment ${activeMomentPos + 1} of ${moments.length}` : `${remainingMoments.length} key moment${remainingMoments.length === 1 ? "" : "s"} left`} <kbd>Tab</kbd></button>
+            ${
+              activeMoment
+                ? `<span class="km-why is-${activeMoment.locked ? "locked" : activeMoment.source}">${icon(activeMoment.locked ? "circle-check" : activeMoment.source === "marked" ? "bookmark" : "audio-lines")}<span>${escapeHtml(keyMomentSourceText(activeMoment.source))}</span></span>`
+                : ""
+            }
+          </div>`;
+
   const turnsHtml =
     visibleTurns.length === 0
       ? `<div class="empty-state"><b>No passages match</b>${
@@ -372,27 +600,32 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
             const isQuestion = role === 0;
             const isSelected = ui.selectedTurnIndex === turn.index;
             const isNow = ui.isListening && ui.activeTurnIndex === turn.index;
+            const isFixingWords = ui.fixTurnIndex === turn.index;
             const nextTurn = d.turns.find((t) => t.index === turn.index + 1);
             const turnHighlights = d.highlights.filter((h) => turnOverlapsHighlight(turn, h));
+            const primaryHl = turnHighlights[0] ?? null;
+            const turnFixes = fixesForTurn(d, turn);
 
-            const marginHtml = turnHighlights
+            const bodyHtml = isFixingWords
+              ? `<textarea class="rev-fix-editor ${isQuestion ? "question" : "answer"}" id="rev-fix-input" data-fix-turn="${turn.index}" spellcheck="false" aria-label="Fix the words">${escapeHtml(ui.fixDraftText ?? turn.text)}</textarea>
+                <div class="rev-fix-actions">
+                  <button class="btn btn-primary btn-sm" data-action="save-fix" data-turn-index="${turn.index}">Save</button>
+                  <button class="btn btn-sm" data-action="cancel-fix">Cancel</button>
+                  <span class="rev-note-text">Enter saves and replays. Ctrl+Space plays.</span>
+                </div>`
+              : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words" role="button" tabindex="0" data-action="select-turn" data-turn-index="${turn.index}" aria-expanded="${isSelected}">${renderTurnTextContent(turn, d, ui, turnHighlights)}</div>`;
+
+            const fixDiffHtml = turnFixes
               .map(
-                (hl) => `<div class="rev-margin-item">
-                  <button class="rev-check" role="checkbox" aria-checked="${hl.checked}" data-action="toggle-highlight" data-highlight-index="${hl.index}">
-                    <span class="rev-checkbox">${icon("check")}</span>
-                    <span>${hl.checked ? "Checked quote" : "Check by ear"}</span>
-                  </button>
-                  <div class="rev-margin-actions">
-                    ${
-                      hl.checked
-                        ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>`
-                        : `<p class="rev-margin-hint">Listen, then tick it to copy.</p>`
-                    }
-                    <button class="btn btn-sm btn-quiet" data-action="remove-highlight" data-highlight-index="${hl.index}">${icon("rotate-ccw")}<span>Take back</span></button>
-                  </div>
+                (fx) => `<div class="rev-fix-diff">
+                  ${icon("rotate-ccw")}
+                  <span>Talaris heard \u201c${escapeHtml(fx.was_text)}\u201d. You typed \u201c${escapeHtml(fx.now_text)}\u201d.</span>
+                  <button class="btn btn-sm btn-quiet" data-action="undo-fix" data-fix-index="${fx.index}">Put back</button>
                 </div>`,
               )
               .join("");
+
+            const marginHtml = renderMarginCard(turn, d, ui, primaryHl, isSelected);
 
             return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
               <div class="rev-turn-main">
@@ -400,8 +633,9 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
                   <span>${escapeHtml(speakerDisplayCode(turn))}</span>
                   <time class="mono">${formatClock(turn.start_ms)}</time>
                 </button>
-                <button class="rev-text ${isQuestion ? "question" : "answer"}" data-action="select-turn" data-turn-index="${turn.index}" aria-expanded="${isSelected}">${highlightTurnText(turn.text, turnHighlights)}</button>
-                ${isSelected ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
+                ${bodyHtml}
+                ${fixDiffHtml}
+                ${isSelected && !isFixingWords ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
               </div>
               <div class="rev-margin">${marginHtml}</div>
             </div>`;
@@ -423,6 +657,8 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     ${practiceBanner}
     <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
+    ${missingAudioBanner}
+    ${kmBarHtml}
     ${quoteTip}
     ${filterNote}
     ${turnsHtml}
@@ -436,10 +672,16 @@ function renderPlayer(ui: ReviewUiState): string {
   const progressPct = Math.max(0, Math.min(100, (ui.activePlayMs / duration) * 100));
 
   const pinsHtml = d.has_raw_transcript
-    ? d.marks
-        .map((mark, idx) => {
-          const left = Math.max(0, Math.min(100, (mark.offset_ms / duration) * 100));
-          return `<button class="pin rev-pin" data-action="replay-mark" data-offset-ms="${mark.offset_ms}" style="left:${left.toFixed(2)}%" aria-label="Moment ${idx + 1}, ${formatClock(mark.offset_ms)}" title="Moment ${idx + 1}, ${formatClock(mark.offset_ms)}"${d.has_audio ? "" : " disabled"}>${icon("bookmark")}</button>`;
+    ? layoutPins(d)
+        .map((pin) => {
+          const isActive = ui.selectedTurnIndex === pin.turnIndex;
+          const pinClass = pin.locked
+            ? "is-locked"
+            : pin.source === "marked"
+              ? "is-marked"
+              : "is-unclear";
+          const pinIcon = pin.locked ? "check" : pin.source === "marked" ? "bookmark" : "audio-lines";
+          return `<button class="pin rev-pin ${pinClass}${isActive ? " is-active" : ""}" data-action="jump-pin" data-turn-index="${pin.turnIndex}" data-offset-ms="${pin.timeMs}" style="left:${pin.displayLeftPct.toFixed(2)}%" aria-label="${escapeHtml(`${pin.label}, ${formatClock(pin.timeMs)}`)}" title="${escapeHtml(`${pin.label}, ${formatClock(pin.timeMs)}`)}"${d.has_audio ? "" : " disabled"}>${icon(pinIcon)}</button>`;
         })
         .join("")
     : "";
@@ -573,10 +815,12 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       </div>
       <hr />`
         : ""
-    }<button role="menuitem" data-action="open-folder">${icon("folder")}<span>Open interview folder</span></button>
+    }<button role="menuitem" data-action="open-who">${icon("message-square-text")}<span>Who is in this interview</span></button>
+      <button role="menuitem" data-action="open-folder">${icon("folder")}<span>Open interview folder</span></button>
       <button role="menuitem" data-action="export-portable">${icon("copy")}<span>Copy interview to a folder</span></button>
       ${hasMarks ? `<button role="menuitem" data-action="toggle-marked-only">${ui.showMarkedOnly ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}<span>Marked moments only</span></button>` : ""}
       ${hasAudio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe audio</span></button>` : ""}
+      ${ui.detail?.has_raw_transcript && ui.detail.has_audio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe again (clears fixes)</span></button>` : ""}
       <hr />
       <button role="menuitem" class="rev-menu-danger" data-action="open-delete">${icon("trash-2")}<span>Delete interview</span></button>`;
   } else if (ui.menu.type === "speaker" && ui.detail) {

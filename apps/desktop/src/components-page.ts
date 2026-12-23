@@ -186,6 +186,45 @@ function page(theme: "light" | "dark"): string {
       <div class="welcome-big-mic">${icon("mic")}</div>
       <div class="welcome-big-mic is-warn">${icon("triangle-alert")}</div>`)),
     group(
+      "Check quotes",
+      onPage(
+        `<div class="km-bar">
+          <button class="km-pill">Key moment 1 of 4 <kbd>Tab</kbd></button>
+          <span class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></span>
+          <span class="km-why is-unclear">${icon("audio-lines")}<span>Talaris found this hard to hear</span></span>
+          <span class="km-done">${icon("circle-check")}<span>All key moments locked</span></span>
+        </div>` +
+        `<div class="glass bubble rev-bubble" role="group" aria-label="This passage">
+          <button>${icon("play")}<span>Replay</span></button>
+          <button>${icon("check")}<span>Lock</span></button>
+          <button>${icon("quote")}<span>Label</span></button>
+          <button><span>Fix</span></button>
+        </div>` +
+        `<p class="answer"><span class="rev-word is-now">Water</span> <span class="rev-word is-unclear">top us</span> <span class="rev-word is-fixed">tapos</span> <span class="rev-word is-sel">went up</span> <span class="rev-word is-hidden">[name]</span></p>` +
+        `<div class="rev-fix-diff">${icon("rotate-ccw")}<span>Talaris heard “top us”. You typed “tapos”.</span><button class="btn btn-sm btn-quiet">Put back</button></div>` +
+        `<div class="rev-card is-cur">
+          <div class="rev-card-head"><span class="rev-card-lock is-locked">${icon("circle-check")}<span>Locked</span></span></div>
+          <p class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></p>
+          <div class="rev-card-chips">
+            <button class="rev-chip is-on">Cost ${icon("x")}</button>
+            <button class="rev-chip is-suggest">+ Time lost</button>
+            <input class="rev-chip-input" placeholder="Add label" />
+          </div>
+          <input class="rev-note-input" placeholder="Add a note" />
+        </div>` +
+        `<div class="states">
+          <div class="state"><button class="pin rev-pin is-marked" aria-label="You marked this">${icon("bookmark")}</button><small>Marked</small></div>
+          <div class="state"><button class="pin rev-pin is-unclear" aria-label="Talaris found this hard to hear">${icon("audio-lines")}</button><small>Unclear</small></div>
+          <div class="state"><button class="pin rev-pin is-locked" aria-label="Locked quote">${icon("check")}</button><small>Locked</small></div>
+        </div>` +
+        `<div class="rev-state-card">
+          <h2>Sound file missing</h2>
+          <p>Quotes cannot be replayed or fixed until the sound file is found.</p>
+          <div class="rev-state-actions"><button class="btn btn-primary">Find sound file</button></div>
+        </div>`,
+      ),
+    ),
+    group(
       "Listening choice",
       `<div class="glass sheet sheet-demo">` +
         everyState((c, off) => `<button class="listen-way ${c === "is-hover" ? "is-rec " : ""}${c}" ${off}><b>Fast</b><span class="listen-way-min">30 min</span><span class="listen-way-desc">For regular laptops. Text comes soon.</span>${c === "is-hover" ? '<span class="listen-way-tag">Suggested for this PC</span>' : ""}</button>`) +

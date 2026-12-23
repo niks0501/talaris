@@ -5,6 +5,18 @@ import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { bendGlass } from "./glass";
 import {
+  activeWordIndexAtMs,
+  clampSelectionToSameSpeaker,
+  firstUnclearRangeInTurn,
+  highlightForTurn,
+  nextUnlockedKeyMoment,
+  replayWindowMs,
+  resolveCheckQuoteKey,
+  resumeTurnIndex,
+  turnNeedsSpeaker,
+  turnWords,
+} from "./check-quotes";
+import {
   type ReviewMenuKind,
   type ReviewToast,
   type ReviewUiState,
@@ -36,10 +48,20 @@ const ui: ReviewUiState = {
   isListening: false,
   activePlayMs: 0,
   activeTurnIndex: null,
+  activeWordIndex: null,
   showMarkedOnly: false,
   aiOpen: false,
   helpOpen: false,
+  whoOpen: false,
   isPractice: false,
+  fixWordsEnabled: true,
+  fixTurnIndex: null,
+  fixDraftText: undefined,
+  selectedWordRange: null,
+  heardTurns: new Set<number>(),
+  suggestedLabels: [],
+  askingWhoForTurn: null,
+  audioLengthWarning: null,
   selectedAiHighlights: new Set<number>(),
   redactions: [],
   aiPreviewText: "",
@@ -85,6 +107,7 @@ function stopPlaybackTicker(): void {
     playTimer = null;
   }
   ui.isListening = false;
+  ui.activeWordIndex = null;
 }
 
 function findTurnAtMs(ms: number): number | null {
@@ -135,6 +158,9 @@ function startPlaybackTicker(startMs: number, stopAfterMs?: number): void {
     const nextTurn = findTurnAtMs(nextMs);
     const turnChanged = nextTurn !== ui.activeTurnIndex;
     ui.activeTurnIndex = nextTurn;
+    const nextWord = ui.detail ? activeWordIndexAtMs(ui.detail, nextMs) : null;
+    const wordChanged = nextWord !== ui.activeWordIndex;
+    ui.activeWordIndex = nextWord;
 
     const timeEl = root.querySelector<HTMLElement>(".rev-player time");
     if (timeEl && ui.detail) {
@@ -159,7 +185,12 @@ function startPlaybackTicker(startMs: number, stopAfterMs?: number): void {
       });
       scrollActiveTurnIntoView();
     }
-  }, 200);
+    if (wordChanged) {
+      root.querySelectorAll<HTMLElement>(".rev-word").forEach((node) => {
+        node.classList.toggle("is-now", Number(node.dataset.wordIndex) === ui.activeWordIndex);
+      });
+    }
+  }, 80);
 }
 
 function invalidateAiPreview(reason = "Selection changed. Update preview before copying."): void {
@@ -236,7 +267,143 @@ function toggleMenu(kind: NonNullable<ReviewMenuKind>, anchor: HTMLElement): voi
   }
 }
 
-async function selectJob(jobId: string): Promise<void> {
+async function refreshSuggestionsForTurn(turnIndex: number): Promise<void> {
+  if (!ui.detail || ui.isPractice) {
+    ui.suggestedLabels = [];
+    return;
+  }
+  const turn = ui.detail.turns.find((t) => t.index === turnIndex);
+  if (!turn) {
+    ui.suggestedLabels = [];
+    return;
+  }
+  const hl = highlightForTurn(ui.detail, turn);
+  try {
+    ui.suggestedLabels = await api.suggestLabels(hl?.text ?? turn.text, hl?.labels ?? []);
+  } catch {
+    ui.suggestedLabels = [];
+  }
+}
+
+async function replayTurnWithPreRoll(turnIndex: number): Promise<void> {
+  if (!ui.detail || !ui.detail.has_audio) return;
+  const turn = ui.detail.turns.find((t) => t.index === turnIndex);
+  if (!turn) return;
+  const hl = highlightForTurn(ui.detail, turn);
+  const words = turnWords(ui.detail, turn);
+  const rangeFirst = hl?.first ?? ui.selectedWordRange?.first ?? turn.first_word;
+  const rangeLast = hl?.last ?? ui.selectedWordRange?.last ?? turn.last_word;
+  const startWord = words.find((w) => w.index === rangeFirst) ?? words[0];
+  const endWord = [...words].reverse().find((w) => w.index === rangeLast) ?? words[words.length - 1];
+  const win = replayWindowMs(
+    startWord?.start_ms ?? turn.start_ms,
+    endWord?.end_ms ?? turn.end_ms,
+    ui.detail.duration_ms,
+  );
+  ui.heardTurns?.add(turnIndex);
+  if (hl && !hl.heard && !ui.isPractice) {
+    try {
+      ui.detail = await api.setHighlightHeard(ui.detail.job_id, hl.index, true);
+    } catch {
+      // Keep session heard state even if offline persistence fails.
+    }
+  }
+  if (ui.isPractice) {
+    startPlaybackTicker(win.startMs, win.durationMs);
+    return;
+  }
+  try {
+    await api.playRange(ui.detail.job_id, win.startMs, win.endMs);
+    startPlaybackTicker(win.startMs, win.durationMs);
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function lockTurnOrReplay(turnIndex: number): Promise<void> {
+  if (!ui.detail || !ui.detail.has_audio) return;
+  const turn = ui.detail.turns.find((t) => t.index === turnIndex);
+  if (!turn) return;
+  const hl = highlightForTurn(ui.detail, turn);
+  const heard = Boolean(hl?.heard || ui.heardTurns?.has(turnIndex));
+  if (!heard) {
+    await replayTurnWithPreRoll(turnIndex);
+    return;
+  }
+  if (turnNeedsSpeaker(turn)) {
+    ui.askingWhoForTurn = turnIndex;
+    render();
+    return;
+  }
+  const first = hl?.first ?? ui.selectedWordRange?.first ?? turn.first_word;
+  const last = hl?.last ?? ui.selectedWordRange?.last ?? turn.last_word;
+  if (ui.isPractice) {
+    if (hl) {
+      hl.checked = true;
+      hl.heard = true;
+    } else {
+      ui.detail.highlights.push({
+        index: ui.detail.highlights.length,
+        first,
+        last,
+        checked: true,
+        heard: true,
+        labels: [],
+        note: "",
+        hidden: [],
+        text: turn.text,
+        speaker: turn.speaker,
+        participant_code: turn.participant_code,
+        time_range: `${Math.floor(turn.start_ms / 1000)}s`,
+      });
+    }
+    showToast({ message: "Practice quote locked for this session.", iconName: "circle-check" });
+    return;
+  }
+  try {
+    invalidateAiPreview();
+    if (hl) {
+      ui.detail = await api.setHighlightChecked(ui.detail.job_id, hl.index, true);
+    } else {
+      ui.detail = await api.addHighlight(ui.detail.job_id, first, last, true);
+    }
+    ui.askingWhoForTurn = null;
+    syncAiSelection();
+    await refreshSuggestionsForTurn(turnIndex);
+    showToast({ message: "Quote locked.", iconName: "circle-check" });
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
+  if (!ui.detail || !ui.detail.has_audio || !(ui.fixWordsEnabled ?? true)) return;
+  const turn = ui.detail.turns.find((t) => t.index === turnIndex);
+  if (!turn) return;
+  ui.selectedTurnIndex = turnIndex;
+  ui.fixTurnIndex = turnIndex;
+  ui.fixDraftText = turn.text;
+  render();
+  const input = document.getElementById("rev-fix-input") as HTMLTextAreaElement | null;
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  const unclear = firstUnclearRangeInTurn(ui.detail, turn);
+  if (preselectWord !== undefined) {
+    const words = turnWords(ui.detail, turn);
+    let offset = 0;
+    for (const w of words) {
+      if (w.index === preselectWord) {
+        input.setSelectionRange(offset, offset + w.text.length);
+        return;
+      }
+      offset += w.text.length + 1;
+    }
+  } else if (unclear) {
+    input.setSelectionRange(unclear.charStart, unclear.charEnd);
+  }
+}
+
+async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
   try {
     ui.errorMessage = null;
     if (ui.detail && !ui.isPractice) {
@@ -268,6 +435,14 @@ async function selectJob(jobId: string): Promise<void> {
       ui.copyFailedText = null;
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
+      ui.whoOpen = false;
+      ui.fixTurnIndex = null;
+      ui.fixDraftText = undefined;
+      ui.selectedWordRange = null;
+      ui.heardTurns = new Set<number>();
+      ui.suggestedLabels = [];
+      ui.askingWhoForTurn = null;
+      ui.audioLengthWarning = null;
       ui.showMarkedOnly = false;
       ui.activePlayMs = playPositions.get(jobId) ?? 0;
       ui.activeTurnIndex = null;
@@ -278,7 +453,19 @@ async function selectJob(jobId: string): Promise<void> {
     ui.view = "detail";
     ui.menu = null;
     syncAiSelection();
+    if (jumpToResume) {
+      const targetTurn = resumeTurnIndex(detail);
+      if (targetTurn !== null) {
+        ui.selectedTurnIndex = targetTurn;
+        await refreshSuggestionsForTurn(targetTurn);
+      }
+    }
     render();
+    if (jumpToResume && ui.selectedTurnIndex !== null) {
+      root
+        .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${ui.selectedTurnIndex}"]`)
+        ?.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "center" });
+    }
   } catch (e) {
     showError(String(e));
   }
@@ -437,6 +624,230 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "continue-job") {
+    const jobId = el.dataset.jobId;
+    if (jobId) await selectJob(jobId, true);
+    return;
+  }
+
+  if (action === "next-key-moment") {
+    if (!ui.detail) return;
+    const next = nextUnlockedKeyMoment(ui.detail, ui.selectedTurnIndex, true);
+    if (next) {
+      ui.selectedTurnIndex = next.turn_index;
+      ui.fixingBoundary = false;
+      ui.selectedWordRange = null;
+      await refreshSuggestionsForTurn(next.turn_index);
+      render();
+      root
+        .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${next.turn_index}"]`)
+        ?.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "center" });
+    }
+    return;
+  }
+
+  if (action === "jump-pin") {
+    if (!ui.detail || !ui.detail.has_audio) return;
+    const turnIdx = Number(el.dataset.turnIndex);
+    const offsetMs = Number(el.dataset.offsetMs ?? 0);
+    if (!Number.isNaN(turnIdx)) {
+      ui.selectedTurnIndex = turnIdx;
+      ui.fixingBoundary = false;
+      await refreshSuggestionsForTurn(turnIdx);
+      await replayTurnWithPreRoll(turnIdx);
+    } else if (!ui.isPractice) {
+      await api.replayMark(ui.detail.job_id, offsetMs).catch((e) => showError(String(e)));
+      startPlaybackTicker(Math.max(0, offsetMs - 5000), 10_000);
+    }
+    return;
+  }
+
+  if (action === "open-who") {
+    ui.menu = null;
+    ui.whoOpen = true;
+    render();
+    return;
+  }
+
+  if (action === "close-who") {
+    ui.whoOpen = false;
+    render();
+    return;
+  }
+
+  if (action === "save-who") {
+    if (!ui.detail) return;
+    const inputs = [...root.querySelectorAll<HTMLInputElement>("input[data-who-label]")];
+    const entries = inputs.map((inp) => ({
+      label: inp.dataset.whoLabel ?? "",
+      code: inp.value.trim(),
+    }));
+    try {
+      ui.detail = await api.saveWhoInInterview(ui.detail.job_id, entries);
+      ui.whoOpen = false;
+      showToast({ message: "Saved speaker codes.", iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "find-audio") {
+    if (!ui.detail) return;
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: "Audio", extensions: ["wav", "m4a", "mp3", "flac", "ogg", "opus", "aac"] }],
+    });
+    if (typeof picked !== "string") return;
+    try {
+      const res = await api.replaceJobAudio(ui.detail.job_id, picked);
+      ui.detail = res.detail;
+      ui.audioLengthWarning = res.length_mismatch
+        ? "This sound file is a different length than the transcript. Check the timing before locking."
+        : null;
+      showToast({ message: "Sound file linked.", iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "open-fix-words") {
+    const turnIdx = Number(el.dataset.turnIndex);
+    if (!Number.isNaN(turnIdx)) openFixEditorForTurn(turnIdx);
+    return;
+  }
+
+  if (action === "cancel-fix") {
+    ui.fixTurnIndex = null;
+    ui.fixDraftText = undefined;
+    render();
+    return;
+  }
+
+  if (action === "save-fix") {
+    if (!ui.detail) return;
+    const turnIdx = Number(el.dataset.turnIndex ?? ui.fixTurnIndex);
+    const turn = ui.detail.turns.find((t) => t.index === turnIdx);
+    const input = document.getElementById("rev-fix-input") as HTMLTextAreaElement | null;
+    const nextText = (input?.value ?? ui.fixDraftText ?? "").trim();
+    if (!turn || !nextText) {
+      showError("A line cannot be empty.");
+      return;
+    }
+    try {
+      invalidateAiPreview();
+      ui.detail = await api.replaceWords(ui.detail.job_id, turn.first_word, turn.last_word, nextText);
+      const fixIndex = Math.max(0, (ui.detail.fixes?.length ?? 1) - 1);
+      const jobId = ui.detail.job_id;
+      ui.fixTurnIndex = null;
+      ui.fixDraftText = undefined;
+      ui.heardTurns?.delete(turnIdx);
+      showToast(
+        {
+          message: "Words saved. Listen again before locking.",
+          iconName: "rotate-ccw",
+          actionLabel: "Undo",
+          actionId: "toast-undo",
+        },
+        async () => {
+          invalidateAiPreview();
+          ui.detail = await api.undoFix(jobId, fixIndex);
+          clearToast();
+          render();
+        },
+      );
+      await replayTurnWithPreRoll(turnIdx);
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "undo-fix") {
+    if (!ui.detail) return;
+    const fixIdx = Number(el.dataset.fixIndex);
+    if (Number.isNaN(fixIdx)) return;
+    try {
+      invalidateAiPreview();
+      ui.detail = await api.undoFix(ui.detail.job_id, fixIdx);
+      showToast({ message: "First words restored.", iconName: "rotate-ccw" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "lock-turn") {
+    const turnIdx = Number(el.dataset.turnIndex);
+    if (!Number.isNaN(turnIdx)) await lockTurnOrReplay(turnIdx);
+    return;
+  }
+
+  if (action === "unlock-highlight") {
+    if (!ui.detail) return;
+    const hlIdx = Number(el.dataset.highlightIndex);
+    try {
+      invalidateAiPreview();
+      ui.detail = await api.setHighlightChecked(ui.detail.job_id, hlIdx, false);
+      syncAiSelection();
+      showToast({ message: "Quote unlocked.", iconName: "rotate-ccw" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "focus-label") {
+    const turnIdx = Number(el.dataset.turnIndex);
+    if (!Number.isNaN(turnIdx)) {
+      ui.selectedTurnIndex = turnIdx;
+      await refreshSuggestionsForTurn(turnIdx);
+      render();
+      document.getElementById(`rev-label-input-${turnIdx}`)?.focus();
+    }
+    return;
+  }
+
+  if (action === "add-label") {
+    if (!ui.detail) return;
+    const turnIdx = Number(el.dataset.turnIndex);
+    const label = (el.dataset.label ?? "").trim();
+    const turn = ui.detail.turns.find((t) => t.index === turnIdx);
+    if (!turn || !label) return;
+    try {
+      let hl = highlightForTurn(ui.detail, turn);
+      if (!hl) {
+        const first = ui.selectedWordRange?.first ?? turn.first_word;
+        const last = ui.selectedWordRange?.last ?? turn.last_word;
+        ui.detail = await api.addHighlight(ui.detail.job_id, first, last, false);
+        hl = highlightForTurn(ui.detail, turn);
+      }
+      if (!hl) return;
+      ui.detail = await api.moveQuoteLabel(ui.detail.job_id, hl.index, null, label);
+      await refreshSuggestionsForTurn(turnIdx);
+      showToast({ message: `Added label ${label}.`, iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "remove-label") {
+    if (!ui.detail) return;
+    const hlIdx = Number(el.dataset.highlightIndex);
+    const label = (el.dataset.label ?? "").trim();
+    if (!label) return;
+    try {
+      ui.detail = await api.moveQuoteLabel(ui.detail.job_id, hlIdx, label, null);
+      if (ui.selectedTurnIndex !== null) await refreshSuggestionsForTurn(ui.selectedTurnIndex);
+      render();
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
   if (action === "menu-fmt") {
     toggleMenu({ type: "fmt" }, el);
     return;
@@ -566,6 +977,12 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     } else {
       ui.selectedTurnIndex = idx;
       ui.fixingBoundary = false;
+      ui.selectedWordRange = null;
+      await refreshSuggestionsForTurn(idx);
+      const turn = ui.detail?.turns.find((t) => t.index === idx);
+      if (turn && ui.detail && !ui.isPractice) {
+        void api.setLastWord(ui.detail.job_id, turn.first_word).catch(() => {});
+      }
     }
     render();
     return;
@@ -637,6 +1054,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
   if (action === "play-turn" || action === "play-start") {
     if (!ui.detail || !ui.detail.has_audio) return;
+    if (action === "play-turn") {
+      const turnIdx = Number(el.dataset.turnIndex);
+      if (!Number.isNaN(turnIdx)) {
+        await replayTurnWithPreRoll(turnIdx);
+        return;
+      }
+    }
     const startMs = action === "play-start" ? 0 : Number(el.dataset.startMs ?? 0);
     if (ui.isPractice) {
       startPlaybackTicker(startMs, 8_000);
@@ -949,9 +1373,63 @@ root.addEventListener("click", (ev) => {
   handleAction(action, actionEl).catch((e) => showError(String(e)));
 });
 
+let dragAnchorWord: number | null = null;
+
+root.addEventListener("mousedown", (ev) => {
+  const wordEl = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".rev-word");
+  if (wordEl && wordEl.dataset.wordIndex !== undefined) {
+    dragAnchorWord = Number(wordEl.dataset.wordIndex);
+  }
+});
+
+root.addEventListener("mouseup", (ev) => {
+  if (dragAnchorWord === null || !ui.detail) return;
+  const wordEl = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".rev-word");
+  const focusWord = wordEl?.dataset.wordIndex !== undefined ? Number(wordEl.dataset.wordIndex) : null;
+  const anchor = dragAnchorWord;
+  dragAnchorWord = null;
+  if (focusWord === null || focusWord === anchor) return;
+  const clamped = clampSelectionToSameSpeaker(ui.detail, anchor, focusWord);
+  if (clamped) {
+    ui.selectedWordRange = clamped;
+    const hitTurn = ui.detail.turns.find(
+      (t) => clamped.first >= t.first_word && clamped.first <= t.last_word,
+    );
+    if (hitTurn) ui.selectedTurnIndex = hitTurn.index;
+    render();
+  }
+});
+
+root.addEventListener("dblclick", (ev) => {
+  const wordEl = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".rev-word");
+  if (!wordEl || !ui.detail || !ui.detail.has_audio || !(ui.fixWordsEnabled ?? true)) return;
+  const turnIdx = Number(wordEl.dataset.turnIndex);
+  const wordIdx = Number(wordEl.dataset.wordIndex);
+  if (!Number.isNaN(turnIdx) && !Number.isNaN(wordIdx)) {
+    openFixEditorForTurn(turnIdx, wordIdx);
+  }
+});
+
+root.addEventListener("input", (ev) => {
+  const target = ev.target as HTMLElement | null;
+  if (target?.id === "rev-fix-input") {
+    ui.fixDraftText = (target as HTMLTextAreaElement).value;
+  }
+});
+
 root.addEventListener("change", (ev) => {
   const target = ev.target as HTMLInputElement | null;
   if (!target) return;
+  if (target.dataset.noteHighlight !== undefined && ui.detail && !ui.isPractice) {
+    const hlIdx = Number(target.dataset.noteHighlight);
+    void api
+      .setHighlightNote(ui.detail.job_id, hlIdx, target.value.trim())
+      .then((next) => {
+        ui.detail = next;
+      })
+      .catch((e) => showError(String(e)));
+    return;
+  }
   if (target.dataset.aiHighlight !== undefined) {
     const idx = Number(target.dataset.aiHighlight);
     if (target.checked) ui.selectedAiHighlights.add(idx);
@@ -963,6 +1441,56 @@ root.addEventListener("change", (ev) => {
 
 root.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
+
+  if (ev.key === "Enter" && target?.dataset.labelTurn !== undefined && ui.detail) {
+    ev.preventDefault();
+    const input = target as HTMLInputElement;
+    const label = input.value.trim();
+    const turnIdx = Number(target.dataset.labelTurn);
+    const turn = ui.detail.turns.find((t) => t.index === turnIdx);
+    if (label && turn) {
+      input.value = "";
+      void (async () => {
+        let hl = highlightForTurn(ui.detail!, turn);
+        if (!hl) {
+          const first = ui.selectedWordRange?.first ?? turn.first_word;
+          const last = ui.selectedWordRange?.last ?? turn.last_word;
+          ui.detail = await api.addHighlight(ui.detail!.job_id, first, last, false);
+          hl = highlightForTurn(ui.detail, turn);
+        }
+        if (hl) {
+          ui.detail = await api.moveQuoteLabel(ui.detail!.job_id, hl.index, null, label);
+          await refreshSuggestionsForTurn(turnIdx);
+          render();
+        }
+      })().catch((e) => showError(String(e)));
+    }
+    return;
+  }
+
+  if (target?.id === "rev-fix-input") {
+    if (ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      const saveBtn = root.querySelector<HTMLElement>('[data-action="save-fix"]');
+      if (saveBtn) handleAction("save-fix", saveBtn).catch((e) => showError(String(e)));
+      return;
+    }
+    if (ev.key === " " && (ev.ctrlKey || ev.metaKey)) {
+      ev.preventDefault();
+      if (ui.fixTurnIndex !== null && ui.fixTurnIndex !== undefined) {
+        void replayTurnWithPreRoll(ui.fixTurnIndex);
+      }
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ui.fixTurnIndex = null;
+      ui.fixDraftText = undefined;
+      render();
+      return;
+    }
+    return;
+  }
 
   if (ev.key === "Enter" && target?.id === "rev-ai-redaction-input") {
     ev.preventDefault();
@@ -1023,6 +1551,95 @@ root.addEventListener("keydown", (ev) => {
       api.stopPlayback().catch(() => {});
       render();
       return;
+    }
+  }
+
+  if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !ui.menu && !ui.deleteDialogOpen && !ui.whoOpen) {
+    const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
+    const activeTurnIdx = ui.selectedTurnIndex;
+    const activeTurn = activeTurnIdx !== null ? ui.detail.turns.find((t) => t.index === activeTurnIdx) : undefined;
+    const activeHl = activeTurn ? highlightForTurn(ui.detail, activeTurn) : null;
+    const nextMoment = nextUnlockedKeyMoment(ui.detail, activeTurnIdx, false);
+    const keyAction = resolveCheckQuoteKey(ev.key, {
+      ctrlOrMeta: ev.ctrlKey || ev.metaKey,
+      shiftKey: ev.shiftKey,
+      inInput,
+      isFixInput: target?.id === "rev-fix-input",
+      fixWordsEnabled: ui.fixWordsEnabled ?? true,
+      hasNextKeyMoment: Boolean(nextMoment),
+      isLocked: Boolean(activeHl?.checked),
+      hasAudio: ui.detail.has_audio,
+    });
+    if (keyAction.type === "undo" && undoAction) {
+      ev.preventDefault();
+      void undoAction().catch((e) => showError(String(e)));
+      return;
+    }
+    if (keyAction.type === "next_key_moment" && nextMoment) {
+      ev.preventDefault();
+      ui.selectedTurnIndex = nextMoment.turn_index;
+      ui.fixingBoundary = false;
+      ui.selectedWordRange = null;
+      void refreshSuggestionsForTurn(nextMoment.turn_index).then(() => {
+        render();
+        root
+          .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${nextMoment.turn_index}"]`)
+          ?.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "center" });
+      });
+      return;
+    }
+    if (activeTurn && activeTurnIdx !== null) {
+      if (keyAction.type === "replay") {
+        ev.preventDefault();
+        void replayTurnWithPreRoll(activeTurnIdx);
+        return;
+      }
+      if (keyAction.type === "lock_or_play") {
+        ev.preventDefault();
+        void lockTurnOrReplay(activeTurnIdx);
+        return;
+      }
+      if (keyAction.type === "fix") {
+        ev.preventDefault();
+        openFixEditorForTurn(activeTurnIdx);
+        return;
+      }
+      if (keyAction.type === "label") {
+        ev.preventDefault();
+        document.getElementById(`rev-label-input-${activeTurnIdx}`)?.focus();
+        return;
+      }
+      if (keyAction.type === "note" && activeHl) {
+        ev.preventDefault();
+        document.getElementById(`rev-note-input-${activeHl.index}`)?.focus();
+        return;
+      }
+      if (keyAction.type === "extend_end") {
+        ev.preventDefault();
+        const baseFirst = activeHl?.first ?? ui.selectedWordRange?.first ?? activeTurn.first_word;
+        const baseLast = activeHl?.last ?? ui.selectedWordRange?.last ?? activeTurn.last_word;
+        const nextLast = Math.max(baseFirst, Math.min(activeTurn.last_word, baseLast + keyAction.delta));
+        ui.selectedWordRange = { first: baseFirst, last: nextLast };
+        ui.heardTurns?.delete(activeTurnIdx);
+        render();
+        return;
+      }
+      if (keyAction.type === "move_turn") {
+        const nextIdx = activeTurnIdx + keyAction.delta;
+        if (ui.detail.turns.some((t) => t.index === nextIdx)) {
+          ev.preventDefault();
+          ui.selectedTurnIndex = nextIdx;
+          ui.fixingBoundary = false;
+          ui.selectedWordRange = null;
+          void refreshSuggestionsForTurn(nextIdx).then(() => {
+            render();
+            root
+              .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${nextIdx}"]`)
+              ?.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "center" });
+          });
+          return;
+        }
+      }
     }
   }
 

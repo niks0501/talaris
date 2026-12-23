@@ -209,15 +209,14 @@ test("Reading page uses quiet questions, larger answers, margin quotes, Save as 
   const html = renderReviewHtml(sampleSnapshot(), baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail() }));
   assert.match(html, /<h1 class="rev-display">INT-Market-02<\/h1>/);
   assert.match(html, /class="rev-turn is-ask"/);
-  assert.match(html, /class="rev-text question"/);
-  assert.match(html, /class="rev-text answer"/);
-  assert.match(html, /<mark>The water reached our knees by six in the morning\.<\/mark>/);
-  assert.match(html, /Checked quote/);
-  assert.match(html, /Check by ear/);
-  assert.match(html, /Listen, then tick it to copy\./);
+  assert.match(html, /class="rev-text question rev-turn-words"/);
+  assert.match(html, /class="rev-text answer rev-turn-words"/);
+  assert.match(html, /<mark>|is-sel/);
+  assert.match(html, /Locked/);
+  assert.match(html, /Listen to lock/);
   assert.match(html, /Save as Word/);
   assert.match(html, /class="glass player rev-player"/);
-  assert.match(html, /data-action="replay-mark"/);
+  assert.match(html, /data-action="jump-pin"/);
   assert.equal(speakerRoleIndex(sampleDetail().turns[0], ["Interviewer", "Participant 1"]), 0);
   assert.equal(speakerRoleIndex(sampleDetail().turns[1], ["Interviewer", "Participant 1"]), 1);
 });
@@ -227,8 +226,10 @@ test("One passage bubble shows Listen, Quote and Fix the change below; fixing sw
     sampleSnapshot(),
     baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), selectedTurnIndex: 1 }),
   );
-  assert.match(bubbleHtml, /<span>Listen<\/span>/);
-  assert.match(bubbleHtml, /<span>Quote<\/span>/);
+  assert.match(bubbleHtml, /<span>Replay<\/span>/);
+  assert.match(bubbleHtml, /<span>Locked<\/span>/);
+  assert.match(bubbleHtml, /<span>Label<\/span>/);
+  assert.match(bubbleHtml, /<span>Fix<\/span>/);
   assert.match(bubbleHtml, /<span>Fix the change below<\/span>/);
 
   const fixHtml = renderReviewHtml(
