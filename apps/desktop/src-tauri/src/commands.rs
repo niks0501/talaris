@@ -328,7 +328,9 @@ impl AppState {
         } else {
             Vec::new()
         };
-        let jobs_bytes = jobs.iter().fold(0u64, |acc, j| acc.saturating_add(j.size_bytes));
+        let jobs_bytes = jobs
+            .iter()
+            .fold(0u64, |acc, j| acc.saturating_add(j.size_bytes));
         AppSnapshotDto {
             settings,
             recording,
@@ -1077,9 +1079,7 @@ pub fn list_input_devices() -> Vec<InputDeviceInfo> {
 }
 
 #[tauri::command]
-pub async fn test_microphone(
-    device_name: Option<String>,
-) -> Result<MicTestResult, String> {
+pub async fn test_microphone(device_name: Option<String>) -> Result<MicTestResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         test_input_device(
             device_name.as_deref(),

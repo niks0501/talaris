@@ -564,7 +564,10 @@ mod tests {
     #[test]
     fn next_part_name_appends_and_increments_part_number() {
         assert_eq!(next_part_name("Interview 02"), "Interview 02, part 2");
-        assert_eq!(next_part_name("Interview 02, part 2"), "Interview 02, part 3");
+        assert_eq!(
+            next_part_name("Interview 02, part 2"),
+            "Interview 02, part 3"
+        );
         assert_eq!(next_part_name("   "), "Interview, part 2");
     }
 }
