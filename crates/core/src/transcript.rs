@@ -662,6 +662,7 @@ impl Review {
                 let mut carried_pending = Vec::new();
                 let mut carried_saved_pending = Vec::new();
                 let mut composed_span_end = abs_old_end;
+                let mut components: Vec<(usize, usize, usize)> = Vec::new();
                 let (combined_was, mode, fix_last_pos) = if !overlapping.is_empty() {
                     let (orig_was, min_first) =
                         self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
@@ -672,6 +673,23 @@ impl Review {
                         .unwrap_or(abs_old_end)
                         .max(abs_old_end);
                     composed_span_end = max_end;
+                    for &idx in &overlapping {
+                        let fx = &self.fixes[idx];
+                        let (c_start, c_end, c_len) = match fx.mode {
+                            FixMode::DeleteAfterAnchor => {
+                                (fx.first + 1, fx.first + 1, fx.was.len().saturating_sub(1))
+                            }
+                            FixMode::DeleteBeforeAnchor => {
+                                (fx.first, fx.first, fx.was.len().saturating_sub(1))
+                            }
+                            FixMode::Replace | FixMode::DeleteAt => {
+                                (fx.first, fix_end_exclusive(fx), fx.was.len())
+                            }
+                        };
+                        components.push((c_start, c_end, c_len));
+                    }
+                    // Apply right-to-left so earlier component positions stay valid.
+                    components.sort_by(|a, b| b.0.cmp(&a.0));
                     for &idx in overlapping.iter().rev() {
                         let old_fx = self.fixes.remove(idx);
                         carried_saved.extend(old_fx.saved_highlights);
@@ -724,13 +742,11 @@ impl Review {
                     for hl in &self.highlights {
                         let touches = hl.first < span_end && hl.last >= span_start;
                         if touches {
-                            let (mf, ml, mh) = map_span_to_original(
+                            let (mf, ml, mh) = map_span_through_components(
                                 hl.first,
                                 hl.last,
                                 &hl.hidden,
-                                span_start,
-                                span_end,
-                                combined_was.len(),
+                                &components,
                             );
                             if !carried_saved.iter().any(|s| s.id == hl.id) {
                                 carried_saved.push(SavedHighlightSpan {
@@ -745,19 +761,17 @@ impl Review {
                 }
 
                 // Move wholly-deleted quotes out of active highlights so they never
-                // attach to an unrelated neighbor word, mapping into original coordinates
-                // when composed over an existing replacement.
+                // attach to an unrelated neighbor word, mapping through each actual
+                // component splice when composed over existing replacements.
                 let mut kept_highlights = Vec::with_capacity(self.highlights.len());
                 for (hl_idx, mut hl) in self.highlights.drain(..).enumerate() {
                     if hl.first >= abs_old_start && hl.last < abs_old_end {
                         if !overlapping.is_empty() && !combined_was.is_empty() {
-                            let (mf, ml, mh) = map_span_to_original(
+                            let (mf, ml, mh) = map_span_through_components(
                                 hl.first,
                                 hl.last,
                                 &hl.hidden,
-                                fix_pos,
-                                composed_span_end,
-                                combined_was.len(),
+                                &components,
                             );
                             hl.first = mf;
                             hl.last = ml;
@@ -773,8 +787,7 @@ impl Review {
                 self.highlights = kept_highlights;
 
                 // Move wholly-deleted pending unclear moments out, and snapshot
-                // partially-shrunk ones mapped into original coordinates so Undo
-                // restores the exact original run bounds.
+                // partially-shrunk ones mapped through each component splice.
                 let mut kept_pending = Vec::with_capacity(self.pending_moments.len());
                 for pm in self.pending_moments.drain(..) {
                     if !overlapping.is_empty()
@@ -782,14 +795,8 @@ impl Review {
                         && pm.first < composed_span_end
                         && pm.last >= fix_pos
                     {
-                        let (mf, ml, _) = map_span_to_original(
-                            pm.first,
-                            pm.last,
-                            &[],
-                            fix_pos,
-                            composed_span_end,
-                            combined_was.len(),
-                        );
+                        let (mf, ml, _) =
+                            map_span_through_components(pm.first, pm.last, &[], &components);
                         let mapped = PendingMoment {
                             first: mf,
                             last: ml,
@@ -1258,6 +1265,31 @@ impl Review {
         self.check_range(highlight.first, highlight.last)?;
         Ok(&self.words[highlight.first..=highlight.last])
     }
+}
+
+fn map_span_through_components(
+    first: usize,
+    last: usize,
+    hidden: &[usize],
+    components: &[(usize, usize, usize)],
+) -> (usize, usize, Vec<usize>) {
+    let mut cur_first = first;
+    let mut cur_last = last;
+    let mut cur_hidden = hidden.to_vec();
+    for &(span_start, span_end, orig_len) in components {
+        let (nf, nl, nh) = map_span_to_original(
+            cur_first,
+            cur_last,
+            &cur_hidden,
+            span_start,
+            span_end,
+            orig_len,
+        );
+        cur_first = nf;
+        cur_last = nl;
+        cur_hidden = nh;
+    }
+    (cur_first, cur_last, cur_hidden)
 }
 
 fn map_span_to_original(
@@ -1954,6 +1986,23 @@ mod tests {
         assert_eq!((r11.highlights[0].first, r11.highlights[0].last), (1, 2));
         assert_eq!(r11.masked_words()[1].text, "[name]");
         assert_eq!(r11.masked_words()[2].text, "[name]");
+
+        // Neighboring quote preservation: quote/label/hide C alone in A B C D,
+        // replace B -> X, delete X C together, undo: quote stays on C alone (2..=2).
+        let mut r12 = jfk();
+        r12.words.truncate(4);
+        let orig_r12 = r12.words.clone();
+        let q12 = r12.add_highlight(2, 2).unwrap();
+        r12.highlights[q12].labels.push("Privacy".into());
+        r12.set_hidden(q12, vec![2]).unwrap();
+        r12.replace_words(0, 3, "And X my fellow").unwrap();
+        let d12 = r12.replace_words(0, 3, "And fellow").unwrap();
+        r12.undo_fix(d12[0]).unwrap();
+        assert_eq!(r12.words, orig_r12);
+        assert_eq!((r12.highlights[0].first, r12.highlights[0].last), (2, 2));
+        assert_eq!(r12.highlights[0].labels, vec!["Privacy"]);
+        assert_eq!(r12.masked_words()[1].text, "so,");
+        assert_eq!(r12.masked_words()[2].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
