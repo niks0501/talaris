@@ -89,13 +89,17 @@ fn speaker_names(review: &Review, manifest: &Manifest) -> BTreeMap<String, Strin
 }
 
 pub fn render(format: ExportFormat, review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
+    let masked = Review {
+        words: review.masked_words(),
+        ..Review::default()
+    };
     Ok(match format {
-        ExportFormat::Docx => docx(review, manifest)?,
-        ExportFormat::Markdown => markdown(review, manifest).into_bytes(),
-        ExportFormat::Txt => text(review, manifest).into_bytes(),
-        ExportFormat::Json => json(review, manifest)?,
-        ExportFormat::Srt => subtitles(review, manifest, false).into_bytes(),
-        ExportFormat::Vtt => subtitles(review, manifest, true).into_bytes(),
+        ExportFormat::Docx => docx(&masked, manifest)?,
+        ExportFormat::Markdown => markdown(&masked, manifest).into_bytes(),
+        ExportFormat::Txt => text(&masked, manifest).into_bytes(),
+        ExportFormat::Json => json(&masked, manifest)?,
+        ExportFormat::Srt => subtitles(&masked, manifest, false).into_bytes(),
+        ExportFormat::Vtt => subtitles(&masked, manifest, true).into_bytes(),
     })
 }
 
@@ -291,8 +295,8 @@ fn subtitles(review: &Review, manifest: &Manifest, vtt: bool) -> String {
     out
 }
 
-/// A checked passage's text, participant code and time range.
-fn checked_passage(
+/// A checked passage's masked text, participant code and time range.
+pub(crate) fn checked_passage(
     review: &Review,
     manifest: &Manifest,
     highlight: &Highlight,
@@ -302,14 +306,15 @@ fn checked_passage(
             "check this passage against the audio before quoting it".into(),
         ));
     }
-    let words = review.highlighted(highlight)?;
-    if words.iter().any(|w| w.speaker != words[0].speaker) {
+    let words = review.masked_slice(highlight.first, highlight.last)?;
+    let raw_words = review.highlighted(highlight)?;
+    if raw_words.iter().any(|w| w.speaker != raw_words[0].speaker) {
         return Err(Error::Invalid(
             "this passage has two speakers; quote each one separately".into(),
         ));
     }
     // Only with no labels anywhere is a single participant unambiguous.
-    let code = match &words[0].speaker {
+    let code = match &raw_words[0].speaker {
         Some(label) => manifest.participant_codes.get(label),
         None if review.words.iter().all(|w| w.speaker.is_none()) => {
             let mut codes = manifest.participant_codes.values();
@@ -320,10 +325,10 @@ fn checked_passage(
     .ok_or_else(|| Error::Invalid("give this speaker a participant code first".into()))?;
     let range = format!(
         "{}–{}",
-        clock(words[0].start_ms),
-        clock(words[words.len() - 1].end_ms)
+        clock(raw_words[0].start_ms),
+        clock(raw_words[raw_words.len() - 1].end_ms)
     );
-    Ok((join(words), code.clone(), range))
+    Ok((join(&words), code.clone(), range))
 }
 
 fn highlight(review: &Review, index: usize) -> Result<&Highlight> {

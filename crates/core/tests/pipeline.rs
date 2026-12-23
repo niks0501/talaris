@@ -70,6 +70,7 @@ impl TranscriptionEngine for FakeEngine {
                 text: format!("call{call}"),
                 start_ms: 5_000,
                 end_ms: 5_500,
+                p: None,
             }],
         }]))
     }
@@ -426,6 +427,10 @@ fn the_word_document_has_headings_and_unchanged_wording() {
     let mut review = Review {
         words: talaris_core::transcript::merge_chunks(&[(chunk, segments)]).words,
         highlights: Vec::new(),
+        fixes: Vec::new(),
+        next_highlight_id: 1,
+        last_word: None,
+        pending_moments: Vec::new(),
     };
     let dir = tempfile::tempdir().unwrap();
     let mut manifest = Manifest::create(dir.path(), "Interview 04").unwrap();

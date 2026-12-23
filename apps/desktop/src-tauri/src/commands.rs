@@ -85,9 +85,14 @@ pub struct TurnDto {
 #[derive(Debug, Clone, Serialize)]
 pub struct HighlightDto {
     pub index: usize,
+    pub id: String,
     pub first: usize,
     pub last: usize,
     pub checked: bool,
+    pub labels: Vec<String>,
+    pub note: String,
+    pub heard: bool,
+    pub hidden: Vec<usize>,
     pub text: String,
     pub speaker: Option<String>,
     pub participant_code: Option<String>,
@@ -1143,7 +1148,8 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                 speakers.push(s.clone());
             }
         }
-        let turns = review.turns();
+        let masked_words = review.masked_words();
+        let turns = talaris_core::transcript::turns(&masked_words);
         for (index, turn) in turns.iter().enumerate() {
             let code = turn
                 .speaker
@@ -1170,8 +1176,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
             });
         }
         for (index, hl) in review.highlights.iter().enumerate() {
-            let slice = review
-                .words
+            let slice = masked_words
                 .get(hl.first..=hl.last)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
@@ -1189,9 +1194,14 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
             let end = slice.last().map_or(0, |w| w.end_ms);
             highlights.push(HighlightDto {
                 index,
+                id: hl.id.clone(),
                 first: hl.first,
                 last: hl.last,
                 checked: hl.checked,
+                labels: hl.labels.clone(),
+                note: hl.note.clone(),
+                heard: hl.heard,
+                hidden: hl.hidden.clone(),
                 text,
                 speaker,
                 participant_code: code,
@@ -1390,6 +1400,7 @@ pub fn remove_highlight(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn restore_highlight(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1398,6 +1409,11 @@ pub fn restore_highlight(
     first: usize,
     last: usize,
     checked: bool,
+    id: Option<String>,
+    labels: Option<Vec<String>>,
+    note: Option<String>,
+    heard: Option<bool>,
+    hidden: Option<Vec<usize>>,
 ) -> Result<JobDetailDto, String> {
     let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
@@ -1407,9 +1423,14 @@ pub fn restore_highlight(
         .restore_highlight(
             index,
             talaris_core::transcript::Highlight {
+                id: id.unwrap_or_default(),
                 first,
                 last,
                 checked,
+                labels: labels.unwrap_or_default(),
+                note: note.unwrap_or_default(),
+                heard: heard.unwrap_or(false),
+                hidden: hidden.unwrap_or_default(),
             },
         )
         .map_err(|e| e.to_string())?;
@@ -1711,6 +1732,77 @@ mod tests {
         let snap = stop_recording_inner(&state, None).unwrap();
         assert!(!snap.recording.active);
         assert!(snap.recording.saved_banner.is_none());
+    }
+
+    /// Intent: build_job_detail returns masked turn and quote text and keeps
+    /// all restored highlight metadata after removal, restore and reload.
+    #[test]
+    fn build_job_detail_masks_turn_and_quote_and_keeps_restored_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let job_id = "job-mask-undo";
+        let job_dir = tmp.path().join(job_id);
+        fs::create_dir_all(&job_dir).unwrap();
+        Manifest::create(&job_dir, "INT-MASK-1").unwrap();
+        fs::write(job_dir.join(RAW_FILE), b"{}").unwrap();
+
+        let mut review = Review {
+            words: vec![
+                talaris_core::transcript::Word {
+                    text: "Met".into(),
+                    start_ms: 0,
+                    end_ms: 200,
+                    segment: 0,
+                    speaker: Some("S1".into()),
+                    p: Some(0.95),
+                },
+                talaris_core::transcript::Word {
+                    text: "Maria".into(),
+                    start_ms: 200,
+                    end_ms: 450,
+                    segment: 0,
+                    speaker: Some("S1".into()),
+                    p: Some(0.95),
+                },
+                talaris_core::transcript::Word {
+                    text: "today.".into(),
+                    start_ms: 450,
+                    end_ms: 700,
+                    segment: 0,
+                    speaker: Some("S1".into()),
+                    p: Some(0.95),
+                },
+            ],
+            ..Review::default()
+        };
+        let hl_idx = review.add_highlight(0, 2).unwrap();
+        review.highlights[hl_idx].labels = vec!["Privacy".into()];
+        review.highlights[hl_idx].note = "keep this note".into();
+        review.highlights[hl_idx].heard = true;
+        review.highlights[hl_idx].checked = true;
+        review.set_hidden(hl_idx, vec![1]).unwrap();
+        let saved = review.highlights[hl_idx].clone();
+        review.remove_highlight(hl_idx).unwrap();
+        review.save(&job_dir).unwrap();
+
+        let mut reloaded = Review::load(&job_dir).unwrap();
+        reloaded.restore_highlight(0, saved.clone()).unwrap();
+        reloaded.save(&job_dir).unwrap();
+
+        let detail = build_job_detail(tmp.path(), job_id).unwrap();
+        assert_eq!(detail.turns.len(), 1);
+        assert!(detail.turns[0].text.contains("[name]"));
+        assert!(!detail.turns[0].text.contains("Maria"));
+        assert_eq!(detail.highlights.len(), 1);
+        let hl = &detail.highlights[0];
+        assert!(hl.text.contains("[name]"));
+        assert!(!hl.text.contains("Maria"));
+        assert_eq!(hl.id, saved.id);
+        assert_eq!((hl.first, hl.last), (0, 2));
+        assert_eq!(hl.labels, vec!["Privacy"]);
+        assert_eq!(hl.note, "keep this note");
+        assert!(hl.heard);
+        assert!(hl.checked);
+        assert_eq!(hl.hidden, vec![1]);
     }
 
     /// Intent: a refused Start says why and leaves no empty job behind.

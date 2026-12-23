@@ -14,6 +14,7 @@ pub mod marks;
 pub mod models;
 pub mod playback;
 pub mod recording;
+pub mod themes;
 pub mod transcript;
 #[cfg(windows)]
 mod winjob;

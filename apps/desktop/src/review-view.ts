@@ -721,6 +721,17 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   </aside>`;
 }
 
+/** Packs a saved quote's metadata when Undo runs so hidden words and labels are not dropped. */
+export function highlightRestoreMeta(hl: HighlightDto) {
+  return {
+    id: hl.id,
+    labels: hl.labels,
+    note: hl.note,
+    heard: hl.heard,
+    hidden: hl.hidden,
+  };
+}
+
 export function renderReviewHtml(
   snapshot: AppSnapshotDto,
   ui: ReviewUiState,

@@ -110,14 +110,30 @@ impl Manifest {
         Ok(manifest)
     }
 
-    pub fn save(&self, job_dir: &Path) -> Result<()> {
+    /// Validates interview ID (single safe path component), display name, and
+    /// participant codes before saving or importing.
+    pub fn validate(&self) -> Result<()> {
         check_code("The interview ID", &self.interview_id, 40, " -_")?;
+        let mut comps = Path::new(&self.interview_id).components();
+        match (comps.next(), comps.next()) {
+            (Some(std::path::Component::Normal(_)), None) => {}
+            _ => {
+                return Err(Error::Invalid(
+                    "The interview ID must be a single folder name".into(),
+                ));
+            }
+        }
         if let Some(name) = &self.display_name {
             check_display_name(name)?;
         }
         for code in self.participant_codes.values() {
             check_code("A participant code", code, 12, "-_")?;
         }
+        Ok(())
+    }
+
+    pub fn save(&self, job_dir: &Path) -> Result<()> {
+        self.validate()?;
         write_json(&job_dir.join(MANIFEST_FILE), self)
     }
 }

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ReviewUiState, renderReviewHtml, speakerRoleIndex } from "../src/review-view.ts";
+import {
+  type ReviewUiState,
+  highlightRestoreMeta,
+  renderReviewHtml,
+  speakerRoleIndex,
+} from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
 function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
@@ -399,4 +404,63 @@ test("Practice interview shows practice notice, no export controls, and Help she
   assert.match(helpHtml, /Where things are/);
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
+});
+
+test("api.restoreHighlight invokes Tauri with the full quote metadata payload", async () => {
+  const saved = {
+    index: 2,
+    first: 4,
+    last: 8,
+    checked: true,
+    id: "q-42",
+    labels: ["Privacy", "Policy"],
+    note: "keep this note",
+    heard: true,
+    hidden: [5, 7],
+    text: "She met Maria at Clinic.",
+    speaker: "Participant",
+    participant_code: "P01",
+    time_range: "0:04–0:08",
+  };
+  const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  (globalThis as Record<string, unknown>).window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd: string, args: Record<string, unknown>) => {
+        calls.push({ cmd, args });
+        return sampleDetail();
+      },
+    },
+  };
+  try {
+    const { api } = await import("../src/api.ts");
+    await api.restoreHighlight(
+      "job-1",
+      saved.index,
+      saved.first,
+      saved.last,
+      saved.checked,
+      highlightRestoreMeta(saved),
+    );
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, "restore_highlight");
+  assert.deepEqual(calls[0].args, {
+    jobId: "job-1",
+    index: 2,
+    first: 4,
+    last: 8,
+    checked: true,
+    id: "q-42",
+    labels: ["Privacy", "Policy"],
+    note: "keep this note",
+    heard: true,
+    hidden: [5, 7],
+  });
 });

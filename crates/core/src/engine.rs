@@ -69,15 +69,18 @@ impl Control {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimedWord {
     pub text: String,
     pub start_ms: u64,
     pub end_ms: u64,
+    /// Token probability reported by the recognizer (`--output-json-full`).
+    #[serde(default)]
+    pub p: Option<f32>,
 }
 
 /// A phrase as the recognizer returned it, timed from the start of its chunk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Segment {
     pub words: Vec<TimedWord>,
 }
@@ -120,12 +123,14 @@ struct OutputSegment {
 struct Token {
     offsets: Offsets,
     text: String,
+    #[serde(default)]
+    p: Option<f32>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
-struct Offsets {
-    from: u64,
-    to: u64,
+pub(crate) struct Offsets {
+    pub(crate) from: u64,
+    pub(crate) to: u64,
 }
 
 /// Reads the file `whisper-cli --output-json-full` writes.
@@ -146,32 +151,46 @@ pub fn parse_whisper_json(bytes: &[u8]) -> Result<Vec<Segment>> {
 
 fn segment_words(segment: &OutputSegment) -> Segment {
     let words: Vec<&str> = segment.text.split_whitespace().collect();
-    // A token that starts with a space starts a word.
+    // A token that starts with a space starts a word. Keep the lowest token
+    // probability across a word's pieces so unclear spots stay conservative.
     let mut spans: Vec<Offsets> = Vec::new();
+    let mut probs: Vec<Option<f32>> = Vec::new();
     for token in segment.tokens.iter().filter(|t| !t.text.starts_with("[_")) {
-        match spans.last_mut() {
-            Some(span) if !token.text.starts_with(' ') => span.to = token.offsets.to,
-            _ => spans.push(token.offsets),
+        match (spans.last_mut(), probs.last_mut()) {
+            (Some(span), Some(prob)) if !token.text.starts_with(' ') => {
+                span.to = token.offsets.to;
+                *prob = match (*prob, token.p) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, b) => b,
+                };
+            }
+            _ => {
+                spans.push(token.offsets);
+                probs.push(token.p);
+            }
         }
     }
     if spans.len() != words.len() {
         spans = spread(&words, segment.offsets);
+        probs = vec![None; words.len()];
     }
     Segment {
         words: words
             .iter()
-            .zip(spans)
-            .map(|(word, span)| TimedWord {
+            .zip(spans.into_iter().zip(probs))
+            .map(|(word, (span, p))| TimedWord {
                 text: (*word).to_string(),
                 start_ms: span.from,
                 end_ms: span.to.max(span.from),
+                p,
             })
             .collect(),
     }
 }
 
 /// Shares a segment's time among its words by length, when tokens do not line up.
-fn spread(words: &[&str], span: Offsets) -> Vec<Offsets> {
+pub(crate) fn spread(words: &[&str], span: Offsets) -> Vec<Offsets> {
     let total: u64 = words.iter().map(|w| w.chars().count() as u64).sum();
     let length = span.to.saturating_sub(span.from);
     let mut before = 0;
@@ -386,6 +405,16 @@ mod tests {
         );
         // The first spoken token of the file, after the start marker.
         assert_eq!(segments[0].words[0].start_ms, 320);
+        assert!(segments[0].words[0].p.is_some());
+        assert!(
+            segments[0]
+                .words
+                .iter()
+                .all(|w| w.p.is_some_and(|p| (0.0..=1.0).contains(&p)))
+        );
+        // "so," combines " so" (0.991144) and "," (0.242793); keep the minimum.
+        let so_p = segments[0].words[1].p.unwrap();
+        assert!((so_p - 0.242_793).abs() < 1e-4);
         assert!(
             segments[0]
                 .words

@@ -74,8 +74,32 @@ export const api = {
     invoke<JobDetailDto>("set_highlight_checked", { jobId, index, checked }),
   removeHighlight: (jobId: string, index: number) =>
     invoke<JobDetailDto>("remove_highlight", { jobId, index }),
-  restoreHighlight: (jobId: string, index: number, first: number, last: number, checked: boolean) =>
-    invoke<JobDetailDto>("restore_highlight", { jobId, index, first, last, checked }),
+  restoreHighlight: (
+    jobId: string,
+    index: number,
+    first: number,
+    last: number,
+    checked: boolean,
+    meta?: {
+      id?: string;
+      labels?: string[];
+      note?: string;
+      heard?: boolean;
+      hidden?: number[];
+    },
+  ) =>
+    invoke<JobDetailDto>("restore_highlight", {
+      jobId,
+      index,
+      first,
+      last,
+      checked,
+      id: meta?.id,
+      labels: meta?.labels,
+      note: meta?.note,
+      heard: meta?.heard,
+      hidden: meta?.hidden,
+    }),
   renameJob: (jobId: string, name: string) =>
     invoke<JobDetailDto>("rename_job", { jobId, name }),
 
