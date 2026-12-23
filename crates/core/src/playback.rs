@@ -95,10 +95,12 @@ mod tests {
             end_ms,
             segment: 0,
             speaker: Some(speaker.into()),
+            p: None,
         };
         let review = Review {
             words: vec![word("1", 3_500, 4_000), word("2", 5_000, 5_400)],
             highlights: Vec::new(),
+            fixes: Vec::new(),
         };
         let at = review.boundary_ms(0).unwrap();
         assert_eq!(at, 4_500);

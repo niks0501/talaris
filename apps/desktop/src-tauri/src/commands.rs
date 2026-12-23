@@ -1407,9 +1407,14 @@ pub fn restore_highlight(
         .restore_highlight(
             index,
             talaris_core::transcript::Highlight {
+                id: String::new(),
                 first,
                 last,
                 checked,
+                labels: Vec::new(),
+                note: String::new(),
+                heard: false,
+                hidden: Vec::new(),
             },
         )
         .map_err(|e| e.to_string())?;

@@ -525,6 +525,7 @@ mod tests {
                         text: self.id.into(),
                         start_ms: 0,
                         end_ms: 400,
+                        p: None,
                     }],
                 }]))
             };
