@@ -782,6 +782,8 @@ mod tests {
                         segment: 0,
                         speaker: Some(speaker.to_string()),
                         p: Some(0.95),
+                        speaker_source: None,
+                        speaker_unsure: false,
                     })
                     .collect(),
                 highlights,
@@ -850,6 +852,8 @@ mod tests {
                     segment: 0,
                     speaker: Some("Maria Santos".into()),
                     p: Some(0.3),
+                    speaker_source: None,
+                    speaker_unsure: false,
                 }],
                 mode: FixMode::Replace,
                 saved_highlights: Vec::new(),
