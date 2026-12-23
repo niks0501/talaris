@@ -1254,17 +1254,63 @@ impl Review {
             };
             // Snapshots on a zero-width deletion use pre-deletion coordinates.
             // Any splice at or after its slot (unless it is a newer same-slot undo)
-            // happens past the entire removed run, so offsets inside it stay put.
-            let inside_removed_run =
-                !same_slot_newer && matches!(existing_zero_width, Some((slot, _)) if start >= slot);
-            let snap_threshold = match existing_zero_width {
+            // happens past the entire removed run, so offsets inside it stay put
+            // while surviving bounds, masks and pending spans map through the splice.
+            let (snap_start, snap_end) = match existing_zero_width {
                 Some((slot, removed_len)) if !same_slot_newer && start >= slot => {
-                    old_end + removed_len
+                    (start + removed_len, old_end + removed_len)
                 }
-                _ if same_slot_older => old_end + 1,
-                _ => old_end,
+                _ => (start, old_end),
             };
-            let should_shift_idx = |v: usize| v >= snap_threshold;
+            let snap_words_len = match existing_zero_width {
+                Some((slot, removed_len)) if !same_slot_newer && start >= slot => {
+                    new_words_len + removed_len
+                }
+                _ => new_words_len,
+            };
+            let map_snap_bounds = |f: &mut usize, l: &mut usize| {
+                if snap_words_len == 0 {
+                    *f = 0;
+                    *l = 0;
+                    return;
+                }
+                if *f >= snap_end {
+                    *f = shift(*f).min(snap_words_len - 1);
+                } else if *f >= snap_start {
+                    *f = snap_start.min(snap_words_len - 1);
+                }
+                if *l >= snap_end {
+                    *l = shift(*l).min(snap_words_len - 1);
+                } else if *l >= snap_start {
+                    *l = if new_len > 0 {
+                        (snap_start + new_len - 1).min(snap_words_len - 1)
+                    } else {
+                        snap_start.saturating_sub(1).min(snap_words_len - 1)
+                    };
+                }
+                if *f > *l {
+                    *f = *l;
+                }
+            };
+            let map_snap_hidden = |hidden: &mut Vec<usize>| {
+                let mut had_inside = false;
+                let mut next = Vec::with_capacity(hidden.len());
+                for idx in hidden.drain(..) {
+                    if idx < snap_start {
+                        next.push(idx);
+                    } else if idx >= snap_end {
+                        next.push(shift(idx));
+                    } else {
+                        had_inside = true;
+                    }
+                }
+                if had_inside && new_len > 0 {
+                    next.extend(snap_start..(snap_start + new_len));
+                }
+                next.sort_unstable();
+                next.dedup();
+                *hidden = next;
+            };
 
             if same_slot_newer {
                 existing.was = fix_splice(existing).2;
@@ -1273,7 +1319,7 @@ impl Review {
                 existing.last = existing.first;
             } else if same_slot_older {
                 // Older sibling at the same deletion slot belongs before the
-                // words just restored, so its slot and snapshots stay put.
+                // words just restored, so its slot stays put.
             } else if (existing.mode == FixMode::DeleteAfterAnchor
                 || existing.mode == FixMode::DeleteBeforeAnchor)
                 && old_len > 0
@@ -1303,58 +1349,18 @@ impl Review {
                 existing.last = shift(existing.last);
             }
             for saved in &mut existing.saved_highlights {
-                if should_shift_idx(saved.first) {
-                    saved.first = shift(saved.first);
-                } else if !inside_removed_run
-                    && !same_slot_older
-                    && saved.first >= start
-                    && new_words_len > 0
-                {
-                    saved.first = shift(saved.first).min(new_words_len - 1);
-                }
-                if should_shift_idx(saved.last) {
-                    saved.last = shift(saved.last);
-                } else if !inside_removed_run
-                    && !same_slot_older
-                    && saved.last >= start
-                    && new_words_len > 0
-                {
-                    saved.last = shift(saved.last).min(new_words_len - 1);
-                }
-                for h in &mut saved.hidden {
-                    if should_shift_idx(*h) {
-                        *h = shift(*h);
-                    }
-                }
+                map_snap_bounds(&mut saved.first, &mut saved.last);
+                map_snap_hidden(&mut saved.hidden);
             }
             for (_, rem) in &mut existing.removed_highlights {
-                if should_shift_idx(rem.first) {
-                    rem.first = shift(rem.first);
-                }
-                if should_shift_idx(rem.last) {
-                    rem.last = shift(rem.last);
-                }
-                for h in &mut rem.hidden {
-                    if should_shift_idx(*h) {
-                        *h = shift(*h);
-                    }
-                }
+                map_snap_bounds(&mut rem.first, &mut rem.last);
+                map_snap_hidden(&mut rem.hidden);
             }
             for pm in &mut existing.removed_pending {
-                if should_shift_idx(pm.first) {
-                    pm.first = shift(pm.first);
-                }
-                if should_shift_idx(pm.last) {
-                    pm.last = shift(pm.last);
-                }
+                map_snap_bounds(&mut pm.first, &mut pm.last);
             }
             for pm in &mut existing.saved_pending {
-                if should_shift_idx(pm.first) {
-                    pm.first = shift(pm.first);
-                }
-                if should_shift_idx(pm.last) {
-                    pm.last = shift(pm.last);
-                }
+                map_snap_bounds(&mut pm.first, &mut pm.last);
             }
         }
     }
@@ -2338,6 +2344,31 @@ mod tests {
         assert_eq!(r19.highlights.len(), 1);
         assert_eq!((r19.highlights[0].first, r19.highlights[0].last), (1, 1));
         assert_eq!(r19.masked_words()[1].text, "[name]");
+    }
+
+    /// Intent: when a quote spans a deleted word and surviving words that are
+    /// later replaced with fewer words, undoing just the deletion maps the
+    /// surviving end and hidden mask through the replacement so the quote stays
+    /// in bounds and masked.
+    #[test]
+    fn surviving_quote_end_maps_through_replacement_on_undo() {
+        // r20: quote B C D in A B C D, hide D, delete B, replace C D with X, undo B.
+        let mut r20 = jfk();
+        r20.words.truncate(4);
+        let q20 = r20.add_highlight(1, 3).unwrap();
+        r20.set_hidden(q20, vec![3]).unwrap();
+        let del_b = r20.replace_words(0, 3, "And my fellow").unwrap();
+        r20.replace_words(0, 2, "And X").unwrap();
+        r20.undo_fix(del_b[0]).unwrap();
+        assert_eq!(
+            r20.words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["And", "so,", "X"]
+        );
+        assert_eq!((r20.highlights[0].first, r20.highlights[0].last), (1, 2));
+        assert_eq!(r20.masked_words()[2].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
