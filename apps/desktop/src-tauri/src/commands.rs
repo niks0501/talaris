@@ -26,6 +26,11 @@ use talaris_core::speaker::{
     Diarizer, SherpaOnnxDiarizer, apply_speaker_guess, has_guessed_speakers, speaker_samples,
     swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
 };
+use talaris_core::theme_export::{
+    CLIP_PAD_MS, PROOF_PACK_FOLDER_NAME, SaveErrorKind, THEME_CSV_NAME, THEME_DOCX_NAME,
+    WordsMode, build_theme_export_table, classify_save_error, next_copy_path, render_theme_csv,
+    render_theme_docx, save_defense_proof_pack,
+};
 use talaris_core::themes::{
     DEFAULT_SUGGESTION_LIMIT, InterviewData, build_themes, clean_label, combine_themes, label_key,
     move_quote, rename_theme, suggest_labels as core_suggest_labels,
@@ -212,6 +217,22 @@ pub struct ThemeTableDto {
     pub left_out_count: usize,
     pub first_left_out: Option<LeftOutQuoteDto>,
     pub left_out: Vec<LeftOutQuoteDto>,
+    pub clip_count: usize,
+    pub total_clip_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeSaveResultDto {
+    pub ok: bool,
+    pub path: String,
+    pub file_name: String,
+    pub folder_name: String,
+    pub folder_path: String,
+    pub clip_count: usize,
+    pub missing_audio_count: usize,
+    pub total_duration_ms: u64,
+    pub error_kind: Option<SaveErrorKind>,
+    pub error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
@@ -2214,12 +2235,28 @@ fn build_theme_table_from_loaded(
     let left_out_count = left_out.len();
     let first_left_out = left_out.first().cloned();
 
+    let mut clip_count = 0usize;
+    let mut total_clip_ms = 0u64;
+    for row in &rows {
+        for q in &row.quotes {
+            if q.has_audio {
+                clip_count += 1;
+                total_clip_ms += q
+                    .end_ms
+                    .saturating_add(CLIP_PAD_MS)
+                    .saturating_sub(q.start_ms.saturating_sub(CLIP_PAD_MS));
+            }
+        }
+    }
+
     ThemeTableDto {
         rows,
         people: people_set.into_iter().collect(),
         left_out_count,
         first_left_out,
         left_out,
+        clip_count,
+        total_clip_ms,
     }
 }
 
@@ -2772,6 +2809,194 @@ pub fn delete_job(
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);
     Ok(snap)
+}
+
+fn folder_display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "selected".to_string())
+}
+
+fn theme_save_ok(
+    target: &Path,
+    folder_for_display: &Path,
+    clip_count: usize,
+    missing_audio_count: usize,
+    total_duration_ms: u64,
+) -> ThemeSaveResultDto {
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    ThemeSaveResultDto {
+        ok: true,
+        path: target.to_string_lossy().to_string(),
+        file_name,
+        folder_name: folder_display_name(folder_for_display),
+        folder_path: folder_for_display.to_string_lossy().to_string(),
+        clip_count,
+        missing_audio_count,
+        total_duration_ms,
+        error_kind: None,
+        error_message: None,
+    }
+}
+
+fn theme_save_err(target: &Path, err: &talaris_core::Error) -> ThemeSaveResultDto {
+    let info = classify_save_error(err, target);
+    let folder = target.parent().unwrap_or(target);
+    ThemeSaveResultDto {
+        ok: false,
+        path: target.to_string_lossy().to_string(),
+        file_name: info.file_name,
+        folder_name: folder_display_name(folder),
+        folder_path: folder.to_string_lossy().to_string(),
+        clip_count: 0,
+        missing_audio_count: 0,
+        total_duration_ms: 0,
+        error_kind: Some(info.kind),
+        error_message: Some(info.message),
+    }
+}
+
+fn check_theme_dest_outside_jobs(j_root: &Path, target: &Path) -> Result<(), String> {
+    storage::preflight_no_network(target)?;
+    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if parent.exists()
+        && let (Ok(real_root), Ok(real_parent)) =
+            (fs::canonicalize(j_root), fs::canonicalize(parent))
+        && real_parent.starts_with(&real_root)
+    {
+        return Err("Choose a folder outside Talaris's interview storage.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_theme_table_docx(
+    state: State<'_, AppState>,
+    dest_path: String,
+    words_mode: Option<WordsMode>,
+    save_as_copy: Option<bool>,
+) -> Result<ThemeSaveResultDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let raw_dest = PathBuf::from(&dest_path);
+    let target = if save_as_copy.unwrap_or(false) {
+        next_copy_path(&raw_dest)
+    } else if raw_dest.is_dir() {
+        raw_dest.join(THEME_DOCX_NAME)
+    } else {
+        raw_dest
+    };
+    check_theme_dest_outside_jobs(&j_root, &target)?;
+    let mode = words_mode.unwrap_or(WordsMode::Spoken);
+    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
+        let loaded = load_all_jobs_with_data(&j_root);
+        let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
+        let table = build_theme_export_table(&interviews, &[], mode);
+        let bytes = render_theme_docx(&table, None).map_err(|e| e.to_string())?;
+        let folder = target.parent().unwrap_or(Path::new("."));
+        match talaris_core::fsutil::write_atomic(&target, &bytes) {
+            Ok(()) => Ok(theme_save_ok(&target, folder, 0, 0, 0)),
+            Err(e) => Ok(theme_save_err(&target, &e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("save failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn export_theme_table_csv(
+    state: State<'_, AppState>,
+    dest_path: String,
+    words_mode: Option<WordsMode>,
+    save_as_copy: Option<bool>,
+) -> Result<ThemeSaveResultDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let raw_dest = PathBuf::from(&dest_path);
+    let target = if save_as_copy.unwrap_or(false) {
+        next_copy_path(&raw_dest)
+    } else if raw_dest.is_dir() {
+        raw_dest.join(THEME_CSV_NAME)
+    } else {
+        raw_dest
+    };
+    check_theme_dest_outside_jobs(&j_root, &target)?;
+    let mode = words_mode.unwrap_or(WordsMode::Spoken);
+    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
+        let loaded = load_all_jobs_with_data(&j_root);
+        let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
+        let table = build_theme_export_table(&interviews, &[], mode);
+        let bytes = render_theme_csv(&table);
+        let folder = target.parent().unwrap_or(Path::new("."));
+        match talaris_core::fsutil::write_atomic(&target, &bytes) {
+            Ok(()) => Ok(theme_save_ok(&target, folder, 0, 0, 0)),
+            Err(e) => Ok(theme_save_err(&target, &e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("save failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn export_defense_proof_pack(
+    state: State<'_, AppState>,
+    dest_dir: String,
+    words_mode: Option<WordsMode>,
+    save_as_copy: Option<bool>,
+) -> Result<ThemeSaveResultDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let parent = PathBuf::from(&dest_dir);
+    let base_target = if parent.file_name().is_some_and(|n| {
+        n.to_string_lossy()
+            .eq_ignore_ascii_case(PROOF_PACK_FOLDER_NAME)
+    }) {
+        parent
+    } else {
+        parent.join(PROOF_PACK_FOLDER_NAME)
+    };
+    let target = if save_as_copy.unwrap_or(false) {
+        next_copy_path(&base_target)
+    } else {
+        base_target
+    };
+    check_theme_dest_outside_jobs(&j_root, &target)?;
+    let mode = words_mode.unwrap_or(WordsMode::Spoken);
+    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
+        let loaded = load_all_jobs_with_data(&j_root);
+        let mut audio_paths = BTreeMap::new();
+        let mut interviews = Vec::with_capacity(loaded.len());
+        for (_job_id, dir, has_audio, data) in loaded {
+            if has_audio {
+                audio_paths.insert(data.manifest.interview_id.clone(), dir.join(AUDIO_FILE));
+            }
+            interviews.push(data);
+        }
+        let table = build_theme_export_table(&interviews, &[], mode);
+        match save_defense_proof_pack(&table, &audio_paths, &target) {
+            Ok(res) => Ok(theme_save_ok(
+                &res.folder,
+                &res.folder,
+                res.clip_count,
+                res.missing_audio_count,
+                res.total_duration_ms,
+            )),
+            Err(e) => Ok(theme_save_err(&target, &e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("save failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn open_saved_folder(folder_path: String) -> Result<(), String> {
+    let dir = PathBuf::from(&folder_path);
+    storage::preflight_no_network(&dir)?;
+    if !dir.is_dir() {
+        return Err("That saved folder could not be found.".into());
+    }
+    open_folder_in_shell(&dir)
 }
 
 #[tauri::command]

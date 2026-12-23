@@ -2354,6 +2354,9 @@ mark {
 }
 
 .rev-side-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
   font: var(--type-heading);
   padding-left: var(--space-xs);
 }

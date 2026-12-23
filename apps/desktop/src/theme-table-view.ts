@@ -12,6 +12,7 @@ import {
 } from "./theme-table.ts";
 import type {
   AppSnapshotDto,
+  SaveErrorKind,
   ThemeQuoteDto,
   ThemeRowDto,
   ThemeTableDto,
@@ -19,6 +20,15 @@ import type {
 
 export type ThemeViewMode = "overview" | "detailed";
 export type ThemeWordsMode = "spoken" | "trimmed";
+
+export interface ThemeSaveErrorState {
+  kind: SaveErrorKind;
+  format: "docx" | "csv" | "pack";
+  destPath: string;
+  wordsMode: ThemeWordsMode;
+  fileName: string;
+  message: string;
+}
 
 export interface ThemeDragState {
   kind: "quote" | "theme";
@@ -54,6 +64,9 @@ export interface ThemeTableUiState {
   drag: ThemeDragState | null;
   viewportWidth: number;
   fixWordsEnabled: boolean;
+  proofPackOpen?: boolean;
+  saveBusy?: boolean;
+  saveError?: ThemeSaveErrorState | null;
 }
 
 export function createInitialThemeTableUiState(viewportWidth = 1280): ThemeTableUiState {
@@ -71,6 +84,9 @@ export function createInitialThemeTableUiState(viewportWidth = 1280): ThemeTable
     drag: null,
     viewportWidth,
     fixWordsEnabled: true,
+    proofPackOpen: false,
+    saveBusy: false,
+    saveError: null,
   };
 }
 
@@ -235,6 +251,22 @@ export function renderThemeTablePage(
         </div>`
       : "";
 
+  const saveErr = ui.saveError;
+  const saveErrorHtml = saveErr
+    ? `<div class="glass notice" role="alert">
+        <div class="notice-title"><span class="danger-icon">${icon("triangle-alert")}</span>${escapeHtml(saveErr.kind === "file_open" ? `${saveErr.fileName} is open in Word` : "Could not save")}</div>
+        <p class="notice-copy">${escapeHtml(saveErr.message)}</p>
+        <div class="notice-actions">
+          ${
+            saveErr.kind === "file_open"
+              ? `<button class="btn btn-sm btn-primary" data-action="tt-save-retry">Try again</button>
+                 <button class="btn btn-sm" data-action="tt-save-copy">Save a copy</button>`
+              : `<button class="btn btn-sm" data-action="tt-save-error-dismiss">Dismiss</button>`
+          }
+        </div>
+      </div>`
+    : "";
+
   const controlsHtml = `<div class="tt-controls">
     <div class="mode-toggle" role="group" aria-label="Detail level">
       <button class="seg-btn${ui.viewMode === "overview" ? " seg-active" : ""}" data-action="tt-view-mode" data-mode="overview" aria-pressed="${ui.viewMode === "overview"}">Overview</button>
@@ -352,6 +384,7 @@ export function renderThemeTablePage(
     <p class="rev-subtitle">${escapeHtml(`${pluralize(orderedRows.length, "theme")}, ${peopleWord(table.people.length)}, ${pluralize(totalQuotes, "quote")}`)}</p>
     ${tipsHtml}
     ${leftOutHtml}
+    ${saveErrorHtml}
     ${controlsHtml}
     ${bodyHtml}
     ${newThemeDropHtml}

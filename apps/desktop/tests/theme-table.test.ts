@@ -383,3 +383,107 @@ test("12 interviews with 60 quotes render under 1 second", () => {
   assert.ok(html.includes("6 themes, 12 people, 60 quotes"));
   assert.ok(elapsedMs < 1000, `Expected <1000ms, got ${elapsedMs.toFixed(1)}ms`);
 });
+
+// Intent: save-files part 6 — Theme table split button, save menu with Excel (.csv) and defense proof pack using waveform seal icon.
+test("Theme table save split button and menu show Excel CSV and proof pack with waveform seal icon", () => {
+  const snap = makeSnapshot();
+  const ts = createInitialThemeTableUiState(1280);
+  ts.table = makeTable();
+  const html = renderReviewHtml(snap, {
+    view: "themes",
+    selectedJobId: null,
+    themeTable: ts,
+    detail: null,
+    selectedTurnIndex: null,
+    fixingBoundary: false,
+    isListening: false,
+    activePlayMs: 0,
+    activeTurnIndex: null,
+    showMarkedOnly: false,
+    aiOpen: false,
+    selectedAiHighlights: new Set(),
+    redactions: [],
+    aiPreviewText: "",
+    aiPreviewReady: false,
+    aiPreviewStatus: "",
+    aiCopyFailedText: null,
+    copyFailedText: null,
+    menu: { type: "tt-save" },
+    menuStyle: "",
+    deleteDialogOpen: false,
+    toast: null,
+    errorMessage: null,
+  });
+
+  assert.ok(html.includes('data-action="tt-save-word"'));
+  assert.ok(html.includes("Save as Word"));
+  assert.ok(html.includes('data-action="tt-menu-save"'));
+  assert.ok(html.includes("Save as Excel (.csv)"));
+  assert.ok(html.includes("Save defense proof pack"));
+  // Waveform seal icon (audio-lines path) appears on Save defense proof pack menu item.
+  assert.ok(html.includes("M2 10v3"));
+});
+
+// Intent: save-files part 6 — Defense proof pack warns that clips are real voices before saving and uses the waveform seal icon.
+test("Defense proof pack sheet warns about real voices and lists Word file plus clip count", () => {
+  const snap = makeSnapshot();
+  const ts = createInitialThemeTableUiState(1280);
+  ts.table = { ...makeTable(), clip_count: 2, total_clip_ms: 14_000 };
+  ts.proofPackOpen = true;
+  const html = renderReviewHtml(snap, {
+    view: "themes",
+    selectedJobId: null,
+    themeTable: ts,
+    detail: null,
+    selectedTurnIndex: null,
+    fixingBoundary: false,
+    isListening: false,
+    activePlayMs: 0,
+    activeTurnIndex: null,
+    showMarkedOnly: false,
+    aiOpen: false,
+    selectedAiHighlights: new Set(),
+    redactions: [],
+    aiPreviewText: "",
+    aiPreviewReady: false,
+    aiPreviewStatus: "",
+    aiCopyFailedText: null,
+    copyFailedText: null,
+    menu: null,
+    menuStyle: "",
+    deleteDialogOpen: false,
+    toast: null,
+    errorMessage: null,
+  });
+
+  assert.ok(html.includes("Defense proof pack"));
+  assert.ok(html.includes("real voices"));
+  assert.ok(html.includes("Theme table.docx"));
+  assert.ok(html.includes("2 sound clips"));
+  assert.ok(html.includes("0:14 of sound, hidden names silenced"));
+  assert.ok(html.includes('data-action="tt-save-pack"'));
+  assert.ok(html.includes("Save proof pack"));
+  assert.ok(html.includes("M2 10v3"));
+});
+
+// Intent: save-files part 6 — Open file in Word names the file and offers Try again or Save a copy.
+test("Save error notice for file open in Word offers Try again and Save a copy", () => {
+  const snap = makeSnapshot();
+  const ts = createInitialThemeTableUiState(1280);
+  ts.table = makeTable();
+  ts.saveError = {
+    kind: "file_open",
+    format: "docx",
+    destPath: "C:\\Thesis\\Theme table.docx",
+    wordsMode: "spoken",
+    fileName: "Theme table.docx",
+    message: "Theme table.docx is open in Word. Close it there, then try again.",
+  };
+
+  const html = renderThemeTablePage(snap, ts);
+  assert.ok(html.includes("Theme table.docx is open in Word"));
+  assert.ok(html.includes('data-action="tt-save-retry"'));
+  assert.ok(html.includes("Try again"));
+  assert.ok(html.includes('data-action="tt-save-copy"'));
+  assert.ok(html.includes("Save a copy"));
+});
