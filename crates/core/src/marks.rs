@@ -756,11 +756,27 @@ mod tests {
         );
 
         // Replacing "lead" with a temporary marker and undoing it must discard
-        // the marker's zero score and restore word 0 at its original 0.05 score.
+        // the marker's zero score and restore word 0 at its original 0.05 score,
+        // even when the marker is retyped before Undo.
         let rep = review.replace_words(0, 1, "clear [inaudible]").unwrap();
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(review.pending_moments[0].first, 1);
         review.undo_fix(rep[0]).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last,
+                review.pending_moments[0].score
+            ),
+            (0, 0, Some(0.05))
+        );
+
+        review.replace_words(0, 1, "clear [inaudible]").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        let retyped = review.replace_words(0, 1, "clear [unclear]").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        review.undo_fix(retyped[0]).unwrap();
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(
             (
@@ -823,6 +839,39 @@ mod tests {
             let moments = key_moments(&two, &[], DEFAULT_UNCLEAR_THRESHOLD);
             assert_eq!(
                 resume_point(&two, &moments, None),
+                Some(ResumeTarget::LastRead(1))
+            );
+        }
+
+        // Two independent marker replacements undone in either order must not
+        // revive the temporary marker's zero score on clear speech.
+        for b_first in [true, false] {
+            let mut two_rep = Review {
+                words: vec![
+                    make_word("A", 0, 200, 0, Some(0.95)),
+                    make_word("B", 200, 400, 0, Some(0.95)),
+                ],
+                last_word: Some(1),
+                ..Review::default()
+            };
+            let fix_b = two_rep.replace_words(0, 1, "A [inaudible]").unwrap();
+            sync_pending_moments(&mut two_rep, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            let fix_a = two_rep
+                .replace_words(0, 1, "[unclear] [inaudible]")
+                .unwrap();
+            sync_pending_moments(&mut two_rep, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            if b_first {
+                two_rep.undo_fix(fix_b[0]).unwrap();
+                two_rep.undo_fix(fix_a[0].saturating_sub(1)).unwrap();
+            } else {
+                two_rep.undo_fix(fix_a[0]).unwrap();
+                two_rep.undo_fix(fix_b[0]).unwrap();
+            }
+            sync_pending_moments(&mut two_rep, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            assert!(two_rep.pending_moments.is_empty());
+            let moments = key_moments(&two_rep, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            assert_eq!(
+                resume_point(&two_rep, &moments, None),
                 Some(ResumeTarget::LastRead(1))
             );
         }

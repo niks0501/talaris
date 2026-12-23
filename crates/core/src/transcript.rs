@@ -894,15 +894,32 @@ impl Review {
                     (abs_old_start, abs_old_start + new_len - 1, was)
                 };
 
-                // Snapshot same-turn pending moments before any edit that introduces
-                // [inaudible] so undoing or removing the marker restores a displaced
-                // passage with its original confidence score until Lock.
+                // Snapshot genuine same-turn pending moments before any edit that
+                // introduces [inaudible], skipping temporary markers created by
+                // edits so they never overwrite or revive as original confidence.
                 if new_slice.iter().any(|w| crate::marks::is_inaudible_word(w)) {
+                    let current_orig_has_zero_or_marker = was
+                        .iter()
+                        .any(|w| crate::marks::is_inaudible_word(&w.text) || w.p == Some(0.0));
                     if let Some(anchor) =
                         insertion_anchor(&self.words, abs_old_start, first, line_last)
                     {
                         for pm in &self.pending_moments {
+                            let is_current_temp = !overlapping.is_empty()
+                                && pm.first >= abs_old_start
+                                && pm.last < abs_old_end
+                                && !current_orig_has_zero_or_marker
+                                && (pm.score == Some(0.0)
+                                    || self.words[abs_old_start..abs_old_end]
+                                        .iter()
+                                        .any(|w| crate::marks::is_inaudible_word(&w.text)));
+                            let is_sibling_temp = self
+                                .fixes
+                                .iter()
+                                .any(|fx| is_temp_marker_moment(pm, fx, &self.words));
                             if pm.source == MomentKind::Unclear
+                                && !is_current_temp
+                                && !is_sibling_temp
                                 && (same_turn(&self.words, anchor, pm.first)
                                     || same_turn(&self.words, anchor, pm.last))
                                 && !carried_saved_pending.iter().any(|e| {
@@ -1095,28 +1112,15 @@ impl Review {
             FixMode::Replace => {
                 let old_len = fix.last - fix.first + 1;
                 let new_len = fix.was.len();
-                let end = fix.last + 1;
                 if new_len == 0 {
-                    // Undoing an insertion removes any quote or pending moment
-                    // covering only those words rather than clamping it onto an
-                    // unrelated neighbor.
+                    // Undoing an insertion removes any quote covering only those
+                    // words rather than clamping it onto an unrelated neighbor.
+                    let end = fix.last + 1;
                     self.highlights
                         .retain(|hl| !(hl.first >= fix.first && hl.last < end));
-                    self.pending_moments
-                        .retain(|pm| !(pm.first >= fix.first && pm.last < end));
-                } else if self.words[fix.first..=fix.last]
-                    .iter()
-                    .any(|w| crate::marks::is_inaudible_word(&w.text))
-                    && !fix
-                        .was
-                        .iter()
-                        .any(|w| crate::marks::is_inaudible_word(&w.text))
-                {
-                    // Discard only the pending moment created by this temporary
-                    // marker replacement so saved_pending restores the displaced one.
-                    self.pending_moments
-                        .retain(|pm| !(pm.first >= fix.first && pm.last < end));
                 }
+                self.pending_moments
+                    .retain(|pm| !is_temp_marker_moment(pm, &fix, &self.words));
                 self.words.splice(fix.first..=fix.last, fix.was.clone());
                 self.shift_after_splice(
                     fix.first,
@@ -1638,6 +1642,26 @@ fn merge_highlight_fragment(target: &mut Highlight, first: usize, last: usize, h
     target.hidden.dedup();
     target.checked = false;
     target.heard = false;
+}
+
+fn is_temp_marker_moment(pm: &PendingMoment, fix: &Fix, words: &[Word]) -> bool {
+    if fix.mode != FixMode::Replace || pm.first < fix.first || pm.last > fix.last {
+        return false;
+    }
+    if fix.was.is_empty() {
+        return true;
+    }
+    let orig_has_zero_or_marker = fix
+        .was
+        .iter()
+        .any(|w| crate::marks::is_inaudible_word(&w.text) || w.p == Some(0.0));
+    if orig_has_zero_or_marker {
+        return false;
+    }
+    pm.score == Some(0.0)
+        || words[fix.first..=fix.last]
+            .iter()
+            .any(|w| crate::marks::is_inaudible_word(&w.text))
 }
 
 fn same_turn(words: &[Word], a: usize, b: usize) -> bool {
