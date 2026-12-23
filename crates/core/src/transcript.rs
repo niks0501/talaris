@@ -315,6 +315,22 @@ impl Review {
         Ok(())
     }
 
+    /// Removes a highlight and returns it so Undo can put it back.
+    pub fn remove_highlight(&mut self, highlight: usize) -> Result<Highlight> {
+        if highlight >= self.highlights.len() {
+            return Err(Error::Invalid("no such highlight".into()));
+        }
+        Ok(self.highlights.remove(highlight))
+    }
+
+    /// Puts a removed highlight back at `index` (or at the end if shorter).
+    pub fn restore_highlight(&mut self, index: usize, highlight: Highlight) -> Result<()> {
+        self.check_range(highlight.first, highlight.last)?;
+        let at = index.min(self.highlights.len());
+        self.highlights.insert(at, highlight);
+        Ok(())
+    }
+
     pub(crate) fn highlighted(&self, highlight: &Highlight) -> Result<&[Word]> {
         self.check_range(highlight.first, highlight.last)?;
         Ok(&self.words[highlight.first..=highlight.last])
@@ -387,6 +403,20 @@ mod tests {
         assert!(review.move_to_next(0, 6).is_err());
         assert!(review.move_to_previous(0, 0).is_err());
         assert_eq!(review, before);
+    }
+
+    /// Intent: a quote can be taken back and restored by Undo without losing its state.
+    #[test]
+    fn a_highlight_can_be_removed_and_restored() {
+        let mut review = jfk();
+        let idx = review.add_highlight(0, 3).unwrap();
+        review.set_checked(idx, true).unwrap();
+        let removed = review.remove_highlight(idx).unwrap();
+        assert!(review.highlights.is_empty());
+        assert!(removed.checked);
+        assert!(review.remove_highlight(idx).is_err());
+        review.restore_highlight(idx, removed.clone()).unwrap();
+        assert_eq!(review.highlights, vec![removed]);
     }
 
     /// Intent: deduplication at the seam never loses or repeats a word, and

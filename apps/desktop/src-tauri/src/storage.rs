@@ -26,6 +26,8 @@ pub struct RecoveryItemDto {
 pub struct JobSummaryDto {
     pub job_id: String,
     pub interview_id: String,
+    pub display_name: Option<String>,
+    pub size_bytes: u64,
     pub recording_status: String,
     pub duration_ms: u64,
     pub has_audio: bool,
@@ -173,6 +175,57 @@ pub fn next_job_id() -> String {
     format!("job-{millis}-{seq}")
 }
 
+pub fn next_interview_name(jobs_root: &Path) -> String {
+    let mut highest = 0u32;
+    if let Ok(entries) = fs::read_dir(jobs_root) {
+        for entry in entries.filter_map(Result::ok) {
+            let dir = entry.path();
+            if is_link_or_reparse(&dir) || !dir.is_dir() || !dir.join(MANIFEST_FILE).is_file() {
+                continue;
+            }
+            let Ok(manifest) = Manifest::load(&dir) else {
+                continue;
+            };
+            let candidate = manifest.name();
+            let base = candidate
+                .rsplit_once(", part ")
+                .map_or(candidate, |(prefix, _)| prefix);
+            if let Some(num) = base
+                .strip_prefix("Interview ")
+                .and_then(|rest| rest.trim().parse::<u32>().ok())
+                && num > highest
+            {
+                highest = num;
+            }
+        }
+    }
+    format!("Interview {:02}", highest.saturating_add(1))
+}
+
+/// Real folder size on disk in bytes, skipping symlinks and reparse points.
+pub fn dir_size_bytes(path: &Path) -> u64 {
+    if is_link_or_reparse(path) {
+        return 0;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.filter_map(Result::ok) {
+        total = total.saturating_add(dir_size_bytes(&entry.path()));
+    }
+    total
+}
+
 pub fn create_job_dir(
     jobs_root: &Path,
     interview_id: Option<&str>,
@@ -189,28 +242,19 @@ pub fn create_job_dir(
         return Err(format!("refused to create job: {reason}"));
     }
     let job_id = next_job_id();
-    let neutral = match interview_id {
-        Some(raw) if !raw.trim().is_empty() => sanitize_interview_id(raw, &job_id),
-        _ => neutral_interview_id_for(&job_id),
+    let neutral = neutral_interview_id_for(&job_id);
+    let display_name = match interview_id {
+        Some(raw) if !raw.trim().is_empty() => raw.trim().chars().take(80).collect::<String>(),
+        _ => next_interview_name(jobs_root),
     };
     let dir = jobs_root.join(&job_id);
     fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let manifest = Manifest::create(&dir, &neutral).map_err(|e| e.to_string())?;
+    Manifest::create(&dir, &neutral).map_err(|e| e.to_string())?;
+    let manifest = Manifest::update(&dir, |m| {
+        m.display_name = Some(display_name);
+    })
+    .map_err(|e| e.to_string())?;
     Ok((job_id, dir, manifest))
-}
-
-fn sanitize_interview_id(raw: &str, fallback_job_id: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || " -_".contains(*c))
-        .take(40)
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        neutral_interview_id_for(fallback_job_id)
-    } else {
-        trimmed.to_string()
-    }
 }
 
 pub fn list_jobs(
@@ -286,6 +330,7 @@ pub fn list_jobs(
             })
             .unwrap_or(0);
 
+        let size_bytes = dir_size_bytes(&dir);
         rows.push((
             sort_key,
             JobSummaryDto {
@@ -294,6 +339,8 @@ pub fn list_jobs(
                 paused: paused_id == Some(job_id.as_str()),
                 job_id,
                 interview_id: manifest.interview_id,
+                display_name: manifest.display_name,
+                size_bytes,
                 recording_status,
                 duration_ms,
                 has_audio,
@@ -416,5 +463,24 @@ mod tests {
         delete_job(&root, &job_id).unwrap();
         assert!(!dir.exists());
         assert!(exported.exists());
+    }
+
+    /// Intent: new interviews are named Interview 01, Interview 02, ... and storage measures real bytes.
+    #[test]
+    fn new_interviews_are_numbered_and_dir_size_is_real() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = jobs_root(tmp.path());
+        let (_id1, dir1, m1) = create_job_dir(&root, None).unwrap();
+        assert_eq!(m1.display_name.as_deref(), Some("Interview 01"));
+        assert!(m1.interview_id.starts_with("INT-"));
+
+        let (_id2, _dir2, m2) = create_job_dir(&root, None).unwrap();
+        assert_eq!(m2.display_name.as_deref(), Some("Interview 02"));
+
+        let before = dir_size_bytes(&dir1);
+        let payload = vec![0u8; 4096];
+        fs::write(dir1.join("extra.bin"), &payload).unwrap();
+        let after = dir_size_bytes(&dir1);
+        assert_eq!(after, before + 4096);
     }
 }

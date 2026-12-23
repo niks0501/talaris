@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 use serde::Serialize;
 use talaris_core::engine::{Control, Stop, TranscriptionEngine};
@@ -31,9 +32,77 @@ pub struct QueueSnapshotDto {
     pub mode: QueueMode,
     pub done_chunks: usize,
     pub total_chunks: usize,
+    pub estimated_minutes_left: Option<u32>,
     pub queued_job_ids: Vec<String>,
     pub last_error: Option<String>,
+    pub last_error_message: Option<String>,
 }
+
+/// Maps raw transcription failures to plain-word messages that reassure the
+/// student their recording is safe and tell them what to do next.
+pub fn describe_transcription_error(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower.contains("whisper-cli")
+        || lower.contains("engine")
+        || lower.contains("os error 2")
+        || lower.contains("os error 3")
+        || (lower.contains("executable") && lower.contains("not found"))
+    {
+        "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on."
+            .into()
+    } else if lower.contains("audio")
+        || lower.contains("wav")
+        || lower.contains("header")
+        || lower.contains("unreadable")
+        || lower.contains("hound")
+        || lower.contains("cannot decode")
+    {
+        "The audio file could not be read. The recording is safe on this PC. Try again, or import another copy."
+            .into()
+    } else if lower.contains("model")
+        || lower.contains("checksum")
+        || lower.contains("sha256")
+        || lower.contains("ggml")
+        || lower.contains("corrupt")
+    {
+        "The speech model is missing or damaged. The recording is safe. Add it in Settings, then go on."
+            .into()
+    } else if lower.contains("out of memory")
+        || lower.contains("cannot allocate")
+        || lower.contains("not enough memory")
+        || lower.contains("enomem")
+        || lower.contains("0xc0000017")
+    {
+        "This PC ran out of memory. The recording is safe. Close other apps, then go on.".into()
+    } else if lower.contains("disk full")
+        || lower.contains("no space")
+        || lower.contains("not enough space")
+        || lower.contains("enospc")
+        || lower.contains("os error 112")
+    {
+        "This PC ran out of disk space. The recording is safe. Free some space, then go on.".into()
+    } else {
+        "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on."
+            .into()
+    }
+}
+
+/// Estimates minutes remaining from this PC's measured speed on completed chunks.
+/// Returns `None` until at least one chunk has finished.
+pub fn estimate_remaining_minutes(
+    done_chunks: usize,
+    total_chunks: usize,
+    elapsed_ms: u64,
+) -> Option<u32> {
+    if done_chunks == 0 || total_chunks <= done_chunks || elapsed_ms == 0 {
+        return None;
+    }
+    let per_chunk_ms = elapsed_ms as f64 / done_chunks as f64;
+    let remaining_ms = per_chunk_ms * (total_chunks - done_chunks) as f64;
+    Some((remaining_ms / 60_000.0).ceil().max(1.0) as u32)
+}
+
+pub type CompletionCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 pub type EngineFactory =
     Arc<dyn Fn(&Path) -> Result<Box<dyn TranscriptionEngine>, String> + Send + Sync>;
@@ -53,8 +122,10 @@ struct QueueInner {
     mode: QueueMode,
     done_chunks: usize,
     total_chunks: usize,
+    estimated_minutes_left: Option<u32>,
     last_error: Option<String>,
     control: Option<Arc<Control>>,
+    on_completed: Option<CompletionCallback>,
     worker_running: bool,
 }
 
@@ -79,11 +150,18 @@ impl TranscriptionQueue {
                 mode: initial_mode,
                 done_chunks: 0,
                 total_chunks: 0,
+                estimated_minutes_left: None,
                 last_error: None,
                 control: None,
+                on_completed: None,
                 worker_running: false,
             })),
         }
+    }
+
+    pub fn set_on_completed(&self, cb: CompletionCallback) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.on_completed = Some(cb);
     }
 
     pub fn snapshot(&self) -> QueueSnapshotDto {
@@ -96,7 +174,9 @@ impl TranscriptionQueue {
             mode: g.mode,
             done_chunks: g.done_chunks,
             total_chunks: g.total_chunks,
+            estimated_minutes_left: g.estimated_minutes_left,
             queued_job_ids: g.pending.iter().map(|q| q.job_id.clone()).collect(),
+            last_error_message: g.last_error.as_deref().map(describe_transcription_error),
             last_error: g.last_error.clone(),
         }
     }
@@ -274,6 +354,7 @@ impl TranscriptionQueue {
                     g.status = QueueStatus::Running;
                     g.done_chunks = 0;
                     g.total_chunks = 0;
+                    g.estimated_minutes_left = None;
                     g.last_error = None;
                     (next, control)
                 };
@@ -292,21 +373,43 @@ impl TranscriptionQueue {
                         break;
                     }
                 };
-                if let Ok(m) = Manifest::load(&job_dir) {
+                let (display_name, baseline) = Manifest::load(&job_dir)
+                    .map(|m| {
+                        let done = m
+                            .transcription
+                            .as_ref()
+                            .map_or(0, |t| t.chunks.iter().filter(|c| c.done).count());
+                        (m.name().to_string(), done)
+                    })
+                    .unwrap_or_else(|_| (queued.job_id.clone(), 0));
+                {
                     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    g.active_interview_id = Some(m.interview_id);
+                    g.active_interview_id = Some(display_name.clone());
                 }
                 on_change();
 
                 let factory_for_pause = queued.factory.clone();
+                let started_at = Instant::now();
                 let result = (queued.factory)(&job_dir).and_then(|engine| {
                     let inner_prog = inner.clone();
                     let notify = on_change.clone();
                     let out = transcribe_job(&job_dir, engine.as_ref(), &control, |done, total| {
+                        let done_this_run = done.saturating_sub(baseline);
+                        let elapsed_ms = started_at.elapsed().as_millis() as u64;
+                        let eta = if done_this_run > 0 {
+                            estimate_remaining_minutes(
+                                done_this_run,
+                                total.saturating_sub(baseline),
+                                elapsed_ms,
+                            )
+                        } else {
+                            None
+                        };
                         {
                             let mut g = inner_prog.lock().unwrap_or_else(|e| e.into_inner());
                             g.done_chunks = done;
                             g.total_chunks = total;
+                            g.estimated_minutes_left = eta;
                         }
                         notify();
                     })
@@ -315,14 +418,15 @@ impl TranscriptionQueue {
                     out
                 });
 
-                let stop_worker = {
+                let (stop_worker, completed) = {
                     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
                     g.control = None;
+                    g.estimated_minutes_left = None;
                     match result {
                         Ok(Outcome::Completed(_)) => {
                             g.active_job_id = None;
                             g.active_interview_id = None;
-                            false
+                            (false, g.on_completed.clone().map(|cb| (cb, queued.job_id)))
                         }
                         Ok(Outcome::Paused) => {
                             g.paused_job_id = Some(queued.job_id);
@@ -330,7 +434,7 @@ impl TranscriptionQueue {
                             g.active_job_id = None;
                             g.status = QueueStatus::Paused;
                             g.worker_running = false;
-                            true
+                            (true, None)
                         }
                         Ok(Outcome::Cancelled) => {
                             g.active_job_id = None;
@@ -340,7 +444,7 @@ impl TranscriptionQueue {
                             g.pending.clear();
                             g.status = QueueStatus::Cancelled;
                             g.worker_running = false;
-                            true
+                            (true, None)
                         }
                         Err(err) => {
                             g.paused_job_id = Some(queued.job_id);
@@ -349,10 +453,13 @@ impl TranscriptionQueue {
                             g.last_error = Some(err);
                             g.status = QueueStatus::Failed;
                             g.worker_running = false;
-                            true
+                            (true, None)
                         }
                     }
                 };
+                if let Some((cb, job_id)) = completed {
+                    cb(&job_id, &display_name);
+                }
                 on_change();
                 if stop_worker {
                     return;
@@ -559,5 +666,38 @@ mod tests {
             drop(g);
         }
         assert!(queue.try_is_idle());
+    }
+
+    /// Intent: failed transcriptions map to plain-word reasons that reassure the student the sound is safe.
+    #[test]
+    fn transcription_errors_map_to_plain_reasons_with_sound_safe() {
+        let cases = [
+            (
+                "Set the path to local whisper-cli.exe in Settings",
+                "speech engine is missing",
+            ),
+            ("Model Small is not installed", "speech model is missing"),
+            ("failed: out of memory allocating buffer", "out of memory"),
+            ("write error: no space left on device", "disk space"),
+            ("corrupt audio.wav header", "audio file could not be read"),
+            ("unexpected xyz", "Turning this interview into text stopped"),
+        ];
+        for (raw, expected) in cases {
+            let msg = describe_transcription_error(raw);
+            assert!(msg.contains(expected), "raw={raw} got={msg}");
+            assert!(
+                msg.contains("recording is safe"),
+                "must say sound is safe: {msg}"
+            );
+        }
+    }
+
+    /// Intent: minutes left are withheld until at least one chunk finishes.
+    #[test]
+    fn minutes_left_waits_for_first_chunk() {
+        assert_eq!(estimate_remaining_minutes(0, 5, 120_000), None);
+        assert_eq!(estimate_remaining_minutes(5, 5, 120_000), None);
+        assert_eq!(estimate_remaining_minutes(1, 4, 180_000), Some(9));
+        assert_eq!(estimate_remaining_minutes(2, 3, 20_000), Some(1));
     }
 }

@@ -112,14 +112,19 @@ function page(theme: "light" | "dark"): string {
       "Text leaving the PC, speech model memory",
       `<div class="glass sheet sheet-demo"><div class="plate warning">${icon("triangle-alert")}<div><b>This text will leave your PC.</b><br />Read it before you copy.</div></div>
         <div class="plate preview">P01: The morning trip moved an hour later.</div>
-        <div class="memory" aria-label="Memory needed"><i style="width:40%"></i></div></div>`,
+        <div class="memory" aria-label="Memory needed"><i style="width:40%"></i></div>
+        <div class="mic-meter" aria-label="Microphone listening level"><i style="width:48%"></i></div>
+        <div class="mic-meter is-ok" aria-label="Microphone heard voice"><i style="width:76%"></i></div>
+        <div class="mic-meter is-warn" aria-label="No sound detected"><i style="width:8%"></i></div></div>`,
     ),
     group(
       "Notice, toast and alert",
-      `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped responding</div><p>Everything up to 12:04 is saved. Check the cable, then start again.</p>
-        <div class="actions"><button class="btn btn-sm">Start again</button></div></div>
-      <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote copied</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
-      <div class="glass thick modal-card"><h2>Delete “Pilot”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
+      `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:40</div><p>Everything up to then is saved. The rest becomes Interview 02, part 2.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button><button class="btn btn-sm">Change microphone</button></div></div>
+      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>
+      <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote removed</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
+      <div class="glass thick modal-card"><h2>Delete “Interview 01”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
         <div class="modal-actions"><button class="btn btn-primary">Cancel</button><button class="btn btn-danger-ghost">Delete</button></div></div>`,
     ),
     group(

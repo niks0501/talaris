@@ -3,6 +3,7 @@ import { icon } from "./icons.ts";
 import type {
   AppSnapshotDto,
   ExportFormat,
+  InputDeviceInfoDto,
   JobDetailDto,
   JobSummaryDto,
   ModelInfoDto,
@@ -18,7 +19,13 @@ const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
 export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage";
-export type PanelMenuKind = "fmt" | "job" | "lang" | null;
+export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
+
+export interface StoppedPartState {
+  interviewName: string;
+  stoppedAtText: string;
+  nextName: string;
+}
 
 export interface PanelToast {
   message: string;
@@ -43,9 +50,13 @@ export interface PanelUiState {
   pendingCopyQuoteIndex: number | null;
   models: ModelInfoDto[];
   modelsLoaded: boolean;
+  inputDevices?: InputDeviceInfoDto[];
   firstRunDismissed: boolean;
   micTested: boolean;
   micTestMessage: string | null;
+  micTestState?: "idle" | "listening" | "heard" | "silent";
+  micTestPeak?: number;
+  stoppedPart?: StoppedPartState | null;
   dropping: boolean;
   menu: PanelMenuKind;
   menuStyle: string;
@@ -55,6 +66,112 @@ export interface PanelUiState {
   capturingShortcut: "wake" | "mark" | null;
   shortcutError: string | null;
   recordTransitionInFlight: boolean;
+}
+
+export const MIC_TEST_VOICE_THRESHOLD = 0.03;
+
+export function jobDisplayName(job: { interview_id: string; display_name?: string | null }): string {
+  const name = job.display_name?.trim();
+  return name ? name : job.interview_id;
+}
+
+export function classifyMicTest(peak: number): "heard" | "silent" {
+  return peak >= MIC_TEST_VOICE_THRESHOLD ? "heard" : "silent";
+}
+
+export function nextPartName(base: string): string {
+  const trimmed = base.trim();
+  const match = /^(.*),\s*part\s+(\d+)$/i.exec(trimmed);
+  if (match && match[1].trim()) {
+    return `${match[1].trim()}, part ${Number(match[2]) + 1}`;
+  }
+  return trimmed ? `${trimmed}, part 2` : "Interview, part 2";
+}
+
+export function describeTranscriptionError(raw: string | null | undefined): string {
+  const lower = (raw ?? "").toLowerCase();
+  if (
+    lower.includes("whisper-cli") ||
+    lower.includes("engine") ||
+    lower.includes("os error 2") ||
+    lower.includes("os error 3") ||
+    (lower.includes("executable") && lower.includes("not found"))
+  ) {
+    return "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on.";
+  }
+  if (
+    lower.includes("audio") ||
+    lower.includes("wav") ||
+    lower.includes("header") ||
+    lower.includes("unreadable") ||
+    lower.includes("hound") ||
+    lower.includes("cannot decode")
+  ) {
+    return "The audio file could not be read. The recording is safe on this PC. Try again, or import another copy.";
+  }
+  if (
+    lower.includes("model") ||
+    lower.includes("checksum") ||
+    lower.includes("sha256") ||
+    lower.includes("ggml") ||
+    lower.includes("corrupt")
+  ) {
+    return "The speech model is missing or damaged. The recording is safe. Add it in Settings, then go on.";
+  }
+  if (
+    lower.includes("out of memory") ||
+    lower.includes("cannot allocate") ||
+    lower.includes("not enough memory") ||
+    lower.includes("enomem") ||
+    lower.includes("0xc0000017")
+  ) {
+    return "This PC ran out of memory. The recording is safe. Close other apps, then go on.";
+  }
+  if (
+    lower.includes("disk full") ||
+    lower.includes("no space") ||
+    lower.includes("not enough space") ||
+    lower.includes("enospc") ||
+    lower.includes("os error 112")
+  ) {
+    return "This PC ran out of disk space. The recording is safe. Free some space, then go on.";
+  }
+  return "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on.";
+}
+
+export function problemHeading(problem: string): string {
+  const lower = problem.toLowerCase();
+  const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
+  if (stoppedAt) return `The microphone stopped at ${stoppedAt[1]}`;
+  if (lower.includes("no microphone")) return "No microphone was found";
+  if (lower.includes("unplugged") || lower.includes("microphone stopped")) {
+    return "The microphone stopped";
+  }
+  if (lower.includes("out of memory") || lower.includes("not enough memory") || lower.includes("enomem")) {
+    return "This PC ran out of memory";
+  }
+  if (lower.includes("disk full") || lower.includes("disk space") || lower.includes("no space") || lower.includes("enospc")) {
+    return "This PC ran out of disk space";
+  }
+  if (lower.includes("speech engine") || lower.includes("whisper-cli")) {
+    return "The speech engine is missing";
+  }
+  if (lower.includes("speech model") || lower.includes("model is missing") || lower.includes("not installed")) {
+    return "The speech model is missing";
+  }
+  if (lower.includes("audio file could not be read") || lower.includes("unreadable")) {
+    return "The audio could not be read";
+  }
+  if (lower.includes("clipboard") || lower.includes("did not accept the copy")) {
+    return "Windows did not accept the copy";
+  }
+  if (lower.includes("export") || lower.includes("could not save")) {
+    return "Could not save the file";
+  }
+  if (lower.includes("delete")) return "Could not delete the interview";
+  if (lower.includes("import")) return "Could not import the audio";
+  if (lower.includes("mark")) return "Could not mark that moment";
+  return "Something went wrong";
 }
 
 export const EXPORT_FORMATS: { format: ExportFormat; label: string; ext: string }[] = [
@@ -154,10 +271,23 @@ function activeJobSummary(snapshot: AppSnapshotDto): JobSummaryDto | null {
   return snapshot.jobs.find((j) => j.transcribing || j.paused || j.queued) ?? null;
 }
 
-function jobStatusText(job: JobSummaryDto): string {
+function formatMinutesLeft(minutes: number | null | undefined): string | null {
+  if (minutes == null || minutes <= 0) return null;
+  return `about ${minutes} minute${minutes === 1 ? "" : "s"} left`;
+}
+
+function jobStatusText(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
+  const q = snapshot?.queue;
+  if (q && q.status === "failed" && q.paused_job_id === job.job_id) {
+    return "Stopped. The recording is safe";
+  }
   if (job.transcribing) {
     const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
-    return `Transcribing · ${pct}%`;
+    const eta =
+      q && q.active_job_id === job.job_id && q.done_chunks > 0
+        ? formatMinutesLeft(q.estimated_minutes_left)
+        : null;
+    return eta ? `Transcribing · ${pct}% · ${eta}` : `Transcribing · ${pct}%`;
   }
   if (job.paused) return "Paused";
   if (job.queued) return "Waiting to transcribe";
@@ -175,15 +305,32 @@ function jobStatusText(job: JobSummaryDto): string {
 function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
   const q = snapshot.queue;
   const active = activeJobSummary(snapshot);
-  const title = active?.interview_id ?? q.active_interview_id ?? "Interview";
+  const title = active ? jobDisplayName(active) : (q.active_interview_id ?? "Interview");
   const pct = activeJobPercent(snapshot);
+  const isFailed = q.status === "failed";
   const isPaused = q.status === "paused" || (!active?.transcribing && Boolean(active?.paused));
   const isQueued = q.status === "queued";
-  const statusLine = isPaused
-    ? `Paused · ${pct}%`
-    : isQueued
-      ? "Waiting to transcribe"
-      : `Transcribing · ${pct}%`;
+  const eta = !isPaused && !isQueued && !isFailed && q.done_chunks > 0 ? formatMinutesLeft(q.estimated_minutes_left) : null;
+  const statusLine = isFailed
+    ? q.last_error_message ?? describeTranscriptionError(q.last_error)
+    : isPaused
+      ? `Paused · ${pct}%`
+      : isQueued
+        ? "Waiting to transcribe"
+        : eta
+          ? `Turning into text, ${eta}`
+          : `Transcribing · ${pct}%`;
+
+  if (isFailed) {
+    return `<div class="row">
+      <span class="danger-icon">${icon("triangle-alert")}</span>
+      <div class="grow">
+        <span class="row-title">${escapeHtml(title)}</span>
+        <span class="row-sub">${escapeHtml(statusLine)}</span>
+      </div>
+      <button class="btn btn-sm btn-primary" data-action="queue-resume">Go on</button>
+    </div>`;
+  }
 
   return `<div class="row">
     ${progressRingSvg(pct)}
@@ -210,9 +357,45 @@ function renderSplitExportButton(format: ExportFormat): string {
   </div>`;
 }
 
+function renderMicTestMeter(ui: PanelUiState): string {
+  const state = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
+  if (state === "idle") return "";
+  const pct =
+    state === "listening"
+      ? 45
+      : state === "heard"
+        ? Math.max(35, Math.min(100, Math.round((ui.micTestPeak ?? 0.6) * 100)))
+        : 6;
+  const cls = state === "heard" ? " is-ok" : state === "silent" ? " is-warn" : "";
+  return `<div class="mic-meter${cls}" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
+}
+
+function renderOtherMicrophones(snapshot: AppSnapshotDto, ui: PanelUiState): string {
+  if (ui.micTestState !== "silent") return "";
+  const devices = ui.inputDevices ?? [];
+  const current = snapshot.settings.input_device ?? "";
+  const others = devices.filter((d) => d.name !== current);
+  if (others.length === 0) return "";
+  return `<div class="mic-device-list">${others
+    .map(
+      (d) =>
+        `<button class="btn btn-sm" data-action="set-input-device" data-device="${escapeHtml(d.name)}">${icon("mic")}<span>Try ${escapeHtml(d.name)}</span></button>`,
+    )
+    .join("")}</div>`;
+}
+
 function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: PanelLogos): string {
   if (isFirstRun(snapshot, ui)) {
     const hasModel = ui.models.some((m) => m.installed);
+    const micState = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
+    const micSub =
+      micState === "listening"
+        ? "Listening for 4 seconds. Say a few words"
+        : ui.micTestMessage
+          ? ui.micTestMessage
+          : hasModel
+            ? "Say something to check it"
+            : "Add a speech model first";
     return `<div class="welcome-hero">
       <img class="welcome-logo welcome-logo-light" src="${escapeHtml(logos.light)}" alt="Talaris" />
       <img class="welcome-logo welcome-logo-dark" src="${escapeHtml(logos.dark)}" alt="Talaris" />
@@ -229,18 +412,14 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         ${hasModel ? "" : `<button class="btn btn-sm btn-primary" data-action="first-run-model">Choose file</button>`}
       </div>
       <div class="row">
-        <span class="${ui.micTested ? "row-icon-ok" : ""}">${icon(ui.micTested ? "circle-check" : "mic")}</span>
+        <span class="${micState === "heard" ? "row-icon-ok" : micState === "silent" ? "danger-icon" : ""}">${icon(micState === "heard" ? "circle-check" : micState === "silent" ? "triangle-alert" : "mic")}</span>
         <div class="grow">
           <span class="row-title">Microphone</span>
-          <span class="row-sub">${
-            ui.micTestMessage
-              ? escapeHtml(ui.micTestMessage)
-              : hasModel
-                ? "Say something to check it"
-                : "Add a speech model first"
-          }</span>
+          <span class="row-sub">${escapeHtml(micSub)}</span>
+          ${renderMicTestMeter(ui)}
+          ${renderOtherMicrophones(snapshot, ui)}
         </div>
-        <button class="btn btn-sm${hasModel ? " btn-primary" : ""}" data-action="first-run-mic"${hasModel ? "" : " disabled"}>Test</button>
+        <button class="btn btn-sm${hasModel ? " btn-primary" : ""}" data-action="first-run-mic"${hasModel && micState !== "listening" ? "" : " disabled"}>${micState === "listening" ? "Listening" : "Test"}</button>
       </div>
     </div>`;
   }
@@ -255,7 +434,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
 
 function renderListPage(snapshot: AppSnapshotDto): string {
   const q = snapshot.queue;
-  const showActive = q.status === "running" || q.status === "paused" || q.status === "queued";
+  const showActive = q.status === "running" || q.status === "paused" || q.status === "queued" || q.status === "failed";
   const activeId = activeJobSummary(snapshot)?.job_id ?? null;
   const otherJobs = snapshot.jobs.filter((j) => !(showActive && j.job_id === activeId));
 
@@ -269,8 +448,8 @@ function renderListPage(snapshot: AppSnapshotDto): string {
         (job) => `<button class="row" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
           ${voiceRibbonSvg(job.job_id, 12, "ribbon row-ribbon")}
           <div class="grow">
-            <span class="row-title">${escapeHtml(job.interview_id)}</span>
-            <span class="row-sub">${escapeHtml(jobStatusText(job))}</span>
+            <span class="row-title">${escapeHtml(jobDisplayName(job))}</span>
+            <span class="row-sub">${escapeHtml(jobStatusText(job, snapshot))}</span>
           </div>
           <span class="row-chevron">${icon("chevron-right")}</span>
         </button>`,
@@ -287,7 +466,7 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const lastFmt = job.last_export_format ?? snapshot.settings.last_export_format;
   const ready = job.has_raw_transcript;
 
-  return `${renderSheetHead(job.interview_id, "back")}
+  return `${renderSheetHead(jobDisplayName(job), "back")}
     <div class="sheet-ribbon">${voiceRibbonSvg(job.job_id, 48, "ribbon")}</div>
     ${ready ? renderSplitExportButton(lastFmt) : ""}
     ${
@@ -434,7 +613,32 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
       ? `<span class="row-error">${escapeHtml(ui.shortcutError)}</span>`
       : "";
 
+  const micLabel = s.input_device?.trim() || "Windows default";
+  const micState = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
+  const micSub =
+    micState === "listening"
+      ? "Listening for 4 seconds. Say a few words"
+      : ui.micTestMessage ?? micLabel;
+  const jobsBytes = snapshot.jobs_bytes ?? 0;
+
   return `${renderSheetHead("Settings")}
+    <p class="section-label">Microphone</p>
+    <div class="plate plate-stack">
+      <button class="row" data-action="menu-mic">
+        <div class="grow">Input device</div>
+        <span class="row-value">${escapeHtml(micLabel)}</span>
+        <span class="row-chevron">${icon("chevron-down")}</span>
+      </button>
+      <div class="row">
+        <div class="grow">
+          <span class="row-title">Check microphone</span>
+          <span class="row-sub">${escapeHtml(micSub)}</span>
+          ${renderMicTestMeter(ui)}
+          ${renderOtherMicrophones(snapshot, ui)}
+        </div>
+        <button class="btn btn-sm" data-action="test-mic"${micState === "listening" ? " disabled" : ""}>${micState === "listening" ? "Listening" : "Test"}</button>
+      </div>
+    </div>
     <p class="section-label">Shortcuts</p>
     <div class="plate plate-stack">
       <div class="row">
@@ -486,7 +690,7 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
       </button>
       <button class="row" data-action="go-storage">
         <div class="grow">Storage</div>
-        <span class="row-value">${escapeHtml(formatBytes(snapshot.jobs.length * 1024 * 1024))}</span>
+        <span class="row-value">${escapeHtml(formatBytes(jobsBytes))}</span>
         <span class="row-chevron">${icon("chevron-right")}</span>
       </button>
     </div>
@@ -537,20 +741,23 @@ function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const installedModelsBytes = ui.models
     .filter((m) => m.installed)
     .reduce((sum, m) => sum + m.size, 0);
+  const interviewsBytes = snapshot.jobs_bytes ?? 0;
   const interviewsCount = snapshot.jobs.length;
-  const totalBytes = installedModelsBytes;
-  const modelsPct = totalBytes > 0 ? 100 : 0;
+  const totalBytes = interviewsBytes + installedModelsBytes;
+  const interviewsPct = totalBytes > 0 ? Math.round((interviewsBytes / totalBytes) * 100) : 0;
+  const modelsPct = totalBytes > 0 ? Math.round((installedModelsBytes / totalBytes) * 100) : 0;
 
   return `${renderSheetHead("Storage", "back")}
-    <h2 class="big-stat">${totalBytes > 0 ? escapeHtml(formatBytes(totalBytes)) : escapeHtml(pluralize(interviewsCount, "interview"))}</h2>
+    <h2 class="big-stat">${escapeHtml(formatBytes(totalBytes))}</h2>
     <p class="big-sub">Everything Talaris keeps on this PC</p>
     <div class="plate plate-stack">
       <div class="row">
         <div class="grow">
           <span class="row-title">Interviews</span>
           <span class="row-sub">${escapeHtml(pluralize(interviewsCount, "interview"))} stored locally</span>
+          <div class="memory panel-model-mem"><i style="width:${interviewsPct}%"></i></div>
         </div>
-        <span class="row-value">${escapeHtml(String(interviewsCount))}</span>
+        <span class="row-value">${escapeHtml(formatBytes(interviewsBytes))}</span>
       </div>
       <div class="row">
         <div class="grow">
@@ -570,10 +777,19 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;
   const problem = ui.problemMessage || rec.problem;
+  const stoppedPart = ui.stoppedPart ?? null;
 
-  if (problem) {
-    const isNoMic = problem.toLowerCase().includes("no microphone");
-    const heading = isNoMic ? "No microphone was found" : "The microphone stopped responding";
+  if (stoppedPart) {
+    html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
+      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(`The microphone stopped at ${stoppedPart.stoppedAtText}`)}</div>
+      <p class="notice-copy">${escapeHtml(`Everything up to then is saved. The rest becomes ${stoppedPart.nextName}.`)}</p>
+      <div class="actions notice-actions">
+        <button class="btn btn-sm btn-primary" data-action="record-part-2" data-part-name="${escapeHtml(stoppedPart.nextName)}">Record part 2</button>
+        <button class="btn btn-sm" data-action="change-mic">Change microphone</button>
+      </div>
+    </div>`;
+  } else if (problem) {
+    const heading = problemHeading(problem);
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
       <p class="notice-copy">${escapeHtml(problem)}</p>
@@ -593,6 +809,16 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       <div class="actions notice-actions">
         <button class="btn btn-sm btn-primary" data-action="recover-job" data-job-id="${escapeHtml(item.job_id)}">Recover it</button>
         <button class="btn btn-sm" data-action="dismiss-recovery">Not now</button>
+      </div>
+    </div>`;
+  } else if (snapshot.queue.status === "failed") {
+    const reason =
+      snapshot.queue.last_error_message ?? describeTranscriptionError(snapshot.queue.last_error);
+    html += `<div class="glass notice" role="alert" data-glass-piece="notice-failed" data-glass-kind="notice">
+      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(problemHeading(reason))}</div>
+      <p class="notice-copy">${escapeHtml(reason)}</p>
+      <div class="actions notice-actions">
+        <button class="btn btn-sm btn-primary" data-action="queue-resume">Go on</button>
       </div>
     </div>`;
   } else if (rec.saved_banner && !ui.savedDismissed) {
@@ -616,7 +842,8 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
 function renderLatestChip(snapshot: AppSnapshotDto, ui: PanelUiState, view: PanelTab | PanelSubpage): string {
   if (view !== "rec") return "";
   if (isFirstRun(snapshot, ui)) return "";
-  if (ui.problemMessage || snapshot.recording.problem || snapshot.recovery.length > 0) return "";
+  if (ui.stoppedPart || ui.problemMessage || snapshot.recording.problem || snapshot.recovery.length > 0) return "";
+  if (snapshot.queue.status === "failed") return "";
   if (snapshot.recording.saved_banner && !ui.savedDismissed) return "";
   if (ui.dropping) return "";
 
@@ -636,8 +863,8 @@ function renderLatestChip(snapshot: AppSnapshotDto, ui: PanelUiState, view: Pane
 
   return `<div class="glass chip" data-glass-piece="chip-latest" data-glass-kind="chip">
     <div class="chip-main">
-      <span class="chip-title">${escapeHtml(latest.interview_id)}</span>
-      <span class="chip-sub">${escapeHtml(jobStatusText(latest))}</span>
+      <span class="chip-title">${escapeHtml(jobDisplayName(latest))}</span>
+      <span class="chip-sub">${escapeHtml(jobStatusText(latest, snapshot))}</span>
     </div>
     ${actionBtn}
     <button class="round round-sm" data-action="open-job" data-job-id="${escapeHtml(latest.job_id)}" aria-label="Open this interview" title="Open this interview">${icon("chevron-right")}</button>
@@ -664,6 +891,15 @@ function renderMenu(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     body = LANGUAGE_OPTIONS.map(
       (opt) => `<button role="menuitem" data-action="set-language" data-language="${opt.code}">${current === opt.code ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}${escapeHtml(opt.label)}</button>`,
     ).join("");
+  } else if (ui.menu === "mic") {
+    const current = snapshot.settings.input_device ?? "";
+    const devices = ui.inputDevices ?? [];
+    body = `<button role="menuitem" data-action="set-input-device" data-device="">${current === "" ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}Windows default</button>`;
+    body += devices
+      .map(
+        (d) => `<button role="menuitem" data-action="set-input-device" data-device="${escapeHtml(d.name)}">${current === d.name ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}${escapeHtml(d.name)}</button>`,
+      )
+      .join("");
   }
 
   return `<div class="glass thick menu panel-menu" role="menu" data-glass-piece="menu-${ui.menu}" data-glass-kind="menu" style="${ui.menuStyle}">${body}</div>`;

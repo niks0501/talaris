@@ -41,6 +41,8 @@ pub struct Settings {
     pub last_export_format: ExportFormat,
     #[serde(default = "default_desktop_glass")]
     pub desktop_glass: bool,
+    #[serde(default)]
+    pub input_device: Option<String>,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             notes_folder: String::new(),
             last_export_format: ExportFormat::Docx,
             desktop_glass: true,
+            input_device: None,
         }
     }
 }

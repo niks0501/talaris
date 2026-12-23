@@ -2432,6 +2432,44 @@ mark {
   width: 90px;
 }
 
+.mic-meter {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  overflow: hidden;
+  margin-top: var(--space-xs);
+}
+
+.mic-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--selected);
+  transform-origin: left center;
+}
+
+.mic-meter.is-ok > i {
+  background: var(--ok);
+}
+
+.mic-meter.is-warn > i {
+  background: var(--warn);
+}
+
+.mic-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+.rev-margin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
 .rev-toast {
   position: absolute;
   left: 50%;

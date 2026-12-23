@@ -32,6 +32,9 @@ pub struct Transcription {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
     pub interview_id: String,
+    /// Human-readable name shown in the interface; folder ID and `interview_id` stay unchanged.
+    #[serde(default)]
+    pub display_name: Option<String>,
     /// Speaker label used in the transcript to the code that stands for them.
     #[serde(default)]
     pub participant_codes: BTreeMap<String, String>,
@@ -39,6 +42,22 @@ pub struct Manifest {
     pub last_export_format: Option<ExportFormat>,
     #[serde(default)]
     pub transcription: Option<Transcription>,
+}
+
+/// Display names stay readable and local; they never change the folder ID or participant codes.
+fn check_display_name(value: &str) -> Result<()> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 80 {
+        return Err(Error::Invalid(
+            "An interview name must be 1 to 80 characters".into(),
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::Invalid(
+            "An interview name cannot contain control characters".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Codes leave the computer in quotes, so they are short and have no spaces,
@@ -60,12 +79,21 @@ impl Manifest {
         }
         let manifest = Self {
             interview_id: interview_id.to_string(),
+            display_name: None,
             participant_codes: BTreeMap::new(),
             last_export_format: None,
             transcription: None,
         };
         manifest.save(job_dir)?;
         Ok(manifest)
+    }
+
+    pub fn name(&self) -> &str {
+        self.display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.interview_id)
     }
 
     pub fn load(job_dir: &Path) -> Result<Self> {
@@ -84,6 +112,9 @@ impl Manifest {
 
     pub fn save(&self, job_dir: &Path) -> Result<()> {
         check_code("The interview ID", &self.interview_id, 40, " -_")?;
+        if let Some(name) = &self.display_name {
+            check_display_name(name)?;
+        }
         for code in self.participant_codes.values() {
             check_code("A participant code", code, 12, "-_")?;
         }
@@ -144,5 +175,31 @@ mod tests {
         manifest.participant_codes.insert("1".into(), "P03".into());
         manifest.save(dir.path()).unwrap();
         assert_eq!(Manifest::load(dir.path()).unwrap(), manifest);
+    }
+
+    /// Intent: old manifests without `display_name` load unchanged, and renaming
+    /// updates only `display_name` while keeping `interview_id`.
+    #[test]
+    fn old_manifest_loads_and_display_name_can_be_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(MANIFEST_FILE),
+            r#"{"interview_id":"INT-1234","participant_codes":{}}"#,
+        )
+        .unwrap();
+        let old = Manifest::load(dir.path()).unwrap();
+        assert_eq!(old.display_name, None);
+        assert_eq!(old.name(), "INT-1234");
+
+        let renamed = Manifest::update(dir.path(), |m| {
+            m.display_name = Some("Interview 02, part 2".into());
+        })
+        .unwrap();
+        assert_eq!(renamed.interview_id, "INT-1234");
+        assert_eq!(renamed.name(), "Interview 02, part 2");
+
+        let mut bad = renamed;
+        bad.display_name = Some("   ".into());
+        assert!(bad.save(dir.path()).is_err());
     }
 }

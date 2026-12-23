@@ -435,6 +435,12 @@ fn main() {
             commands::move_words,
             commands::add_highlight,
             commands::set_highlight_checked,
+            commands::remove_highlight,
+            commands::restore_highlight,
+            commands::rename_job,
+            commands::list_input_devices,
+            commands::test_microphone,
+            commands::play_from,
             commands::replay_mark,
             commands::replay_boundary,
             commands::stop_playback,
@@ -451,6 +457,9 @@ fn main() {
             commands::open_job_folder,
         ])
         .setup(move |app| {
+            if let Some(state) = app.try_state::<AppState>() {
+                commands::install_completion_notifier(app.handle().clone(), &state);
+            }
             build_tray(app.handle())?;
             if let Err(err) =
                 register_shortcuts_with_rollback(app.handle(), &initial_wake, &initial_mark, None)

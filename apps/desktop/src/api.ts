@@ -4,7 +4,9 @@ import type {
   AppSnapshotDto,
   CopyResultDto,
   ExportFormat,
+  InputDeviceInfoDto,
   JobDetailDto,
+  MicTestResultDto,
   ModelInfoDto,
   QueueMode,
   RecordingStatusDto,
@@ -59,7 +61,19 @@ export const api = {
     invoke<JobDetailDto>("add_highlight", { jobId, first, last, checked }),
   setHighlightChecked: (jobId: string, index: number, checked: boolean) =>
     invoke<JobDetailDto>("set_highlight_checked", { jobId, index, checked }),
+  removeHighlight: (jobId: string, index: number) =>
+    invoke<JobDetailDto>("remove_highlight", { jobId, index }),
+  restoreHighlight: (jobId: string, index: number, first: number, last: number, checked: boolean) =>
+    invoke<JobDetailDto>("restore_highlight", { jobId, index, first, last, checked }),
+  renameJob: (jobId: string, name: string) =>
+    invoke<JobDetailDto>("rename_job", { jobId, name }),
 
+  listInputDevices: () => invoke<InputDeviceInfoDto[]>("list_input_devices"),
+  testMicrophone: (deviceName?: string | null) =>
+    invoke<MicTestResultDto>("test_microphone", { deviceName: deviceName ?? null }),
+
+  playFrom: (jobId: string, startMs: number) =>
+    invoke<void>("play_from", { jobId, startMs }),
   replayMark: (jobId: string, markMs: number) =>
     invoke<void>("replay_mark", { jobId, markMs }),
   replayBoundary: (jobId: string, turn: number) =>
@@ -108,5 +122,11 @@ export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) {
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (bytes >= 1024 * 1024) {
+    return `${Math.round(bytes / (1024 * 1024))} MB`;
+  }
+  if (bytes > 0) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return "0 KB";
 }

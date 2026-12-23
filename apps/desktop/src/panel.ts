@@ -49,9 +49,13 @@ const ui: PanelUiState = {
   pendingCopyQuoteIndex: null,
   models: [],
   modelsLoaded: false,
+  inputDevices: [],
   firstRunDismissed: false,
   micTested: false,
   micTestMessage: null,
+  micTestState: "idle",
+  micTestPeak: 0,
+  stoppedPart: null,
   dropping: false,
   menu: null,
   menuStyle: "",
@@ -160,6 +164,44 @@ async function refreshModels(): Promise<void> {
     render();
   } catch {
     ui.modelsLoaded = true;
+  }
+}
+
+async function refreshInputDevices(): Promise<void> {
+  try {
+    ui.inputDevices = await api.listInputDevices();
+    render();
+  } catch {
+    ui.inputDevices = [];
+  }
+}
+
+async function runMicrophoneTest(): Promise<void> {
+  if (!snapshot) return;
+  ui.micTestState = "listening";
+  ui.micTestPeak = 0;
+  ui.micTestMessage = "Listening for 4 seconds. Say a few words";
+  render();
+  try {
+    await refreshInputDevices();
+    const res = await api.testMicrophone(snapshot.settings.input_device ?? null);
+    ui.micTestPeak = res.peak;
+    if (res.heard) {
+      ui.micTested = true;
+      ui.micTestState = "heard";
+      ui.micTestMessage = "Talaris hears you";
+      showToast({ message: "Talaris hears you", iconName: "circle-check" });
+    } else {
+      ui.micTested = false;
+      ui.micTestState = "silent";
+      ui.micTestMessage = "No sound yet. Try another microphone or check it is not muted.";
+      render();
+    }
+  } catch (e) {
+    ui.micTested = false;
+    ui.micTestState = "silent";
+    ui.micTestMessage = String(e);
+    render();
   }
 }
 
@@ -297,7 +339,8 @@ async function handleAction(el: HTMLElement): Promise<void> {
   const action = el.dataset.action;
   if (!action || !snapshot) return;
 
-  if (action === "menu-fmt" || action === "menu-job" || action === "menu-lang") {
+  if (action === "menu-fmt" || action === "menu-job" || action === "menu-lang" || action === "menu-mic") {
+    if (action === "menu-mic") void refreshInputDevices();
     const kind = action.replace("menu-", "") as NonNullable<PanelMenuKind>;
     openMenu(kind, el);
     return;
@@ -311,7 +354,10 @@ async function handleAction(el: HTMLElement): Promise<void> {
     ui.savedDismissed = true;
     ui.capturingShortcut = null;
     ui.shortcutError = null;
-    if (ui.tab === "set") void refreshModels();
+    if (ui.tab === "set") {
+      void refreshModels();
+      void refreshInputDevices();
+    }
     render();
     return;
   }
@@ -324,15 +370,17 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "start-record") {
+  if (action === "start-record" || action === "record-part-2") {
     if (ui.recordTransitionInFlight || Date.now() < stopCooldownUntil) return;
+    const partName = action === "record-part-2" ? el.dataset.partName : undefined;
     ui.recordTransitionInFlight = true;
     ui.problemMessage = null;
+    ui.stoppedPart = null;
     ui.savedDismissed = true;
     ui.firstRunDismissed = true;
     render();
     try {
-      const next = await api.startRecording();
+      const next = await api.startRecording(partName);
       setSnapshot(next);
     } catch (e) {
       ui.problemMessage = String(e);
@@ -350,15 +398,36 @@ async function handleAction(el: HTMLElement): Promise<void> {
     try {
       const next = await api.stopRecording();
       ui.savedDismissed = false;
+      ui.stoppedPart = null;
       setSnapshot(next);
     } catch (e) {
-      ui.problemMessage = String(e);
+      const msg = String(e);
+      const match = /^The microphone stopped at ([0-9:]+)\.[\s\S]*?becomes (.+)\.?$/i.exec(msg.trim());
+      if (match) {
+        ui.stoppedPart = {
+          interviewName: match[2].replace(/\.$/, ""),
+          stoppedAtText: match[1],
+          nextName: match[2].replace(/\.$/, ""),
+        };
+      } else {
+        ui.problemMessage = msg;
+      }
       render();
     } finally {
       stopCooldownUntil = Date.now() + 700;
       ui.recordTransitionInFlight = false;
       render();
     }
+    return;
+  }
+
+  if (action === "change-mic") {
+    ui.stoppedPart = null;
+    ui.problemMessage = null;
+    ui.tab = "set";
+    ui.sub = [];
+    void refreshInputDevices();
+    render();
     return;
   }
 
@@ -480,6 +549,15 @@ async function handleAction(el: HTMLElement): Promise<void> {
   if (action === "set-language") {
     const language = el.dataset.language ?? "auto";
     await saveSettingsNow({ language });
+    return;
+  }
+
+  if (action === "set-input-device") {
+    const raw = el.dataset.device ?? "";
+    const input_device = raw.trim() ? raw.trim() : null;
+    ui.micTestState = "idle";
+    ui.micTestMessage = null;
+    await saveSettingsNow({ input_device });
     return;
   }
 
@@ -614,11 +692,8 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "first-run-mic") {
-    ui.firstRunDismissed = true;
-    ui.micTested = true;
-    ui.micTestMessage = "Ready to record";
-    showToast({ message: "Ready to record", iconName: "circle-check" });
+  if (action === "first-run-mic" || action === "test-mic") {
+    await runMicrophoneTest();
     return;
   }
 
@@ -653,6 +728,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
 async function init(): Promise<void> {
   setSnapshot(await api.getSnapshot());
   void refreshModels();
+  void refreshInputDevices();
 
   const stopGlassObserver = observeGlassPieces(root!);
 

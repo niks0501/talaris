@@ -36,6 +36,14 @@ pub fn boundary_window(boundary_ms: u64, total_ms: u64) -> Window {
     around(boundary_ms, BOUNDARY_PAD_MS, BOUNDARY_PAD_MS, total_ms)
 }
 
+/// From `start_ms` to the end of the interview, for continuous playback.
+pub fn full_window(start_ms: u64, total_ms: u64) -> Window {
+    Window {
+        start_ms: start_ms.min(total_ms),
+        end_ms: total_ms,
+    }
+}
+
 /// Sound in progress. Dropping it stops playback.
 pub struct Playback {
     player: Player,
@@ -102,5 +110,31 @@ mod tests {
         assert_eq!(window(500, 11_000), (0, 2_500));
         assert_eq!(window(10_000, 11_000), (8_000, 11_000));
         assert_eq!(review.boundary_ms(1), None);
+    }
+
+    /// Intent: the player plays the whole interview from any point and clamps past the end.
+    #[test]
+    fn full_window_plays_from_start_to_end() {
+        assert_eq!(
+            full_window(0, 60_000),
+            Window {
+                start_ms: 0,
+                end_ms: 60_000
+            }
+        );
+        assert_eq!(
+            full_window(12_500, 60_000),
+            Window {
+                start_ms: 12_500,
+                end_ms: 60_000
+            }
+        );
+        assert_eq!(
+            full_window(99_000, 60_000),
+            Window {
+                start_ms: 60_000,
+                end_ms: 60_000
+            }
+        );
     }
 }
