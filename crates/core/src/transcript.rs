@@ -925,12 +925,15 @@ impl Review {
                             .fixes
                             .iter()
                             .any(|fx| is_temp_marker_moment(pm, fx, &self.words));
-                        if !is_current_temp
-                            && !is_sibling_temp
-                            && !carried_saved_pending.iter().any(|e| {
-                                e.first == pm.first && e.last == pm.last && e.source == pm.source
-                            })
-                        {
+                        let composed_end = fix_first + was.len();
+                        let already_saved = carried_saved_pending.iter().any(|e| {
+                            e.source == pm.source
+                                && ((e.first == pm.first && e.last == pm.last)
+                                    || (!overlapping.is_empty()
+                                        && e.first < composed_end
+                                        && e.last >= fix_first))
+                        });
+                        if !is_current_temp && !is_sibling_temp && !already_saved {
                             carried_saved_pending.push(pm.clone());
                         }
                     }
@@ -1127,7 +1130,7 @@ impl Review {
                     .iter()
                     .any(|sp| sp.first < restored_end && sp.last >= fix.first);
                 self.pending_moments.retain(|pm| {
-                    if has_saved_in_restored && pm.first >= fix.first && pm.last <= fix.last {
+                    if has_saved_in_restored && pm.first <= fix.last && pm.last >= fix.first {
                         return false;
                     }
                     !is_temp_marker_moment(pm, &fix, &self.words)

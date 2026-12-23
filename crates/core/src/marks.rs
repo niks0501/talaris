@@ -485,23 +485,26 @@ mod tests {
             Some(ResumeTarget::LastRead(5))
         );
 
-        // Replacing the whole 6-word turn with one marker or one ordinary word,
-        // syncing and undoing must restore the exact 4-word run (1..=4), not 0..=5.
-        for replacement in ["[inaudible]", "fixed"] {
+        // Clear neighbors must stay outside the restored bounds so locking 1..=4
+        // advances Continue after whole, partial, or retyped replacements.
+        let base_words = review.words.clone();
+        for (start, end, edits) in [
+            (0, 5, &["[inaudible]"][..]),
+            (0, 5, &["fixed"][..]),
+            (0, 5, &["fixed", "changed"][..]),
+            (0, 2, &["fixed"][..]),
+        ] {
             let mut r = Review {
-                words: vec![
-                    make_word("clear", 0, 200, 0, Some(0.95)),
-                    make_word("one", 300, 500, 0, Some(0.10)),
-                    make_word("two", 600, 800, 0, Some(0.20)),
-                    make_word("three", 900, 1100, 0, Some(0.30)),
-                    make_word("four", 1200, 1400, 0, Some(0.40)),
-                    make_word("end", 1500, 1700, 0, Some(0.95)),
-                ],
+                words: base_words.clone(),
                 ..Review::default()
             };
             sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
-            let fx = r.replace_words(0, 5, replacement).unwrap();
+            let mut fx = r.replace_words(start, end, edits[0]).unwrap();
             sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            for next in &edits[1..] {
+                fx = r.replace_words(start, start, next).unwrap();
+                sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
+            }
             r.undo_fix(fx[0]).unwrap();
             sync_pending_moments(&mut r, &[], DEFAULT_UNCLEAR_THRESHOLD);
             assert_eq!(r.pending_moments.len(), 1);
