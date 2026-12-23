@@ -1023,8 +1023,20 @@ mod tests {
 
         let root2 = tmp.path().join("jobs_link_check");
         fs::create_dir_all(&root2).unwrap();
-        assert!(check_import_clashes(&linked_src, &[]).is_err());
-        assert!(import_interview_folder(&linked_src, &root2, &[], &[]).is_err());
+        let clash_err = check_import_clashes(&linked_src, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            clash_err.contains("refused to access linked path"),
+            "unexpected preflight error: {clash_err}"
+        );
+        let import_err = import_interview_folder(&linked_src, &root2, &[], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            import_err.contains("refused to access linked path"),
+            "unexpected preflight error: {import_err}"
+        );
         assert_eq!(fs::read_dir(&root2).unwrap().count(), 0);
 
         let nested_src = tmp.path().join("nested_link_src");
@@ -1045,7 +1057,13 @@ mod tests {
 
         let root3 = tmp.path().join("jobs_nested_link_check");
         fs::create_dir_all(&root3).unwrap();
-        assert!(import_interview_folder(&nested_src, &root3, &[], &[]).is_err());
+        let nested_err = import_interview_folder(&nested_src, &root3, &[], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            nested_err.contains("refused to copy linked entry"),
+            "unexpected staging copy error: {nested_err}"
+        );
         assert_eq!(fs::read_dir(&root3).unwrap().count(), 0);
     }
 }

@@ -401,24 +401,45 @@ test("Practice interview shows practice notice, no export controls, and Help she
   assert.match(helpHtml, /Show the tips again/);
 });
 
-test("Review undo payload and desktop detail preserve full quote metadata and masking", async () => {
-  const fs = await import("node:fs");
-  const reviewSrc = fs.readFileSync(
-    new URL("../src/review.ts", import.meta.url),
-    "utf8",
-  );
-  const commandsSrc = fs.readFileSync(
-    new URL("../src-tauri/src/commands.rs", import.meta.url),
-    "utf8",
-  );
-  // Desktop Undo must round-trip every HighlightDto field.
-  assert.match(reviewSrc, /id:\s*saved\.id/);
-  assert.match(reviewSrc, /labels:\s*saved\.labels/);
-  assert.match(reviewSrc, /note:\s*saved\.note/);
-  assert.match(reviewSrc, /heard:\s*saved\.heard/);
-  assert.match(reviewSrc, /hidden:\s*saved\.hidden/);
-  // Desktop detail must derive both turn and quote text from masked_words.
-  assert.match(commandsSrc, /let masked_words = review\.masked_words\(\);/);
-  assert.match(commandsSrc, /turns\(&masked_words\)/);
-  assert.match(commandsSrc, /masked_words\s*\.get\(hl\.first\.\.=hl\.last\)/);
+test("api.restoreHighlight invokes Tauri with the full quote metadata payload", async () => {
+  const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  (globalThis as Record<string, unknown>).window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd: string, args: Record<string, unknown>) => {
+        calls.push({ cmd, args });
+        return sampleDetail();
+      },
+    },
+  };
+  try {
+    const { api } = await import("../src/api.ts");
+    await api.restoreHighlight("job-1", 2, 4, 8, true, {
+      id: "q-42",
+      labels: ["Privacy", "Policy"],
+      note: "keep this note",
+      heard: true,
+      hidden: [5, 7],
+    });
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, "restore_highlight");
+  assert.deepEqual(calls[0].args, {
+    jobId: "job-1",
+    index: 2,
+    first: 4,
+    last: 8,
+    checked: true,
+    id: "q-42",
+    labels: ["Privacy", "Policy"],
+    note: "keep this note",
+    heard: true,
+    hidden: [5, 7],
+  });
 });

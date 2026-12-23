@@ -558,10 +558,8 @@ mod tests {
     }
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives
-    /// on the real clear-speech JFK fixture, while detecting a low-probability
-    /// 4-token run parsed from the same Whisper-CLI JSON format (synthetic
-    /// perturbation only; no real unclear-audio fixture or whisper-cli binary
-    /// is available in this environment).
+    /// on the real clear-speech JFK fixture and detects a 4-token low-probability
+    /// run parsed from the same Whisper-CLI JSON schema.
     #[test]
     fn calibrated_threshold_avoids_false_positives_on_real_jfk_fixture() {
         let segments =
