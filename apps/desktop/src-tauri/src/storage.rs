@@ -78,7 +78,10 @@ pub fn bundled_speech_dir() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
-    for candidate in [exe_dir.join("speech"), exe_dir.join("resources").join("speech")] {
+    for candidate in [
+        exe_dir.join("speech"),
+        exe_dir.join("resources").join("speech"),
+    ] {
         if candidate.is_dir() && preflight_no_network(&candidate).is_ok() {
             return Some(candidate);
         }
