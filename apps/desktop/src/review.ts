@@ -58,6 +58,7 @@ let dragStartX = 0;
 let dragStartY = 0;
 let dragWasMoved = false;
 let suppressNextThemeClick = false;
+let lastSavedFolderPath = "";
 const initializedAiJobs = new Set<string>();
 const playPositions = new Map<string, number>();
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -212,6 +213,8 @@ async function openThemeTableView(): Promise<void> {
   ts.renamingThemeKey = null;
   ts.newThemePrompt = null;
   ts.drag = null;
+  ts.proofPackOpen = false;
+  ts.saveError = null;
   ts.viewportWidth = window.innerWidth || 1280;
   render();
   try {
@@ -222,6 +225,62 @@ async function openThemeTableView(): Promise<void> {
     showError(String(e));
   } finally {
     ts.loading = false;
+    render();
+  }
+}
+
+async function runThemeSave(
+  format: "docx" | "csv" | "pack",
+  destPath: string,
+  wordsMode: "spoken" | "trimmed",
+  saveAsCopy: boolean,
+): Promise<void> {
+  const ts = getThemeState();
+  ts.saveBusy = true;
+  render();
+  try {
+    const result =
+      format === "docx"
+        ? await api.exportThemeTableDocx(destPath, wordsMode, saveAsCopy)
+        : format === "csv"
+          ? await api.exportThemeTableCsv(destPath, wordsMode, saveAsCopy)
+          : await api.exportDefenseProofPack(destPath, wordsMode, saveAsCopy);
+    if (result.ok) {
+      ts.saveError = null;
+      ts.proofPackOpen = false;
+      lastSavedFolderPath = result.folder_path;
+      const message =
+        format === "docx"
+          ? `Saved in the ${result.folder_name} folder`
+          : `${result.file_name} is saved in the ${result.folder_name} folder`;
+      showToast({
+        message,
+        iconName: "folder",
+        actionLabel: "Open folder",
+        actionId: "tt-open-saved-folder",
+      });
+    } else {
+      ts.proofPackOpen = false;
+      ts.saveError = {
+        kind: result.error_kind ?? "other",
+        format,
+        destPath,
+        wordsMode,
+        fileName: result.file_name,
+        message: result.error_message ?? `Could not save ${result.file_name}. Nothing in Talaris changed.`,
+      };
+    }
+  } catch (e) {
+    ts.saveError = {
+      kind: "other",
+      format,
+      destPath,
+      wordsMode,
+      fileName: format === "docx" ? "Theme table.docx" : format === "csv" ? "Theme table.csv" : "Defense proof pack",
+      message: String(e),
+    };
+  } finally {
+    ts.saveBusy = false;
     render();
   }
 }
@@ -846,6 +905,83 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
   if (action === "open-theme-table") {
     await openThemeTableView();
+    return;
+  }
+
+  if (action === "tt-menu-save") {
+    toggleMenu({ type: "tt-save" }, el);
+    return;
+  }
+
+  if (action === "tt-save-word") {
+    ui.menu = null;
+    const dest = await save({
+      defaultPath: "Theme table.docx",
+      filters: [{ name: "Word document", extensions: ["docx"] }],
+    });
+    if (typeof dest !== "string") return;
+    await runThemeSave("docx", dest, getThemeState().wordsMode, false);
+    return;
+  }
+
+  if (action === "tt-save-csv") {
+    ui.menu = null;
+    const dest = await save({
+      defaultPath: "Theme table.csv",
+      filters: [{ name: "Excel CSV", extensions: ["csv"] }],
+    });
+    if (typeof dest !== "string") return;
+    await runThemeSave("csv", dest, getThemeState().wordsMode, false);
+    return;
+  }
+
+  if (action === "tt-open-proof-pack") {
+    ui.menu = null;
+    ui.aiOpen = false;
+    ui.helpOpen = false;
+    ui.matchAsideOpen = false;
+    getThemeState().proofPackOpen = true;
+    render();
+    return;
+  }
+
+  if (action === "tt-close-proof-pack") {
+    getThemeState().proofPackOpen = false;
+    render();
+    return;
+  }
+
+  if (action === "tt-save-pack") {
+    const dest = await open({ directory: true });
+    if (typeof dest !== "string") return;
+    await runThemeSave("pack", dest, getThemeState().wordsMode, false);
+    return;
+  }
+
+  if (action === "tt-save-retry") {
+    const err = getThemeState().saveError;
+    if (!err) return;
+    await runThemeSave(err.format, err.destPath, err.wordsMode, false);
+    return;
+  }
+
+  if (action === "tt-save-copy") {
+    const err = getThemeState().saveError;
+    if (!err) return;
+    await runThemeSave(err.format, err.destPath, err.wordsMode, true);
+    return;
+  }
+
+  if (action === "tt-save-error-dismiss") {
+    getThemeState().saveError = null;
+    render();
+    return;
+  }
+
+  if (action === "tt-open-saved-folder") {
+    if (lastSavedFolderPath) {
+      await api.openSavedFolder(lastSavedFolderPath).catch((e) => showError(String(e)));
+    }
     return;
   }
 
@@ -1976,6 +2112,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (ui.aiOpen) {
       ui.matchAsideOpen = false;
       ui.helpOpen = false;
+      if (ui.themeTable) ui.themeTable.proofPackOpen = false;
       syncAiSelection();
     }
     render();
@@ -2486,6 +2623,11 @@ root.addEventListener("keydown", (ev) => {
     }
     if (ui.menu) {
       ui.menu = null;
+      render();
+      return;
+    }
+    if (ui.themeTable?.proofPackOpen) {
+      ui.themeTable.proofPackOpen = false;
       render();
       return;
     }

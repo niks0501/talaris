@@ -50,6 +50,7 @@ const DEFAULT_LOGOS: ReviewLogos = { light: "", dark: "" };
 
 export type ReviewMenuKind =
   | { type: "fmt" }
+  | { type: "tt-save" }
   | { type: "more" }
   | { type: "speaker"; turnIndex: number }
   | {
@@ -245,12 +246,19 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   }
 
   if (ui.view === "themes") {
+    const hasRows = Boolean(ui.themeTable?.table && ui.themeTable.table.rows.length > 0);
+    const busy = Boolean(ui.themeTable?.saveBusy);
+    const saveDisabled = !hasRows || busy ? " disabled" : "";
     return `<div class="rev-bar">
       <div class="glass rev-cap">
         <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
       </div>
       <span class="grow"></span>
       <div class="glass rev-cap">${helpButton}</div>
+      <div class="split rev-split">
+        <button class="btn btn-primary" data-action="tt-save-word"${saveDisabled}>Save as Word</button>
+        <button class="btn btn-primary" data-action="tt-menu-save" aria-label="Other ways to save" title="Other ways to save" aria-expanded="${ui.menu?.type === "tt-save"}"${saveDisabled}>${icon("chevron-down")}</button>
+      </div>
     </div>`;
   }
 
@@ -971,7 +979,10 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   if (!ui.menu) return "";
   let body = "";
 
-  if (ui.menu.type === "fmt") {
+  if (ui.menu.type === "tt-save") {
+    body = `<button role="menuitem" data-action="tt-save-csv">${icon("message-square-text")}<span>Save as Excel (.csv)</span></button>
+      <button role="menuitem" data-action="tt-open-proof-pack">${icon("audio-lines")}<span>Save defense proof pack</span></button>`;
+  } else if (ui.menu.type === "fmt") {
     const notesName = snapshot.settings.notes_folder
       ? snapshot.settings.notes_folder.split(/[\\/]/).pop() || snapshot.settings.notes_folder
       : "Choose folder";
@@ -1305,6 +1316,43 @@ export function renderMatchAside(snapshot: AppSnapshotDto, ui: ReviewUiState): s
   </aside>`;
 }
 
+function renderProofPackSheet(ui: ReviewUiState): string {
+  const ts = ui.themeTable;
+  if (ui.view !== "themes" || !ts?.proofPackOpen || !ts.table) return "";
+  const clipCount =
+    ts.table.clip_count ??
+    ts.table.rows.reduce((sum, r) => sum + r.quotes.filter((q) => q.has_audio).length, 0);
+  const totalMs = ts.table.total_clip_ms ?? 0;
+  const durationLabel = `${formatClock(totalMs)} of sound, hidden names silenced`;
+  const saveDisabled = ts.saveBusy ? " disabled" : "";
+  return `<aside class="glass thick rev-side" aria-label="Defense proof pack">
+    <div class="rev-side-head">
+      <h2>${icon("audio-lines")}<span>Defense proof pack</span></h2>
+      <button class="round round-sm" data-action="tt-close-proof-pack" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">
+      <div class="plate plate-stack">
+        <div class="warning">
+          ${icon("triangle-alert")}
+          <div class="grow">
+            <span class="row-title">The clips are your participants\u2019 real voices</span>
+            <span class="row-sub">Give them only to your panel, and check that your consent form allows it.</span>
+          </div>
+        </div>
+      </div>
+      <p class="section-label">In the folder</p>
+      <div class="plate plate-stack">
+        <div class="row">${icon("message-square-text")}<div class="grow"><span class="row-title">Theme table.docx</span><span class="row-sub">Each quote names its clip</span></div></div>
+        <div class="row">${icon("audio-lines")}<div class="grow"><span class="row-title">${escapeHtml(pluralize(clipCount, "sound clip"))}</span><span class="row-sub">${escapeHtml(durationLabel)}</span></div></div>
+      </div>
+    </div>
+    <div class="rev-side-footer">
+      <span class="grow"></span>
+      <button class="btn btn-primary" data-action="tt-save-pack"${saveDisabled}>Save proof pack</button>
+    </div>
+  </aside>`;
+}
+
 export function renderReviewHtml(
   snapshot: AppSnapshotDto,
   ui: ReviewUiState,
@@ -1329,6 +1377,7 @@ export function renderReviewHtml(
     ${renderPlayer(ui)}
     ${renderToast(ui)}
     ${renderMatchAside(snapshot, ui)}
+    ${renderProofPackSheet(ui)}
     ${renderAiSheet(ui)}
     ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}

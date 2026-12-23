@@ -17,6 +17,7 @@ pub mod playback;
 pub mod recording;
 pub mod second_listen;
 pub mod speaker;
+pub mod theme_export;
 pub mod themes;
 pub mod transcript;
 #[cfg(windows)]

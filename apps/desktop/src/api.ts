@@ -14,6 +14,7 @@ import type {
   SettingsDto,
   SpeakerCodeEntryDto,
   ThemeMutationResultDto,
+  ThemeSaveResultDto,
   ThemeTableDto,
   ThemeUndoEntryDto,
 } from "./types";
@@ -160,6 +161,38 @@ export const api = {
     invoke<ThemeMutationResultDto>("rename_theme_row", { oldName, newName }),
   restoreThemeLabels: (entries: ThemeUndoEntryDto[]) =>
     invoke<ThemeTableDto>("restore_theme_labels", { entries }),
+  exportThemeTableDocx: (
+    destPath: string,
+    wordsMode: "spoken" | "trimmed",
+    saveAsCopy = false,
+  ) =>
+    invoke<ThemeSaveResultDto>("export_theme_table_docx", {
+      destPath,
+      wordsMode,
+      saveAsCopy,
+    }),
+  exportThemeTableCsv: (
+    destPath: string,
+    wordsMode: "spoken" | "trimmed",
+    saveAsCopy = false,
+  ) =>
+    invoke<ThemeSaveResultDto>("export_theme_table_csv", {
+      destPath,
+      wordsMode,
+      saveAsCopy,
+    }),
+  exportDefenseProofPack: (
+    destDir: string,
+    wordsMode: "spoken" | "trimmed",
+    saveAsCopy = false,
+  ) =>
+    invoke<ThemeSaveResultDto>("export_defense_proof_pack", {
+      destDir,
+      wordsMode,
+      saveAsCopy,
+    }),
+  openSavedFolder: (folderPath: string) =>
+    invoke<void>("open_saved_folder", { folderPath }),
   playRange: (jobId: string, startMs: number, endMs: number) =>
     invoke<void>("play_range", { jobId, startMs, endMs }),
   replaceJobAudio: (jobId: string, srcPath: string) =>

@@ -317,6 +317,23 @@ export interface ThemeTableDto {
   left_out_count: number;
   first_left_out: LeftOutQuoteDto | null;
   left_out: LeftOutQuoteDto[];
+  clip_count?: number;
+  total_clip_ms?: number;
+}
+
+export type SaveErrorKind = "file_open" | "disk_full" | "folder_gone" | "other";
+
+export interface ThemeSaveResultDto {
+  ok: boolean;
+  path: string;
+  file_name: string;
+  folder_name: string;
+  folder_path: string;
+  clip_count: number;
+  missing_audio_count: number;
+  total_duration_ms: number;
+  error_kind: SaveErrorKind | null;
+  error_message: string | null;
 }
 
 export interface ThemeUndoEntryDto {

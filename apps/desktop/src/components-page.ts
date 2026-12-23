@@ -334,6 +334,55 @@ function page(theme: "light" | "dark"): string {
         </div>`,
       ),
     ),
+    group(
+      "Theme table saving and defense proof pack",
+      onPage(
+        `<div class="tt-controls">
+          <div class="split rev-split">
+            <button class="btn btn-primary">Save as Word</button>
+            <button class="btn btn-primary" aria-label="Other ways to save" title="Other ways to save">${icon("chevron-down")}</button>
+          </div>
+          <div class="glass menu rev-menu" style="position:relative;left:0;top:0;">
+            <button>${icon("message-square-text")}<span>Save as Excel (.csv)</span></button>
+            <button>${icon("audio-lines")}<span>Save defense proof pack</span></button>
+          </div>
+        </div>
+        <div class="glass thick rev-side" style="position:relative;inset:auto;width:360px;max-width:100%;" aria-label="Defense proof pack">
+          <div class="rev-side-head">
+            <h2>${icon("audio-lines")} <span>Defense proof pack</span></h2>
+            <button class="round round-sm" aria-label="Close" title="Close">${icon("x")}</button>
+          </div>
+          <div class="rev-side-body">
+            <div class="plate plate-stack">
+              <div class="warning">
+                ${icon("triangle-alert")}
+                <div class="grow">
+                  <span class="row-title">The clips are your participants\u2019 real voices</span>
+                  <span class="row-sub">Give them only to your panel, and check that your consent form allows it.</span>
+                </div>
+              </div>
+            </div>
+            <p class="section-label">In the folder</p>
+            <div class="plate plate-stack">
+              <div class="row">${icon("message-square-text")}<div class="grow"><span class="row-title">Theme table.docx</span><span class="row-sub">Each quote names its clip</span></div></div>
+              <div class="row">${icon("audio-lines")}<div class="grow"><span class="row-title">4 sound clips</span><span class="row-sub">0:42 of sound, hidden names silenced</span></div></div>
+            </div>
+          </div>
+          <div class="rev-side-footer">
+            <span class="grow"></span>
+            <button class="btn btn-primary">Save proof pack</button>
+          </div>
+        </div>
+        <div class="glass notice" role="alert">
+          <div class="notice-title"><span class="danger-icon">${icon("triangle-alert")}</span>Theme table.docx is open in Word</div>
+          <p class="notice-copy">Close it there, then try again. Nothing in Talaris changed.</p>
+          <div class="notice-actions">
+            <button class="btn btn-sm btn-primary">Try again</button>
+            <button class="btn btn-sm">Save a copy</button>
+          </div>
+        </div>`,
+      ),
+    ),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }
