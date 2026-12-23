@@ -661,6 +661,7 @@ impl Review {
                 let mut carried_removed = Vec::new();
                 let mut carried_pending = Vec::new();
                 let mut carried_saved_pending = Vec::new();
+                let mut composed_span_end = abs_old_end;
                 let (combined_was, mode, fix_last_pos) = if !overlapping.is_empty() {
                     let (orig_was, min_first) =
                         self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
@@ -670,6 +671,7 @@ impl Review {
                         .max()
                         .unwrap_or(abs_old_end)
                         .max(abs_old_end);
+                    composed_span_end = max_end;
                     for &idx in overlapping.iter().rev() {
                         let old_fx = self.fixes.remove(idx);
                         carried_saved.extend(old_fx.saved_highlights);
@@ -700,8 +702,8 @@ impl Review {
                 };
 
                 // Record partial-overlap quotes for exact mask/bounds restoration.
-                // When composing over an existing replacement, map bounds/masks to the
-                // original `combined_was` span so expanded indices never spill onto neighbors.
+                // When composing over an existing replacement, map through the FULL
+                // replaced interval (`fix_pos..composed_span_end`) to `combined_was.len()`.
                 if overlapping.is_empty() {
                     for hl in &self.highlights {
                         let whole_deleted = hl.first >= abs_old_start && hl.last < abs_old_end;
@@ -717,49 +719,25 @@ impl Review {
                         }
                     }
                 } else if !combined_was.is_empty() {
-                    let orig_end = fix_pos + combined_was.len();
+                    let span_start = fix_pos;
+                    let span_end = composed_span_end;
                     for hl in &self.highlights {
-                        let touches = hl.first < abs_old_end && hl.last >= abs_old_start;
+                        let touches = hl.first < span_end && hl.last >= span_start;
                         if touches {
-                            let had_hidden_in_span = hl
-                                .hidden
-                                .iter()
-                                .any(|&h| h >= abs_old_start && h < abs_old_end);
-                            let mut mapped_hidden: Vec<usize> = hl
-                                .hidden
-                                .iter()
-                                .filter(|&&h| h < fix_pos || h >= abs_old_end)
-                                .map(|&h| {
-                                    if h >= abs_old_end {
-                                        let delta = combined_was.len() as isize - old_len as isize;
-                                        (h as isize + delta).max(0) as usize
-                                    } else {
-                                        h
-                                    }
-                                })
-                                .collect();
-                            if had_hidden_in_span {
-                                mapped_hidden.extend(fix_pos..orig_end);
-                            }
-                            mapped_hidden.sort_unstable();
-                            mapped_hidden.dedup();
-                            let mapped_first = if hl.first >= fix_pos && hl.first < abs_old_end {
-                                fix_pos
-                            } else {
-                                hl.first
-                            };
-                            let mapped_last = if hl.last >= fix_pos && hl.last < abs_old_end {
-                                orig_end.saturating_sub(1)
-                            } else {
-                                let delta = combined_was.len() as isize - old_len as isize;
-                                (hl.last as isize + delta).max(mapped_first as isize) as usize
-                            };
+                            let (mf, ml, mh) = map_span_to_original(
+                                hl.first,
+                                hl.last,
+                                &hl.hidden,
+                                span_start,
+                                span_end,
+                                combined_was.len(),
+                            );
                             if !carried_saved.iter().any(|s| s.id == hl.id) {
                                 carried_saved.push(SavedHighlightSpan {
                                     id: hl.id.clone(),
-                                    first: mapped_first,
-                                    last: mapped_last,
-                                    hidden: mapped_hidden,
+                                    first: mf,
+                                    last: ml,
+                                    hidden: mh,
                                 });
                             }
                         }
@@ -767,10 +745,24 @@ impl Review {
                 }
 
                 // Move wholly-deleted quotes out of active highlights so they never
-                // attach to an unrelated neighbor word.
+                // attach to an unrelated neighbor word, mapping into original coordinates
+                // when composed over an existing replacement.
                 let mut kept_highlights = Vec::with_capacity(self.highlights.len());
                 for (hl_idx, mut hl) in self.highlights.drain(..).enumerate() {
                     if hl.first >= abs_old_start && hl.last < abs_old_end {
+                        if !overlapping.is_empty() && !combined_was.is_empty() {
+                            let (mf, ml, mh) = map_span_to_original(
+                                hl.first,
+                                hl.last,
+                                &hl.hidden,
+                                fix_pos,
+                                composed_span_end,
+                                combined_was.len(),
+                            );
+                            hl.first = mf;
+                            hl.last = ml;
+                            hl.hidden = mh;
+                        }
                         hl.checked = false;
                         hl.heard = false;
                         carried_removed.push((hl_idx, hl));
@@ -781,10 +773,36 @@ impl Review {
                 self.highlights = kept_highlights;
 
                 // Move wholly-deleted pending unclear moments out, and snapshot
-                // partially-shrunk ones so Undo restores the full run bounds.
+                // partially-shrunk ones mapped into original coordinates so Undo
+                // restores the exact original run bounds.
                 let mut kept_pending = Vec::with_capacity(self.pending_moments.len());
                 for pm in self.pending_moments.drain(..) {
-                    if pm.first >= abs_old_start && pm.last < abs_old_end {
+                    if !overlapping.is_empty()
+                        && !combined_was.is_empty()
+                        && pm.first < composed_span_end
+                        && pm.last >= fix_pos
+                    {
+                        let (mf, ml, _) = map_span_to_original(
+                            pm.first,
+                            pm.last,
+                            &[],
+                            fix_pos,
+                            composed_span_end,
+                            combined_was.len(),
+                        );
+                        let mapped = PendingMoment {
+                            first: mf,
+                            last: ml,
+                            time_ms: pm.time_ms,
+                            source: pm.source,
+                        };
+                        if pm.first >= abs_old_start && pm.last < abs_old_end {
+                            carried_pending.push(mapped);
+                        } else {
+                            carried_saved_pending.push(mapped);
+                            kept_pending.push(pm);
+                        }
+                    } else if pm.first >= abs_old_start && pm.last < abs_old_end {
                         carried_pending.push(pm);
                     } else {
                         if pm.first < abs_old_end && pm.last >= abs_old_start {
@@ -1008,6 +1026,12 @@ impl Review {
                 self.shift_after_splice(fix.first, old_len, new_len, fix.first, fix.last, true);
             }
         }
+        for (at, hl) in &fix.removed_highlights {
+            if !self.highlights.iter().any(|existing| existing.id == hl.id) {
+                let pos = (*at).min(self.highlights.len());
+                self.highlights.insert(pos, hl.clone());
+            }
+        }
         for saved in &fix.saved_highlights {
             if let Some((_, hl)) = self.highlight_by_id_mut(&saved.id) {
                 hl.first = saved.first;
@@ -1020,10 +1044,6 @@ impl Review {
                 hl.checked = false;
                 hl.heard = false;
             }
-        }
-        for (at, hl) in &fix.removed_highlights {
-            let pos = (*at).min(self.highlights.len());
-            self.highlights.insert(pos, hl.clone());
         }
         self.pending_moments
             .extend(fix.removed_pending.iter().cloned());
@@ -1238,6 +1258,51 @@ impl Review {
         self.check_range(highlight.first, highlight.last)?;
         Ok(&self.words[highlight.first..=highlight.last])
     }
+}
+
+fn map_span_to_original(
+    first: usize,
+    last: usize,
+    hidden: &[usize],
+    span_start: usize,
+    span_end: usize,
+    orig_len: usize,
+) -> (usize, usize, Vec<usize>) {
+    let orig_end = span_start + orig_len;
+    let span_len = span_end.saturating_sub(span_start);
+    let delta = orig_len as isize - span_len as isize;
+    let had_hidden_in_span = hidden.iter().any(|&h| h >= span_start && h < span_end);
+    let mut mapped_hidden: Vec<usize> = hidden
+        .iter()
+        .filter(|&&h| h < span_start || h >= span_end)
+        .map(|&h| {
+            if h >= span_end {
+                (h as isize + delta).max(0) as usize
+            } else {
+                h
+            }
+        })
+        .collect();
+    if had_hidden_in_span {
+        mapped_hidden.extend(span_start..orig_end);
+    }
+    mapped_hidden.sort_unstable();
+    mapped_hidden.dedup();
+    let mapped_first = if first >= span_start && first < span_end {
+        span_start
+    } else if first >= span_end {
+        (first as isize + delta).max(0) as usize
+    } else {
+        first
+    };
+    let mapped_last = if last >= span_start && last < span_end {
+        orig_end.saturating_sub(1).max(mapped_first)
+    } else if last >= span_end {
+        (last as isize + delta).max(mapped_first as isize) as usize
+    } else {
+        last.max(mapped_first)
+    };
+    (mapped_first, mapped_last, mapped_hidden)
 }
 
 fn fix_end_exclusive(fx: &Fix) -> usize {
@@ -1838,6 +1903,7 @@ mod tests {
         let d8 = r8.replace_words(0, 4, "And X Y my").unwrap();
         r8.undo_fix(d8[0]).unwrap();
         assert_eq!(r8.words, orig_r8);
+        assert_eq!((r8.highlights[q8].first, r8.highlights[q8].last), (0, 2));
         assert_eq!(r8.masked_words()[1].text, "[name]");
         assert_eq!(r8.masked_words()[2].text, "my");
 
@@ -1867,8 +1933,27 @@ mod tests {
         let d10 = r10.replace_words(0, 2, "And my").unwrap();
         r10.undo_fix(d10[0]).unwrap();
         assert_eq!(r10.words, orig_r10);
+        assert_eq!(
+            (r10.highlights[q10].first, r10.highlights[q10].last),
+            (0, 2)
+        );
         assert_eq!(r10.masked_words()[1].text, "[name]");
         assert_eq!(r10.masked_words()[2].text, "my");
+
+        // Quote and hide B C in A B C D, replace B C -> X, delete X, undo:
+        // removed quote must map back to 1..=2 with both B and C masked.
+        let mut r11 = jfk();
+        r11.words.truncate(4);
+        let orig_r11 = r11.words.clone();
+        let q11 = r11.add_highlight(1, 2).unwrap();
+        r11.set_hidden(q11, vec![1, 2]).unwrap();
+        r11.replace_words(0, 3, "And X fellow").unwrap();
+        let d11 = r11.replace_words(0, 2, "And fellow").unwrap();
+        r11.undo_fix(d11[0]).unwrap();
+        assert_eq!(r11.words, orig_r11);
+        assert_eq!((r11.highlights[0].first, r11.highlights[0].last), (1, 2));
+        assert_eq!(r11.masked_words()[1].text, "[name]");
+        assert_eq!(r11.masked_words()[2].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
