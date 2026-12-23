@@ -102,6 +102,10 @@ pub fn whisper_language(setting: &str) -> &str {
 pub trait TranscriptionEngine {
     fn model(&self) -> String;
     fn language(&self) -> String;
+    /// Optional initial prompt for `whisper-cli --prompt --carry-initial-prompt`.
+    fn prompt(&self) -> Option<&str> {
+        None
+    }
     /// `None` when `control` asked to stop before the chunk was done.
     fn transcribe(&self, chunk_wav: &Path, control: &Control) -> Result<Option<Vec<Segment>>>;
 }
@@ -236,6 +240,7 @@ mod sidecar {
         /// the same name are not reused.
         model_digest: String,
         language: String,
+        prompt: Option<String>,
         processors: usize,
     }
 
@@ -255,8 +260,15 @@ mod sidecar {
                 exe,
                 model,
                 language: crate::engine::whisper_language(language).to_string(),
+                prompt: None,
                 processors: thread::available_parallelism().map_or(2, |n| n.get()),
             })
+        }
+
+        /// Sets the initial prompt passed with `--prompt` and `--carry-initial-prompt`.
+        pub fn with_prompt(mut self, prompt: Option<String>) -> Self {
+            self.prompt = prompt.filter(|p| !p.trim().is_empty());
+            self
         }
     }
 
@@ -276,6 +288,10 @@ mod sidecar {
             self.language.clone()
         }
 
+        fn prompt(&self) -> Option<&str> {
+            self.prompt.as_deref()
+        }
+
         fn transcribe(&self, chunk_wav: &Path, control: &Control) -> Result<Option<Vec<Segment>>> {
             let (Some(dir), Some(name)) = (chunk_wav.parent(), chunk_wav.file_name()) else {
                 return Err(Error::Engine("the chunk has no folder".into()));
@@ -292,7 +308,7 @@ mod sidecar {
             };
             let errors = File::create(&log).at(&log)?;
             let thread_count = threads(mode, self.processors).to_string();
-            let arguments: [&OsStr; 12] = [
+            let mut arguments: Vec<&OsStr> = vec![
                 "-m".as_ref(),
                 self.model.as_os_str(),
                 "-f".as_ref(),
@@ -306,6 +322,11 @@ mod sidecar {
                 "whisper".as_ref(),
                 "--no-prints".as_ref(),
             ];
+            if let Some(prompt) = self.prompt.as_deref() {
+                arguments.push("--prompt".as_ref());
+                arguments.push(prompt.as_ref());
+                arguments.push("--carry-initial-prompt".as_ref());
+            }
             let process = Process::spawn(&self.exe, &arguments, dir, &errors, priority)
                 .map_err(|e| Error::Engine(format!("cannot start {}: {e}", self.exe.display())))?;
             drop(errors);

@@ -230,6 +230,38 @@ function page(theme: "light" | "dark"): string {
         everyState((c, off) => `<button class="listen-way ${c === "is-hover" ? "is-rec " : ""}${c}" ${off}><b>Fast</b><span class="listen-way-min">30 min</span><span class="listen-way-desc">For regular laptops. Text comes soon.</span>${c === "is-hover" ? '<span class="listen-way-tag">Suggested for this PC</span>' : ""}</button>`) +
         `</div>`,
     ),
+    group(
+      "My words",
+      `<div class="glass sheet sheet-demo">
+        <div class="sheet-head"><h1>My words</h1></div>
+        <p class="my-words-sub">Paste your thesis title, places and names once.</p>
+        <label class="my-words-label">Separate with commas or new lines</label>
+        <textarea class="my-words-input" spellcheck="false">GCash, Ate Liwayway, Brgy. San Roque</textarea>
+        <div class="my-words-tags">
+          <button class="tag" aria-pressed="false">GCash</button>
+          <button class="tag" aria-pressed="true">${icon("lock")}Ate Liwayway</button>
+          <button class="tag is-focus" aria-pressed="false">Brgy. San Roque</button>
+        </div>
+        <div class="my-words-actions">
+          <button class="btn btn-primary">Save 3 words</button>
+          <button class="btn">Later</button>
+        </div>
+      </div>`,
+    ),
+    group(
+      "Word match aside",
+      `<div class="glass thick sheet sheet-demo">
+        <div class="rev-side-head"><h2>Is this GCash?</h2><span class="my-words-quiet">1 of 4</span></div>
+        <div class="match-bar"><i style="width:25%"></i></div>
+        <p class="match-ctx">pwede pala <span class="match-word">ji kash</span> yung bayad<small>P04, 0:12</small></p>
+        <div class="match-play-row"><button class="btn btn-sm">${icon("play")}Play</button><span class="my-words-quiet">2 seconds of sound</span></div>
+        <div class="match-aside-actions">
+          <button class="btn btn-primary" disabled>Yes, use GCash</button>
+          <button class="btn btn-sm btn-quiet" disabled>No, leave it</button>
+        </div>
+        <p class="match-note">Hear it first. Press Space.</p>
+      </div>`,
+    ),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }

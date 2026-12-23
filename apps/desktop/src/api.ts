@@ -64,6 +64,16 @@ export const api = {
     invoke<AppSnapshotDto>("save_settings", { settings }),
 
   getJobDetail: (jobId: string) => invoke<JobDetailDto>("get_job_detail", { jobId }),
+  applyWordMatch: (jobId: string, first: number, last: number, entry: string) =>
+    invoke<JobDetailDto>("apply_word_match", { jobId, first, last, entry }),
+  refuseWordMatch: (jobId: string, first: number, last: number, entry: string) =>
+    invoke<JobDetailDto>("refuse_word_match", { jobId, first, last, entry }),
+  applyAutoWordMatches: (jobId: string) =>
+    invoke<JobDetailDto>("apply_auto_word_matches", { jobId }),
+  undoAppliedWordMatch: (jobId: string, matchId: string) =>
+    invoke<JobDetailDto>("undo_applied_word_match", { jobId, matchId }),
+  playWordMatch: (jobId: string, startMs: number, endMs: number) =>
+    invoke<void>("play_word_match", { jobId, startMs, endMs }),
   assignSpeaker: (jobId: string, first: number, last: number, label: string | null) =>
     invoke<JobDetailDto>("assign_speaker", { jobId, first, last, label }),
   setParticipantCode: (jobId: string, label: string, code: string) =>

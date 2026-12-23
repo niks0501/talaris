@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use talaris_core::engine::Mode;
 use talaris_core::export::ExportFormat;
 use talaris_core::fsutil::{read_json, write_json};
+use talaris_core::my_words::{MyWordEntry, WordMatchMode, normalize_my_words};
 
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const DEFAULT_WAKE_SHORTCUT: &str = "Ctrl+Shift+Space";
@@ -73,6 +74,12 @@ pub struct Settings {
     pub measured_fast_seconds_per_hour: Option<u32>,
     #[serde(default)]
     pub measured_accurate_seconds_per_hour: Option<u32>,
+    #[serde(default)]
+    pub my_words: Vec<MyWordEntry>,
+    #[serde(default)]
+    pub my_words_setup_done: bool,
+    #[serde(default)]
+    pub word_match_mode: WordMatchMode,
 }
 
 impl Default for Settings {
@@ -95,6 +102,9 @@ impl Default for Settings {
             first_open_listening: FirstOpenListeningMode::Minutes,
             measured_fast_seconds_per_hour: None,
             measured_accurate_seconds_per_hour: None,
+            my_words: Vec::new(),
+            my_words_setup_done: false,
+            word_match_mode: WordMatchMode::Auto,
         }
     }
 }
@@ -140,7 +150,17 @@ impl Settings {
         if self.language.trim().is_empty() {
             return Err("language code cannot be empty".into());
         }
+        if self.my_words.len() > talaris_core::my_words::MAX_MY_WORDS {
+            return Err(format!(
+                "My words can hold at most {} entries",
+                talaris_core::my_words::MAX_MY_WORDS
+            ));
+        }
         Ok(())
+    }
+
+    pub fn normalize(&mut self) {
+        self.my_words = normalize_my_words(&self.my_words);
     }
 }
 
@@ -196,5 +216,8 @@ mod tests {
         assert_eq!(loaded.first_open_listening, FirstOpenListeningMode::Minutes);
         assert_eq!(loaded.measured_fast_seconds_per_hour, None);
         assert_eq!(loaded.measured_accurate_seconds_per_hour, None);
+        assert!(loaded.my_words.is_empty());
+        assert!(!loaded.my_words_setup_done);
+        assert_eq!(loaded.word_match_mode, WordMatchMode::Auto);
     }
 }

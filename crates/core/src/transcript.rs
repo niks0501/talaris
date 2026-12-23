@@ -306,6 +306,16 @@ pub struct Review {
     pub last_word: Option<usize>,
     #[serde(default)]
     pub pending_moments: Vec<PendingMoment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_word_matches: Vec<crate::my_words::RejectedWordMatch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied_word_matches: Vec<crate::my_words::AppliedWordMatch>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_word_matches_ran: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl Review {
@@ -360,7 +370,181 @@ impl Review {
             next_highlight_id: 1,
             last_word: None,
             pending_moments: Vec::new(),
+            rejected_word_matches: Vec::new(),
+            applied_word_matches: Vec::new(),
+            auto_word_matches_ran: false,
         })
+    }
+
+    /// Word index ranges covered by locked (`checked`) quotes.
+    pub fn locked_ranges(&self) -> Vec<(usize, usize)> {
+        self.highlights
+            .iter()
+            .filter(|hl| hl.checked)
+            .map(|hl| (hl.first, hl.last))
+            .collect()
+    }
+
+    /// Finds sound-alike matches for `entries`, skipping locked quotes and
+    /// previously rejected matches.
+    pub fn word_matches(
+        &self,
+        entries: &[crate::my_words::MyWordEntry],
+    ) -> Vec<crate::my_words::WordMatch> {
+        crate::my_words::find_word_matches(
+            &self.words,
+            entries,
+            &self.locked_ranges(),
+            &self.rejected_word_matches,
+        )
+    }
+
+    /// Replaces `first..=last` with `entry` via `replace_words` (keeping the
+    /// original text in `fixes`). Refuses to touch locked quotes.
+    pub fn apply_word_match(
+        &mut self,
+        first: usize,
+        last: usize,
+        entry: &str,
+    ) -> Result<Vec<usize>> {
+        self.check_range(first, last)?;
+        let locked = self.locked_ranges();
+        if locked.iter().any(|&(lf, ll)| first <= ll && last >= lf) {
+            return Err(Error::Invalid("locked quotes cannot be changed".into()));
+        }
+        let original_text = self.words[first..=last]
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let start_ms = self.words[first].start_ms;
+        let end_ms = self.words[last].end_ms;
+        let new_count = entry.split_whitespace().count();
+        let added = self.replace_words(first, last, entry)?;
+        let new_last = first + new_count.saturating_sub(1);
+        let id = format!(
+            "wm-{}-{start_ms}-{end_ms}",
+            self.applied_word_matches.len() + 1
+        );
+        self.applied_word_matches
+            .push(crate::my_words::AppliedWordMatch {
+                id,
+                entry: entry.to_string(),
+                original_text,
+                first,
+                last: new_last,
+                start_ms,
+                end_ms,
+                undone: false,
+            });
+        Ok(added)
+    }
+
+    /// Records a refused match so it is not offered again for this place.
+    pub fn refuse_word_match(&mut self, first: usize, last: usize, entry: &str) -> Result<()> {
+        self.check_range(first, last)?;
+        let start_ms = self.words[first].start_ms;
+        let end_ms = self.words[last].end_ms;
+        let text = self.words[first..=last]
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let entry_lower = entry.to_lowercase();
+        let already = self.rejected_word_matches.iter().any(|r| {
+            r.entry.to_lowercase() == entry_lower
+                && ((r.first == first && r.last == last)
+                    || (r.start_ms == start_ms && r.end_ms == end_ms))
+        });
+        if !already {
+            self.rejected_word_matches
+                .push(crate::my_words::RejectedWordMatch {
+                    entry: entry.to_string(),
+                    first,
+                    last,
+                    start_ms,
+                    end_ms,
+                    text,
+                });
+        }
+        Ok(())
+    }
+
+    /// Applies auto-safe matches once per interview, right to left so indices
+    /// stay valid. Look-alikes (`auto_safe == false`) are left untouched.
+    pub fn apply_auto_word_matches(
+        &mut self,
+        entries: &[crate::my_words::MyWordEntry],
+    ) -> Result<usize> {
+        if self.auto_word_matches_ran {
+            return Ok(0);
+        }
+        self.auto_word_matches_ran = true;
+        let mut safe: Vec<_> = self
+            .word_matches(entries)
+            .into_iter()
+            .filter(|m| m.auto_safe)
+            .collect();
+        safe.sort_by_key(|a| std::cmp::Reverse(a.first));
+        let mut applied = 0usize;
+        for m in safe {
+            let entry_len = m.entry.split_whitespace().count();
+            let old_len = m.last - m.first + 1;
+            let delta = entry_len as isize - old_len as isize;
+            let old_first = m.first;
+            // Shift previously recorded applied match indices that sit after this replacement.
+            self.apply_word_match(m.first, m.last, &m.entry)?;
+            for prev in self.applied_word_matches.iter_mut().rev().skip(1) {
+                if prev.first > old_first {
+                    prev.first = (prev.first as isize + delta).max(0) as usize;
+                    prev.last = (prev.last as isize + delta).max(0) as usize;
+                }
+            }
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    /// Undoes a specific applied word match by restoring its original text and
+    /// recording it as refused so auto mode does not re-apply it.
+    pub fn undo_applied_word_match(&mut self, match_id: &str) -> Result<()> {
+        let idx = self
+            .applied_word_matches
+            .iter()
+            .position(|m| m.id == match_id && !m.undone)
+            .ok_or_else(|| Error::Invalid("that word change was already undone".into()))?;
+        let record = self.applied_word_matches[idx].clone();
+        // Verify span bounds and that it isn't locked.
+        let locked = self.locked_ranges();
+        if locked
+            .iter()
+            .any(|&(lf, ll)| record.first <= ll && record.last >= lf)
+        {
+            return Err(Error::Invalid("locked quotes cannot be changed".into()));
+        }
+        let orig_len = record.original_text.split_whitespace().count();
+        let cur_len = record.last - record.first + 1;
+        let delta = orig_len as isize - cur_len as isize;
+        self.replace_words(record.first, record.last, &record.original_text)?;
+        let restored_last = record.first + orig_len.saturating_sub(1);
+        self.applied_word_matches[idx].undone = true;
+        self.applied_word_matches[idx].last = restored_last;
+        for other in &mut self.applied_word_matches {
+            if other.id != match_id && other.first > record.first {
+                other.first = (other.first as isize + delta).max(0) as usize;
+                other.last = (other.last as isize + delta).max(0) as usize;
+            }
+        }
+        self.rejected_word_matches
+            .push(crate::my_words::RejectedWordMatch {
+                entry: record.entry,
+                first: record.first,
+                last: restored_last,
+                start_ms: record.start_ms,
+                end_ms: record.end_ms,
+                text: record.original_text,
+            });
+        Ok(())
     }
 
     pub fn save(&self, job_dir: &Path) -> Result<()> {
@@ -1949,6 +2133,7 @@ mod tests {
             next_highlight_id: 1,
             last_word: None,
             pending_moments: Vec::new(),
+            ..Review::default()
         }
     }
 

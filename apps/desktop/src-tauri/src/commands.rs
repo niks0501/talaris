@@ -172,6 +172,8 @@ pub struct JobDetailDto {
     pub participant_codes: BTreeMap<String, String>,
     pub speakers: Vec<String>,
     pub last_export_format: Option<ExportFormat>,
+    pub word_matches: Vec<talaris_core::my_words::WordMatch>,
+    pub applied_word_matches: Vec<talaris_core::my_words::AppliedWordMatch>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -488,7 +490,7 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = resolved_spec.1.clone();
         }
-        Arc::new(move |_job_dir| {
+        Arc::new(move |job_dir| {
             #[cfg(windows)]
             {
                 let bundled = storage::bundled_speech_dir();
@@ -506,14 +508,23 @@ impl AppState {
                             spec.name
                         )
                     })?;
+                // Reuse the prompt recorded on this job when resuming so a
+                // mid-job edit to My words never mixes prompts across chunks.
+                let recorded_prompt = Manifest::load(job_dir)
+                    .ok()
+                    .and_then(|m| m.transcription)
+                    .and_then(|t| t.prompt);
+                let prompt = recorded_prompt
+                    .or_else(|| talaris_core::my_words::build_whisper_prompt(&settings.my_words));
                 let engine =
                     talaris_core::engine::WhisperCli::new(&exe, &model_path, &settings.language)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| e.to_string())?
+                        .with_prompt(prompt);
                 Ok(Box::new(engine) as Box<dyn TranscriptionEngine>)
             }
             #[cfg(not(windows))]
             {
-                let _ = (&settings, &m_root, &resolved_spec);
+                let _ = (&settings, &m_root, &resolved_spec, job_dir);
                 Err("local whisper-cli.exe transcription is only supported on Windows".into())
             }
         })
@@ -1147,8 +1158,9 @@ pub fn cancel_queue(app: AppHandle, state: State<'_, AppState>) -> AppSnapshotDt
 pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> Result<AppSnapshotDto, String> {
+    settings.normalize();
     settings.validate()?;
     let (prev_wake, prev_mark, prev_glass) = {
         let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
@@ -1184,6 +1196,14 @@ pub fn save_settings(
 }
 
 fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, String> {
+    build_job_detail_with_words(jobs_root, job_id, &[])
+}
+
+fn build_job_detail_with_words(
+    jobs_root: &Path,
+    job_id: &str,
+    my_words: &[talaris_core::my_words::MyWordEntry],
+) -> Result<JobDetailDto, String> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
     let audio_path = dir.join(AUDIO_FILE);
@@ -1203,10 +1223,14 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
     let mut resume_word = None;
     let mut has_locked_labelled_quote = false;
     let mut speakers: Vec<String> = Vec::new();
+    let mut word_matches = Vec::new();
+    let mut applied_word_matches = Vec::new();
 
     if has_raw_transcript {
         let review = Review::load(&dir).map_err(|e| e.to_string())?;
         last_word = review.last_word;
+        word_matches = review.word_matches(my_words);
+        applied_word_matches = review.applied_word_matches.clone();
         for w in &review.words {
             if let Some(s) = &w.speaker
                 && !speakers.contains(s)
@@ -1364,13 +1388,139 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
         participant_codes: manifest.participant_codes,
         speakers,
         last_export_format: manifest.last_export_format,
+        word_matches,
+        applied_word_matches,
     })
+}
+
+fn current_my_words(state: &AppState) -> Vec<talaris_core::my_words::MyWordEntry> {
+    state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .my_words
+        .clone()
 }
 
 #[tauri::command]
 pub fn get_job_detail(state: State<'_, AppState>, job_id: String) -> Result<JobDetailDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    build_job_detail(&j_root, &job_id)
+    let my_words = current_my_words(&state);
+    build_job_detail_with_words(&j_root, &job_id, &my_words)
+}
+
+#[tauri::command]
+pub fn apply_word_match(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    first: usize,
+    last: usize,
+    entry: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .apply_word_match(first, last, &entry)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    let _ = app.emit("talaris://job-changed", &job_id);
+    let my_words = current_my_words(&state);
+    build_job_detail_with_words(&j_root, &job_id, &my_words)
+}
+
+#[tauri::command]
+pub fn refuse_word_match(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    first: usize,
+    last: usize,
+    entry: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .refuse_word_match(first, last, &entry)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    let _ = app.emit("talaris://job-changed", &job_id);
+    let my_words = current_my_words(&state);
+    build_job_detail_with_words(&j_root, &job_id, &my_words)
+}
+
+#[tauri::command]
+pub fn apply_auto_word_matches(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let my_words = current_my_words(&state);
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let changed = review
+        .apply_auto_word_matches(&my_words)
+        .map_err(|e| e.to_string())?;
+    if changed > 0 || review.auto_word_matches_ran {
+        review.save(&dir).map_err(|e| e.to_string())?;
+        if changed > 0 {
+            let _ = app.emit("talaris://job-changed", &job_id);
+        }
+    }
+    build_job_detail_with_words(&j_root, &job_id, &my_words)
+}
+
+#[tauri::command]
+pub fn undo_applied_word_match(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    match_id: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .undo_applied_word_match(&match_id)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    let _ = app.emit("talaris://job-changed", &job_id);
+    let my_words = current_my_words(&state);
+    build_job_detail_with_words(&j_root, &job_id, &my_words)
+}
+
+#[tauri::command]
+pub fn play_word_match(
+    state: State<'_, AppState>,
+    job_id: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<(), String> {
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
+    let wav = dir.join(AUDIO_FILE);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let span = end_ms.saturating_sub(start_ms);
+    let pad = 2_000u64.saturating_sub(span) / 2;
+    let clip_start = start_ms.saturating_sub(pad.max(400));
+    let clip_end = end_ms.saturating_add(pad.max(400)).min(total_ms);
+    let pb = playback::play(
+        &wav,
+        playback::Window {
+            start_ms: clip_start,
+            end_ms: clip_end,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let mut slot = state.playback.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = Some(pb);
+    Ok(())
 }
 
 #[tauri::command]

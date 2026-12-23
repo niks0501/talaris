@@ -14,6 +14,7 @@ import {
   type PanelUiState,
   renderPanelHtml,
 } from "./panel-view";
+import { myWordsToText, parseMyWordsText } from "./my-words";
 import { PRACTICE_JOB_ID, TIP_IDS, withTipSeen } from "./practice";
 import {
   SUPPORTED_AUDIO_EXTENSIONS,
@@ -811,7 +812,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "go-models" || action === "go-storage" || action === "go-help" || action === "go-listening") {
+  if (action === "go-models" || action === "go-storage" || action === "go-help" || action === "go-listening" || action === "go-my-words") {
     const page: PanelSubpage =
       action === "go-models"
         ? "models"
@@ -819,17 +820,77 @@ async function handleAction(el: HTMLElement): Promise<void> {
           ? "storage"
           : action === "go-listening"
             ? "listening"
-            : "help";
+            : action === "go-my-words"
+              ? "my-words"
+              : "help";
+    if (page === "my-words" && snapshot) {
+      ui.myWordsText = myWordsToText(snapshot.settings.my_words);
+      ui.myWordsOverrides = {};
+      ui.myWordsMode = snapshot.settings.word_match_mode ?? "auto";
+    }
     ui.sub.push(page);
     render();
     if (page === "models" || page === "storage") void refreshModels();
     return;
   }
 
+  if (action === "toggle-my-word") {
+    const key = el.dataset.key;
+    if (key && snapshot) {
+      const raw = ui.myWordsText ?? myWordsToText(snapshot.settings.my_words);
+      const current = parseMyWordsText(raw, ui.myWordsOverrides ?? {}, snapshot.settings.my_words ?? []);
+      const found = current.find((e) => e.text.toLowerCase() === key);
+      if (found) {
+        ui.myWordsOverrides = { ...(ui.myWordsOverrides ?? {}), [key]: !found.hidden };
+        render();
+      }
+    }
+    return;
+  }
+
+  if (action === "set-my-words-mode") {
+    ui.myWordsMode = el.dataset.mode === "hear" ? "hear" : "auto";
+    render();
+    return;
+  }
+
+  if (action === "save-my-words") {
+    const fromFirstOpen = ui.sub.length === 0 && ui.tab === "rec";
+    const raw = ui.myWordsText ?? myWordsToText(snapshot.settings.my_words);
+    const entries = parseMyWordsText(raw, ui.myWordsOverrides ?? {}, snapshot.settings.my_words ?? []);
+    const mode = ui.myWordsMode ?? snapshot.settings.word_match_mode ?? "auto";
+    if (fromFirstOpen) ui.firstRunDismissed = true;
+    const ok = await saveSettingsNow({
+      my_words: entries,
+      word_match_mode: mode,
+      my_words_setup_done: true,
+      mic_setup_done: true,
+    });
+    if (ok) {
+      ui.myWordsOverrides = {};
+      if (!fromFirstOpen) ui.sub.pop();
+      showToast({
+        message: "Saved. Talaris listens for these in every interview.",
+        iconName: "circle-check",
+      });
+    }
+    return;
+  }
+
+  if (action === "skip-my-words") {
+    ui.firstRunDismissed = true;
+    await saveSettingsNow({
+      my_words_setup_done: true,
+      mic_setup_done: true,
+    });
+    return;
+  }
+
   if (action === "pick-listening") {
     const choice = el.dataset.choice === "accurate" ? "accurate" : "fast";
     const fromFirstOpen = ui.sub.length === 0 && ui.tab === "rec";
-    ui.firstRunDismissed = fromFirstOpen ? true : ui.firstRunDismissed;
+    const needsMyWords = fromFirstOpen && !snapshot.settings.my_words_setup_done;
+    ui.firstRunDismissed = fromFirstOpen && !needsMyWords ? true : ui.firstRunDismissed;
     const ok = await saveSettingsNow({
       listening_choice: choice,
       listening_setup_done: true,
@@ -853,13 +914,13 @@ async function handleAction(el: HTMLElement): Promise<void> {
   }
 
   if (action === "finish-first-run" || action === "skip-first-run") {
-    const needsListening =
+    const needsNext =
       action === "finish-first-run" &&
-      Boolean(snapshot.bundled_both_ready) &&
-      !snapshot.settings.listening_setup_done;
+      ((Boolean(snapshot.bundled_both_ready) && !snapshot.settings.listening_setup_done) ||
+        !snapshot.settings.my_words_setup_done);
     ui.micTestState = "idle";
     ui.micTestMessage = null;
-    if (!needsListening) {
+    if (!needsNext) {
       ui.firstRunDismissed = true;
     }
     await saveSettingsNow({ mic_setup_done: true });
@@ -1075,6 +1136,21 @@ async function init(): Promise<void> {
       if (target.checked) ui.selectedAiHighlights.add(index);
       else ui.selectedAiHighlights.delete(index);
       void updateAiPreview();
+    }
+  });
+
+  window.addEventListener("input", (event) => {
+    const target = event.target as HTMLElement;
+    if (target instanceof HTMLTextAreaElement && target.dataset.field === "my-words") {
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+      ui.myWordsText = target.value;
+      render();
+      const restored = root.querySelector<HTMLTextAreaElement>("#my-words-input");
+      if (restored) {
+        restored.focus({ preventScroll: true });
+        restored.setSelectionRange(start, end);
+      }
     }
   });
 
