@@ -197,12 +197,13 @@ fn reconcile_key_moments(
     // Reconcile persisted unclear spans and fresh complete runs together (live
     // marks always come from `marks.json`), scoring `[inaudible]` as 0.0 and
     // preferring lowest confidence, then longest span, before enforcing limits.
-    let mut unclear_candidates: Vec<(f32, usize, KeyMoment)> = Vec::new();
+    let mut unclear_candidates: Vec<(f32, usize, KeyMoment, Option<f32>)> = Vec::new();
     for (turn_index, turn) in turns.iter().enumerate() {
         if used_turns.contains(&turn_index) {
             continue;
         }
         if let Some((score, time_ms, rel_first, rel_last)) = unclear_span(turn, threshold) {
+            let saved_score = if score.is_finite() { Some(score) } else { None };
             unclear_candidates.push((
                 score,
                 rel_last - rel_first + 1,
@@ -213,6 +214,7 @@ fn reconcile_key_moments(
                     time_ms,
                     source: MomentKind::Unclear,
                 },
+                saved_score,
             ));
         }
     }
@@ -244,11 +246,21 @@ fn reconcile_key_moments(
                     }
                 })
                 .fold(f32::INFINITY, f32::min);
-            // Keep the saved original confidence score until Lock so replacing
-            // every word of a pending moment does not evict it behind fresh runs.
-            let score = current_score.min(pm.score.unwrap_or(f32::INFINITY));
+            let locked = review
+                .highlights
+                .iter()
+                .any(|hl| hl.checked && hl.first <= first_word && hl.last >= last_word);
+            // Keep the saved original confidence score separately from current
+            // ranking until Lock covers the whole passage, so replacing every
+            // word does not evict it and an interim [inaudible] does not overwrite it.
+            let rank_score = if locked {
+                current_score
+            } else {
+                current_score.min(pm.score.unwrap_or(f32::INFINITY))
+            };
+            let saved_score = if locked { None } else { pm.score };
             unclear_candidates.push((
-                score,
+                rank_score,
                 last_word - first_word + 1,
                 KeyMoment {
                     turn_index,
@@ -257,6 +269,7 @@ fn reconcile_key_moments(
                     time_ms,
                     source: MomentKind::Unclear,
                 },
+                saved_score,
             ));
         }
     }
@@ -265,13 +278,12 @@ fn reconcile_key_moments(
             .then_with(|| b.1.cmp(&a.1))
             .then_with(|| a.2.time_ms.cmp(&b.2.time_ms))
     });
-    for (score, _, moment) in unclear_candidates {
+    for (_, _, moment, saved_score) in unclear_candidates {
         if unclear_count >= MAX_UNCLEAR_SPOTS {
             break;
         }
         if used_turns.insert(moment.turn_index) {
             unclear_count += 1;
-            let saved_score = if score.is_finite() { Some(score) } else { None };
             moments.push((moment, saved_score));
         }
     }
@@ -539,7 +551,11 @@ mod tests {
         assert_eq!(review.pending_moments.len(), 12);
         assert_eq!(review.pending_moments[0].score, Some(0.05));
 
-        // Replace all three words of turn 0 so all probabilities become None.
+        // Interim [inaudible] ranks at 0.0 without overwriting saved 0.05.
+        review.replace_words(0, 2, "[inaudible] words now").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+
         review.replace_words(0, 2, "clear words now").unwrap();
         assert!(review.words[0..=2].iter().all(|w| w.p.is_none()));
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
@@ -557,6 +573,20 @@ mod tests {
         assert!(matches!(
             resume_point(&review, &moments, None),
             Some(ResumeTarget::KeyMoment(m)) if m.first_word == 0 && m.last_word == 2
+        ));
+
+        // Once Lock covers the whole corrected passage, its old priority drops
+        // so turn 12 takes its place and Continue advances to turn 1.
+        let hl = review.add_highlight(0, 2).unwrap();
+        review.set_checked(hl, true).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert!(!review.pending_moments.iter().any(|pm| pm.first == 0));
+        assert!(review.pending_moments.iter().any(|pm| pm.first == 36));
+        let after_lock = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(matches!(
+            resume_point(&review, &after_lock, None),
+            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 3 && m.last_word == 5
         ));
     }
 }
