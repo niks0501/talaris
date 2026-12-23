@@ -562,7 +562,9 @@ mod tests {
 
         // Interim [inaudible] ranks at 0.0 without overwriting saved 0.05.
         review.replace_words(0, 2, "[inaudible] words now").unwrap();
+        assert!(review.words[0..=2].iter().all(|w| w.p.is_none()));
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
         assert_eq!(review.pending_moments[0].score, Some(0.05));
 
         // Single-word [inaudible] creates an identical fresh candidate tying on
@@ -571,7 +573,9 @@ mod tests {
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(review.pending_moments[0].score, Some(0.05));
         review.replace_words(0, 0, "clear").unwrap();
+        assert!(review.words[0].p.is_none());
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
         assert_eq!(review.pending_moments[0].score, Some(0.05));
         assert_eq!(
             (
