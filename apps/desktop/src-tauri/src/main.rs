@@ -15,6 +15,11 @@ use storage::{default_app_root, ensure_safe_jobs_root};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+#[cfg(windows)]
+use tauri::{
+    Runtime,
+    window::{Effect, EffectsBuilder},
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 pub const PANEL_LABEL: &str = "panel";
@@ -36,15 +41,36 @@ pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
         let _ = window.set_focus();
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
+    // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
+    // title bar is hidden. DWM frosts no window that lacks those frame styles.
+    let builder = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
         .title("Talaris")
         .inner_size(400.0, 650.0)
         .min_inner_size(340.0, 480.0)
         .resizable(true)
         .always_on_top(false)
+        .decorations(false);
+    #[cfg(windows)]
+    let builder = frosted(builder);
+    builder
         .build()
         .map_err(|e| format!("cannot open compact panel: {e}"))?;
     Ok(())
+}
+
+// Windows 11 22H2 is the first build with the system acrylic backdrop. Older builds
+// keep an opaque window, and the page stays solid unless it is told otherwise.
+#[cfg(windows)]
+fn frosted<'a, R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    if windows_version::OsVersion::current().build < 22621 {
+        return builder;
+    }
+    builder
+        .transparent(true)
+        .effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
+        .initialization_script("window.__TALARIS_FROSTED__ = true;")
 }
 
 pub fn destroy_panel_window(app: &AppHandle) {

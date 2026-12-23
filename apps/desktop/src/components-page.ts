@@ -1,0 +1,178 @@
+// Every component of DESIGN.md in every state, in both themes. Development only: `npm run dev`,
+// then open /components.html. It is not part of the app's build.
+import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
+import logoLight from "../../../assets/brand/talaris-logo.svg";
+import { bendGlass } from "./glass";
+import { icon, iconNames } from "./icons";
+
+const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
+
+/** `make` gets the class that holds a state still and the attribute that disables. */
+function everyState(make: (cls: string, off: string) => string): string {
+  return `<div class="states">${states
+    .map((s) => {
+      const cls = s === "rest" || s === "disabled" ? "" : `is-${s}`;
+      return `<div class="state">${make(cls, s === "disabled" ? "disabled" : "")}<small>${s}</small></div>`;
+    })
+    .join("")}</div>`;
+}
+
+/** A reading page is solid: words that are not on glass need it behind them. */
+function onPage(body: string): string {
+  return `<div class="page">${body}</div>`;
+}
+
+function group(title: string, body: string): string {
+  return `<section class="group"><h2>${title}</h2>${body}</section>`;
+}
+
+const ribbon = `<svg class="ribbon" viewBox="0 0 120 44" preserveAspectRatio="none" aria-label="Interview drawn as sound">
+  <path class="voice-0" d="M2 18v8M8 14v16M14 17v10"/>
+  <path class="voice-1" d="M22 8v28M28 14v16M34 4v36M40 12v20M46 16v12M52 10v24"/>
+  <path class="voice-0" d="M60 19v6M66 15v14"/>
+  <path class="voice-2" d="M74 12v20M80 6v32M86 15v14M92 9v26M98 17v10"/>
+  <path class="voice-1" d="M106 13v18M112 18v8M118 16v12"/></svg>`;
+
+function page(theme: "light" | "dark"): string {
+  const logo = theme === "light" ? logoLight : logoDark;
+  return [
+    group("Logo", onPage(`<img class="logo" src="${logo}" alt="Talaris" />`)),
+    group(
+      "Buttons",
+      everyState((c, off) => `<button class="btn btn-primary ${c}" ${off}>Save as Word</button>`) +
+        `<div class="glass sheet sheet-demo">` +
+        everyState((c, off) => `<button class="btn ${c}" ${off}>Mark</button>`) +
+        everyState((c, off) => `<button class="btn btn-sm btn-quiet ${c}" ${off}>Listen</button>`) +
+        everyState((c, off) => `<button class="btn btn-sm btn-danger-ghost ${c}" ${off}>${icon("trash-2")}Delete</button>`) +
+        everyState((c, off) => `<button class="btn-link ${c}" ${off}>Show more</button>`) +
+        `</div>`,
+    ),
+    group(
+      "Icon buttons",
+      everyState((c, off) => `<button class="glass round ${c}" title="Settings" aria-label="Settings" ${off}>${icon("settings")}</button>`) +
+        everyState((c, off) => `<button class="glass round round-sm ${c}" title="Back" aria-label="Back" ${off}>${icon("chevron-left")}</button>`) +
+        everyState((c, off) => `<button class="glass round ${c}" title="Pinned" aria-label="Pinned" aria-pressed="true" ${off}>${icon("bookmark")}</button>`),
+    ),
+    group(
+      "Split button",
+      everyState((c, off) => `<div class="split"><button class="btn btn-primary ${c}" ${off}>Save as Word</button><button class="btn btn-primary ${c}" title="Other formats" aria-label="Other formats" ${off}>${icon("chevron-down")}</button></div>`),
+    ),
+    group("Record button", everyState((c, off) => `<button class="glass record ${c}" aria-label="Start recording" ${off}><i></i></button>`)),
+    group(
+      "Recording island",
+      `<div class="glass island"><div class="grow"><div class="timer">12:04</div><div class="level" aria-hidden="true">${[0.3, 0.6, 0.9, 0.5, 0.8, 0.4, 0.7, 1, 0.5, 0.3, 0.6, 0.2].map((v) => `<i style="transform:scaleY(${v})"></i>`).join("")}</div></div>
+        <button class="btn mark">${icon("bookmark")}Mark</button><button class="stop" aria-label="Stop"><i></i></button></div>` +
+        everyState((c, off) => `<button class="stop ${c}" aria-label="Stop" ${off}><i></i></button>`),
+    ),
+    group(
+      "Dock",
+      `<div class="dock"><div class="glass tabs" role="tablist">
+        <button class="tab" role="tab" aria-selected="true">${icon("mic")}Record</button>
+        <button class="tab" role="tab">${icon("audio-lines")}Interviews</button>
+        <button class="tab" role="tab">${icon("settings")}Settings</button></div>
+        <button class="glass round round-lg" title="Open Review" aria-label="Open Review">${icon("app-window")}</button></div>` +
+        everyState((c, off) => `<div class="glass tabs"><button class="tab ${c}" ${off}>${icon("audio-lines")}Interviews</button></div>`) +
+        everyState((c, off) => `<div class="glass tabs"><button class="tab ${c}" aria-selected="true" ${off}>${icon("mic")}Record</button></div>`),
+    ),
+    group(
+      "Segmented control",
+      `<div class="glass sheet sheet-demo">` +
+        everyState((c, off) => `<div class="mode-toggle"><button class="seg-btn seg-active">Quiet</button><button class="seg-btn ${c}" ${off}>Fast</button></div>`) +
+        `</div>`,
+    ),
+    group(
+      "Glass sheet, plates and rows",
+      `<div class="glass sheet sheet-demo"><div class="plate">
+        <button class="row">${icon("audio-lines")}<span class="grow"><span class="job-title">Ferry interview</span><span class="job-sub">32 minutes, ready</span></span>${icon("chevron-right")}</button></div>` +
+        everyState((c, off) => `<button class="row ${c}" ${off}><span class="job-title">Pilot</span>${icon("chevron-right")}</button>`) +
+        `</div>`,
+    ),
+    group("Latest interview chip", `<div class="glass chip"><div class="grow"><div class="job-title">Ferry interview</div><div class="detail">Ready to read</div></div><button class="btn btn-sm">Open</button></div>`),
+    group(
+      "Tiles",
+      `<div class="glass sheet sheet-demo"><div class="tiles">${["copy:Copy a quote", "folder:Export folder", "message-square-text:Use in AI chat"]
+        .map((t) => {
+          const [name, label] = t.split(":");
+          return `<button class="tile">${icon(name as "copy")}${label}</button>`;
+        })
+        .join("")}</div>` + everyState((c, off) => `<button class="tile ${c}" ${off}>${icon("copy")}Copy a quote</button>`) + `</div>`,
+    ),
+    group(
+      "Fields, checks and tags",
+      `<div class="glass sheet sheet-demo">` +
+        everyState((c, off) => `<input type="text" class="${c}" value="P01" size="4" aria-label="Code" ${off} />`) +
+        everyState((c, off) => `<input type="checkbox" class="${c}" aria-label="Unchecked" ${off} />`) +
+        everyState((c, off) => `<input type="checkbox" class="${c}" aria-label="Checked" checked ${off} />`) +
+        everyState((c, off) => `<button class="tag ${c}" ${off}>Maria Santos${icon("x")}</button>`) +
+        everyState((c, off) => `<select class="${c}" aria-label="Model" ${off}><option>Small</option><option>Base</option></select>`) +
+        everyState((c, off) => `<textarea class="${c}" rows="2" cols="12" aria-label="Preview" placeholder="Nothing yet" ${off}></textarea>`) +
+        `</div>`,
+    ),
+    group(
+      "Text leaving the PC, speech model memory",
+      `<div class="glass sheet sheet-demo"><div class="plate warning">${icon("triangle-alert")}<div><b>This text will leave your PC.</b><br />Read it before you copy.</div></div>
+        <div class="plate preview">P01: The morning trip moved an hour later.</div>
+        <div class="memory" aria-label="Memory needed"><i style="width:40%"></i></div></div>`,
+    ),
+    group(
+      "Notice, toast and alert",
+      `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped responding</div><p>Everything up to 12:04 is saved. Check the cable, then start again.</p>
+        <div class="actions"><button class="btn btn-sm">Start again</button></div></div>
+      <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote copied</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
+      <div class="glass thick modal-card"><h2>Delete “Pilot”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
+        <div class="modal-actions"><button class="btn btn-primary">Cancel</button><button class="btn btn-danger-ghost">Delete</button></div></div>`,
+    ),
+    group(
+      "Banners and badges",
+      `<div class="banner banner-danger" role="alert">The recording could not be saved.</div>
+       <div class="banner banner-warn">Do not paste restricted interviews into unapproved chats.</div>
+       <div class="banner banner-ok">Saved participant code for P01.</div>
+      ` + onPage(`<div class="states"><span class="badge badge-muted">Mic off</span><span class="badge badge-danger">Mic live</span><span class="badge badge-ok">Saved</span><kbd>Ctrl+Shift+M</kbd></div>`),
+    ),
+    group(
+      "Menu",
+      `<div class="glass menu" role="menu"><button role="menuitem">${icon("copy")}Copy</button><button role="menuitem" class="is-hover">Hover</button><button role="menuitem" class="is-pressed">Pressed</button><button role="menuitem" class="is-focus">Focus</button><button role="menuitem" disabled>Disabled</button><hr /><button role="menuitem">${icon("trash-2")}Delete</button></div>`,
+    ),
+    group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
+    group(
+      "Progress ring",
+      onPage(`<div class="plate row"><span class="grow"><span class="job-title">Transcribing, 40%</span></span><svg class="ring" viewBox="0 0 26 26" role="img" aria-label="40 percent"><circle cx="13" cy="13" r="11"/><circle cx="13" cy="13" r="11" stroke-dasharray="69.1" stroke-dashoffset="41.5"/></svg><button class="round round-sm" title="Pause" aria-label="Pause">${icon("pause")}</button></div>`),
+    ),
+    group("Voice ribbon", onPage(ribbon)),
+    group(
+      "Player",
+      `<div class="glass player"><button class="play" aria-label="Play">${icon("play")}</button><div class="track">${ribbon}<span class="playhead" style="left:34%"></span><button class="pin" style="left:62%" aria-label="Marked moment">${icon("bookmark")}</button></div><time>11:02 / 32:14</time></div>` +
+        everyState((c, off) => `<button class="play ${c}" aria-label="Play" ${off}>${icon("play")}</button>`) +
+        everyState((c, off) => `<button class="pin ${c}" aria-label="Marked moment" ${off}>${icon("bookmark")}</button>`),
+    ),
+    group(
+      "Transcript, speaker code and passage bubble",
+      onPage(`<div>
+        <button class="who who-0">Interviewer</button><p class="question">What did you do after that?</p>
+        <button class="who who-1">P01</button><p class="answer">We started <mark>sharing one boat</mark> with two other families.</p>
+        <button class="who who-2">P02</button></div>` + ["Interviewer", "P01", "P02"]
+          .map((code, role) => everyState((c, off) => `<button class="who who-${role} ${c}" ${off}>${code}${icon("chevrons-up-down")}</button>`))
+          .join("")) +
+        `<div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("play")}Listen</button><button class="btn btn-sm btn-quiet">${icon("quote")}Quote</button><button class="btn btn-sm btn-quiet">${icon("chevrons-up-down")}Fix the change below</button></div>
+      <div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("arrow-down")}Give “families” to P02</button><button class="btn btn-sm btn-quiet">${icon("play")}Hear the change</button><button class="btn btn-sm btn-quiet">${icon("arrow-up")}Take “It” back</button><button class="round round-sm" title="Done" aria-label="Done">${icon("check")}</button></div>`,
+    ),
+    group("Empty", onPage(`<div class="empty-state"><b>No interviews yet</b>Record one, or drop an audio file here.</div>`)),
+    group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
+  ].join("");
+}
+
+for (const column of document.querySelectorAll<HTMLElement>(".column")) {
+  column.innerHTML = page(column.dataset.theme as "light" | "dark");
+  bendGlass(column, { overText: false });
+}
+
+const body = document.body;
+document.getElementById("wall")!.onchange = (e) => {
+  body.classList.remove("wall-art", "wall-plain", "wall-worst");
+  body.classList.add(`wall-${(e.target as HTMLSelectElement).value}`);
+};
+for (const [id, cls] of [["clearest", "clearest"], ["solid", "solid"], ["reduced", "reduced-motion"]]) {
+  document.getElementById(id)!.onchange = (e) => {
+    for (const column of document.querySelectorAll(".column")) column.classList.toggle(cls, (e.target as HTMLInputElement).checked);
+  };
+}

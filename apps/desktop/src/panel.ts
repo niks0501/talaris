@@ -1,6 +1,7 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api, formatClock } from "./api";
+import { applyAppearance } from "./appearance";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -661,4 +662,5 @@ async function init(): Promise<void> {
     api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
 }
 
+applyAppearance();
 init().catch((err) => showError(String(err)));

@@ -45,6 +45,18 @@ SHA-256 when it is imported.
 Redaction removes the words you list, email addresses and long numbers. It does
 not find names by itself, so read the preview before pasting it anywhere.
 
+## Design
+
+[DESIGN.md](DESIGN.md) is the only source of design truth for the interface. To
+see every component in every state, in both themes:
+
+```
+cd apps/desktop
+npm run dev
+```
+
+Then open `http://localhost:1420/components.html`.
+
 ## Build
 
 You need stable Rust on Windows with the MSVC build tools and Node.js 24+.
@@ -61,6 +73,7 @@ Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,
 which expects the Vite development server on port 1420). For tests:
 
 ```
+npm test --prefix apps/desktop
 cargo test --locked --workspace
 ```
 
