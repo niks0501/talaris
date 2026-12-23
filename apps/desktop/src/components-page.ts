@@ -230,6 +230,25 @@ function page(theme: "light" | "dark"): string {
       ),
     ),
     group(
+      "Second listen",
+      onPage(
+        `<p class="answer">Minsan <span class="rev-word is-diff">nakakapagod</span> kasi inuuna ko yung orders.</p>` +
+        `<div class="sl-agree">${icon("circle-check")}<span>Both listens agree</span></div>` +
+        `<div class="sl-card">
+          <div class="sl-card-head">${icon("audio-lines")}<span>Two listens, two words</span></div>
+          <button class="sl-opt" aria-pressed="false">${icon("play")}<span class="sl-opt-body"><b>nakakapagod</b><small>First listen</small></span><kbd>1</kbd></button>
+          <button class="sl-opt" aria-pressed="true">${icon("pause")}<span class="sl-opt-body"><b>nakaka-guilty</b><small>Second listen</small></span><kbd>2</kbd></button>
+          <div class="sl-actions"><button class="btn btn-sm">${icon("check")}<span>Lock</span></button></div>
+          <p class="sl-hint">Press one to hear it. You decide by ear.</p>
+        </div>` +
+        `<div class="sl-card">
+          <div class="sl-card-head">${icon("audio-lines")}<span>Two listens differ</span></div>
+          <button class="sl-opt" disabled>${icon("play")}<span class="sl-opt-body"><b>First version whole line</b><small>First listen</small></span><kbd>1</kbd></button>
+          <p class="sl-hint">Disabled state</p>
+        </div>`,
+      ),
+    ),
+    group(
       "Listening choice",
       `<div class="glass sheet sheet-demo">` +
         everyState((c, off) => `<button class="listen-way ${c === "is-hover" ? "is-rec " : ""}${c}" ${off}><b>Fast</b><span class="listen-way-min">30 min</span><span class="listen-way-desc">For regular laptops. Text comes soon.</span>${c === "is-hover" ? '<span class="listen-way-tag">Suggested for this PC</span>' : ""}</button>`) +

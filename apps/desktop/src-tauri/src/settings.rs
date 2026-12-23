@@ -55,6 +55,10 @@ fn default_desktop_glass() -> bool {
     true
 }
 
+fn default_second_listen_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub wake_shortcut: String,
@@ -91,6 +95,8 @@ pub struct Settings {
     pub word_match_mode: WordMatchMode,
     #[serde(default)]
     pub table_shape: TableShape,
+    #[serde(default = "default_second_listen_enabled")]
+    pub second_listen_enabled: bool,
 }
 
 impl Default for Settings {
@@ -117,6 +123,7 @@ impl Default for Settings {
             my_words_setup_done: false,
             word_match_mode: WordMatchMode::Auto,
             table_shape: TableShape::Auto,
+            second_listen_enabled: true,
         }
     }
 }

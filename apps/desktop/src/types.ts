@@ -62,6 +62,7 @@ export interface SettingsDto {
   my_words_setup_done?: boolean;
   word_match_mode?: WordMatchMode;
   table_shape?: TableShape;
+  second_listen_enabled?: boolean;
 }
 
 export interface InputDeviceInfoDto {
@@ -255,6 +256,7 @@ export interface JobDetailDto {
   last_export_format: ExportFormat | null;
   word_matches?: WordMatchDto[];
   applied_word_matches?: AppliedWordMatchDto[];
+  second_listen?: SecondListenStateDto | null;
 }
 
 export interface ModelInfoDto {
@@ -329,4 +331,67 @@ export interface ThemeMutationResultDto {
   undo: ThemeUndoEntryDto[];
   joined_existing: boolean;
   canonical_name: string;
+}
+
+export type SecondListenWindowStatus = "pending" | "running" | "done" | "skipped" | "failed";
+export type SecondListenOutcome = "agree" | "diff" | "whole_line_diff";
+export type SecondListenDecision = "none" | "first" | "second";
+
+export interface ListenProofDto {
+  model_file: string;
+  model_sha256: string;
+  language: string;
+  threads: number;
+  quiet_mode: boolean;
+}
+
+export interface WordDiffDto {
+  first_text: string;
+  second_text: string;
+  same: boolean;
+  first_word_index: number | null;
+}
+
+export interface SecondListenWindowDto {
+  id: number;
+  start_ms: number;
+  end_ms: number;
+  turn_indices: number[];
+  has_live_mark: boolean;
+  min_score?: number | null;
+  first_word: number;
+  last_word: number;
+  status: SecondListenWindowStatus;
+  first_text: string;
+  second_text?: string | null;
+  diffs: WordDiffDto[];
+  outcome?: SecondListenOutcome | null;
+  decision: SecondListenDecision;
+  heard_first: boolean;
+  heard_second: boolean;
+  error?: string | null;
+}
+
+export interface SecondListenStateDto {
+  enabled: boolean;
+  skipped_reason?: string | null;
+  paused_reason?: string | null;
+  first_proof?: ListenProofDto | null;
+  second_proof?: ListenProofDto | null;
+  windows: SecondListenWindowDto[];
+}
+
+export interface ModelInfoDto {
+  name: string;
+  file: string;
+  size: number;
+  sha256: string;
+  installed: boolean;
+  installed_path: string | null;
+}
+
+export interface CopyResultDto {
+  ok: boolean;
+  message: string;
+  text: string;
 }

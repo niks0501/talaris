@@ -3953,3 +3953,147 @@ mark {
     transition: none;
   }
 }
+
+/* Second listen (TALA-28 part 4) */
+.rev-word.is-diff {
+  text-decoration: underline dotted var(--warn);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.sl-rows {
+  display: grid;
+}
+
+.sl-agree {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-detail-strong);
+  color: var(--text);
+}
+
+.sl-agree .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ok);
+  flex: none;
+}
+
+.sl-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: 12px;
+  border-radius: var(--radius-plate);
+  background: var(--glass);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-detail);
+  color: var(--text);
+}
+
+.sl-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-detail-strong);
+  color: var(--text);
+}
+
+.sl-card-head .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--warn);
+  flex: none;
+}
+
+.sl-opt {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: var(--space-sm);
+  align-items: center;
+  text-align: left;
+  min-height: 44px;
+  padding: var(--space-sm) var(--space-gap);
+  border-radius: var(--radius-field);
+  background: var(--fill);
+  color: var(--text);
+  font: var(--type-detail);
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-press), background var(--press) var(--ease-press);
+}
+
+.sl-opt:hover:not(:disabled) {
+  background: var(--line);
+}
+
+.sl-opt:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.sl-opt:focus-visible {
+  outline: 2px solid var(--selected);
+  outline-offset: 2px;
+}
+
+.sl-opt[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--highlight) 55%, var(--canvas));
+  box-shadow: var(--shadow-selected);
+}
+
+.sl-opt:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sl-opt .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--text);
+}
+
+.sl-opt-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sl-opt-body b {
+  font: var(--type-detail-strong);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sl-opt-body small {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.sl-opt kbd {
+  padding: 2px 6px;
+  border-radius: var(--radius-check);
+  background: var(--canvas);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-detail-strong);
+  color: var(--text);
+}
+
+.sl-hint {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.sl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.sl-done-note {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
