@@ -1,508 +1,403 @@
+import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
+import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api, formatClock } from "./api";
 import { applyAppearance } from "./appearance";
+import { bendGlass } from "./glass";
+import { observeGlassPieces } from "./panel-geometry";
+import {
+  type PanelMenuKind,
+  type PanelSubpage,
+  type PanelTab,
+  type PanelToast,
+  type PanelUiState,
+  renderPanelHtml,
+} from "./panel-view";
 import type {
   AppSnapshotDto,
   ExportFormat,
-  JobDetailDto,
-  JobSummaryDto,
+  QueueMode,
   RecordingStatusDto,
   SettingsDto,
 } from "./types";
 
-const $ = <T extends HTMLElement>(id: string): T => {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing element #${id}`);
-  return el as T;
-};
+const rootEl = document.getElementById("app");
+if (!rootEl) throw new Error("Missing #app");
+const root: HTMLElement = rootEl;
 
 let snapshot: AppSnapshotDto | null = null;
-let selectedJobId: string | null = null;
-let selectedDetail: JobDetailDto | null = null;
-let selectedAiHighlights = new Set<number>();
-let initializedAiJobs = new Set<string>();
-let previewSeq = 0;
-let pickerSeq = 0;
-let recordTransitionInFlight = false;
-let stopCooldownUntil = 0;
 let recordTick: number | null = null;
+let toastTimer: number | null = null;
+let previewSeq = 0;
+let stopCooldownUntil = 0;
+let levelStepCounter = 0;
 
-function showError(message: string | null): void {
-  const el = $("banner-error");
-  if (!message) {
-    el.classList.add("hidden");
-    el.textContent = "";
-    return;
+const ui: PanelUiState = {
+  tab: "rec",
+  sub: [],
+  selectedJobId: null,
+  selectedDetail: null,
+  selectedAiHighlights: new Set<number>(),
+  redactions: [],
+  aiPreviewText: "",
+  aiPreviewReady: false,
+  aiPreviewStatus: "",
+  aiCopyFailedMessage: null,
+  copyFailedMessage: null,
+  copyFailedText: "",
+  pendingCopyQuoteIndex: null,
+  models: [],
+  modelsLoaded: false,
+  firstRunDismissed: false,
+  micTested: false,
+  micTestMessage: null,
+  dropping: false,
+  menu: null,
+  menuStyle: "",
+  toast: null,
+  problemMessage: null,
+  savedDismissed: false,
+  capturingShortcut: null,
+  shortcutError: null,
+  recordTransitionInFlight: false,
+};
+
+const initializedAiJobs = new Set<string>();
+const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function showToast(toast: PanelToast): void {
+  ui.toast = toast;
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    ui.toast = null;
+    toastTimer = null;
+    render();
+  }, 5000);
+  render();
+}
+
+function invalidateAiPreview(reason = "Selection changed. Update preview before copying."): void {
+  previewSeq += 1;
+  ui.aiPreviewText = "";
+  ui.aiPreviewReady = false;
+  ui.aiPreviewStatus = reason;
+}
+
+function render(): void {
+  if (!snapshot) return;
+  const active = document.activeElement as HTMLElement | null;
+  const focusKey = active?.dataset.action || active?.id || null;
+  const prevScroll = root.querySelector<HTMLElement>(".sheet-inner")?.scrollTop ?? 0;
+
+  root.classList.toggle("is-recording", snapshot.recording.active);
+  root.classList.toggle("is-dropping", ui.dropping);
+  root.innerHTML = renderPanelHtml(snapshot, ui, { light: logoLight, dark: logoDark });
+
+  const nextInner = root.querySelector<HTMLElement>(".sheet-inner");
+  if (nextInner && prevScroll > 0) nextInner.scrollTop = prevScroll;
+
+  if (!document.documentElement.classList.contains("frosted") && !document.documentElement.classList.contains("solid")) {
+    bendGlass(root, { overText: false });
   }
-  el.textContent = message;
-  el.classList.remove("hidden");
+
+  if (focusKey) {
+    const restore =
+      root.querySelector<HTMLElement>(`[data-action="${focusKey}"]`) ??
+      root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
+    restore?.focus({ preventScroll: true });
+  }
 }
 
 function applyRecordingTelemetry(rec: RecordingStatusDto): void {
-  const dot = $("status-dot");
-  const micBadge = $("mic-badge");
-  const recBtn = $<HTMLButtonElement>("btn-record");
-  const markBtn = $<HTMLButtonElement>("btn-mark");
-  const captureStatus = $("capture-status");
-  const savedPill = $("saved-pill");
-  const meterFill = $("level-meter-fill");
-
-  dot.classList.remove("recording", "transcribing");
-  if (rec.active) {
-    dot.classList.add("recording");
-    micBadge.textContent = "Mic live";
-    micBadge.className = "badge badge-danger";
-    recBtn.textContent = "Stop recording";
-    recBtn.disabled = recordTransitionInFlight;
-    markBtn.disabled = false;
-    captureStatus.textContent = rec.problem
-      ? rec.problem
-      : `Recording ${formatClock(rec.duration_ms)}`;
-    savedPill.classList.add("hidden");
-    meterFill.style.width = `${Math.round(Math.min(1, Math.max(0, rec.input_level)) * 100)}%`;
-  } else {
-    if (snapshot?.queue.status === "running") {
-      dot.classList.add("transcribing");
-    }
-    micBadge.textContent = "Mic off";
-    micBadge.className = "badge badge-muted";
-    recBtn.textContent = "Start recording";
-    recBtn.disabled = recordTransitionInFlight;
-    markBtn.disabled = true;
-    captureStatus.textContent = rec.saved_banner
-      ? rec.saved_banner
-      : "Ready. Microphone is off.";
-    savedPill.classList.toggle("hidden", !rec.saved_banner);
-    meterFill.style.width = "0%";
+  const timer = document.getElementById("rec-timer");
+  const level = document.getElementById("rec-level");
+  const marksEl = document.getElementById("rec-marks");
+  if (timer) timer.textContent = formatClock(rec.duration_ms);
+  if (marksEl && snapshot) {
+    const activeJob = rec.job_id ? snapshot.jobs.find((j) => j.job_id === rec.job_id) : undefined;
+    const marks = activeJob?.mark_count ?? 0;
+    marksEl.textContent = marks > 0 ? String(marks) : "Mark";
   }
-}
-
-function invalidateAiPreview(reason?: string): void {
-  previewSeq += 1;
-  $<HTMLTextAreaElement>("ai-preview-text").value = "";
-  $<HTMLButtonElement>("btn-ai-copy").disabled = true;
-  if (reason) {
-    $("ai-copy-status").textContent = reason;
-  }
-}
-
-function render(s: AppSnapshotDto): void {
-  snapshot = s;
-  applyRecordingTelemetry(s.recording);
-
-  const hint = $("shortcut-hint");
-  hint.innerHTML = "";
-  hint.append("Wake: ");
-  const k1 = document.createElement("kbd");
-  k1.textContent = s.settings.wake_shortcut;
-  hint.append(k1, " · Mark: ");
-  const k2 = document.createElement("kbd");
-  k2.textContent = s.settings.mark_shortcut;
-  hint.append(k2);
-
-  const recoveryBanner = $("banner-recovery");
-  const recoveryList = $("recovery-list");
-  if (s.recovery.length > 0) {
-    recoveryList.innerHTML = "";
-    for (const item of s.recovery) {
-      const row = document.createElement("div");
-      row.textContent = item.error
-        ? `${item.interview_id}: could not recover (${item.error})`
-        : `${item.interview_id}: recovered ${formatClock(item.duration_ms ?? 0)} of audio`;
-      recoveryList.append(row);
-    }
-    recoveryBanner.classList.remove("hidden");
-  } else {
-    recoveryBanner.classList.add("hidden");
-  }
-
-  $("btn-mode-quiet").classList.toggle("seg-active", s.settings.mode === "quiet");
-  $("btn-mode-fast").classList.toggle("seg-active", s.settings.mode === "fast");
-  const q = s.queue;
-  const qStatus = $("queue-status");
-  if (q.status === "running") {
-    qStatus.textContent = `Transcribing ${q.active_interview_id ?? "job"} · chunk ${q.done_chunks}/${q.total_chunks} (${q.mode === "quiet" ? "Work quietly" : "Finish faster"})`;
-  } else if (q.status === "paused") {
-    qStatus.textContent = `Paused ${q.active_interview_id ?? "job"} · ${q.done_chunks}/${q.total_chunks} saved. Recognizer unloaded.`;
-  } else if (q.status === "queued") {
-    qStatus.textContent = `Queued (${q.queued_job_ids.length} waiting).`;
-  } else if (q.status === "failed" && q.last_error) {
-    qStatus.textContent = `Stopped: ${q.last_error}`;
-  } else if (q.status === "cancelled") {
-    qStatus.textContent = "Cancelled. Recognizer unloaded.";
-  } else {
-    qStatus.textContent = "Idle. Recognizer unloaded.";
-  }
-  $<HTMLButtonElement>("btn-queue-pause").disabled = q.status !== "running";
-  $<HTMLButtonElement>("btn-queue-resume").disabled = !q.paused_job_id;
-  $<HTMLButtonElement>("btn-queue-cancel").disabled =
-    q.status !== "running" && q.status !== "paused" && q.status !== "queued";
-
-  const jobsList = $("jobs-list");
-  jobsList.innerHTML = "";
-  if (s.jobs.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent = "No interviews yet.";
-    jobsList.append(empty);
-  } else {
-    for (const job of s.jobs.slice(0, 8)) {
-      jobsList.append(buildJobRow(job));
+  if (level && !reducedMotionQuery.matches && !document.documentElement.classList.contains("reduced-motion")) {
+    levelStepCounter += 1;
+    const amp = Math.min(1, Math.max(0, rec.input_level));
+    const bars = level.children;
+    for (let i = 0; i < bars.length; i++) {
+      const wave = 0.2 + Math.abs(Math.sin(levelStepCounter * 0.65 + i * 0.9)) * 0.8;
+      const scale = Math.max(0.18, Math.min(1, amp * wave + (amp > 0.02 ? 0.12 : 0.02)));
+      (bars[i] as HTMLElement).style.transform = `scaleY(${scale.toFixed(2)})`;
     }
   }
-
-  const defaultBtn = $<HTMLButtonElement>("btn-save-default");
-  const activeJob = selectedJobId ? s.jobs.find((j) => j.job_id === selectedJobId) : undefined;
-  if (selectedJobId && !activeJob) {
-    selectedJobId = null;
-    selectedDetail = null;
-    selectedAiHighlights.clear();
-    invalidateAiPreview("Selected interview was removed.");
-    $("ready-output-drawer").classList.add("hidden");
-    $("ai-chat-drawer").classList.add("hidden");
-  }
-  const lastFmt = activeJob?.last_export_format ?? s.settings.last_export_format;
-  defaultBtn.textContent = `Save ${lastFmt.toUpperCase()} (last)`;
-  defaultBtn.dataset.format = lastFmt;
-
-  if (s.jobs_root_sync_warning) {
-    showError(`Local storage warning: ${s.jobs_root_sync_warning}`);
-  } else if (s.last_error) {
-    showError(s.last_error);
-  }
 }
 
-function buildJobRow(job: JobSummaryDto): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "job-row";
-
-  const main = document.createElement("div");
-  main.className = "job-main";
-  const title = document.createElement("div");
-  title.className = "job-title";
-  title.textContent = job.interview_id;
-  const sub = document.createElement("div");
-  sub.className = "job-sub";
-  const parts: string[] = [formatClock(job.duration_ms)];
-  if (job.mark_count > 0) parts.push(`${job.mark_count} mark${job.mark_count === 1 ? "" : "s"}`);
-  if (job.transcribing) {
-    parts.push(`Transcribing ${job.chunks_done}/${job.chunks_total}`);
-  } else if (job.paused) {
-    parts.push("Paused");
-  } else if (job.queued) {
-    parts.push("Queued");
-  } else if (job.has_raw_transcript) {
-    parts.push("Ready");
-  } else if (job.recording_status === "recovered") {
-    parts.push("Recovered");
-  } else if (job.recording_status === "finished") {
-    parts.push("Saved");
+function setSnapshot(next: AppSnapshotDto): void {
+  const wasRecording = snapshot?.recording.active ?? false;
+  snapshot = next;
+  if (next.recording.problem) {
+    ui.problemMessage = next.recording.problem;
   }
-  sub.textContent = parts.join(" · ");
-  main.append(title, sub);
-
-  const actions = document.createElement("div");
-  actions.className = "job-actions";
-
-  if (job.has_raw_transcript) {
-    const outBtn = document.createElement("button");
-    outBtn.className = "btn btn-sm btn-primary";
-    outBtn.textContent = "Output";
-    outBtn.onclick = () => openReadyOutput(job);
-    actions.append(outBtn);
-  } else if (job.paused) {
-    const resumeBtn = document.createElement("button");
-    resumeBtn.className = "btn btn-sm btn-primary";
-    resumeBtn.textContent = "Resume";
-    resumeBtn.onclick = async () => {
-      try {
-        showError(null);
-        render(await api.resumeQueue());
-      } catch (e) {
-        showError(String(e));
-      }
-    };
-    actions.append(resumeBtn);
-  } else if (job.has_audio && !job.queued && !job.transcribing && job.recording_status !== "recording") {
-    const trBtn = document.createElement("button");
-    trBtn.className = "btn btn-sm";
-    trBtn.textContent = "Transcribe";
-    trBtn.onclick = async () => {
-      try {
-        showError(null);
-        render(await api.enqueueTranscription(job.job_id));
-      } catch (e) {
-        showError(String(e));
-      }
-    };
-    actions.append(trBtn);
+  if (next.recording.saved_banner && wasRecording && !next.recording.active) {
+    ui.savedDismissed = false;
   }
-
-  const revBtn = document.createElement("button");
-  revBtn.className = "btn btn-sm";
-  revBtn.textContent = "Review";
-  revBtn.onclick = () => api.openReviewWindow(job.job_id).catch((e) => showError(String(e)));
-  actions.append(revBtn);
-
-  row.append(main, actions);
-  return row;
+  if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {
+    ui.selectedJobId = null;
+    ui.selectedDetail = null;
+    ui.selectedAiHighlights.clear();
+    ui.sub = [];
+  }
+  render();
 }
 
-function openReadyOutput(job: JobSummaryDto): void {
-  if (selectedJobId !== job.job_id) {
-    selectedDetail = null;
-    selectedAiHighlights.clear();
-    invalidateAiPreview();
-  }
-  selectedJobId = job.job_id;
-  $("ready-title").textContent = `Output: ${job.interview_id}`;
-  const lastFmt = job.last_export_format ?? snapshot?.settings.last_export_format ?? "docx";
-  const defaultBtn = $<HTMLButtonElement>("btn-save-default");
-  defaultBtn.textContent = `Save ${lastFmt.toUpperCase()} (last)`;
-  defaultBtn.dataset.format = lastFmt;
-  $("output-meta").textContent = `Last format: ${lastFmt.toUpperCase()} · ${job.checked_highlight_count} checked highlight${job.checked_highlight_count === 1 ? "" : "s"}`;
-  $("quote-picker").classList.add("hidden");
-  $("copy-fallback").classList.add("hidden");
-  $("ready-output-drawer").classList.remove("hidden");
-  $("ai-chat-drawer").classList.add("hidden");
-  $("settings-drawer").classList.add("hidden");
-}
-
-function populateSettings(s: SettingsDto): void {
-  $<HTMLInputElement>("set-wake").value = s.wake_shortcut;
-  $<HTMLInputElement>("set-mark").value = s.mark_shortcut;
-  $<HTMLInputElement>("set-whisper").value = s.whisper_cli_path;
-  $<HTMLSelectElement>("set-model").value = s.model_name;
-  $<HTMLInputElement>("set-language").value = s.language;
-  $<HTMLInputElement>("set-notes").value = s.notes_folder;
-  updateRamAdvice(s.model_name);
-}
-
-function updateRamAdvice(modelName: string): void {
-  const el = $("ram-advice");
-  if (modelName === "Medium") {
-    el.textContent = "Medium uses high RAM. If typing slows down, pick Small, Base (~388 MB RAM), or export the job folder.";
-  } else if (modelName === "Base" || modelName === "Tiny") {
-    el.textContent = `${modelName} keeps memory use low on constrained PCs.`;
-  } else {
-    el.textContent = "Short on memory? Switch to Base (~388 MB RAM) or export the job folder to transcribe on another PC.";
-  }
-}
-
-async function handlePrivateCopy(text: string): Promise<void> {
-  const res = await api.copyPrivately(text);
-  if (res.ok) {
-    $("output-meta").textContent = res.message;
-    $("copy-fallback").classList.add("hidden");
-    return;
-  }
-  $("copy-fallback-msg").textContent = `Copy failed: ${res.message}. Your text stays visible below.`;
-  $<HTMLTextAreaElement>("copy-fallback-text").value = res.text;
-  $("copy-fallback").classList.remove("hidden");
-}
-
-async function saveWithFormat(format: ExportFormat): Promise<void> {
-  if (!selectedJobId) return;
-  const notesFolder = snapshot?.settings.notes_folder;
-  const defaultPath =
-    format === "markdown" && notesFolder
-      ? `${notesFolder}\\${selectedJobId}.md`
-      : `${selectedJobId}.${format === "markdown" ? "md" : format}`;
-  const dest = await save({
-    defaultPath,
-    filters: [{ name: format.toUpperCase(), extensions: [format === "markdown" ? "md" : format] }],
-  });
-  if (!dest) return;
+async function refreshModels(): Promise<void> {
   try {
-    showError(null);
-    const msg = await api.exportJob(selectedJobId, format, dest);
-    $("output-meta").textContent = msg;
-  } catch (e) {
-    showError(String(e));
+    ui.models = await api.listModels();
+    ui.modelsLoaded = true;
+    render();
+  } catch {
+    ui.modelsLoaded = true;
   }
 }
 
-async function loadPassagePicker(): Promise<void> {
-  if (!selectedJobId) return;
-  const reqJob = selectedJobId;
-  const seq = ++pickerSeq;
-  const detail = await api.getJobDetail(reqJob);
-  if (seq !== pickerSeq || reqJob !== selectedJobId) return;
-  selectedDetail = detail;
+async function saveSettingsNow(patch: Partial<SettingsDto>): Promise<boolean> {
+  if (!snapshot) return false;
+  try {
+    ui.shortcutError = null;
+    const updated = await api.saveSettings({ ...snapshot.settings, ...patch });
+    setSnapshot(updated);
+    return true;
+  } catch (e) {
+    ui.shortcutError = String(e);
+    render();
+    return false;
+  }
+}
+
+async function loadSelectedDetail(jobId: string): Promise<void> {
+  const detail = await api.getJobDetail(jobId);
+  if (ui.selectedJobId !== jobId) return;
+  ui.selectedDetail = detail;
   const checked = detail.highlights.filter((h) => h.checked);
-  const validIndices = new Set(checked.map((h) => h.index));
-  selectedAiHighlights = new Set(
-    [...selectedAiHighlights].filter((i) => validIndices.has(i)),
-  );
-  if (!initializedAiJobs.has(reqJob)) {
-    initializedAiJobs.add(reqJob);
-    for (const h of checked) selectedAiHighlights.add(h.index);
-  }
-  const container = $("ai-passage-list");
-  container.innerHTML = "";
-  if (checked.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "meta-text";
-    empty.textContent = "Check at least one highlight in Review first.";
-    container.append(empty);
-    return;
-  }
-  for (const hl of checked) {
-    const row = document.createElement("label");
-    row.className = "picker-row";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = selectedAiHighlights.has(hl.index);
-    cb.onchange = () => {
-      if (cb.checked) selectedAiHighlights.add(hl.index);
-      else selectedAiHighlights.delete(hl.index);
-      invalidateAiPreview("Selection changed. Update preview before copying.");
-    };
-    const span = document.createElement("span");
-    const snippet = hl.text.length > 52 ? `${hl.text.slice(0, 52)}…` : hl.text;
-    span.textContent = `${hl.participant_code ?? "Speaker"} · ${hl.time_range}: "${snippet}"`;
-    row.append(cb, span);
-    container.append(row);
+  const valid = new Set(checked.map((h) => h.index));
+  ui.selectedAiHighlights = new Set([...ui.selectedAiHighlights].filter((i) => valid.has(i)));
+  if (!initializedAiJobs.has(jobId)) {
+    initializedAiJobs.add(jobId);
+    for (const h of checked) ui.selectedAiHighlights.add(h.index);
   }
 }
 
 async function updateAiPreview(): Promise<void> {
-  if (!selectedJobId) return;
-  const reqJob = selectedJobId;
-  if (!selectedDetail || selectedDetail.job_id !== reqJob) {
-    await loadPassagePicker();
+  if (!ui.selectedJobId) return;
+  const reqJob = ui.selectedJobId;
+  if (!ui.selectedDetail || ui.selectedDetail.job_id !== reqJob) {
+    await loadSelectedDetail(reqJob);
   }
-  if (reqJob !== selectedJobId) return;
-  const chosen = [...selectedAiHighlights];
+  if (ui.selectedJobId !== reqJob) return;
+  const chosen = [...ui.selectedAiHighlights];
   if (chosen.length === 0) {
-    invalidateAiPreview("Select at least one checked highlight first.");
+    invalidateAiPreview("Select at least one quote first.");
+    render();
     return;
   }
-  const terms = $<HTMLInputElement>("ai-redactions")
-    .value.split(",")
-    .map((t) => t.trim())
-    .filter(Boolean);
   const seq = ++previewSeq;
+  ui.aiPreviewReady = false;
+  ui.aiPreviewStatus = "Updating preview...";
+  render();
   try {
-    const pack = await api.previewPromptPack(reqJob, chosen, terms);
-    if (seq !== previewSeq || reqJob !== selectedJobId) return;
-    $<HTMLTextAreaElement>("ai-preview-text").value = pack;
-    $<HTMLButtonElement>("btn-ai-copy").disabled = false;
-    $("ai-copy-status").textContent = "Preview ready. Nothing is uploaded or auto-pasted.";
+    const pack = await api.previewPromptPack(reqJob, chosen, ui.redactions);
+    if (seq !== previewSeq || ui.selectedJobId !== reqJob) return;
+    ui.aiPreviewText = pack;
+    ui.aiPreviewReady = true;
+    ui.aiPreviewStatus = "";
   } catch (e) {
     if (seq !== previewSeq) return;
-    invalidateAiPreview(String(e));
+    ui.aiPreviewText = "";
+    ui.aiPreviewReady = false;
+    ui.aiPreviewStatus = String(e);
+  }
+  render();
+}
+
+async function exportWithFormat(jobId: string, format: ExportFormat): Promise<void> {
+  const notesFolder = snapshot?.settings.notes_folder;
+  const ext = format === "markdown" ? "md" : format;
+  const defaultPath =
+    format === "markdown" && notesFolder ? `${notesFolder}\\${jobId}.${ext}` : `${jobId}.${ext}`;
+  const dest = await save({
+    defaultPath,
+    filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+  });
+  if (!dest) return;
+  try {
+    await api.exportJob(jobId, format, dest);
+    showToast({ message: notesFolder ? `Saved to ${notesFolder.split(/[\\/]/).pop()}` : "Saved", iconName: "circle-check" });
+    setSnapshot(await api.getSnapshot());
+  } catch (e) {
+    ui.problemMessage = String(e);
+    render();
   }
 }
 
-async function init(): Promise<void> {
-  render(await api.getSnapshot());
-  await api.onStateChanged((s) => {
-    render(s);
-    if (selectedJobId && !$("ai-chat-drawer").classList.contains("hidden")) {
-      loadPassagePicker().catch(() => {});
+async function handlePrivateCopy(text: string, quoteIndex: number | null, forAi = false): Promise<void> {
+  try {
+    const res = await api.copyPrivately(text);
+    if (res.ok) {
+      ui.copyFailedMessage = null;
+      ui.copyFailedText = "";
+      ui.aiCopyFailedMessage = null;
+      ui.pendingCopyQuoteIndex = null;
+      showToast({
+        message: forAi ? "Copied. Names stay hidden" : quoteIndex !== null ? "Copied with its source" : "Copied the full text",
+        iconName: "circle-check",
+      });
+      return;
     }
-  });
-  await api.onJobChanged((jobId) => {
-    if (selectedJobId === jobId) {
-      selectedDetail = null;
-      invalidateAiPreview("Interview changed in Review. Update preview before copying.");
-      if (!$("ai-chat-drawer").classList.contains("hidden")) {
-        loadPassagePicker().catch(() => {});
-      }
+    if (forAi) {
+      ui.aiCopyFailedMessage = res.message;
+    } else {
+      ui.copyFailedMessage = res.message;
+      ui.copyFailedText = res.text;
+      ui.pendingCopyQuoteIndex = quoteIndex;
+      if (!ui.sub.includes("quotes")) ui.sub = ["item", "quotes"];
     }
-  });
-
-  recordTick = window.setInterval(async () => {
-    if (snapshot?.recording.active) {
-      try {
-        const rec = await api.getRecordingStatus();
-        snapshot.recording = rec;
-        applyRecordingTelemetry(rec);
-      } catch {
-        // Ignore transient poll errors while closing
-      }
+    render();
+  } catch (e) {
+    if (forAi) {
+      ui.aiCopyFailedMessage = String(e);
+    } else {
+      ui.copyFailedMessage = String(e);
+      ui.copyFailedText = text;
+      ui.pendingCopyQuoteIndex = quoteIndex;
     }
-  }, 250);
+    render();
+  }
+}
 
-  window.addEventListener("beforeunload", () => {
-    if (recordTick !== null) window.clearInterval(recordTick);
-  });
+function openMenu(kind: NonNullable<PanelMenuKind>, trigger: HTMLElement): void {
+  if (ui.menu === kind) {
+    ui.menu = null;
+    render();
+    return;
+  }
+  const shellRect = root!.getBoundingClientRect();
+  const rect = trigger.getBoundingClientRect();
+  const openUp = rect.bottom - shellRect.top > shellRect.height - 260;
+  const right = Math.max(8, shellRect.right - rect.right);
+  ui.menu = kind;
+  ui.menuStyle = `right:${right}px;${openUp ? `bottom:${shellRect.bottom - rect.top + 8}px` : `top:${rect.bottom - shellRect.top + 8}px`};transform-origin:${openUp ? "bottom" : "top"} right;`;
+  render();
+  root!.querySelector<HTMLElement>(".panel-menu button")?.focus();
+}
 
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      api.hidePanel().catch(() => {});
-    }
-  });
+async function handleAction(el: HTMLElement): Promise<void> {
+  const action = el.dataset.action;
+  if (!action || !snapshot) return;
 
-  const dropZone = $("drop-zone");
-  const webview = getCurrentWebviewWindow();
-  await webview.onDragDropEvent(async (event) => {
-    if (event.payload.type === "over" || event.payload.type === "enter") {
-      dropZone.classList.add("drag-over");
-    } else if (event.payload.type === "leave") {
-      dropZone.classList.remove("drag-over");
-    } else if (event.payload.type === "drop") {
-      dropZone.classList.remove("drag-over");
-      for (const path of event.payload.paths) {
-        try {
-          showError(null);
-          render(await api.importAudio(path, true));
-        } catch (err) {
-          showError(String(err));
-        }
-      }
-    }
-  });
+  if (action === "menu-fmt" || action === "menu-job" || action === "menu-lang") {
+    const kind = action.replace("menu-", "") as NonNullable<PanelMenuKind>;
+    openMenu(kind, el);
+    return;
+  }
 
-  $("btn-hide").onclick = () => api.hidePanel().catch((e) => showError(String(e)));
-  $("btn-open-review").onclick = () =>
-    api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
-  $("btn-dismiss-recovery").onclick = async () => {
-    await api.dismissRecovery();
-  };
-  $("btn-refresh").onclick = async () => render(await api.getSnapshot());
+  ui.menu = null;
 
-  $("btn-record").onclick = async () => {
-    if (!snapshot || recordTransitionInFlight || Date.now() < stopCooldownUntil) return;
-    showError(null);
-    recordTransitionInFlight = true;
-    $<HTMLButtonElement>("btn-record").disabled = true;
-    const wasRecording = snapshot.recording.active;
+  if (action === "tab") {
+    ui.tab = el.dataset.tab as PanelTab;
+    ui.sub = [];
+    ui.savedDismissed = true;
+    ui.capturingShortcut = null;
+    ui.shortcutError = null;
+    if (ui.tab === "set") void refreshModels();
+    render();
+    return;
+  }
+
+  if (action === "back") {
+    ui.sub.pop();
+    ui.copyFailedMessage = null;
+    ui.aiCopyFailedMessage = null;
+    render();
+    return;
+  }
+
+  if (action === "start-record") {
+    if (ui.recordTransitionInFlight || Date.now() < stopCooldownUntil) return;
+    ui.recordTransitionInFlight = true;
+    ui.problemMessage = null;
+    ui.savedDismissed = true;
+    ui.firstRunDismissed = true;
+    render();
     try {
-      if (wasRecording) {
-        $("saved-pill").classList.add("hidden");
-        $("capture-status").textContent = "Finalizing recording...";
-        render(await api.stopRecording());
-      } else {
-        render(await api.startRecording());
-      }
+      const next = await api.startRecording();
+      setSnapshot(next);
     } catch (e) {
-      showError(String(e));
-      render(await api.getSnapshot());
+      ui.problemMessage = String(e);
+      render();
     } finally {
-      if (wasRecording) {
-        stopCooldownUntil = Date.now() + 700;
-      }
-      recordTransitionInFlight = false;
-      const delay = Math.max(0, stopCooldownUntil - Date.now());
-      window.setTimeout(() => {
-        $<HTMLButtonElement>("btn-record").disabled = false;
-      }, delay);
+      ui.recordTransitionInFlight = false;
+      render();
     }
-  };
+    return;
+  }
 
-  $("btn-mark").onclick = async () => {
+  if (action === "stop-record") {
+    if (ui.recordTransitionInFlight || Date.now() < stopCooldownUntil) return;
+    ui.recordTransitionInFlight = true;
     try {
-      showError(null);
-      render(await api.markMoment());
+      const next = await api.stopRecording();
+      ui.savedDismissed = false;
+      setSnapshot(next);
     } catch (e) {
-      showError(String(e));
+      ui.problemMessage = String(e);
+      render();
+    } finally {
+      stopCooldownUntil = Date.now() + 700;
+      ui.recordTransitionInFlight = false;
+      render();
     }
-  };
+    return;
+  }
 
-  $("btn-import").onclick = async () => {
+  if (action === "mark-moment") {
+    try {
+      const next = await api.markMoment();
+      setSnapshot(next);
+      showToast({ message: `Moment marked at ${formatClock(next.recording.duration_ms)}`, iconName: "bookmark" });
+    } catch (e) {
+      ui.problemMessage = String(e);
+      render();
+    }
+    return;
+  }
+
+  if (action === "dismiss-problem") {
+    ui.problemMessage = null;
+    render();
+    return;
+  }
+
+  if (action === "dismiss-recovery") {
+    await api.dismissRecovery();
+    setSnapshot(await api.getSnapshot());
+    return;
+  }
+
+  if (action === "recover-job") {
+    const jobId = el.dataset.jobId;
+    await api.dismissRecovery();
+    if (jobId) {
+      try {
+        setSnapshot(await api.enqueueTranscription(jobId));
+        showToast({ message: "Recovered. Transcribing now", iconName: "circle-check" });
+      } catch (e) {
+        ui.problemMessage = String(e);
+        render();
+      }
+    }
+    return;
+  }
+
+  if (action === "import-audio") {
     const picked = await open({
       multiple: true,
       filters: [{ name: "Audio", extensions: ["wav", "m4a", "mp3", "flac", "ogg"] }],
@@ -511,156 +406,414 @@ async function init(): Promise<void> {
     const paths = Array.isArray(picked) ? picked : [picked];
     for (const p of paths) {
       try {
-        showError(null);
-        render(await api.importAudio(p, true));
+        setSnapshot(await api.importAudio(p, true));
+        showToast({ message: "Imported. Transcribing now", iconName: "import" });
       } catch (e) {
-        showError(String(e));
+        ui.problemMessage = String(e);
+        render();
       }
     }
-  };
+    return;
+  }
 
-  $("btn-mode-quiet").onclick = async () => render(await api.setQueueMode("quiet"));
-  $("btn-mode-fast").onclick = async () => render(await api.setQueueMode("fast"));
-  $("btn-queue-pause").onclick = async () => render(await api.pauseQueue());
-  $("btn-queue-resume").onclick = async () => {
-    try {
-      showError(null);
-      render(await api.resumeQueue());
-    } catch (e) {
-      showError(String(e));
-    }
-  };
-  $("btn-queue-cancel").onclick = async () => render(await api.cancelQueue());
+  if (action === "open-job") {
+    const jobId = el.dataset.jobId;
+    if (!jobId) return;
+    ui.selectedJobId = jobId;
+    ui.selectedDetail = null;
+    ui.copyFailedMessage = null;
+    ui.tab = "list";
+    ui.sub = ["item"];
+    render();
+    return;
+  }
 
-  $("btn-close-ready").onclick = () => $("ready-output-drawer").classList.add("hidden");
-  $("btn-save-default").onclick = () => {
-    const fmt = ($("btn-save-default").dataset.format ?? "docx") as ExportFormat;
-    saveWithFormat(fmt).catch((e) => showError(String(e)));
-  };
-  $("btn-save-docx").onclick = () => saveWithFormat("docx").catch((e) => showError(String(e)));
-  $("btn-save-md").onclick = () => saveWithFormat("markdown").catch((e) => showError(String(e)));
-  $("btn-copy-quote").onclick = async () => {
-    if (!selectedJobId) return;
+  if (action === "enqueue-job") {
+    const jobId = el.dataset.jobId;
+    if (!jobId) return;
     try {
-      const detail = await api.getJobDetail(selectedJobId);
-      const checked = detail.highlights.filter((h) => h.checked);
-      const picker = $("quote-picker");
-      picker.innerHTML = "";
-      if (checked.length === 0) {
-        $("output-meta").textContent = "Check a highlight in Review first before copying a coded quote.";
-        picker.classList.add("hidden");
-        return;
-      }
-      if (checked.length === 1) {
-        const quote = await api.getCodedQuote(selectedJobId, checked[0].index);
-        await handlePrivateCopy(quote);
-        picker.classList.add("hidden");
-        return;
-      }
-      for (const hl of checked) {
-        const btn = document.createElement("button");
-        btn.className = "btn btn-sm";
-        const snippet = hl.text.length > 44 ? `${hl.text.slice(0, 44)}…` : hl.text;
-        btn.textContent = `${hl.participant_code ?? "Speaker"} · ${hl.time_range}: "${snippet}"`;
-        btn.onclick = async () => {
-          try {
-            const quote = await api.getCodedQuote(selectedJobId!, hl.index);
-            await handlePrivateCopy(quote);
-            picker.classList.add("hidden");
-          } catch (e) {
-            showError(String(e));
-          }
-        };
-        picker.append(btn);
-      }
-      picker.classList.remove("hidden");
+      setSnapshot(await api.enqueueTranscription(jobId));
     } catch (e) {
-      showError(String(e));
+      ui.problemMessage = String(e);
+      render();
     }
-  };
-  $("btn-copy-full").onclick = async () => {
-    if (!selectedJobId) return;
+    return;
+  }
+
+  if (action === "queue-pause") {
+    setSnapshot(await api.pauseQueue());
+    return;
+  }
+
+  if (action === "queue-resume") {
     try {
-      showError(null);
-      const text = await api.getJobTextPreview(selectedJobId, "txt");
-      await handlePrivateCopy(text);
+      setSnapshot(await api.resumeQueue());
     } catch (e) {
-      showError(String(e));
+      ui.problemMessage = String(e);
+      render();
     }
-  };
-  $("btn-ai-preview").onclick = async () => {
-    $("ready-output-drawer").classList.add("hidden");
-    $("ai-chat-drawer").classList.remove("hidden");
-    invalidateAiPreview("Loading checked highlights...");
+    return;
+  }
+
+  if (action === "queue-cancel") {
+    setSnapshot(await api.cancelQueue());
+    showToast({ message: "Stopped. The audio is kept", iconName: "circle-check" });
+    return;
+  }
+
+  if (action === "set-mode") {
+    const mode = el.dataset.mode as QueueMode;
+    setSnapshot(await api.setQueueMode(mode));
+    return;
+  }
+
+  if (action === "set-language") {
+    const language = el.dataset.language ?? "auto";
+    await saveSettingsNow({ language });
+    return;
+  }
+
+  if (action === "open-review") {
+    const jobId = el.dataset.jobId ?? ui.selectedJobId ?? undefined;
+    await api.openReviewWindow(jobId).catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
+  if (action === "quick-export") {
+    const jobId = el.dataset.jobId;
+    const format = (el.dataset.format ?? "docx") as ExportFormat;
+    if (jobId) await exportWithFormat(jobId, format);
+    return;
+  }
+
+  if (action === "export-primary") {
+    if (!ui.selectedJobId) return;
+    const job = snapshot.jobs.find((j) => j.job_id === ui.selectedJobId);
+    const fmt = job?.last_export_format ?? snapshot.settings.last_export_format;
+    await exportWithFormat(ui.selectedJobId, fmt);
+    return;
+  }
+
+  if (action === "export-format") {
+    if (!ui.selectedJobId) return;
+    const fmt = (el.dataset.format ?? "docx") as ExportFormat;
+    await exportWithFormat(ui.selectedJobId, fmt);
+    return;
+  }
+
+  if (action === "go-quotes") {
+    if (!ui.selectedJobId) return;
+    ui.copyFailedMessage = null;
+    ui.sub.push("quotes");
+    render();
+    await loadSelectedDetail(ui.selectedJobId).catch((e) => {
+      ui.problemMessage = String(e);
+    });
+    render();
+    return;
+  }
+
+  if (action === "copy-quote") {
+    if (!ui.selectedJobId) return;
+    const index = Number(el.dataset.highlightIndex);
     try {
-      await loadPassagePicker();
+      const quote = await api.getCodedQuote(ui.selectedJobId, index);
+      await handlePrivateCopy(quote, index, false);
+    } catch (e) {
+      ui.problemMessage = String(e);
+      render();
+    }
+    return;
+  }
+
+  if (action === "retry-copy") {
+    if (ui.copyFailedText) {
+      await handlePrivateCopy(ui.copyFailedText, ui.pendingCopyQuoteIndex, false);
+    }
+    return;
+  }
+
+  if (action === "copy-all") {
+    if (!ui.selectedJobId) return;
+    try {
+      const text = await api.getJobTextPreview(ui.selectedJobId, "txt");
+      await handlePrivateCopy(text, null, false);
+    } catch (e) {
+      ui.problemMessage = String(e);
+      render();
+    }
+    return;
+  }
+
+  if (action === "go-ai") {
+    if (!ui.selectedJobId) return;
+    ui.aiCopyFailedMessage = null;
+    ui.sub.push("ai");
+    invalidateAiPreview("Loading checked quotes...");
+    render();
+    await loadSelectedDetail(ui.selectedJobId).catch((e) => invalidateAiPreview(String(e)));
+    await updateAiPreview();
+    return;
+  }
+
+  if (action === "remove-redaction") {
+    const idx = Number(el.dataset.index);
+    if (!Number.isNaN(idx)) {
+      ui.redactions.splice(idx, 1);
       await updateAiPreview();
-    } catch (e) {
-      invalidateAiPreview(String(e));
     }
-  };
+    return;
+  }
 
-  $<HTMLInputElement>("ai-redactions").oninput = () =>
-    invalidateAiPreview("Redaction terms changed. Update preview before copying.");
-  $("btn-close-ai").onclick = () => {
-    invalidateAiPreview();
-    $("ai-chat-drawer").classList.add("hidden");
-  };
-  $("btn-ai-refresh").onclick = () => updateAiPreview().catch((e) => invalidateAiPreview(String(e)));
-  $("btn-ai-copy").onclick = async () => {
-    const text = $<HTMLTextAreaElement>("ai-preview-text").value;
-    if (!text) {
-      $("ai-copy-status").textContent = "Update the preview first.";
+  if (action === "copy-ai") {
+    if (!ui.aiPreviewReady || !ui.aiPreviewText) return;
+    await handlePrivateCopy(ui.aiPreviewText, null, true);
+    return;
+  }
+
+  if (action === "go-models" || action === "go-storage") {
+    const page: PanelSubpage = action === "go-models" ? "models" : "storage";
+    ui.sub.push(page);
+    render();
+    void refreshModels();
+    return;
+  }
+
+  if (action === "select-model") {
+    const modelName = el.dataset.model;
+    if (modelName) await saveSettingsNow({ model_name: modelName });
+    return;
+  }
+
+  if (action === "import-model" || action === "first-run-model") {
+    const picked = await open({
+      filters: [{ name: "Whisper model", extensions: ["bin"] }],
+    });
+    if (typeof picked !== "string") return;
+    try {
+      await api.importModel(picked);
+      await refreshModels();
+      showToast({ message: "Speech model added", iconName: "circle-check" });
+    } catch (e) {
+      ui.problemMessage = String(e);
+      render();
+    }
+    return;
+  }
+
+  if (action === "first-run-mic") {
+    ui.firstRunDismissed = true;
+    ui.micTested = true;
+    ui.micTestMessage = "Ready to record";
+    showToast({ message: "Ready to record", iconName: "circle-check" });
+    return;
+  }
+
+  if (action === "pick-notes") {
+    const picked = await open({ directory: true });
+    if (typeof picked === "string") await saveSettingsNow({ notes_folder: picked });
+    return;
+  }
+
+  if (action === "pick-engine") {
+    const picked = await open({ filters: [{ name: "Executable", extensions: ["exe"] }] });
+    if (typeof picked === "string") await saveSettingsNow({ whisper_cli_path: picked });
+    return;
+  }
+
+  if (action === "open-folder") {
+    await api.openJobFolder().catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
+  if (action === "capture-shortcut") {
+    const which = el.dataset.which as "wake" | "mark";
+    ui.capturingShortcut = ui.capturingShortcut === which ? null : which;
+    ui.shortcutError = null;
+    render();
+  }
+}
+
+async function init(): Promise<void> {
+  setSnapshot(await api.getSnapshot());
+  void refreshModels();
+
+  const stopGlassObserver = observeGlassPieces(root!);
+
+  await api.onStateChanged((s) => {
+    setSnapshot(s);
+    if (ui.selectedJobId && ui.sub.includes("ai")) {
+      void loadSelectedDetail(ui.selectedJobId).then(() => {
+        if (!ui.aiPreviewReady) render();
+      });
+    }
+  });
+
+  await api.onJobChanged((jobId) => {
+    if (ui.selectedJobId === jobId) {
+      ui.selectedDetail = null;
+      if (ui.sub.includes("ai")) {
+        invalidateAiPreview("Interview changed in Review. Updating preview...");
+        void updateAiPreview();
+      } else if (ui.sub.includes("quotes")) {
+        void loadSelectedDetail(jobId).then(() => render());
+      }
+    }
+  });
+
+  // Level meter steps at most ten times a second (100ms interval) using transform only.
+  recordTick = window.setInterval(async () => {
+    if (!snapshot?.recording.active) return;
+    try {
+      const rec = await api.getRecordingStatus();
+      snapshot.recording = rec;
+      applyRecordingTelemetry(rec);
+    } catch {
+      // Ignore transient poll errors while closing
+    }
+  }, 100);
+
+  window.addEventListener("beforeunload", () => {
+    if (recordTick !== null) window.clearInterval(recordTick);
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    stopGlassObserver();
+  });
+
+  const webview = getCurrentWebviewWindow();
+  await webview.onDragDropEvent(async (event) => {
+    if (event.payload.type === "over" || event.payload.type === "enter") {
+      if (!ui.dropping) {
+        ui.dropping = true;
+        render();
+      }
+    } else if (event.payload.type === "leave") {
+      if (ui.dropping) {
+        ui.dropping = false;
+        render();
+      }
+    } else if (event.payload.type === "drop") {
+      ui.dropping = false;
+      render();
+      for (const path of event.payload.paths) {
+        try {
+          setSnapshot(await api.importAudio(path, true));
+          showToast({ message: "Imported. Transcribing now", iconName: "import" });
+        } catch (err) {
+          ui.problemMessage = String(err);
+          render();
+        }
+      }
+    }
+  });
+
+  root!.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const actionEl = target.closest<HTMLElement>("[data-action]");
+    if (actionEl) {
+      void handleAction(actionEl);
       return;
     }
-    const res = await api.copyPrivately(text);
-    $("ai-copy-status").textContent = res.ok
-      ? `${res.message} Paste manually into your chosen chat.`
-      : `Copy failed: ${res.message}. Text stays visible above.`;
-  };
-
-  $("btn-settings").onclick = () => {
-    if (!snapshot) return;
-    populateSettings(snapshot.settings);
-    $("settings-status").textContent = "";
-    $("settings-drawer").classList.remove("hidden");
-    $("ready-output-drawer").classList.add("hidden");
-    $("ai-chat-drawer").classList.add("hidden");
-  };
-  $<HTMLSelectElement>("set-model").onchange = (e) => {
-    updateRamAdvice((e.target as HTMLSelectElement).value);
-  };
-  $("btn-close-settings").onclick = () => $("settings-drawer").classList.add("hidden");
-  $("btn-pick-whisper").onclick = async () => {
-    const picked = await open({ filters: [{ name: "Executable", extensions: ["exe"] }] });
-    if (typeof picked === "string") $<HTMLInputElement>("set-whisper").value = picked;
-  };
-  $("btn-pick-notes").onclick = async () => {
-    const picked = await open({ directory: true });
-    if (typeof picked === "string") $<HTMLInputElement>("set-notes").value = picked;
-  };
-  $("btn-save-settings").onclick = async () => {
-    if (!snapshot) return;
-    const updated: SettingsDto = {
-      ...snapshot.settings,
-      wake_shortcut: $<HTMLInputElement>("set-wake").value.trim(),
-      mark_shortcut: $<HTMLInputElement>("set-mark").value.trim(),
-      whisper_cli_path: $<HTMLInputElement>("set-whisper").value.trim(),
-      model_name: $<HTMLSelectElement>("set-model").value,
-      language: $<HTMLInputElement>("set-language").value.trim() || "auto",
-      notes_folder: $<HTMLInputElement>("set-notes").value.trim(),
-    };
-    try {
-      showError(null);
-      render(await api.saveSettings(updated));
-      $("settings-status").textContent = "Settings saved.";
-    } catch (e) {
-      $("settings-status").textContent = String(e);
+    if (!target.closest(".panel-menu") && ui.menu) {
+      ui.menu = null;
+      render();
     }
-  };
-  $("btn-open-models").onclick = () =>
-    api.openReviewWindow(selectedJobId ?? undefined).catch((e) => showError(String(e)));
+  });
+
+  root!.addEventListener("change", (event) => {
+    const target = event.target as HTMLInputElement;
+    if (target.dataset.aiHighlight !== undefined) {
+      const index = Number(target.dataset.aiHighlight);
+      if (target.checked) ui.selectedAiHighlights.add(index);
+      else ui.selectedAiHighlights.delete(index);
+      void updateAiPreview();
+    }
+  });
+
+  window.addEventListener("keydown", (event) => {
+    const target = event.target as HTMLElement;
+
+    if (ui.capturingShortcut && !["Control", "Shift", "Alt", "Meta"].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === "Escape") {
+        ui.capturingShortcut = null;
+        ui.shortcutError = null;
+        render();
+        return;
+      }
+      const combo = [
+        event.ctrlKey ? "Ctrl" : "",
+        event.altKey ? "Alt" : "",
+        event.shiftKey ? "Shift" : "",
+        event.key.length === 1 ? event.key.toUpperCase() : event.key,
+      ]
+        .filter(Boolean)
+        .join("+");
+      const which = ui.capturingShortcut;
+      const other = which === "wake" ? snapshot?.settings.mark_shortcut : snapshot?.settings.wake_shortcut;
+      if (!event.ctrlKey && !event.altKey) {
+        ui.shortcutError = "Include Ctrl or Alt in the shortcut.";
+        render();
+        return;
+      }
+      if (combo === other) {
+        ui.shortcutError = "Another action uses that shortcut.";
+        render();
+        return;
+      }
+      ui.capturingShortcut = null;
+      const patch = which === "wake" ? { wake_shortcut: combo } : { mark_shortcut: combo };
+      void saveSettingsNow(patch);
+      return;
+    }
+
+    if (target.id === "ai-redaction-input" && event.key === "Enter") {
+      const input = target as HTMLInputElement;
+      const term = input.value.trim();
+      if (term) {
+        event.preventDefault();
+        if (!ui.redactions.includes(term)) ui.redactions.push(term);
+        input.value = "";
+        void updateAiPreview();
+      }
+      return;
+    }
+
+    const menuEl = target.closest(".panel-menu");
+    if (menuEl && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const items = [...menuEl.querySelectorAll<HTMLButtonElement>("button")];
+      const idx = items.indexOf(target as HTMLButtonElement);
+      if (idx >= 0 && items.length > 0) {
+        const next = event.key === "ArrowDown" ? (idx + 1) % items.length : (idx + items.length - 1) % items.length;
+        items[next].focus();
+      }
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (ui.menu) {
+        ui.menu = null;
+        render();
+      } else if (ui.sub.length > 0) {
+        ui.sub.pop();
+        render();
+      } else {
+        api.hidePanel().catch(() => {});
+      }
+    }
+  });
 }
 
 applyAppearance();
-init().catch((err) => showError(String(err)));
+init().catch((err) => {
+  ui.problemMessage = String(err);
+  if (snapshot) render();
+  else root!.textContent = String(err);
+});
