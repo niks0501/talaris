@@ -25,6 +25,10 @@ impl From<QueueMode> for Mode {
     }
 }
 
+fn default_desktop_glass() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub wake_shortcut: String,
@@ -35,6 +39,8 @@ pub struct Settings {
     pub language: String,
     pub notes_folder: String,
     pub last_export_format: ExportFormat,
+    #[serde(default = "default_desktop_glass")]
+    pub desktop_glass: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +54,7 @@ impl Default for Settings {
             language: "auto".to_string(),
             notes_folder: String::new(),
             last_export_format: ExportFormat::Docx,
+            desktop_glass: true,
         }
     }
 }
@@ -109,8 +116,10 @@ mod tests {
         assert_eq!(settings.wake_shortcut, "Ctrl+Shift+Space");
         assert_eq!(settings.mark_shortcut, "Ctrl+Shift+M");
         assert_eq!(settings.mode, QueueMode::Quiet);
+        assert!(settings.desktop_glass);
 
         settings.last_export_format = ExportFormat::Markdown;
+        settings.desktop_glass = false;
         settings.save(dir.path()).unwrap();
         let loaded = Settings::load(dir.path());
         assert_eq!(loaded, settings);

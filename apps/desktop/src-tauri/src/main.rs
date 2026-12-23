@@ -3,6 +3,7 @@
 
 mod clipboard;
 mod commands;
+mod desktop_glass;
 mod queue;
 mod settings;
 mod storage;
@@ -41,6 +42,69 @@ pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
         let _ = window.set_focus();
         return Ok(());
     }
+    let want_glass = app
+        .try_state::<AppState>()
+        .map(|s| {
+            s.settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .desktop_glass
+        })
+        .unwrap_or(true);
+    #[cfg(windows)]
+    if want_glass
+        && windows_version::OsVersion::current().build >= 22000
+        && desktop_glass::is_transparency_enabled()
+    {
+        if build_desktop_glass_panel(app).is_ok() {
+            return Ok(());
+        }
+        // Proof/startup failed: clean up any partial window and fall back to frosted/solid.
+        destroy_panel_window(app);
+    }
+    let _ = want_glass;
+    build_frosted_or_solid_panel(app)
+}
+
+pub fn reopen_panel_window(app: &AppHandle) -> Result<(), String> {
+    destroy_panel_window(app);
+    show_panel_window(app)
+}
+
+#[cfg(windows)]
+fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
+    let builder = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
+        .title("Talaris")
+        .inner_size(372.0, 620.0)
+        .min_inner_size(372.0, 140.0)
+        .resizable(false)
+        .always_on_top(false)
+        .decorations(false)
+        .transparent(true)
+        .initialization_script("window.__TALARIS_DESKTOP_GLASS__ = true;");
+    let window = builder
+        .build()
+        .map_err(|e| format!("cannot open desktop-glass panel: {e}"))?;
+    let hwnd = window
+        .hwnd()
+        .map_err(|e| format!("cannot read panel HWND: {e}"))?;
+    let controller = desktop_glass::DesktopGlassController::start(hwnd.0 as isize)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        let prev = state
+            .desktop_glass
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(controller);
+        if let Some(old) = prev {
+            old.stop();
+        }
+    } else {
+        controller.stop();
+    }
+    Ok(())
+}
+
+fn build_frosted_or_solid_panel(app: &AppHandle) -> Result<(), String> {
     // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
     // title bar is hidden. DWM frosts no window that lacks those frame styles.
     let builder = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
@@ -74,6 +138,16 @@ fn frosted<'a, R: Runtime, M: Manager<R>>(
 }
 
 pub fn destroy_panel_window(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let controller = state
+            .desktop_glass
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(c) = controller {
+            c.stop();
+        }
+    }
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         let _ = window.destroy();
     }
@@ -324,6 +398,8 @@ fn main() {
             commands::get_recording_status,
             commands::dismiss_recovery,
             commands::hide_panel,
+            commands::set_glass_pieces,
+            commands::get_glass_status,
             commands::open_review_window,
             commands::close_review_window,
             commands::start_recording,

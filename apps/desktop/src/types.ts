@@ -11,6 +11,7 @@ export interface SettingsDto {
   language: string;
   notes_folder: string;
   last_export_format: ExportFormat;
+  desktop_glass: boolean;
 }
 
 export interface RecoveryItemDto {

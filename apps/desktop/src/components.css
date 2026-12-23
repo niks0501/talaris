@@ -1287,6 +1287,27 @@ mark {
 }
 
 /* Windows frosts what is behind; the page adds only the tint and turns its pieces into plates. */
+.desktop-glass body,
+.desktop-glass .panel-body,
+.desktop-glass .panel-shell {
+  background: transparent;
+}
+
+.desktop-glass .panel-shell > .glass {
+  backdrop-filter: none;
+}
+
+.desktop-glass.solid .panel-shell,
+.desktop-glass.solid .panel-shell > .glass {
+  background: var(--canvas);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .desktop-glass .panel-shell > .glass {
+    background: var(--canvas);
+  }
+}
+
 .frosted body,
 .frosted .panel-body {
   background: transparent;

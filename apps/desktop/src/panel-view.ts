@@ -489,6 +489,19 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
         <span class="row-value">${escapeHtml(formatBytes(snapshot.jobs.length * 1024 * 1024))}</span>
         <span class="row-chevron">${icon("chevron-right")}</span>
       </button>
+    </div>
+    <p class="section-label">Appearance</p>
+    <div class="plate plate-stack">
+      <div class="row">
+        <div class="grow">
+          <span class="row-title">Liquid glass</span>
+          <span class="row-sub">${s.desktop_glass ? "Bend the desktop behind the panel" : "Uses the frosted window instead"}</span>
+        </div>
+        <div class="mode-toggle" role="group" aria-label="Liquid glass">
+          <button class="seg-btn${s.desktop_glass ? " seg-active" : ""}" data-action="set-desktop-glass" data-enabled="true" aria-pressed="${s.desktop_glass}">On</button>
+          <button class="seg-btn${!s.desktop_glass ? " seg-active" : ""}" data-action="set-desktop-glass" data-enabled="false" aria-pressed="${!s.desktop_glass}">Off</button>
+        </div>
+      </div>
     </div>`;
 }
 

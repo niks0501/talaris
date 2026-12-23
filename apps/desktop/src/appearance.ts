@@ -5,6 +5,8 @@ declare global {
   interface Window {
     /** Set by the app before the page loads when Windows frosts this window. */
     __TALARIS_FROSTED__?: boolean;
+    /** Set by the app before the page loads when the native D3D11 glass layer backs this window. */
+    __TALARIS_DESKTOP_GLASS__?: boolean;
   }
 }
 
@@ -16,6 +18,7 @@ function hasGraphicsAcceleration(): boolean {
 
 export function applyAppearance(): void {
   const root = document.documentElement;
+  if (window.__TALARIS_DESKTOP_GLASS__) root.classList.add("desktop-glass");
   if (window.__TALARIS_FROSTED__) root.classList.add("frosted");
   if (!hasGraphicsAcceleration()) root.classList.add("solid");
 }
