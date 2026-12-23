@@ -970,13 +970,7 @@ impl Review {
                 let own_meta = tagged_meta.iter().find(|(i, _, _, _)| *i == idx).copied();
                 let others: Vec<(usize, usize, usize)> = tagged_meta
                     .iter()
-                    .filter(|(i, s, e, _)| {
-                        *i != idx
-                            && !matches!(
-                                own_meta,
-                                Some((_, os, oe, _)) if *s == os && *e == oe && *s == *e && *i > idx
-                            )
-                    })
+                    .filter(|(i, _, _, _)| *i != idx)
                     .map(|(i, s, e, l)| match own_meta {
                         // A fix's snapshots use restored coordinates, so sibling edits
                         // (including zero-width siblings at a nonempty replacement's end)
@@ -1596,12 +1590,15 @@ fn merge_highlight_fragment(target: &mut Highlight, first: usize, last: usize, h
 }
 
 fn merge_pending_fragment(moments: &mut Vec<PendingMoment>, incoming: &PendingMoment) {
-    if let Some(existing) = moments
-        .iter_mut()
-        .find(|pm| pm.time_ms == incoming.time_ms && pm.source == incoming.source)
-    {
+    if let Some(existing) = moments.iter_mut().find(|pm| {
+        pm.source == incoming.source
+            && (pm.time_ms == incoming.time_ms
+                || (pm.last.saturating_add(1) >= incoming.first
+                    && incoming.last.saturating_add(1) >= pm.first))
+    }) {
         existing.first = existing.first.min(incoming.first);
         existing.last = existing.last.max(incoming.last);
+        existing.time_ms = existing.time_ms.min(incoming.time_ms);
         if existing.score.is_none() {
             existing.score = incoming.score;
         }
@@ -2576,8 +2573,7 @@ mod tests {
         assert_eq!(comb.masked_words()[1].text, "[name]");
         assert_eq!(comb.masked_words()[2].text, "my");
 
-        // r26: pending fragment reconciliation when B and C are deleted separately
-        // and undone B then C leaves one combined pending moment covering B C.
+        // r26: pending fragment reconciliation across sync between deletions.
         let mut pend = jfk();
         pend.words.truncate(4);
         pend.pending_moments.push(PendingMoment {
@@ -2588,14 +2584,41 @@ mod tests {
             score: Some(0.2),
         });
         let pdel_b = pend.replace_words(0, 3, "And my fellow").unwrap();
+        crate::marks::sync_pending_moments(&mut pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
         let _pdel_c = pend.replace_words(0, 2, "And fellow").unwrap();
         pend.undo_fix(pdel_b[0]).unwrap();
         pend.undo_fix(0).unwrap();
+        crate::marks::sync_pending_moments(&mut pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(pend.pending_moments.len(), 1);
         assert_eq!(
             (pend.pending_moments[0].first, pend.pending_moments[0].last),
             (1, 2)
         );
+        let qb = pend.add_highlight(1, 1).unwrap();
+        pend.set_checked(qb, true).unwrap();
+        let pmoments =
+            crate::marks::key_moments(&pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(matches!(
+            crate::marks::resume_point(&pend, &pmoments, None),
+            Some(crate::marks::ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 2
+        ));
+
+        // r27: quote B C D with only D hidden in A B C D, delete B, C, A separately,
+        // and undo combined: only D (index 3) stays masked, not C (index 2).
+        let mut r27 = jfk();
+        r27.words.truncate(4);
+        let orig_r27 = r27.words.clone();
+        let q27 = r27.add_highlight(1, 3).unwrap();
+        r27.set_hidden(q27, vec![3]).unwrap();
+        r27.replace_words(0, 3, "And my fellow").unwrap();
+        r27.replace_words(0, 2, "And fellow").unwrap();
+        let d27 = r27.replace_words(0, 1, "fellow").unwrap();
+        r27.undo_fix(d27[0]).unwrap();
+        assert_eq!(r27.words, orig_r27);
+        assert_eq!((r27.highlights[0].first, r27.highlights[0].last), (1, 3));
+        assert_eq!(r27.masked_words()[1].text, "so,");
+        assert_eq!(r27.masked_words()[2].text, "my");
+        assert_eq!(r27.masked_words()[3].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
