@@ -687,5 +687,95 @@ mod tests {
             resume_point(&review, &moments, None),
             Some(ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 1
         ));
+
+        // Removing the prepended marker with replace_words instead of undo_fix
+        // must also restore the displaced 0.05 correction.
+        review
+            .replace_words(0, 1, "[inaudible] lead clear")
+            .unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].first, 0);
+        review.replace_words(0, 2, "lead clear").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last,
+                review.pending_moments[0].score
+            ),
+            (1, 1, Some(0.05))
+        );
+    }
+
+    /// Intent: appending [inaudible] before a speaker boundary saves speaker one's
+    /// displaced correction (not speaker two's), and inserting ordinary text never
+    /// revives a separately deleted marker on a clear word.
+    #[test]
+    fn appended_marker_and_ordinary_insert_respect_turn_and_deletion() {
+        let mut words = vec![
+            make_word("mumble", 0, 150, 0, Some(0.05)),
+            make_word("blur", 150, 300, 0, Some(0.10)),
+            make_word("fade", 300, 450, 0, Some(0.15)),
+            make_word("lead", 450, 600, 0, Some(0.95)),
+        ];
+        for t in 1..=12 {
+            let base = t as u64 * 2000;
+            words.push(make_word("a", base, base + 200, t, Some(0.30)));
+            words.push(make_word("b", base + 200, base + 400, t, Some(0.30)));
+            words.push(make_word("c", base + 400, base + 600, t, Some(0.30)));
+        }
+        let mut review = Review {
+            words,
+            ..Review::default()
+        };
+        review.assign_speaker(0, 3, Some("S1")).unwrap();
+        for t in 1..=12 {
+            let spk = if t % 2 == 0 { "S1" } else { "S2" };
+            let start = 4 + (t - 1) * 3;
+            review.assign_speaker(start, start + 2, Some(spk)).unwrap();
+        }
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        review.replace_words(0, 2, "clear").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+
+        let app = review
+            .replace_words(0, 1, "clear lead [inaudible]")
+            .unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].first, 2);
+        review.undo_fix(app[0]).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last,
+                review.pending_moments[0].score
+            ),
+            (0, 0, Some(0.05))
+        );
+
+        // Ordinary insertion must not snapshot and revive a separately deleted marker.
+        let mut plain_rev = Review {
+            words: vec![
+                make_word("A", 0, 200, 0, Some(0.95)),
+                make_word("[inaudible]", 200, 400, 0, Some(0.95)),
+                make_word("B", 400, 600, 0, Some(0.95)),
+            ],
+            last_word: Some(2),
+            ..Review::default()
+        };
+        sync_pending_moments(&mut plain_rev, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(plain_rev.pending_moments.len(), 1);
+        let ins_x = plain_rev.replace_words(0, 2, "X A [inaudible] B").unwrap();
+        plain_rev.replace_words(1, 3, "A B").unwrap();
+        plain_rev.undo_fix(ins_x[0]).unwrap();
+        sync_pending_moments(&mut plain_rev, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(plain_rev.pending_moments.is_empty());
+        let pm = key_moments(&plain_rev, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            resume_point(&plain_rev, &pm, None),
+            Some(ResumeTarget::LastRead(1))
+        );
     }
 }

@@ -815,8 +815,12 @@ impl Review {
                 line_last = line_last.saturating_sub(old_len);
 
                 // A canceled insertion leaves zero original words: drop the fix
-                // and any quote/moment that belonged solely to the inserted words.
+                // and any quote/moment that belonged solely to the inserted words,
+                // while keeping any displaced same-turn pending moment it saved.
                 if mode == FixMode::DeleteAt && combined_was.is_empty() {
+                    for saved in &carried_saved_pending {
+                        merge_pending_fragment(&mut self.pending_moments, saved, &self.words);
+                    }
                     continue;
                 }
 
@@ -885,20 +889,25 @@ impl Review {
                     let was = if old_len > 0 {
                         self.words[abs_old_start..abs_old_end].to_vec()
                     } else {
-                        // Snapshot same-turn pending moments before an insertion so
-                        // undoing a marker that later displaces one in sync restores it.
-                        if !self.words.is_empty() {
-                            let anchor = abs_old_start.min(self.words.len() - 1);
-                            for pm in &self.pending_moments {
-                                if pm.source == MomentKind::Unclear
-                                    && same_turn(&self.words, anchor, pm.first)
-                                    && !carried_saved_pending.iter().any(|e| {
-                                        e.first == pm.first
-                                            && e.last == pm.last
-                                            && e.source == pm.source
-                                    })
-                                {
-                                    carried_saved_pending.push(pm.clone());
+                        // Snapshot same-turn pending moments before an [inaudible]
+                        // insertion so undoing or removing a marker that displaces
+                        // one in sync restores it with its original confidence.
+                        if new_slice.iter().any(|w| crate::marks::is_inaudible_word(w)) {
+                            if let Some(anchor) =
+                                insertion_anchor(&self.words, abs_old_start, first, line_last)
+                            {
+                                for pm in &self.pending_moments {
+                                    if pm.source == MomentKind::Unclear
+                                        && (same_turn(&self.words, anchor, pm.first)
+                                            || same_turn(&self.words, anchor, pm.last))
+                                        && !carried_saved_pending.iter().any(|e| {
+                                            e.first == pm.first
+                                                && e.last == pm.last
+                                                && e.source == pm.source
+                                        })
+                                    {
+                                        carried_saved_pending.push(pm.clone());
+                                    }
                                 }
                             }
                         }
@@ -1399,6 +1408,16 @@ impl Review {
             for pm in &mut existing.removed_pending {
                 map_snap_bounds(&mut pm.first, &mut pm.last);
             }
+            if !is_undo
+                && new_len == 0
+                && old_len > 0
+                && existing.mode == FixMode::Replace
+                && existing.was.is_empty()
+            {
+                existing
+                    .saved_pending
+                    .retain(|pm| !(pm.first >= snap_start && pm.last < snap_end));
+            }
             for pm in &mut existing.saved_pending {
                 map_snap_bounds(&mut pm.first, &mut pm.last);
             }
@@ -1790,6 +1809,25 @@ fn lcs_len_row(a: &[&str], b: &[&str], reverse: bool) -> Vec<usize> {
 
 /// Time span, speaker, and segment for inserted words. Inherits attribution
 /// from the edited line (`line_first..=line_last`), never an earlier speaker.
+fn insertion_anchor(
+    words: &[Word],
+    at: usize,
+    line_first: usize,
+    line_last: usize,
+) -> Option<usize> {
+    let prev = at.checked_sub(1).filter(|&i| i < words.len());
+    let next = (at < words.len()).then_some(at);
+    if at <= line_first {
+        (line_first < words.len())
+            .then_some(line_first)
+            .or(next)
+            .or(prev)
+    } else {
+        let idx = (at - 1).min(line_last);
+        (idx < words.len()).then_some(idx).or(prev).or(next)
+    }
+}
+
 fn insertion_span(
     words: &[Word],
     at: usize,
@@ -1798,11 +1836,7 @@ fn insertion_span(
 ) -> (u64, u64, Option<String>, u32) {
     let prev = at.checked_sub(1).and_then(|i| words.get(i));
     let next = words.get(at);
-    let attr = if at <= line_first {
-        words.get(line_first).or(next).or(prev)
-    } else {
-        words.get((at - 1).min(line_last)).or(prev).or(next)
-    };
+    let attr = insertion_anchor(words, at, line_first, line_last).and_then(|i| words.get(i));
     let (speaker, segment) = attr
         .map(|w| (w.speaker.clone(), w.segment))
         .unwrap_or((None, 0));
