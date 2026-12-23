@@ -1002,12 +1002,12 @@ mod tests {
         assert!(root.join("INT-9").join("marks.json").is_file());
         assert!(!root.join("INT-9").join("marks.lock").exists());
 
-        // Linked source folder (junction on Windows / symlink on Unix) is rejected
-        // without touching the target directory or leaving staging leftovers in root.
+        // Linked valid interview folder must be rejected by both public paths
+        // before accessing its manifest, and a nested link inside a valid source
+        // must fail staging copy without leaving any directory in jobs_root.
         let linked_target = tmp.path().join("outside_target");
         fs::create_dir_all(&linked_target).unwrap();
-        let sentinel = linked_target.join("sentinel.txt");
-        fs::write(&sentinel, "untouched").unwrap();
+        Manifest::create(&linked_target, "INT-11").unwrap();
         let linked_src = tmp.path().join("linked_src");
         #[cfg(windows)]
         let link_ok = std::process::Command::new("cmd")
@@ -1019,12 +1019,33 @@ mod tests {
             .unwrap_or(false);
         #[cfg(unix)]
         let link_ok = std::os::unix::fs::symlink(&linked_target, &linked_src).is_ok();
-        if link_ok {
-            let root2 = tmp.path().join("jobs_link_check");
-            fs::create_dir_all(&root2).unwrap();
-            assert!(import_interview_folder(&linked_src, &root2, &[], &[]).is_err());
-            assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
-            assert_eq!(fs::read_dir(&root2).unwrap().count(), 0);
-        }
+        assert!(link_ok, "expected junction/symlink creation to succeed");
+
+        let root2 = tmp.path().join("jobs_link_check");
+        fs::create_dir_all(&root2).unwrap();
+        assert!(check_import_clashes(&linked_src, &[]).is_err());
+        assert!(import_interview_folder(&linked_src, &root2, &[], &[]).is_err());
+        assert_eq!(fs::read_dir(&root2).unwrap().count(), 0);
+
+        let nested_src = tmp.path().join("nested_link_src");
+        fs::create_dir_all(&nested_src).unwrap();
+        Manifest::create(&nested_src, "INT-12").unwrap();
+        let nested_link = nested_src.join("sub_link");
+        #[cfg(windows)]
+        let nested_ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&nested_link)
+            .arg(&linked_target)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        #[cfg(unix)]
+        let nested_ok = std::os::unix::fs::symlink(&linked_target, &nested_link).is_ok();
+        assert!(nested_ok, "expected nested link creation to succeed");
+
+        let root3 = tmp.path().join("jobs_nested_link_check");
+        fs::create_dir_all(&root3).unwrap();
+        assert!(import_interview_folder(&nested_src, &root3, &[], &[]).is_err());
+        assert_eq!(fs::read_dir(&root3).unwrap().count(), 0);
     }
 }

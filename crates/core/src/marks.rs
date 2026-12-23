@@ -434,7 +434,6 @@ mod tests {
             Some(ResumeTarget::KeyMoment(after_fix[0].clone()))
         );
 
-        // Save and reload preserves last_word, pending_moments, and Continue selection.
         let dir = tempfile::tempdir().unwrap();
         review.save(dir.path()).unwrap();
         let mut reloaded = Review::load(dir.path()).unwrap();
@@ -446,7 +445,6 @@ mod tests {
             Some(ResumeTarget::KeyMoment(after_fix[0].clone()))
         );
 
-        // Locking every moment on the reloaded review falls back to persisted last_word.
         for m in &reloaded_moments {
             let idx = reloaded.add_highlight(m.first_word, m.last_word).unwrap();
             reloaded.set_checked(idx, true).unwrap();
@@ -561,9 +559,9 @@ mod tests {
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives
     /// on the real clear-speech JFK fixture, while detecting a low-probability
-    /// 3-token run parsed from the same Whisper-CLI JSON format (note: repo
-    /// ships no real unclear-audio fixture, so positive detection uses a
-    /// perturbed copy of the permitted JFK JSON).
+    /// 4-token run parsed from the same Whisper-CLI JSON format (synthetic
+    /// perturbation only; no real unclear-audio fixture or whisper-cli binary
+    /// is available in this environment).
     #[test]
     fn calibrated_threshold_avoids_false_positives_on_real_jfk_fixture() {
         let segments =

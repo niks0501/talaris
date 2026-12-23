@@ -400,3 +400,25 @@ test("Practice interview shows practice notice, no export controls, and Help she
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
 });
+
+test("Review undo payload and desktop detail preserve full quote metadata and masking", async () => {
+  const fs = await import("node:fs");
+  const reviewSrc = fs.readFileSync(
+    new URL("../src/review.ts", import.meta.url),
+    "utf8",
+  );
+  const commandsSrc = fs.readFileSync(
+    new URL("../src-tauri/src/commands.rs", import.meta.url),
+    "utf8",
+  );
+  // Desktop Undo must round-trip every HighlightDto field.
+  assert.match(reviewSrc, /id:\s*saved\.id/);
+  assert.match(reviewSrc, /labels:\s*saved\.labels/);
+  assert.match(reviewSrc, /note:\s*saved\.note/);
+  assert.match(reviewSrc, /heard:\s*saved\.heard/);
+  assert.match(reviewSrc, /hidden:\s*saved\.hidden/);
+  // Desktop detail must derive both turn and quote text from masked_words.
+  assert.match(commandsSrc, /let masked_words = review\.masked_words\(\);/);
+  assert.match(commandsSrc, /turns\(&masked_words\)/);
+  assert.match(commandsSrc, /masked_words\s*\.get\(hl\.first\.\.=hl\.last\)/);
+});
