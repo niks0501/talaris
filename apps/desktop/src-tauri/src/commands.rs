@@ -15,16 +15,16 @@ use talaris_core::marks::{
     DEFAULT_UNCLEAR_THRESHOLD, KeyMomentSource, Mark, ResumeTarget, append_mark, is_inaudible_word,
     key_moments, load_marks, resume_point,
 };
-use talaris_core::themes::{
-    DEFAULT_SUGGESTION_LIMIT, InterviewData, clean_label, label_key, move_quote,
-    suggest_labels as core_suggest_labels,
-};
 use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
     AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult, RecordingState,
     RecordingStatus, STATE_FILE, list_input_devices as core_list_input_devices, recover_job,
     test_input_device,
+};
+use talaris_core::themes::{
+    DEFAULT_SUGGESTION_LIMIT, InterviewData, clean_label, label_key, move_quote,
+    suggest_labels as core_suggest_labels,
 };
 use talaris_core::transcript::{RAW_FILE, Review};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -1270,10 +1270,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
         }
         for (index, fx) in review.fixes.iter().enumerate() {
             let was_text = talaris_core::transcript::join(&fx.was);
-            let now_slice = review
-                .words
-                .get(fx.first..=fx.last)
-                .unwrap_or(&[]);
+            let now_slice = review.words.get(fx.first..=fx.last).unwrap_or(&[]);
             let now_text = talaris_core::transcript::join(now_slice);
             fixes_dto.push(FixDto {
                 index,
