@@ -10,7 +10,7 @@ use crate::error::{Error, IoContext, Result};
 use crate::export::checked_passage;
 use crate::fsutil::{copy_dir_no_links, is_link_or_reparse, is_network};
 use crate::manifest::{MANIFEST_FILE, Manifest};
-use crate::transcript::{Review, join, plain};
+use crate::transcript::{Review, plain};
 
 pub const DEFAULT_SUGGESTION_LIMIT: usize = 2;
 
@@ -422,16 +422,30 @@ fn replace_theme_label(
 }
 
 pub fn undo_theme_change(interviews: &mut [InterviewData], undo: ThemeUndo) -> Result<()> {
-    for entry in undo.entries {
+    // Prevalidate every target before mutating any quote so Undo is all-or-nothing.
+    for entry in &undo.entries {
         let interview = interviews
-            .iter_mut()
+            .iter()
             .find(|i| i.manifest.interview_id == entry.interview_id)
             .ok_or_else(|| Error::Invalid("an interview for that undo is missing".into()))?;
-        let (_, hl) = interview
+        if interview
             .review
-            .highlight_by_id_mut(&entry.highlight_id)
-            .ok_or_else(|| Error::Invalid("a quote for that undo is no longer present".into()))?;
-        hl.labels = entry.old_labels;
+            .highlight_by_id(&entry.highlight_id)
+            .is_none()
+        {
+            return Err(Error::Invalid(
+                "a quote for that undo is no longer present".into(),
+            ));
+        }
+    }
+    for entry in undo.entries {
+        if let Some(interview) = interviews
+            .iter_mut()
+            .find(|i| i.manifest.interview_id == entry.interview_id)
+            && let Some((_, hl)) = interview.review.highlight_by_id_mut(&entry.highlight_id)
+        {
+            hl.labels = entry.old_labels;
+        }
     }
     Ok(())
 }
@@ -463,23 +477,27 @@ fn preflight_local_folder(path: &Path) -> Result<()> {
             path.display()
         )));
     }
-    if is_link_or_reparse(path)? {
-        return Err(Error::Invalid(format!(
-            "refused to access linked folder: {}",
-            path.display()
-        )));
+    // Check every existing ancestor from the local root without following links.
+    let mut current = PathBuf::new();
+    for comp in path.components() {
+        current.push(comp);
+        if matches!(
+            comp,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir
+        ) {
+            continue;
+        }
+        if fs::symlink_metadata(&current).is_ok() && is_link_or_reparse(&current)? {
+            return Err(Error::Invalid(format!(
+                "refused to access linked path: {}",
+                current.display()
+            )));
+        }
     }
     Ok(())
 }
 
-/// Checks a portable interview folder for ID or participant code clashes
-/// against already-present manifests without following network or linked paths.
-pub fn check_import_clashes(src_dir: &Path, existing: &[Manifest]) -> Result<Vec<Clash>> {
-    preflight_local_folder(src_dir)?;
-    let manifest_path = src_dir.join(MANIFEST_FILE);
-    preflight_local_folder(&manifest_path)?;
-    let manifest = Manifest::load(src_dir)?;
-    manifest.validate()?;
+fn find_clashes(manifest: &Manifest, existing: &[Manifest]) -> Vec<Clash> {
     let mut clashes = Vec::new();
     if existing
         .iter()
@@ -502,13 +520,24 @@ pub fn check_import_clashes(src_dir: &Path, existing: &[Manifest]) -> Result<Vec
             }
         }
     }
-    Ok(clashes)
+    clashes
+}
+
+/// Checks a portable interview folder for ID or participant code clashes
+/// against already-present manifests without following network or linked paths.
+pub fn check_import_clashes(src_dir: &Path, existing: &[Manifest]) -> Result<Vec<Clash>> {
+    preflight_local_folder(src_dir)?;
+    let manifest_path = src_dir.join(MANIFEST_FILE);
+    preflight_local_folder(&manifest_path)?;
+    let manifest = Manifest::load(src_dir)?;
+    manifest.validate()?;
+    Ok(find_clashes(&manifest, existing))
 }
 
 /// Brings in a groupmate's portable interview folder atomically:
-/// preflights paths, rejects nested source/destination, refuses duplicate
-/// `interview_id` even when `approved_codes` is passed, stages outside `src_dir`,
-/// re-validates the staged manifest, and renames without overwriting.
+/// preflights all path components without following links, rejects nested
+/// source/destination, stages outside `src_dir`, validates and checks clashes
+/// on the staged manifest, and renames without overwriting.
 pub fn import_interview_folder(
     src_dir: &Path,
     jobs_root: &Path,
@@ -516,52 +545,20 @@ pub fn import_interview_folder(
     approved_codes: &[String],
 ) -> Result<ImportOutcome> {
     preflight_local_folder(src_dir)?;
-    if is_network(jobs_root) {
-        return Err(Error::Invalid(format!(
-            "refused to access network path: {}",
-            jobs_root.display()
-        )));
-    }
-    if jobs_root.exists() && is_link_or_reparse(jobs_root)? {
-        return Err(Error::Invalid(format!(
-            "refused to access linked folder: {}",
-            jobs_root.display()
-        )));
-    }
-    if !src_dir.is_dir() || !src_dir.join(MANIFEST_FILE).is_file() {
+    preflight_local_folder(jobs_root)?;
+    let manifest_path = src_dir.join(MANIFEST_FILE);
+    preflight_local_folder(&manifest_path)?;
+    if !src_dir.is_dir() || !manifest_path.is_file() {
         return Err(Error::Invalid(
             "that folder is not a valid interview folder".into(),
         ));
     }
 
-    let clashes = check_import_clashes(src_dir, existing)?;
-    let manifest = Manifest::load(src_dir)?;
-    manifest.validate()?;
-
-    let id_clashes: Vec<Clash> = clashes
-        .iter()
-        .filter(|c| matches!(c, Clash::InterviewId(_)))
-        .cloned()
-        .collect();
-    if !id_clashes.is_empty() {
-        return Ok(ImportOutcome::ClashDetected {
-            clashes: id_clashes,
-        });
-    }
-
-    let unapproved: Vec<Clash> = clashes
-        .into_iter()
-        .filter(|c| match c {
-            Clash::InterviewId(_) => true,
-            Clash::ParticipantCode { code, .. } => !approved_codes
-                .iter()
-                .any(|a| a.eq_ignore_ascii_case(code)),
-        })
-        .collect();
-    if !unapproved.is_empty() {
-        return Ok(ImportOutcome::ClashDetected {
-            clashes: unapproved,
-        });
+    let initial = Manifest::load(src_dir)?;
+    initial.validate()?;
+    let clashes = find_clashes(&initial, existing);
+    if let Some(outcome) = unapproved_clash_outcome(clashes, approved_codes) {
+        return Ok(outcome);
     }
 
     fs::create_dir_all(jobs_root).at(jobs_root)?;
@@ -573,10 +570,10 @@ pub fn import_interview_folder(
         ));
     }
 
-    let dest_dir = jobs_root.join(&manifest.interview_id);
+    let dest_dir = jobs_root.join(&initial.interview_id);
     if dest_dir.exists() {
         return Ok(ImportOutcome::ClashDetected {
-            clashes: vec![Clash::InterviewId(manifest.interview_id)],
+            clashes: vec![Clash::InterviewId(initial.interview_id)],
         });
     }
 
@@ -584,29 +581,55 @@ pub fn import_interview_folder(
         .prefix(".import-")
         .tempdir_in(jobs_root)
         .at(jobs_root)?;
-    let staged_job = stage.path().join(&manifest.interview_id);
+    let staged_job = stage.path().join(&initial.interview_id);
     copy_dir_no_links(src_dir, &staged_job)?;
     let staged_manifest = Manifest::load(&staged_job)?;
     staged_manifest.validate()?;
-    if staged_manifest.interview_id != manifest.interview_id {
+    if staged_manifest.interview_id != initial.interview_id {
         return Err(Error::Invalid(
             "the interview manifest changed while copying".into(),
         ));
     }
+    let staged_clashes = find_clashes(&staged_manifest, existing);
+    if let Some(outcome) = unapproved_clash_outcome(staged_clashes, approved_codes) {
+        return Ok(outcome);
+    }
     fs::rename(&staged_job, &dest_dir).at(&dest_dir)?;
     Ok(ImportOutcome::Imported {
         dest_dir,
-        interview_id: manifest.interview_id,
+        interview_id: staged_manifest.interview_id,
     })
 }
 
-/// Convenience helper for joining masked text of a quote.
-pub fn masked_quote_text(review: &Review, highlight_index: usize) -> Result<String> {
-    let hl = review
-        .highlights
-        .get(highlight_index)
-        .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
-    Ok(join(&review.masked_slice(hl.first, hl.last)?))
+fn unapproved_clash_outcome(
+    clashes: Vec<Clash>,
+    approved_codes: &[String],
+) -> Option<ImportOutcome> {
+    let id_clashes: Vec<Clash> = clashes
+        .iter()
+        .filter(|c| matches!(c, Clash::InterviewId(_)))
+        .cloned()
+        .collect();
+    if !id_clashes.is_empty() {
+        return Some(ImportOutcome::ClashDetected {
+            clashes: id_clashes,
+        });
+    }
+    let unapproved: Vec<Clash> = clashes
+        .into_iter()
+        .filter(|c| match c {
+            Clash::InterviewId(_) => true,
+            Clash::ParticipantCode { code, .. } => !approved_codes
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(code)),
+        })
+        .collect();
+    if !unapproved.is_empty() {
+        return Some(ImportOutcome::ClashDetected {
+            clashes: unapproved,
+        });
+    }
+    None
 }
 
 #[cfg(test)]
@@ -774,6 +797,8 @@ mod tests {
         assert!(!rows[1].quotes[0].text.contains("Maria"));
 
         // Offline suggestions exclude masked names and excluded/unlocked quotes.
+        // Both Alpha and Beta share "bus" and "fare" once Maria is masked, so Beta
+        // ranks first by people count (2 vs 1).
         let suggestions = suggest_labels(
             "Maria bus fare",
             &interviews,
@@ -781,13 +806,43 @@ mod tests {
             &[],
             DEFAULT_SUGGESTION_LIMIT,
         );
-        assert_eq!(suggestions.len(), 2);
-        assert_eq!(suggestions[0], "Alpha");
+        assert_eq!(suggestions, vec!["Beta", "Alpha"]);
 
-        // Combine respects excluded_ids: INT-4 stays "Beta".
+        // Export masking hides "Maria" in rendered output without changing stored words.
+        let rendered = crate::export::render(
+            crate::export::ExportFormat::Txt,
+            &interviews[0].review,
+            &interviews[0].manifest,
+        )
+        .unwrap();
+        let txt = String::from_utf8(rendered).unwrap();
+        assert!(txt.contains(MASKED_NAME));
+        assert!(!txt.contains("Maria"));
+
+        // Combine respects excluded_ids, changes the combined row, and can undo.
         let undo_combine = combine_themes(&mut interviews, &excluded, "Beta", "Alpha").unwrap();
         assert_eq!(interviews[3].review.highlights[0].labels, vec!["Beta"]);
+        assert_eq!(build_themes(&interviews, &excluded).len(), 1);
+        assert_eq!(build_themes(&interviews, &excluded)[0].name, "Alpha");
         undo_theme_change(&mut interviews, undo_combine).unwrap();
+        assert_eq!(interviews[1].review.highlights[0].labels, vec!["Beta"]);
+
+        // Failed theme undo with a missing quote leaves all other interviews unchanged.
+        let bad_undo = ThemeUndo {
+            entries: vec![
+                ThemeUndoEntry {
+                    interview_id: "INT-2".into(),
+                    highlight_id: "q-1".into(),
+                    old_labels: vec!["ShouldNotApply".into()],
+                },
+                ThemeUndoEntry {
+                    interview_id: "INT-2".into(),
+                    highlight_id: "q-missing".into(),
+                    old_labels: vec!["Missing".into()],
+                },
+            ],
+        };
+        assert!(undo_theme_change(&mut interviews, bad_undo).is_err());
         assert_eq!(interviews[1].review.highlights[0].labels, vec!["Beta"]);
 
         // Rename respects excluded_ids and can undo.
@@ -796,6 +851,18 @@ mod tests {
         assert_eq!(interviews[1].review.highlights[0].labels, vec!["Wait time"]);
         undo_theme_change(&mut interviews, undo_rename).unwrap();
         assert_eq!(interviews[1].review.highlights[0].labels, vec!["Beta"]);
+    }
+
+    /// Intent: nested import folders are rejected without creating destination files.
+    #[test]
+    fn import_interview_folder_rejects_nested_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src_job");
+        let nested_root = src.join("jobs_inside");
+        fs::create_dir_all(&nested_root).unwrap();
+        Manifest::create(&src, "INT-10").unwrap();
+        assert!(import_interview_folder(&src, &nested_root, &[], &[]).is_err());
+        assert!(!nested_root.join("INT-10").exists());
     }
 
     /// Intent: folder import rejects traversal IDs, nested folders, and duplicate

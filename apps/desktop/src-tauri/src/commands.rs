@@ -1148,7 +1148,8 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                 speakers.push(s.clone());
             }
         }
-        let turns = review.turns();
+        let masked_words = review.masked_words();
+        let turns = talaris_core::transcript::turns(&masked_words);
         for (index, turn) in turns.iter().enumerate() {
             let code = turn
                 .speaker
@@ -1175,8 +1176,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
             });
         }
         for (index, hl) in review.highlights.iter().enumerate() {
-            let slice = review
-                .words
+            let slice = masked_words
                 .get(hl.first..=hl.last)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
@@ -1185,10 +1185,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
                         hl.first, hl.last
                     )
                 })?;
-            let masked = review
-                .masked_slice(hl.first, hl.last)
-                .unwrap_or_else(|_| slice.to_vec());
-            let text = talaris_core::transcript::join(&masked);
+            let text = talaris_core::transcript::join(slice);
             let speaker = slice.first().and_then(|w| w.speaker.clone());
             let code = speaker
                 .as_ref()

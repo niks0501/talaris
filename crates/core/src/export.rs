@@ -91,11 +91,7 @@ fn speaker_names(review: &Review, manifest: &Manifest) -> BTreeMap<String, Strin
 pub fn render(format: ExportFormat, review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
     let masked = Review {
         words: review.masked_words(),
-        highlights: review.highlights.clone(),
-        fixes: Vec::new(),
-        next_highlight_id: review.next_highlight_id,
-        last_word: review.last_word,
-        pending_moments: Vec::new(),
+        ..Review::default()
     };
     Ok(match format {
         ExportFormat::Docx => docx(&masked, manifest)?,
