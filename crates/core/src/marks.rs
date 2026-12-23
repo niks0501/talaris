@@ -558,8 +558,9 @@ mod tests {
     }
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives
-    /// on the real clear-speech JFK fixture and detects a 4-token low-probability
-    /// run parsed from the same Whisper-CLI JSON schema.
+    /// on the real clear-speech JFK fixture and detects the genuine unclear run
+    /// from unedited whisper-cli.exe output on a degraded copy of jfk.wav
+    /// (official b5907 binary, verified ggml-tiny.bin model).
     #[test]
     fn calibrated_threshold_avoids_false_positives_on_real_jfk_fixture() {
         let segments =
@@ -572,25 +573,10 @@ mod tests {
         assert!(review.words.iter().any(|w| w.p.is_some()));
         assert!(key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD).is_empty());
 
-        let mut json: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../tests/fixtures/jfk.whisper-cli.json"))
-                .unwrap();
-        let mut lowered = 0usize;
-        if let Some(tokens) = json["transcription"][0]["tokens"].as_array_mut() {
-            for tok in tokens {
-                let txt = tok["text"].as_str().unwrap_or("");
-                if !txt.starts_with('[') && txt.trim().chars().any(|c| c.is_alphanumeric()) {
-                    tok["p"] = serde_json::json!(0.20);
-                    lowered += 1;
-                    if lowered == 4 {
-                        break;
-                    }
-                }
-            }
-        }
-        assert_eq!(lowered, 4);
-        let pos_bytes = serde_json::to_vec(&json).unwrap();
-        let pos_segments = parse_whisper_json(&pos_bytes).unwrap();
+        let pos_segments = parse_whisper_json(include_bytes!(
+            "../tests/fixtures/jfk-degraded.whisper-cli.json"
+        ))
+        .unwrap();
         let pos_review = Review {
             words: merge_chunks(&[(chunk, pos_segments)]).words,
             ..Review::default()
@@ -598,6 +584,13 @@ mod tests {
         let detected = key_moments(&pos_review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(detected.len(), 1);
         assert_eq!(detected[0].source, MomentKind::Unclear);
+        assert_eq!((detected[0].first_word, detected[0].last_word), (4, 7));
+        let span_words: Vec<&str> = pos_review.words
+            [detected[0].first_word..=detected[0].last_word]
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect();
+        assert_eq!(span_words, vec!["men,", "have", "not", "what"]);
     }
 
     /// Intent: replacing every word of a pending unclear moment keeps its saved
