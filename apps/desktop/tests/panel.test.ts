@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clampCornerRadius } from "../src/panel-geometry.ts";
-import { type PanelUiState, renderPanelHtml } from "../src/panel-view.ts";
+import {
+  type PanelUiState,
+  classifyMicTest,
+  describeTranscriptionError,
+  nextPartName,
+  problemHeading,
+  renderPanelHtml,
+} from "../src/panel-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
 
 function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
@@ -305,4 +312,151 @@ test("Settings shows the Liquid glass switch reflecting the saved setting", () =
   const offHtml = renderPanelHtml(offSnap, makeUi({ tab: "set" }));
   assert.match(offHtml, /Uses the frosted window instead/);
   assert.match(offHtml, /data-action="set-desktop-glass" data-enabled="false" aria-pressed="true"/);
+});
+
+test("describeTranscriptionError maps each failure to plain words saying the recording is safe", () => {
+  const cases: [string, string][] = [
+    ["Set the path to local whisper-cli.exe in Settings", "speech engine is missing"],
+    ["Model Small is not installed", "speech model is missing or damaged"],
+    ["out of memory allocating tensor", "out of memory"],
+    ["write error: no space left on device", "out of disk space"],
+    ["corrupt audio.wav header", "audio file could not be read"],
+    ["something unexpected happened", "Turning this interview into text stopped"],
+  ];
+  for (const [raw, expected] of cases) {
+    const msg = describeTranscriptionError(raw);
+    assert.ok(msg.includes(expected), `raw=${raw} got=${msg}`);
+    assert.ok(msg.includes("recording is safe"), `must reassure sound is safe: ${msg}`);
+  }
+});
+
+test("problemHeading gives each panel problem its own heading", () => {
+  assert.equal(problemHeading("microphone or speaker: no microphone was found"), "No microphone was found");
+  assert.equal(problemHeading("The microphone stopped at 12:40. Everything up to then is saved."), "The microphone stopped at 12:40");
+  assert.equal(problemHeading("This PC ran out of disk space."), "This PC ran out of disk space");
+  assert.equal(problemHeading("This PC ran out of memory."), "This PC ran out of memory");
+  assert.equal(problemHeading("Could not save the file."), "Could not save the file");
+  assert.equal(problemHeading("Unexpected error"), "Something went wrong");
+  assert.notEqual(problemHeading("Unexpected error"), "The microphone stopped responding");
+});
+
+test("failed queue notice shows reason, says recording is safe, and offers Go on", () => {
+  const html = renderPanelHtml(
+    makeSnapshot({
+      queue: {
+        active_job_id: null,
+        active_interview_id: "Interview 02",
+        paused_job_id: "job-1",
+        status: "failed",
+        mode: "quiet",
+        done_chunks: 1,
+        total_chunks: 4,
+        queued_job_ids: [],
+        last_error: "out of memory allocating buffer",
+        last_error_message: null,
+      },
+    }),
+    makeUi({ tab: "rec" }),
+  );
+  assert.match(html, /This PC ran out of memory/);
+  assert.match(html, /recording is safe/);
+  assert.match(html, /data-action="queue-resume">Go on<\/button>/);
+  assert.equal(countPrimaryButtons(html), 1);
+});
+
+test("microphone test distinguishes silence from voice and offers other devices when silent", () => {
+  assert.equal(classifyMicTest(0), "silent");
+  assert.equal(classifyMicTest(0.02), "silent");
+  assert.equal(classifyMicTest(0.05), "heard");
+
+  const silentHtml = renderPanelHtml(
+    makeSnapshot(),
+    makeUi({
+      tab: "set",
+      micTestState: "silent",
+      micTestMessage: "No sound yet",
+      inputDevices: [
+        { name: "Laptop Mic", is_default: true },
+        { name: "USB Headset", is_default: false },
+      ],
+    }),
+  );
+  assert.match(silentHtml, /No sound yet/);
+  assert.match(silentHtml, /Try USB Headset/);
+
+  const heardHtml = renderPanelHtml(
+    makeSnapshot(),
+    makeUi({
+      tab: "set",
+      micTested: true,
+      micTestState: "heard",
+      micTestPeak: 0.65,
+      micTestMessage: "Talaris hears you",
+    }),
+  );
+  assert.match(heardHtml, /Talaris hears you/);
+});
+
+test("microphone stopped mid-recording offers Record part 2 and names the continuation", () => {
+  assert.equal(nextPartName("Interview 02"), "Interview 02, part 2");
+  assert.equal(nextPartName("Interview 02, part 2"), "Interview 02, part 3");
+  const html = renderPanelHtml(
+    makeSnapshot(),
+    makeUi({
+      stoppedPart: {
+        interviewName: "Interview 02",
+        stoppedAtText: "12:40",
+        nextName: "Interview 02, part 2",
+      },
+    }),
+  );
+  assert.match(html, /The microphone stopped at 12:40/);
+  assert.match(html, /Everything up to then is saved\. The rest becomes Interview 02, part 2\./);
+  assert.match(html, /Record part 2/);
+  assert.match(html, /Change microphone/);
+  assert.equal(countPrimaryButtons(html), 1);
+});
+
+test("storage displays real jobs_bytes and waiting hides minutes left before first chunk", () => {
+  const snap = makeSnapshot({ jobs_bytes: 214 * 1024 * 1024 });
+  const settingsHtml = renderPanelHtml(snap, makeUi({ tab: "set" }));
+  assert.match(settingsHtml, /214 MB/);
+
+  const beforeFirst = renderPanelHtml(
+    makeSnapshot({
+      queue: {
+        active_job_id: "job-1",
+        active_interview_id: "Interview 01",
+        paused_job_id: null,
+        status: "running",
+        mode: "quiet",
+        done_chunks: 0,
+        total_chunks: 4,
+        estimated_minutes_left: 9,
+        queued_job_ids: [],
+        last_error: null,
+      },
+    }),
+    makeUi({ tab: "rec" }),
+  );
+  assert.doesNotMatch(beforeFirst, /minutes left/);
+
+  const afterFirst = renderPanelHtml(
+    makeSnapshot({
+      queue: {
+        active_job_id: "job-1",
+        active_interview_id: "Interview 01",
+        paused_job_id: null,
+        status: "running",
+        mode: "quiet",
+        done_chunks: 1,
+        total_chunks: 4,
+        estimated_minutes_left: 9,
+        queued_job_ids: [],
+        last_error: null,
+      },
+    }),
+    makeUi({ tab: "rec" }),
+  );
+  assert.match(afterFirst, /about 9 minutes left/);
 });

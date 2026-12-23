@@ -388,13 +388,15 @@ Glass moves like something with weight: it settles, once. Motion explains where 
 - **Split button.** Save as Word, with the other formats behind the arrow.
 - **Tile.** Icon above a short verb phrase, three to a row, for the ways out of an interview.
 - **Row.** Name, one line of detail, then one trailing item. The whole row is the target.
-- **Notice.** What happened, what is safe or needed, at most two buttons. One at a time.
-- **Toast.** Confirms a finished action for five seconds, with Undo when the action can be undone.
+- **Notice.** What happened, what is safe or needed, at most two buttons. One at a time. Each problem carries its own heading in plain words. When the microphone stops mid-recording, the notice says when, says the first part is safe and offers Record part 2. When transcription fails, the notice gives the reason, says the recording is safe and offers Go on.
+- **Microphone test.** Four seconds of real level from the chosen input device. It says "Talaris hears you" once a voice level is reached, or "No sound yet" after four silent seconds with the other microphones to try.
+- **Toast.** Confirms a finished action for five seconds, with Undo when the action can be undone, including taking a quote back.
 - **Alert.** Only for deleting. Names the thing, says it cannot be undone, and makes Cancel the filled button.
-- **Progress ring.** Lives in the interview's own row, with pause beside it.
+- **Progress ring.** Lives in the interview's own row, with pause beside it. Minutes left appear only after the first chunk finishes, measured on this PC.
+- **Storage meter.** Shows the real size of saved interviews and installed speech models on this PC.
 - **Passage bubble.** Listen, Quote, and Fix the change below when the next speaker differs. Fixing swaps the same bubble to: give the last word, hear the change, take the first word back.
 - **Speaker code.** Click to change who is speaking. Codes only, never names. Under the pointer it takes a solid glass-colour backing with a hairline, never a wash, so every speaker colour stays legible.
-- **Player.** Play, the voice ribbon, marked moments as pins, time.
+- **Player.** Play, the voice ribbon, marked moments as pins, time. Play runs the whole interview from any point, pauses and keeps its place; marked moments keep their ten-second replay.
 - **Text leaving the PC.** The warning stays on the page, and Copy stays off until the preview matches the choices.
 
 Every component defines rest, hover, pressed, focus, disabled and reduced states. Focus is a 2px outline in the selected colour, 2px away. Targets are at least 32px in the panel and 28px in Review. Escape closes the top layer, and arrow keys move within menus.

@@ -12,6 +12,19 @@ export interface SettingsDto {
   notes_folder: string;
   last_export_format: ExportFormat;
   desktop_glass: boolean;
+  input_device?: string | null;
+}
+
+export interface InputDeviceInfoDto {
+  name: string;
+  is_default: boolean;
+}
+
+export interface MicTestResultDto {
+  heard: boolean;
+  peak: number;
+  device_name: string;
+  message: string;
 }
 
 export interface RecoveryItemDto {
@@ -29,13 +42,17 @@ export interface QueueSnapshotDto {
   mode: QueueMode;
   done_chunks: number;
   total_chunks: number;
+  estimated_minutes_left?: number | null;
   queued_job_ids: string[];
   last_error: string | null;
+  last_error_message?: string | null;
 }
 
 export interface JobSummaryDto {
   job_id: string;
   interview_id: string;
+  display_name?: string | null;
+  size_bytes?: number;
   recording_status: "none" | "recording" | "finished" | "recovered";
   duration_ms: number;
   has_audio: boolean;
@@ -67,6 +84,7 @@ export interface AppSnapshotDto {
   queue: QueueSnapshotDto;
   recovery: RecoveryItemDto[];
   jobs: JobSummaryDto[];
+  jobs_bytes?: number;
   jobs_root: string;
   models_root: string;
   jobs_root_sync_warning: string | null;
@@ -104,6 +122,7 @@ export interface HighlightDto {
 export interface JobDetailDto {
   job_id: string;
   interview_id: string;
+  display_name?: string | null;
   duration_ms: number;
   has_audio: boolean;
   has_raw_transcript: boolean;

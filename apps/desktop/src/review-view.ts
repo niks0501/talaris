@@ -2,8 +2,10 @@ import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
 import {
   EXPORT_FORMATS,
+  describeTranscriptionError,
   escapeHtml,
   formatExportButtonLabel,
+  jobDisplayName,
   pluralize,
   progressRingSvg,
   voiceRibbonSvg,
@@ -86,10 +88,19 @@ function durationWord(ms: number): string {
   return `${mins} minute${mins === 1 ? "" : "s"}`;
 }
 
-function jobSubtitle(job: JobSummaryDto): string {
+function jobSubtitle(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
+  const q = snapshot?.queue;
+  if (q && q.status === "failed" && q.paused_job_id === job.job_id) {
+    return "Stopped. The recording is safe";
+  }
   if (job.recording_status === "recording") return "Recording";
   if (job.transcribing) {
     const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
+    const mins =
+      q && q.active_job_id === job.job_id && q.done_chunks > 0 ? q.estimated_minutes_left : null;
+    if (mins != null && mins > 0) {
+      return `Transcribing, ${pct}%, about ${mins} minute${mins === 1 ? "" : "s"} left`;
+    }
     return `Transcribing, ${pct}%`;
   }
   if (job.paused) {
@@ -163,7 +174,13 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   const summary = d ? snapshot.jobs.find((j) => j.job_id === d.job_id) : undefined;
   const ready = Boolean(d?.has_raw_transcript);
   const lastFmt: ExportFormat = d?.last_export_format ?? snapshot.settings.last_export_format;
-  const showTranscribe = Boolean(d && d.has_audio && !d.has_raw_transcript && !summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording");
+  const isFailed = Boolean(d && snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id);
+  const showTranscribe = Boolean(
+    d &&
+      d.has_audio &&
+      !d.has_raw_transcript &&
+      (isFailed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording")),
+  );
 
   const rightControls = ready
     ? `<div class="glass rev-cap">
@@ -178,7 +195,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       ? `<div class="glass rev-cap">
           <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
         </div>
-        ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused ? "Resume" : "Transcribe"}</button>` : ""}`
+        ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
   return `<div class="rev-bar">
@@ -204,8 +221,8 @@ function renderListPage(snapshot: AppSnapshotDto): string {
             return `<button class="rev-lib-row" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
               ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
               <div class="grow">
-                <span class="rev-lib-title">${escapeHtml(job.interview_id)}</span>
-                <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job))}</span>
+                <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
+                <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job, snapshot))}</span>
               </div>
               ${trailing}
             </button>`;
@@ -250,12 +267,23 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   if (!d) return renderListPage(snapshot);
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
 
-  // Screen 7: Still transcribing / no transcript yet
+  // Screen 7: Still transcribing / failed / no transcript yet
   if (!d.has_raw_transcript) {
+    const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
     let statusLine = "No transcript yet. Transcribe it on this PC to read and quote it.";
-    if (summary?.transcribing) {
+    if (isFailed) {
+      statusLine =
+        snapshot.queue.last_error_message ?? describeTranscriptionError(snapshot.queue.last_error);
+    } else if (summary?.transcribing) {
       const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
-      statusLine = `Transcribing, ${pct}%. The text appears here when it is ready.`;
+      const mins =
+        snapshot.queue.active_job_id === d.job_id && snapshot.queue.done_chunks > 0
+          ? snapshot.queue.estimated_minutes_left
+          : null;
+      statusLine =
+        mins != null && mins > 0
+          ? `Transcribing, ${pct}%, about ${mins} minute${mins === 1 ? "" : "s"} left. The text appears here when it is ready.`
+          : `Transcribing, ${pct}%. The text appears here when it is ready.`;
     } else if (summary?.paused) {
       const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
       statusLine = `Paused at ${pct}%. Resume transcription to finish the text.`;
@@ -270,7 +298,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       : "";
 
     return `<div class="rev-page">
-      <h1 class="rev-display">${escapeHtml(d.interview_id)}</h1>
+      <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
       <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
       ${waitAction}
     </div>`;
@@ -315,11 +343,14 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
                     <span class="rev-checkbox">${icon("check")}</span>
                     <span>${hl.checked ? "Checked quote" : "Check by ear"}</span>
                   </button>
-                  ${
-                    hl.checked
-                      ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>`
-                      : `<p class="rev-margin-hint">Listen, then tick it to copy.</p>`
-                  }
+                  <div class="rev-margin-actions">
+                    ${
+                      hl.checked
+                        ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>`
+                        : `<p class="rev-margin-hint">Listen, then tick it to copy.</p>`
+                    }
+                    <button class="btn btn-sm btn-quiet" data-action="remove-highlight" data-highlight-index="${hl.index}">${icon("rotate-ccw")}<span>Take back</span></button>
+                  </div>
                 </div>`,
               )
               .join("");
@@ -339,7 +370,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
           .join("");
 
   return `<div class="rev-page">
-    <h1 class="rev-display">${escapeHtml(d.interview_id)}</h1>
+    <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
     ${filterNote}
     ${turnsHtml}
@@ -480,7 +511,17 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   } else if (ui.menu.type === "more") {
     const hasMarks = Boolean(ui.detail && ui.detail.marks.length > 0 && ui.detail.has_raw_transcript);
     const hasAudio = Boolean(ui.detail?.has_audio && !ui.detail.has_raw_transcript);
-    body = `<button role="menuitem" data-action="open-folder">${icon("folder")}<span>Open interview folder</span></button>
+    const currentName = ui.detail ? jobDisplayName(ui.detail) : "";
+    body = `${
+      ui.detail
+        ? `<p class="section-label">Rename interview</p>
+      <div class="rev-menu-field">
+        <input id="rev-rename-input" type="text" value="${escapeHtml(currentName)}" maxlength="80" aria-label="Interview name" />
+        <button class="btn btn-sm" data-action="rename-job">Save</button>
+      </div>
+      <hr />`
+        : ""
+    }<button role="menuitem" data-action="open-folder">${icon("folder")}<span>Open interview folder</span></button>
       <button role="menuitem" data-action="export-portable">${icon("copy")}<span>Copy interview to a folder</span></button>
       ${hasMarks ? `<button role="menuitem" data-action="toggle-marked-only">${ui.showMarkedOnly ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}<span>Marked moments only</span></button>` : ""}
       ${hasAudio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe audio</span></button>` : ""}
@@ -522,7 +563,7 @@ function renderDeleteDialog(ui: ReviewUiState): string {
   const quoteWord = quoteCount > 0 ? `, transcript and ${pluralize(quoteCount, "quote")}` : " and transcript";
   return `<div class="modal-backdrop" role="presentation" data-action="cancel-delete-backdrop">
     <div class="glass thick modal-card" role="alertdialog" aria-modal="true" aria-labelledby="rev-del-title">
-      <h2 id="rev-del-title">Delete ${escapeHtml(ui.detail.interview_id)}?</h2>
+      <h2 id="rev-del-title">Delete ${escapeHtml(jobDisplayName(ui.detail))}?</h2>
       <p>The recording${escapeHtml(quoteWord)} are removed from this PC. This cannot be undone.</p>
       <div class="modal-actions">
         <button class="btn btn-primary" data-action="cancel-delete">Cancel</button>

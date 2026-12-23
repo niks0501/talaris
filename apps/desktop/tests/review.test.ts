@@ -309,3 +309,54 @@ test("Export arrow menu includes other formats and Notes folder; More menu holds
   assert.match(delHtml, /class="btn btn-primary" data-action="cancel-delete">Cancel<\/button>/);
   assert.match(delHtml, /class="btn btn-danger" data-action="confirm-delete">Delete<\/button>/);
 });
+
+test("Review displays display_name when renamed, offers Take back on quotes, and Rename in More menu", () => {
+  const detail = sampleDetail({ display_name: "Interview 01" });
+  const snap = sampleSnapshot();
+  snap.jobs[0].display_name = "Interview 01";
+
+  const listHtml = renderReviewHtml(snap, baseUi({ view: "list" }));
+  assert.match(listHtml, /Interview 01/);
+
+  const detailHtml = renderReviewHtml(
+    snap,
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail, menu: { type: "more" } }),
+  );
+  assert.match(detailHtml, /<h1 class="rev-display">Interview 01<\/h1>/);
+  assert.match(detailHtml, /data-action="remove-highlight"[^>]*>.*Take back/);
+  assert.match(detailHtml, /id="rev-rename-input"/);
+  assert.match(detailHtml, /value="Interview 01"/);
+  assert.match(detailHtml, /data-action="rename-job"/);
+});
+
+test("Failed interview in Review waiting screen shows plain reason, says sound is safe, and offers Go on", () => {
+  const snap = sampleSnapshot({
+    queue: {
+      active_job_id: null,
+      active_interview_id: "Interview 02",
+      paused_job_id: "int-clinic-04",
+      status: "failed",
+      mode: "quiet",
+      done_chunks: 2,
+      total_chunks: 8,
+      queued_job_ids: [],
+      last_error: "disk full",
+      last_error_message: null,
+    },
+  });
+  const pendingDetail = sampleDetail({
+    job_id: "int-clinic-04",
+    interview_id: "INT-Clinic-04",
+    display_name: "Interview 02",
+    has_raw_transcript: false,
+    turns: [],
+    highlights: [],
+  });
+  const html = renderReviewHtml(
+    snap,
+    baseUi({ view: "detail", selectedJobId: "int-clinic-04", detail: pendingDetail }),
+  );
+  assert.match(html, /disk space/);
+  assert.match(html, /recording is safe/);
+  assert.match(html, /Go on/);
+});

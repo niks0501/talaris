@@ -19,8 +19,158 @@ use crate::fsutil::{FileLock, read_json, unix_ms, write_json};
 
 pub const AUDIO_FILE: &str = "audio.wav";
 pub const STATE_FILE: &str = "recording.state.json";
+pub const MIC_TEST_DURATION_MS: u64 = 4_000;
+pub const MIC_TEST_VOICE_THRESHOLD: f32 = 0.03;
 const LOCK_FILE: &str = "recording.lock";
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputDeviceInfo {
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MicTestResult {
+    pub heard: bool,
+    pub peak: f32,
+    pub device_name: String,
+    pub message: String,
+}
+
+/// True when a microphone peak amplitude counts as a spoken voice during Test.
+pub fn mic_test_heard(peak: f32) -> bool {
+    peak >= MIC_TEST_VOICE_THRESHOLD
+}
+
+/// Builds the continuation name when a microphone stops mid-recording.
+pub fn next_part_name(base: &str) -> String {
+    let trimmed = base.trim();
+    if let Some((prefix, tail)) = trimmed.rsplit_once(", part ")
+        && let Ok(n) = tail.trim().parse::<u32>()
+        && !prefix.trim().is_empty()
+    {
+        return format!("{}, part {}", prefix.trim(), n.saturating_add(1));
+    }
+    if trimmed.is_empty() {
+        "Interview, part 2".into()
+    } else {
+        format!("{trimmed}, part 2")
+    }
+}
+
+fn device_display_name(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map_or_else(|_| "microphone".into(), |d| d.name().to_string())
+}
+
+/// Lists available input devices, marking the Windows default when known.
+pub fn list_input_devices() -> Vec<InputDeviceInfo> {
+    let host = cpal::default_host();
+    let default_name = host.default_input_device().map(|d| device_display_name(&d));
+    let Ok(devices) = host.input_devices() else {
+        return default_name
+            .into_iter()
+            .map(|name| InputDeviceInfo {
+                name,
+                is_default: true,
+            })
+            .collect();
+    };
+    let mut out = Vec::new();
+    for device in devices {
+        let name = device_display_name(&device);
+        let is_default = default_name.as_deref() == Some(name.as_str());
+        if !out.iter().any(|d: &InputDeviceInfo| d.name == name) {
+            out.push(InputDeviceInfo { name, is_default });
+        }
+    }
+    out
+}
+
+/// Picks the named microphone when present, otherwise falls back to the system default.
+fn select_input_device(host: &cpal::Host, preferred: Option<&str>) -> Option<cpal::Device> {
+    if let Some(wanted) = preferred.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(devices) = host.input_devices()
+    {
+        for device in devices {
+            if device_display_name(&device).eq_ignore_ascii_case(wanted) {
+                return Some(device);
+            }
+        }
+    }
+    host.default_input_device()
+}
+
+/// Samples the chosen (or default) microphone for `duration` and reports whether
+/// a voice level was reached.
+pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<MicTestResult> {
+    let host = cpal::default_host();
+    let device = select_input_device(&host, preferred)
+        .ok_or_else(|| Error::Device("no microphone was found".into()))?;
+    let device_name = device_display_name(&device);
+    let supported = device
+        .default_input_config()
+        .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+    let format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let peak_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+    let stream_error = Arc::new(Mutex::new(None));
+    let (send, _receive) = mpsc::channel::<Vec<f32>>();
+    let build = match format {
+        SampleFormat::F32 => input_stream::<f32>,
+        SampleFormat::I16 => input_stream::<i16>,
+        SampleFormat::I32 => input_stream::<i32>,
+        SampleFormat::U16 => input_stream::<u16>,
+        other => {
+            return Err(Error::Device(format!(
+                "{device_name}: unsupported sample format {other}"
+            )));
+        }
+    };
+    let stream = build(
+        &device,
+        config,
+        send,
+        peak_bits.clone(),
+        stream_error.clone(),
+    )?;
+    stream
+        .play()
+        .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+    let start = Instant::now();
+    let mut max_peak = 0.0f32;
+    while start.elapsed() < duration {
+        let p = f32::from_bits(peak_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+        if p > max_peak {
+            max_peak = p;
+        }
+        if mic_test_heard(max_peak) {
+            break;
+        }
+        if let Ok(slot) = stream_error.lock()
+            && let Some(err) = slot.clone()
+        {
+            drop(stream);
+            return Err(Error::Device(format!("{device_name}: {err}")));
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    drop(stream);
+    let heard = mic_test_heard(max_peak);
+    let message = if heard {
+        "Talaris hears you".into()
+    } else {
+        "No sound yet".into()
+    };
+    Ok(MicTestResult {
+        heard,
+        peak: max_peak,
+        device_name,
+        message,
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,12 +292,14 @@ pub struct MicRecorder {
 
 impl MicRecorder {
     pub fn start(dir: &Path) -> Result<Self> {
-        let device = cpal::default_host()
-            .default_input_device()
+        Self::start_with_device(dir, None)
+    }
+
+    pub fn start_with_device(dir: &Path, preferred_device: Option<&str>) -> Result<Self> {
+        let host = cpal::default_host();
+        let device = select_input_device(&host, preferred_device)
             .ok_or_else(|| Error::Device("no microphone was found".into()))?;
-        let device_name = device
-            .description()
-            .map_or_else(|_| "microphone".into(), |d| d.name().to_string());
+        let device_name = device_display_name(&device);
         let supported = device
             .default_input_config()
             .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
@@ -396,5 +548,23 @@ mod tests {
             error.to_string(),
             "microphone or speaker: device unplugged; the 4200 ms recorded are saved"
         );
+    }
+
+    /// Intent: the 4-second microphone test distinguishes silence from a spoken level.
+    #[test]
+    fn mic_test_heard_rejects_silence_and_accepts_voice_level() {
+        assert!(!mic_test_heard(0.0));
+        assert!(!mic_test_heard(0.01));
+        assert!(!mic_test_heard(MIC_TEST_VOICE_THRESHOLD - 0.001));
+        assert!(mic_test_heard(MIC_TEST_VOICE_THRESHOLD));
+        assert!(mic_test_heard(0.45));
+    }
+
+    /// Intent: a microphone stopping mid-recording names the continuation as part 2, 3, etc.
+    #[test]
+    fn next_part_name_appends_and_increments_part_number() {
+        assert_eq!(next_part_name("Interview 02"), "Interview 02, part 2");
+        assert_eq!(next_part_name("Interview 02, part 2"), "Interview 02, part 3");
+        assert_eq!(next_part_name("   "), "Interview, part 2");
     }
 }

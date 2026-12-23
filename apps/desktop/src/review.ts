@@ -17,6 +17,7 @@ let playTimer: number | null = null;
 let previewSeq = 0;
 let undoAction: (() => Promise<void>) | null = null;
 const initializedAiJobs = new Set<string>();
+const playPositions = new Map<string, number>();
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const ui: ReviewUiState = {
@@ -121,6 +122,7 @@ function startPlaybackTicker(startMs: number, stopAfterMs?: number): void {
       return;
     }
     ui.activePlayMs = nextMs;
+    playPositions.set(ui.detail.job_id, ui.activePlayMs);
     const nextTurn = findTurnAtMs(nextMs);
     const turnChanged = nextTurn !== ui.activeTurnIndex;
     ui.activeTurnIndex = nextTurn;
@@ -228,6 +230,9 @@ function toggleMenu(kind: NonNullable<ReviewMenuKind>, anchor: HTMLElement): voi
 async function selectJob(jobId: string): Promise<void> {
   try {
     ui.errorMessage = null;
+    if (ui.detail) {
+      playPositions.set(ui.detail.job_id, ui.activePlayMs);
+    }
     stopPlaybackTicker();
     api.stopPlayback().catch(() => {});
     if (ui.selectedJobId !== jobId) {
@@ -238,7 +243,7 @@ async function selectJob(jobId: string): Promise<void> {
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
       ui.showMarkedOnly = false;
-      ui.activePlayMs = 0;
+      ui.activePlayMs = playPositions.get(jobId) ?? 0;
       ui.activeTurnIndex = null;
     }
     const detail = await api.getJobDetail(jobId);
@@ -326,6 +331,9 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (!snapshot) return;
 
   if (action === "go-list") {
+    if (ui.detail) {
+      playPositions.set(ui.detail.job_id, ui.activePlayMs);
+    }
     stopPlaybackTicker();
     api.stopPlayback().catch(() => {});
     ui.view = "list";
@@ -478,12 +486,69 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "rename-job") {
+    if (!ui.detail) return;
+    const input = document.getElementById("rev-rename-input") as HTMLInputElement | null;
+    const nextName = input?.value.trim() ?? "";
+    if (!nextName) {
+      showError("Enter a name for this interview.");
+      return;
+    }
+    ui.menu = null;
+    try {
+      ui.detail = await api.renameJob(ui.detail.job_id, nextName);
+      snapshot = await api.getSnapshot();
+      showToast({ message: `Renamed to ${nextName}.`, iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "remove-highlight") {
+    if (!ui.detail) return;
+    const hlIdx = Number(el.dataset.highlightIndex);
+    const hl = ui.detail.highlights.find((h) => h.index === hlIdx);
+    if (!hl) return;
+    const saved = { ...hl };
+    const jobId = ui.detail.job_id;
+    try {
+      invalidateAiPreview();
+      ui.detail = await api.removeHighlight(jobId, hlIdx);
+      syncAiSelection();
+      showToast(
+        {
+          message: "Quote removed.",
+          iconName: "rotate-ccw",
+          actionLabel: "Undo",
+          actionId: "toast-undo",
+        },
+        async () => {
+          invalidateAiPreview();
+          ui.detail = await api.restoreHighlight(
+            jobId,
+            saved.index,
+            saved.first,
+            saved.last,
+            saved.checked,
+          );
+          syncAiSelection();
+          clearToast();
+          render();
+        },
+      );
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
   if (action === "play-turn" || action === "play-start") {
     if (!ui.detail || !ui.detail.has_audio) return;
     const startMs = action === "play-start" ? 0 : Number(el.dataset.startMs ?? 0);
     try {
-      await api.replayMark(ui.detail.job_id, startMs + 5000);
-      startPlaybackTicker(startMs, 10_000);
+      await api.playFrom(ui.detail.job_id, startMs);
+      startPlaybackTicker(startMs);
     } catch (e) {
       showError(String(e));
     }
@@ -519,13 +584,14 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "player-toggle") {
     if (!ui.detail || !ui.detail.has_audio) return;
     if (ui.isListening) {
+      playPositions.set(ui.detail.job_id, ui.activePlayMs);
       stopPlaybackTicker();
       await api.stopPlayback().catch(() => {});
       render();
     } else {
       try {
         const startMs = ui.activePlayMs >= ui.detail.duration_ms ? 0 : ui.activePlayMs;
-        await api.replayMark(ui.detail.job_id, startMs + 5000);
+        await api.playFrom(ui.detail.job_id, startMs);
         startPlaybackTicker(startMs);
       } catch (e) {
         showError(String(e));
@@ -743,7 +809,8 @@ root.addEventListener("click", (ev) => {
     const rect = seekBtn.getBoundingClientRect();
     const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
     const targetMs = Math.round(pct * ui.detail.duration_ms);
-    api.replayMark(ui.detail.job_id, targetMs + 5000).catch((e) => showError(String(e)));
+    playPositions.set(ui.detail.job_id, targetMs);
+    api.playFrom(ui.detail.job_id, targetMs).catch((e) => showError(String(e)));
     startPlaybackTicker(targetMs);
     return;
   }
@@ -795,6 +862,13 @@ root.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="save-speaker-code"]');
     if (saveBtn) handleAction("save-speaker-code", saveBtn).catch((e) => showError(String(e)));
+    return;
+  }
+
+  if (ev.key === "Enter" && target?.id === "rev-rename-input") {
+    ev.preventDefault();
+    const saveBtn = root.querySelector<HTMLElement>('[data-action="rename-job"]');
+    if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError(String(e)));
     return;
   }
 

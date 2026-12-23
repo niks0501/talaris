@@ -13,7 +13,9 @@ use talaris_core::marks::{Mark, append_mark, load_marks};
 use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
-    AUDIO_FILE, MicRecorder, RecordingState, RecordingStatus, STATE_FILE, recover_job,
+    AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult, RecordingState,
+    RecordingStatus, STATE_FILE, list_input_devices as core_list_input_devices, recover_job,
+    test_input_device,
 };
 use talaris_core::transcript::{RAW_FILE, Review};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -52,6 +54,7 @@ pub struct AppSnapshotDto {
     pub queue: QueueSnapshotDto,
     pub recovery: Vec<RecoveryItemDto>,
     pub jobs: Vec<JobSummaryDto>,
+    pub jobs_bytes: u64,
     pub jobs_root: String,
     pub models_root: String,
     pub jobs_root_sync_warning: Option<String>,
@@ -87,6 +90,7 @@ pub struct HighlightDto {
 pub struct JobDetailDto {
     pub job_id: String,
     pub interview_id: String,
+    pub display_name: Option<String>,
     pub duration_ms: u64,
     pub has_audio: bool,
     pub has_raw_transcript: bool,
@@ -324,12 +328,14 @@ impl AppState {
         } else {
             Vec::new()
         };
+        let jobs_bytes = jobs.iter().fold(0u64, |acc, j| acc.saturating_add(j.size_bytes));
         AppSnapshotDto {
             settings,
             recording,
             queue,
             recovery,
             jobs,
+            jobs_bytes,
             jobs_root: j_root.display().to_string(),
             models_root: m_root.display().to_string(),
             jobs_root_sync_warning,
@@ -402,6 +408,48 @@ fn notify_cb(app: AppHandle) -> Arc<dyn Fn() + Send + Sync> {
     })
 }
 
+pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
+    state.queue.set_on_completed(Arc::new(move |_job_id, name| {
+        if app.get_webview_window(crate::PANEL_LABEL).is_some() {
+            return;
+        }
+        send_windows_ready_notification(name);
+    }));
+}
+
+fn send_windows_ready_notification(interview_name: &str) {
+    #[cfg(windows)]
+    {
+        let title = "Talaris";
+        let body = format!("{interview_name} is ready to read.");
+        let escaped_title = title.replace('\'', "''");
+        let escaped_body = body.replace('\'', "''").replace(['\r', '\n'], " ");
+        let script = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
+             $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+             $texts = $xml.GetElementsByTagName('text'); \
+             $texts.Item(0).AppendChild($xml.CreateTextNode('{escaped_title}')) > $null; \
+             $texts.Item(1).AppendChild($xml.CreateTextNode('{escaped_body}')) > $null; \
+             $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Talaris').Show($toast)"
+        );
+        let _ = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = interview_name;
+    }
+}
+
 pub fn start_recording_inner(
     state: &AppState,
     interview_id: Option<String>,
@@ -412,9 +460,15 @@ pub fn start_recording_inner(
             return Err("a recording is already in progress".into());
         }
     }
+    let preferred_device = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .input_device
+        .clone();
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let (job_id, job_dir, manifest) = create_job_dir(&j_root, interview_id.as_deref())?;
-    let recorder = match MicRecorder::start(&job_dir) {
+    let recorder = match MicRecorder::start_with_device(&job_dir, preferred_device.as_deref()) {
         Ok(r) => r,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&job_dir);
@@ -424,7 +478,7 @@ pub fn start_recording_inner(
     *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *state.recording.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveRecording {
         job_id,
-        interview_id: manifest.interview_id,
+        interview_id: manifest.name().to_string(),
         job_dir,
         recorder,
     });
@@ -455,6 +509,7 @@ pub fn stop_recording_inner(
     let Some((active, _guard)) = taken else {
         return Ok(state.snapshot());
     };
+    let stopped_at_ms = active.recorder.duration_ms();
     let stop_result = active.recorder.stop();
     match stop_result {
         Ok(st) => {
@@ -476,8 +531,13 @@ pub fn stop_recording_inner(
             }
             Ok(state.snapshot())
         }
-        Err(e) => {
-            let msg = format!("Could not finalize {}: {e}", active.interview_id);
+        Err(_e) => {
+            let next_part = talaris_core::recording::next_part_name(&active.interview_id);
+            let msg = format!(
+                "The microphone stopped at {}. Everything up to then is saved. The rest becomes {}.",
+                export::clock(stopped_at_ms),
+                next_part
+            );
             *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Err(msg)
         }
@@ -880,6 +940,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
     Ok(JobDetailDto {
         job_id: job_id.to_string(),
         interview_id: manifest.interview_id,
+        display_name: manifest.display_name,
         duration_ms,
         has_audio,
         has_raw_transcript,
@@ -1008,6 +1069,103 @@ pub fn set_highlight_checked(
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn list_input_devices() -> Vec<InputDeviceInfo> {
+    core_list_input_devices()
+}
+
+#[tauri::command]
+pub async fn test_microphone(
+    device_name: Option<String>,
+) -> Result<MicTestResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        test_input_device(
+            device_name.as_deref(),
+            std::time::Duration::from_millis(MIC_TEST_DURATION_MS),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("microphone test failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn rename_job(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    name: String,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let trimmed = name.trim().to_string();
+    Manifest::update(&dir, |m| {
+        m.display_name = Some(trimmed);
+    })
+    .map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn remove_highlight(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    index: usize,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review.remove_highlight(index).map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn restore_highlight(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    index: usize,
+    first: usize,
+    last: usize,
+    checked: bool,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .restore_highlight(
+            index,
+            talaris_core::transcript::Highlight {
+                first,
+                last,
+                checked,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    build_job_detail(&j_root, &job_id)
+}
+
+#[tauri::command]
+pub fn play_from(state: State<'_, AppState>, job_id: String, start_ms: u64) -> Result<(), String> {
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
+    let wav = dir.join(AUDIO_FILE);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let window = playback::full_window(start_ms, total_ms);
+    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
+    Ok(())
 }
 
 #[tauri::command]
