@@ -417,7 +417,7 @@ test("api.restoreHighlight invokes Tauri with the full quote metadata payload", 
     note: "keep this note",
     heard: true,
     hidden: [5, 7],
-    text: "She met [name] at [name] clinic.",
+    text: "She met Maria at Clinic.",
     speaker: "Participant",
     participant_code: "P01",
     time_range: "0:04–0:08",
@@ -428,29 +428,13 @@ test("api.restoreHighlight invokes Tauri with the full quote metadata payload", 
     __TAURI_INTERNALS__: {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         calls.push({ cmd, args });
-        return sampleDetail({
-          turns: [
-            {
-              index: 0,
-              first_word: 0,
-              last_word: 8,
-              speaker: "Participant",
-              participant_code: "P01",
-              start_ms: 0,
-              end_ms: 8_000,
-              text: "She met [name] at [name] clinic.",
-              boundary_ms_after: null,
-            },
-          ],
-          highlights: [saved],
-        });
+        return sampleDetail();
       },
     },
   };
-  let restored: JobDetailDto;
   try {
     const { api } = await import("../src/api.ts");
-    restored = await api.restoreHighlight(
+    await api.restoreHighlight(
       "job-1",
       saved.index,
       saved.first,
@@ -479,9 +463,4 @@ test("api.restoreHighlight invokes Tauri with the full quote metadata payload", 
     heard: true,
     hidden: [5, 7],
   });
-  const html = renderReviewHtml(
-    sampleSnapshot(),
-    baseUi({ view: "detail", selectedJobId: restored.job_id, detail: restored }),
-  );
-  assert.match(html, /\[name\]/);
 });

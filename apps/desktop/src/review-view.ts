@@ -721,7 +721,7 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   </aside>`;
 }
 
-/** Builds the Undo metadata payload saved when removing a highlight. */
+/** Packs a saved quote's metadata when Undo runs so hidden words and labels are not dropped. */
 export function highlightRestoreMeta(hl: HighlightDto) {
   return {
     id: hl.id,
