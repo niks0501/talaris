@@ -644,9 +644,18 @@ mod tests {
         assert_eq!(fixes.len(), 1);
         assert_eq!(review.words[1].text, "nakaka-guilty");
         // Unchanged word times stay exact.
-        assert_eq!((review.words[0].start_ms, review.words[0].end_ms), (1_000, 1_400));
-        assert_eq!((review.words[2].start_ms, review.words[2].end_ms), (2_000, 2_300));
-        assert_eq!((review.words[3].start_ms, review.words[3].end_ms), (2_300, 2_800));
+        assert_eq!(
+            (review.words[0].start_ms, review.words[0].end_ms),
+            (1_000, 1_400)
+        );
+        assert_eq!(
+            (review.words[2].start_ms, review.words[2].end_ms),
+            (2_000, 2_300)
+        );
+        assert_eq!(
+            (review.words[3].start_ms, review.words[3].end_ms),
+            (2_300, 2_800)
+        );
         // Replaced word keeps original first text in fix history.
         assert_eq!(review.fixes[fixes[0]].was[0].text, "nakakapagod");
         // Student must hear again before Lock.

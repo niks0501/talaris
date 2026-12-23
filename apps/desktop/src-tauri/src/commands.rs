@@ -1551,7 +1551,9 @@ fn build_job_detail_with_words(
         last_export_format: manifest.last_export_format,
         word_matches,
         applied_word_matches,
-        second_listen: talaris_core::second_listen::load_second_listen(&dir).ok().flatten(),
+        second_listen: talaris_core::second_listen::load_second_listen(&dir)
+            .ok()
+            .flatten(),
     })
 }
 
@@ -1573,8 +1575,8 @@ pub fn start_second_listen(
     use talaris_core::engine::{Control, Mode, TranscriptionEngine, WhisperCli, whisper_language};
     use talaris_core::models::{LARGE_V3_TURBO_Q5_0, installed_path};
     use talaris_core::second_listen::{
-        ListenProof, SecondListenWindowStatus, group_and_order_windows,
-        load_second_listen, next_pending_window, record_window_result, save_second_listen,
+        ListenProof, SecondListenWindowStatus, group_and_order_windows, load_second_listen,
+        next_pending_window, record_window_result, save_second_listen,
     };
 
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
@@ -1708,7 +1710,9 @@ pub fn start_second_listen(
         let slice_res = (|| -> Result<(), talaris_core::Error> {
             let total = talaris_core::audio::wav_len(&audio_path)?;
             let s0 = talaris_core::audio::ms_to_samples(start_ms).min(total);
-            let s1 = talaris_core::audio::ms_to_samples(end_ms).min(total).max(s0);
+            let s1 = talaris_core::audio::ms_to_samples(end_ms)
+                .min(total)
+                .max(s0);
             let samples = talaris_core::audio::read_samples(&audio_path, s0, s1)?;
             talaris_core::audio::write_wav(&clip_wav, &samples)
         })();
