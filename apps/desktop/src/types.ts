@@ -1,5 +1,9 @@
 export type QueueMode = "quiet" | "fast";
 
+export type ListeningChoice = "fast" | "accurate";
+
+export type FirstOpenListeningMode = "minutes" | "none";
+
 export type ExportFormat = "docx" | "markdown" | "txt" | "json" | "srt" | "vtt";
 
 export interface SettingsDto {
@@ -15,6 +19,11 @@ export interface SettingsDto {
   input_device?: string | null;
   mic_setup_done?: boolean;
   tips_seen?: string[];
+  listening_choice?: ListeningChoice;
+  listening_setup_done?: boolean;
+  first_open_listening?: FirstOpenListeningMode;
+  measured_fast_seconds_per_hour?: number | null;
+  measured_accurate_seconds_per_hour?: number | null;
 }
 
 export interface InputDeviceInfoDto {
@@ -92,7 +101,11 @@ export interface AppSnapshotDto {
   jobs_root_sync_warning: string | null;
   last_error: string | null;
   bundled_speech_ready?: boolean;
+  bundled_both_ready?: boolean;
   engine_ready?: boolean;
+  listening_notice?: string | null;
+  damaged_model_files?: string[];
+  timing_in_progress?: boolean;
 }
 
 export interface MarkDto {

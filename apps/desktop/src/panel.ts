@@ -668,12 +668,37 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "go-models" || action === "go-storage" || action === "go-help") {
+  if (action === "go-models" || action === "go-storage" || action === "go-help" || action === "go-listening") {
     const page: PanelSubpage =
-      action === "go-models" ? "models" : action === "go-storage" ? "storage" : "help";
+      action === "go-models"
+        ? "models"
+        : action === "go-storage"
+          ? "storage"
+          : action === "go-listening"
+            ? "listening"
+            : "help";
     ui.sub.push(page);
     render();
-    if (page !== "help") void refreshModels();
+    if (page === "models" || page === "storage") void refreshModels();
+    return;
+  }
+
+  if (action === "pick-listening") {
+    const choice = el.dataset.choice === "accurate" ? "accurate" : "fast";
+    const fromFirstOpen = ui.sub.length === 0 && ui.tab === "rec";
+    ui.firstRunDismissed = fromFirstOpen ? true : ui.firstRunDismissed;
+    const ok = await saveSettingsNow({
+      listening_choice: choice,
+      listening_setup_done: true,
+      mic_setup_done: true,
+    });
+    if (ok && !fromFirstOpen) {
+      ui.sub.pop();
+      showToast({
+        message: `New interviews will use ${choice === "accurate" ? "More accurate" : "Fast"}`,
+        iconName: "circle-check",
+      });
+    }
     return;
   }
 
@@ -685,9 +710,15 @@ async function handleAction(el: HTMLElement): Promise<void> {
   }
 
   if (action === "finish-first-run" || action === "skip-first-run") {
-    ui.firstRunDismissed = true;
+    const needsListening =
+      action === "finish-first-run" &&
+      Boolean(snapshot.bundled_both_ready) &&
+      !snapshot.settings.listening_setup_done;
     ui.micTestState = "idle";
     ui.micTestMessage = null;
+    if (!needsListening) {
+      ui.firstRunDismissed = true;
+    }
     await saveSettingsNow({ mic_setup_done: true });
     return;
   }

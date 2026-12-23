@@ -25,6 +25,12 @@ pub const SMALL: ModelSpec = ModelSpec {
     size: 487_601_967,
     sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
 };
+pub const LARGE_V3_TURBO_Q5_0: ModelSpec = ModelSpec {
+    name: "Large v3 Turbo",
+    file: "ggml-large-v3-turbo-q5_0.bin",
+    size: 574_041_195,
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+};
 pub const TINY: ModelSpec = ModelSpec {
     name: "Tiny",
     file: "ggml-tiny.bin",
@@ -44,8 +50,9 @@ pub const MEDIUM: ModelSpec = ModelSpec {
     sha256: "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
 };
 
-/// The default comes first.
-pub const MODELS: [&ModelSpec; 4] = [&SMALL, &TINY, &BASE, &MEDIUM];
+/// The default comes first. Compressed Small (q5_1) is intentionally excluded
+/// because it was slower and less accurate than full Small in Taglish testing.
+pub const MODELS: [&ModelSpec; 5] = [&SMALL, &LARGE_V3_TURBO_Q5_0, &TINY, &BASE, &MEDIUM];
 
 /// The installed file, if one of the right size is there.
 pub fn installed_path(models_dir: &Path, model: &ModelSpec) -> Option<PathBuf> {
@@ -81,7 +88,7 @@ pub fn import_model(src: &Path, models_dir: &Path) -> Result<&'static ModelSpec>
 
 fn unknown(src: &Path) -> Error {
     Error::Invalid(format!(
-        "{} is not a multilingual Whisper Tiny, Base, Small or Medium model, or it is incomplete",
+        "{} is not a multilingual Whisper Tiny, Base, Small, Large v3 Turbo or Medium model, or it is incomplete",
         src.display()
     ))
 }
@@ -144,5 +151,26 @@ mod tests {
         fs::write(&src, b"truncated").unwrap();
         assert!(import_model(&src, &dir.path().join("models")).is_err());
         assert!(!dir.path().join("models").exists());
+    }
+
+    /// Intent: TALA-28 part 2 registers both Small and Large v3 Turbo q5_0 with
+    /// published sizes and SHA-256 digests, and excludes compressed Small q5_1.
+    #[test]
+    fn registry_includes_both_bundled_models_and_excludes_compressed_small() {
+        assert_eq!(SMALL.file, "ggml-small.bin");
+        assert_eq!(SMALL.size, 487_601_967);
+        assert_eq!(
+            SMALL.sha256,
+            "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+        );
+        assert_eq!(LARGE_V3_TURBO_Q5_0.file, "ggml-large-v3-turbo-q5_0.bin");
+        assert_eq!(LARGE_V3_TURBO_Q5_0.size, 574_041_195);
+        assert_eq!(
+            LARGE_V3_TURBO_Q5_0.sha256,
+            "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+        );
+        assert!(MODELS.contains(&&SMALL));
+        assert!(MODELS.contains(&&LARGE_V3_TURBO_Q5_0));
+        assert!(!MODELS.iter().any(|m| m.file.contains("small-q5_1")));
     }
 }
