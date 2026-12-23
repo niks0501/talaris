@@ -3,20 +3,71 @@
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
+use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia_opus::OpusDecoder;
 
 use crate::error::{Error, IoContext, Result};
-use crate::fsutil::temp_sibling;
+use crate::fsutil::{read_json, temp_sibling, write_json};
 
 pub const SAMPLE_RATE: u32 = 16_000;
+/// Silence placed between joined phone voice notes so words never touch.
+pub const VOICE_NOTE_GAP_MS: u64 = 500;
+pub const VOICE_NOTES_FILE: &str = "voice_notes.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceNoteSender {
+    Participant,
+    Me,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceNoteEntry {
+    pub file_name: String,
+    pub start_ms: u64,
+    pub duration_ms: u64,
+    pub sender: VoiceNoteSender,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceNotesMetadata {
+    pub gap_ms: u64,
+    pub notes: Vec<VoiceNoteEntry>,
+}
+
+pub fn save_voice_notes(job_dir: &Path, notes: &[VoiceNoteEntry]) -> Result<()> {
+    let meta = VoiceNotesMetadata {
+        gap_ms: VOICE_NOTE_GAP_MS,
+        notes: notes.to_vec(),
+    };
+    write_json(&job_dir.join(VOICE_NOTES_FILE), &meta)
+}
+
+pub fn load_voice_notes(job_dir: &Path) -> Result<VoiceNotesMetadata> {
+    read_json(&job_dir.join(VOICE_NOTES_FILE))
+}
+
+fn codec_registry() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
+        registry
+    })
+}
 
 pub const WAV_SPEC: hound::WavSpec = hound::WavSpec {
     channels: 1,
@@ -150,8 +201,8 @@ pub(crate) fn downmix(interleaved: &[f32], channels: usize, out: &mut Vec<f32>) 
     );
 }
 
-/// Decodes a WAV, M4A, MP3, FLAC or OGG (Vorbis) file into `dst` as 16 kHz mono
-/// WAV and returns the number of samples. `dst` appears only on success.
+/// Decodes a WAV, M4A, MP4, AAC, MP3, FLAC, or OGG/Opus file into `dst` as
+/// 16 kHz mono WAV and returns the number of samples. `dst` appears only on success.
 pub fn import_audio(src: &Path, dst: &Path) -> Result<u64> {
     if dst.exists() {
         return Err(Error::Invalid(format!("{} already exists", dst.display())));
@@ -166,23 +217,111 @@ pub fn import_audio(src: &Path, dst: &Path) -> Result<u64> {
     Ok(samples)
 }
 
-fn decode_into(src: &Path, dst: &Path) -> Result<u64> {
-    let unreadable =
-        |what: &str, e: SymphoniaError| Error::Audio(format!("{}: {what}: {e}", src.display()));
-    let file = File::open(src).at(src)?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+/// Decodes multiple phone voice notes in order, joins them with
+/// [`VOICE_NOTE_GAP_MS`] of silence between notes, writes the result atomically
+/// to `dst`, and returns each note's timing and stated sender.
+/// Original source files are never changed, moved, or deleted.
+pub fn join_voice_notes(
+    inputs: &[(std::path::PathBuf, VoiceNoteSender)],
+    dst: &Path,
+) -> Result<Vec<VoiceNoteEntry>> {
+    if inputs.is_empty() {
+        return Err(Error::Invalid("no voice notes to join".into()));
+    }
+    if dst.exists() {
+        return Err(Error::Invalid(format!("{} already exists", dst.display())));
+    }
+    let gap_samples = ms_to_samples(VOICE_NOTE_GAP_MS) as usize;
+    let silence = vec![0i16; gap_samples];
+    let staging = tempfile::tempdir().at(dst.parent().unwrap_or_else(|| Path::new(".")))?;
+    let partial = temp_sibling(dst)?.into_temp_path();
+
+    let file = File::create(&partial).at(&partial)?;
+    let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(&partial)?;
+    let mut cursor_samples = 0u64;
+    let mut entries = Vec::with_capacity(inputs.len());
+
+    for (idx, (src, sender)) in inputs.iter().enumerate() {
+        if idx > 0 {
+            for &s in &silence {
+                writer.write_sample(s).at(&partial)?;
+            }
+            cursor_samples += gap_samples as u64;
+        }
+        let temp_wav = staging.path().join(format!("note-{idx}.wav"));
+        let note_samples = decode_into(src, &temp_wav)?;
+        let mut reader = hound::WavReader::open(&temp_wav).at(&temp_wav)?;
+        for sample in reader.samples::<i16>() {
+            writer.write_sample(sample.at(&temp_wav)?).at(&partial)?;
+        }
+        let file_name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("voice-note")
+            .to_string();
+        entries.push(VoiceNoteEntry {
+            file_name,
+            start_ms: samples_to_ms(cursor_samples),
+            duration_ms: samples_to_ms(note_samples),
+            sender: *sender,
+        });
+        cursor_samples += note_samples;
+    }
+
+    writer.finalize().at(&partial)?;
+    partial
+        .persist_noclobber(dst)
+        .map_err(|e| e.error)
+        .at(dst)?;
+    Ok(entries)
+}
+
+fn probe_format(src: &Path) -> Result<Box<dyn symphonia::core::formats::FormatReader>> {
+    let open_stream = || -> Result<MediaSourceStream<'_>> {
+        let file = File::open(src).at(src)?;
+        let len = file.metadata().at(src)?.len();
+        if len == 0 {
+            return Err(Error::Audio(format!("{}: empty file", src.display())));
+        }
+        Ok(MediaSourceStream::new(Box::new(file), Default::default()))
+    };
+
+    // Probe by file content first so a mismatched extension (e.g. an Opus note
+    // named .mp3 or .wav) still opens cleanly.
+    let stream = open_stream()?;
+    if let Ok(format) = symphonia::default::get_probe().probe(
+        &Hint::new(),
+        stream,
+        FormatOptions::default(),
+        MetadataOptions::default(),
+    ) {
+        return Ok(format);
+    }
+
     let mut hint = Hint::new();
     if let Some(extension) = src.extension().and_then(|e| e.to_str()) {
         hint.with_extension(extension);
     }
-    let mut format = symphonia::default::get_probe()
+    let stream = open_stream()?;
+    symphonia::default::get_probe()
         .probe(
             &hint,
             stream,
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|e| unreadable("not a supported audio file", e))?;
+        .map_err(|e| {
+            Error::Audio(format!(
+                "{}: not a supported audio file: {e}",
+                src.display()
+            ))
+        })
+}
+
+fn decode_into(src: &Path, dst: &Path) -> Result<u64> {
+    let unreadable =
+        |what: &str, e: SymphoniaError| Error::Audio(format!("{}: {what}: {e}", src.display()));
+    let mut format = probe_format(src)?;
     let track = format
         .default_track(TrackType::Audio)
         .ok_or_else(|| Error::Audio(format!("{}: no audio track", src.display())))?;
@@ -192,9 +331,9 @@ fn decode_into(src: &Path, dst: &Path) -> Result<u64> {
         .as_ref()
         .and_then(|p| p.audio())
         .ok_or_else(|| Error::Audio(format!("{}: unknown audio codec", src.display())))?;
-    let mut decoder = symphonia::default::get_codecs()
+    let mut decoder = codec_registry()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
-        .map_err(|e| unreadable("unsupported codec (Opus is not supported)", e))?;
+        .map_err(|e| unreadable("unsupported codec", e))?;
 
     let file = File::create(dst).at(dst)?;
     let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(dst)?;

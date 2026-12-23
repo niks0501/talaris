@@ -82,6 +82,20 @@ pub struct Segment {
     pub words: Vec<TimedWord>,
 }
 
+/// Maps a saved UI language setting to a code `whisper-cli` accepts.
+/// Taglish stays saved as `"taglish"` so older settings open unchanged,
+/// but passes `"tl"` so the recognizer never refuses it or translates quotes to English.
+pub fn whisper_language(setting: &str) -> &str {
+    let trimmed = setting.trim();
+    if trimmed.is_empty() {
+        "auto"
+    } else if trimmed.eq_ignore_ascii_case("taglish") {
+        "tl"
+    } else {
+        trimmed
+    }
+}
+
 pub trait TranscriptionEngine {
     fn model(&self) -> String;
     fn language(&self) -> String;
@@ -221,7 +235,7 @@ mod sidecar {
                 model_digest: sha256_file(&model)?,
                 exe,
                 model,
-                language: language.to_string(),
+                language: crate::engine::whisper_language(language).to_string(),
                 processors: thread::available_parallelism().map_or(2, |n| n.get()),
             })
         }
@@ -341,6 +355,17 @@ mod tests {
     /// Intent: unchanged wording with times. The fixture is what whisper.cpp's
     /// `whisper-cli` wrote for its public-domain `jfk.wav` sample with the
     /// multilingual Base model.
+    #[test]
+    fn taglish_maps_to_tl_so_quotes_are_not_refused_or_translated() {
+        assert_eq!(whisper_language("taglish"), "tl");
+        assert_eq!(whisper_language("Taglish"), "tl");
+        assert_eq!(whisper_language("  TAGLISH  "), "tl");
+        assert_eq!(whisper_language("tl"), "tl");
+        assert_eq!(whisper_language("en"), "en");
+        assert_eq!(whisper_language("auto"), "auto");
+        assert_eq!(whisper_language(""), "auto");
+    }
+
     #[test]
     fn real_recognizer_output_becomes_timed_words() {
         let segments =

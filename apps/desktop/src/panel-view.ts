@@ -1,6 +1,11 @@
 import { formatBytes, formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
 import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
+import {
+  type VoiceNoteDraft,
+  type VoiceNoteFailure,
+  totalVoiceNotesDurationMs,
+} from "./voice-notes.ts";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -21,7 +26,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help" | "listening";
+export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help" | "listening" | "voice-notes";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -69,6 +74,10 @@ export interface PanelUiState {
   capturingShortcut: "wake" | "mark" | null;
   shortcutError: string | null;
   recordTransitionInFlight: boolean;
+  voiceNotes?: VoiceNoteDraft[];
+  voiceNotesOrderedByName?: boolean;
+  voiceNotesParticipantCode?: string;
+  voiceNoteFailures?: VoiceNoteFailure[];
 }
 
 export const MIC_TEST_VOICE_THRESHOLD = 0.03;
@@ -993,13 +1002,73 @@ function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     </div>`;
 }
 
+function renderVoiceNotesPage(ui: PanelUiState): string {
+  const notes = ui.voiceNotes ?? [];
+  const count = notes.length;
+  const totalMs = totalVoiceNotesDurationMs(notes);
+  const participant = ui.voiceNotesParticipantCode?.trim() || "P01";
+  const allOrdered = ui.voiceNotesOrderedByName === true;
+
+  const badge = totalMs !== null ? `<span class="badge">${escapeHtml(formatClock(totalMs))}</span>` : "";
+  const orderLine = allOrdered
+    ? `<p class="voice-notes-ordered">${icon("circle-check")}In order, by the time in each file name</p>`
+    : `<p class="voice-notes-ordered is-check">${icon("triangle-alert")}Check the order</p>`;
+
+  const rows = notes
+    .map((n, i) => {
+      const lengthText = n.durationMs !== null ? ` · ${formatClock(n.durationMs)}` : "";
+      const isParticipant = n.sender === "participant";
+      const moveControls = allOrdered
+        ? ""
+        : `<div class="voice-note-move">
+            <button class="round round-sm" data-action="voice-note-move-up" data-index="${i}" aria-label="Move note ${i + 1} up" title="Move up"${i === 0 ? " disabled" : ""}>${icon("arrow-up")}</button>
+            <button class="round round-sm" data-action="voice-note-move-down" data-index="${i}" aria-label="Move note ${i + 1} down" title="Move down"${i === count - 1 ? " disabled" : ""}>${icon("arrow-down")}</button>
+          </div>`;
+      return `<div class="voice-note-row" data-note-index="${i}"${allOrdered ? "" : ' draggable="true" tabindex="0"'}>
+        ${moveControls}
+        <div class="voice-note-meta">
+          <b>${escapeHtml(n.dateLabel)}</b>${escapeHtml(lengthText)}
+          <small>${escapeHtml(n.source)} · ${escapeHtml(n.fileName)}</small>
+        </div>
+        <div class="mode-toggle" role="group" aria-label="Who sent note ${i + 1}">
+          <button class="seg-btn${isParticipant ? " seg-active" : ""}" data-action="voice-note-sender" data-index="${i}" data-sender="participant" aria-pressed="${isParticipant}">${escapeHtml(participant)}</button>
+          <button class="seg-btn${!isParticipant ? " seg-active" : ""}" data-action="voice-note-sender" data-index="${i}" data-sender="me" aria-pressed="${!isParticipant}">Me</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  return `<div class="sheet-head"><h1>${escapeHtml(pluralize(count, "voice note"))}</h1>${badge}</div>
+    ${orderLine}
+    <div class="plate plate-stack">${rows}</div>
+    <div class="voice-note-actions">
+      <button class="btn btn-primary" data-action="voice-notes-make-one"${count === 0 ? " disabled" : ""}>Make one interview</button>
+    </div>
+    <div class="voice-note-separate">
+      <button class="btn btn-sm btn-quiet" data-action="voice-notes-keep-separate"${count === 0 ? " disabled" : ""}>Keep ${count} separate</button>
+    </div>`;
+}
+
 function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;
   const problem = ui.problemMessage || rec.problem;
   const stoppedPart = ui.stoppedPart ?? null;
+  const noteFailures = ui.voiceNoteFailures ?? [];
 
-  if (stoppedPart) {
+  if (noteFailures.length > 0) {
+    const first = noteFailures[0];
+    const remaining = ui.voiceNotes?.length ?? 0;
+    const heading = `${pluralize(noteFailures.length, "voice note")} did not open`;
+    html += `<div class="glass notice" role="alert" data-glass-piece="notice-voice-note" data-glass-kind="notice">
+      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
+      <p class="notice-copy">${escapeHtml(first.message)}</p>
+      <div class="actions notice-actions">
+        ${remaining > 0 ? `<button class="btn btn-sm" data-action="voice-note-use-remaining">Use the other ${remaining}</button>` : ""}
+        <button class="btn btn-sm btn-quiet" data-action="voice-note-leave-it">Leave it</button>
+      </div>
+    </div>`;
+  } else if (stoppedPart) {
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(`The microphone stopped at ${stoppedPart.stoppedAtText}`)}</div>
       <p class="notice-copy">${escapeHtml(`Everything up to then is saved. The rest becomes ${stoppedPart.nextName}.`)}</p>
@@ -1175,7 +1244,7 @@ export function renderPanelHtml(
     mainPiece = `<div class="glass drop-target drop-panel" data-glass-piece="drop-target" data-glass-kind="drop">
       ${icon("import")}
       <b>Drop to import</b>
-      <span class="drop-sub">WAV, M4A, MP3, FLAC or OGG</span>
+      <span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC</span>
     </div>`;
   } else {
     let inner = "";
@@ -1192,6 +1261,7 @@ export function renderPanelHtml(
     else if (view === "listening") inner = renderListeningPage(snapshot, false);
     else if (view === "storage") inner = renderStoragePage(snapshot, ui);
     else if (view === "help") inner = renderHelpPage(snapshot);
+    else if (view === "voice-notes") inner = renderVoiceNotesPage(ui);
 
     mainPiece = `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
       <div class="sheet-inner${footer ? " has-footer" : ""}">${inner}</div>

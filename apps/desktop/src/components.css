@@ -2709,3 +2709,118 @@ mark {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Voice notes sheet and joined note breaks */
+.voice-notes-ordered {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: 0 var(--space-sm) var(--space-gap);
+  margin: 0;
+}
+
+.voice-notes-ordered .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ok);
+}
+
+.voice-notes-ordered.is-check .icon {
+  color: var(--warn);
+}
+
+.voice-note-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 7px var(--space-sm) 7px var(--space-md);
+  min-height: 50px;
+}
+
+.voice-note-row + .voice-note-row {
+  border-top: 1px solid var(--line);
+}
+
+.voice-note-row[draggable="true"] {
+  cursor: grab;
+}
+
+.voice-note-row.is-dragging {
+  opacity: 0.55;
+}
+
+.voice-note-row.is-drop-before {
+  border-top: 2px solid var(--selected);
+}
+
+.voice-note-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.voice-note-meta b {
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-note-meta small {
+  display: block;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-note-move {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+
+.voice-note-move .round-sm {
+  width: 24px;
+  height: 24px;
+}
+
+.voice-note-row .mode-toggle .seg-btn {
+  padding: 0 9px;
+}
+
+.voice-note-actions {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  margin-top: var(--space-md);
+}
+
+.voice-note-actions .btn-primary {
+  flex: 1;
+}
+
+.voice-note-separate {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.note-break {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  margin: var(--space-lg) 0 var(--space-md);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.note-break::before,
+.note-break::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}

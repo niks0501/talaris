@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use talaris_core::audio::{import_audio, samples_to_ms, wav_len};
+use talaris_core::audio::{
+    VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
+};
 use talaris_core::engine::TranscriptionEngine;
 use talaris_core::export::{self, ExportFormat};
 use talaris_core::fsutil::read_json;
@@ -853,6 +855,120 @@ pub async fn import_audio_file(
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);
     Ok(snap)
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct VoiceNoteInputDto {
+    pub path: String,
+    pub sender: VoiceNoteSender,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VoiceNoteFailureDto {
+    pub file_name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VoiceNotesImportResultDto {
+    pub snapshot: AppSnapshotDto,
+    pub joined_count: usize,
+    pub failures: Vec<VoiceNoteFailureDto>,
+}
+
+#[tauri::command]
+pub async fn import_voice_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    notes: Vec<VoiceNoteInputDto>,
+    enqueue: bool,
+) -> Result<VoiceNotesImportResultDto, String> {
+    if notes.is_empty() {
+        return Err("no voice notes selected".into());
+    }
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let final_id = storage::next_job_id();
+    let guard = state.try_reserve_job_op(&final_id, false)?;
+    let task_id = final_id.clone();
+
+    let (joined_count, failures) = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(usize, Vec<VoiceNoteFailureDto>), String> {
+            let stage_id = format!(".importing-{}", storage::next_job_id());
+            let stage_dir = j_root.join(&stage_id);
+            fs::create_dir(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
+            let final_dir = j_root.join(&task_id);
+
+            let mut valid: Vec<(PathBuf, VoiceNoteSender)> = Vec::new();
+            let mut failures: Vec<VoiceNoteFailureDto> = Vec::new();
+
+            // Check each note individually first so one bad note never blocks the others.
+            for (idx, item) in notes.into_iter().enumerate() {
+                let src = PathBuf::from(&item.path);
+                let file_name = src
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&item.path)
+                    .to_string();
+                let probe_wav = stage_dir.join(format!(".probe-{idx}.wav"));
+                match import_audio(&src, &probe_wav) {
+                    Ok(_) => {
+                        let _ = fs::remove_file(&probe_wav);
+                        valid.push((src, item.sender));
+                    }
+                    Err(err) => {
+                        let _ = fs::remove_file(&probe_wav);
+                        failures.push(VoiceNoteFailureDto {
+                            file_name,
+                            reason: err.to_string(),
+                        });
+                    }
+                }
+            }
+
+            if valid.is_empty() {
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Ok((0, failures));
+            }
+
+            let result = (|| -> Result<usize, String> {
+                let neutral = storage::neutral_interview_id_for(&task_id);
+                Manifest::create(&stage_dir, &neutral).map_err(|e| e.to_string())?;
+                let entries = join_voice_notes(&valid, &stage_dir.join(AUDIO_FILE))
+                    .map_err(|e| e.to_string())?;
+                save_voice_notes(&stage_dir, &entries).map_err(|e| e.to_string())?;
+                let count = entries.len();
+                fs::rename(&stage_dir, &final_dir).map_err(|e| e.to_string())?;
+                Ok(count)
+            })();
+            match result {
+                Ok(count) => Ok((count, failures)),
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&stage_dir);
+                    Err(err)
+                }
+            }
+        },
+    )
+    .await
+    .map_err(|e| format!("voice note import failed: {e}"))??;
+
+    if enqueue && joined_count > 0 {
+        let j_root = ensure_safe_jobs_root(&state.app_root)?;
+        let _ = state.queue.enqueue(
+            j_root,
+            final_id,
+            state.engine_factory(),
+            notify_cb(app.clone()),
+        );
+    }
+    drop(guard);
+    let snapshot = state.snapshot();
+    state.emit_snapshot(&app, &snapshot);
+    Ok(VoiceNotesImportResultDto {
+        snapshot,
+        joined_count,
+        failures,
+    })
 }
 
 #[tauri::command]

@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 
-use talaris_core::audio::{Resampler16k, import_audio, wav_len, write_wav};
+use talaris_core::audio::{
+    Resampler16k, VOICE_NOTE_GAP_MS, VoiceNoteSender, import_audio, join_voice_notes,
+    load_voice_notes, samples_to_ms, save_voice_notes, wav_len, write_wav,
+};
 use talaris_core::engine::{
     Control, Mode, Segment, Stop, TimedWord, TranscriptionEngine, parse_whisper_json,
 };
@@ -302,12 +305,90 @@ fn every_supported_format_imports_as_the_same_length() {
 }
 
 #[test]
+fn an_opus_voice_note_and_aac_mp4_import_at_expected_length() {
+    let out = tempfile::tempdir().unwrap();
+    let opus_dest = out.path().join("opus.wav");
+    let opus_samples = import_audio(&fixture("jfk-opus.ogg"), &opus_dest).unwrap();
+    assert_eq!(wav_len(&opus_dest).unwrap(), opus_samples);
+    assert!(
+        opus_samples.abs_diff(176_000) < 2_000,
+        "opus: {opus_samples}"
+    );
+
+    let mp4_src = out.path().join("voice.mp4");
+    fs::copy(fixture("jfk.m4a"), &mp4_src).unwrap();
+    let mp4_dest = out.path().join("mp4.wav");
+    let mp4_samples = import_audio(&mp4_src, &mp4_dest).unwrap();
+    assert_eq!(wav_len(&mp4_dest).unwrap(), mp4_samples);
+    assert!(mp4_samples.abs_diff(176_000) < 2_000, "mp4: {mp4_samples}");
+}
+
+#[test]
+fn wrong_extension_still_imports_by_content() {
+    let out = tempfile::tempdir().unwrap();
+    let disguised_opus = out.path().join("PTT-20261220-WA0001.mp3");
+    fs::copy(fixture("jfk-opus.ogg"), &disguised_opus).unwrap();
+    let dest = out.path().join("out.wav");
+    let samples = import_audio(&disguised_opus, &dest).unwrap();
+    assert!(samples.abs_diff(176_000) < 2_000, "{samples}");
+}
+
+#[test]
+fn joining_voice_notes_adds_gap_and_persists_senders_without_touching_sources() {
+    let out = tempfile::tempdir().unwrap();
+    let a = out.path().join("PTT-20261220-WA0004.opus");
+    let b = out.path().join("PTT-20261220-WA0005.m4a");
+    fs::copy(fixture("jfk-opus.ogg"), &a).unwrap();
+    fs::copy(fixture("jfk.m4a"), &b).unwrap();
+    let a_bytes = fs::read(&a).unwrap();
+    let b_bytes = fs::read(&b).unwrap();
+
+    let joined_wav = out.path().join("joined.wav");
+    let entries = join_voice_notes(
+        &[
+            (a.clone(), VoiceNoteSender::Participant),
+            (b.clone(), VoiceNoteSender::Me),
+        ],
+        &joined_wav,
+    )
+    .unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].file_name, "PTT-20261220-WA0004.opus");
+    assert_eq!(entries[0].start_ms, 0);
+    assert_eq!(entries[0].sender, VoiceNoteSender::Participant);
+    assert_eq!(entries[1].file_name, "PTT-20261220-WA0005.m4a");
+    assert_eq!(
+        entries[1].start_ms,
+        entries[0].duration_ms + VOICE_NOTE_GAP_MS
+    );
+    assert_eq!(entries[1].sender, VoiceNoteSender::Me);
+
+    let total_ms = samples_to_ms(wav_len(&joined_wav).unwrap());
+    let expected_ms = entries[0].duration_ms + VOICE_NOTE_GAP_MS + entries[1].duration_ms;
+    assert!(
+        total_ms.abs_diff(expected_ms) <= 2,
+        "{total_ms} vs {expected_ms}"
+    );
+
+    save_voice_notes(out.path(), &entries).unwrap();
+    let reloaded = load_voice_notes(out.path()).unwrap();
+    assert_eq!(reloaded.gap_ms, VOICE_NOTE_GAP_MS);
+    assert_eq!(reloaded.notes, entries);
+
+    // Original files are never changed.
+    assert_eq!(fs::read(&a).unwrap(), a_bytes);
+    assert_eq!(fs::read(&b).unwrap(), b_bytes);
+}
+
+#[test]
 fn an_unsupported_file_leaves_no_output() {
     let out = tempfile::tempdir().unwrap();
-    for name in ["jfk-opus.ogg", "jfk.whisper-cli.json"] {
-        assert!(import_audio(&fixture(name), &out.path().join("x.wav")).is_err());
-    }
-    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+    let empty = out.path().join("empty.opus");
+    fs::write(&empty, b"").unwrap();
+    let err = import_audio(&empty, &out.path().join("x.wav")).unwrap_err();
+    assert!(err.to_string().contains("empty file"), "{err}");
+    assert!(import_audio(&fixture("jfk.whisper-cli.json"), &out.path().join("x.wav")).is_err());
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 1);
 }
 
 /// Intent: append-only marks.json.
