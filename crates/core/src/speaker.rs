@@ -89,7 +89,9 @@ struct WorkerOutput {
 impl Diarizer for SherpaOnnxDiarizer {
     fn diarize(&self, audio_wav: &Path) -> Result<Vec<SpeakerSegment>> {
         if !self.is_ready() {
-            return Err(Error::Invalid("speaker worker files are not installed".into()));
+            return Err(Error::Invalid(
+                "speaker worker files are not installed".into(),
+            ));
         }
         if !audio_wav.is_file() {
             return Err(Error::Invalid("audio file is missing".into()));
@@ -175,7 +177,14 @@ pub fn apply_speaker_guess(review: &mut Review, segments: &[SpeakerSegment]) -> 
     let turn_ranges: Vec<(usize, usize, u64, u64)> = review
         .turns()
         .into_iter()
-        .map(|t| (t.first, t.first + t.words.len() - 1, t.start_ms(), t.end_ms()))
+        .map(|t| {
+            (
+                t.first,
+                t.first + t.words.len() - 1,
+                t.start_ms(),
+                t.end_ms(),
+            )
+        })
         .collect();
 
     let mut updated = 0usize;
@@ -322,7 +331,9 @@ pub fn speaker_samples(review: &Review) -> BTreeMap<String, VoiceSample> {
         let sample = VoiceSample {
             speaker: speaker.to_string(),
             start_ms: turn.start_ms(),
-            end_ms: turn.end_ms().min(turn.start_ms().saturating_add(SAMPLE_MAX_MS)),
+            end_ms: turn
+                .end_ms()
+                .min(turn.start_ms().saturating_add(SAMPLE_MAX_MS)),
             text: trim_sample_text(&turn.text()),
         };
         let replace = match best.get(speaker) {
@@ -358,7 +369,8 @@ mod tests {
 
     #[test]
     fn old_word_json_loads_with_default_speaker_fields() {
-        let json = r#"{"text":"hello","start_ms":0,"end_ms":300,"segment":0,"speaker":null,"p":0.9}"#;
+        let json =
+            r#"{"text":"hello","start_ms":0,"end_ms":300,"segment":0,"speaker":null,"p":0.9}"#;
         let word: Word = serde_json::from_str(json).unwrap();
         assert_eq!(word.speaker_source, None);
         assert!(!word.speaker_unsure);
