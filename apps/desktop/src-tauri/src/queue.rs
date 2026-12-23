@@ -70,7 +70,7 @@ pub fn describe_transcription_error(raw: &str) -> String {
     } else if lower.contains("out of memory")
         || lower.contains("cannot allocate")
         || lower.contains("not enough memory")
-        || lower.includes("enomem")
+        || lower.contains("enomem")
         || lower.contains("0xc0000017")
     {
         "This PC ran out of memory. The recording is safe. Close other apps, then go on.".into()
@@ -418,7 +418,7 @@ impl TranscriptionQueue {
                     out
                 });
 
-                let (stop_worker, completed_cb) = {
+                let (stop_worker, completed) = {
                     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
                     g.control = None;
                     g.estimated_minutes_left = None;
@@ -426,7 +426,7 @@ impl TranscriptionQueue {
                         Ok(Outcome::Completed(_)) => {
                             g.active_job_id = None;
                             g.active_interview_id = None;
-                            (false, g.on_completed.clone())
+                            (false, g.on_completed.clone().map(|cb| (cb, queued.job_id)))
                         }
                         Ok(Outcome::Paused) => {
                             g.paused_job_id = Some(queued.job_id);
@@ -457,8 +457,8 @@ impl TranscriptionQueue {
                         }
                     }
                 };
-                if let Some(cb) = completed_cb {
-                    cb(&queued.job_id, &display_name);
+                if let Some((cb, job_id)) = completed {
+                    cb(&job_id, &display_name);
                 }
                 on_change();
                 if stop_worker {
