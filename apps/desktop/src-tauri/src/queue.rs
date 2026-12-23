@@ -107,6 +107,13 @@ impl TranscriptionQueue {
         g.active_job_id.as_deref() == Some(job_id) || g.pending.iter().any(|q| q.job_id == job_id)
     }
 
+    /// Non-blocking check for whether the queue has no active worker or running job.
+    pub fn try_is_idle(&self) -> bool {
+        self.inner.try_lock().is_ok_and(|g| {
+            !g.worker_running && g.active_job_id.is_none() && g.status != QueueStatus::Running
+        })
+    }
+
     pub fn set_mode(&self, mode: QueueMode) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.mode = mode;
@@ -517,5 +524,40 @@ mod tests {
         assert_eq!(*order.lock().unwrap(), vec!["A", "B"]);
         assert_eq!(Review::load(&dir_a).unwrap().words[0].text, "A");
         assert_eq!(Review::load(&dir_b).unwrap().words[0].text, "B");
+    }
+
+    #[test]
+    fn try_is_idle_reflects_worker_and_lock_state() {
+        let queue = TranscriptionQueue::new(QueueMode::Quiet);
+        assert!(queue.try_is_idle());
+
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.worker_running = true;
+            drop(g);
+            assert!(!queue.try_is_idle());
+        }
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.worker_running = false;
+            g.active_job_id = Some("job-1".into());
+            drop(g);
+            assert!(!queue.try_is_idle());
+        }
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.active_job_id = None;
+            g.status = QueueStatus::Running;
+            drop(g);
+            assert!(!queue.try_is_idle());
+        }
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.status = QueueStatus::Idle;
+            // Contended lock must report not idle rather than blocking.
+            assert!(!queue.try_is_idle());
+            drop(g);
+        }
+        assert!(queue.try_is_idle());
     }
 }
