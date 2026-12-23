@@ -272,6 +272,16 @@ impl AppState {
         })
     }
 
+    /// Non-blocking check used before trimming tray memory when the last window closes.
+    /// Returns false if any lock is contended or background work is active.
+    pub fn try_is_idle(&self) -> bool {
+        let rec_idle = self.recording.try_lock().is_ok_and(|g| g.is_none());
+        let play_idle = self.playback.try_lock().is_ok_and(|g| g.is_none());
+        let export_idle = self.active_exports.try_lock().is_ok_and(|g| g.is_empty());
+        let glass_idle = self.desktop_glass.try_lock().is_ok_and(|g| g.is_none());
+        rec_idle && play_idle && export_idle && glass_idle && self.queue.try_is_idle()
+    }
+
     pub fn record_error(&self, app: &AppHandle, message: String) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
         crate::set_tray_tooltip(app, &format!("Talaris — {message}"));

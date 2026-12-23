@@ -35,6 +35,23 @@ pub fn set_tray_tooltip(app: &AppHandle, text: &str) {
     }
 }
 
+#[cfg(windows)]
+fn trim_idle_tray_memory() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
+        // Asking for (MAX, MAX) is the Win32 hint to trim the idle working set.
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+#[cfg(not(windows))]
+fn trim_idle_tray_memory() {}
+
 pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         let _ = window.show();
@@ -452,7 +469,7 @@ fn main() {
         .expect("error while building Talaris desktop application");
 
     app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
+        if let RunEvent::ExitRequested { code, api, .. } = event {
             let quitting = app_handle
                 .try_state::<AppState>()
                 .is_some_and(|s| s.quitting.load(Ordering::SeqCst));
@@ -460,6 +477,14 @@ fn main() {
             // with zero WebView2 windows open until the user explicitly quits.
             if !quitting {
                 api.prevent_exit();
+                if code.is_none()
+                    && app_handle.webview_windows().is_empty()
+                    && app_handle
+                        .try_state::<AppState>()
+                        .is_some_and(|s| s.try_is_idle())
+                {
+                    trim_idle_tray_memory();
+                }
             }
         }
     });
