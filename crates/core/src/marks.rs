@@ -663,5 +663,29 @@ mod tests {
         assert_eq!(review.pending_moments.len(), 12);
         assert_eq!(review.pending_moments[0].first, 1);
         assert_eq!(review.pending_moments[0].score, Some(0.05));
+
+        // Prepending [inaudible] displaces the unlocked 0.05 correction in sync;
+        // undoing that insertion must restore word 1 with its original score.
+        let ins = review
+            .replace_words(0, 1, "[inaudible] lead clear")
+            .unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].first, 0);
+        review.undo_fix(ins[0]).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last,
+                review.pending_moments[0].score
+            ),
+            (1, 1, Some(0.05))
+        );
+        let moments = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(matches!(
+            resume_point(&review, &moments, None),
+            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 1
+        ));
     }
 }

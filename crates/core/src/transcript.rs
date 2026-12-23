@@ -885,6 +885,23 @@ impl Review {
                     let was = if old_len > 0 {
                         self.words[abs_old_start..abs_old_end].to_vec()
                     } else {
+                        // Snapshot same-turn pending moments before an insertion so
+                        // undoing a marker that later displaces one in sync restores it.
+                        if !self.words.is_empty() {
+                            let anchor = abs_old_start.min(self.words.len() - 1);
+                            for pm in &self.pending_moments {
+                                if pm.source == MomentKind::Unclear
+                                    && same_turn(&self.words, anchor, pm.first)
+                                    && !carried_saved_pending.iter().any(|e| {
+                                        e.first == pm.first
+                                            && e.last == pm.last
+                                            && e.source == pm.source
+                                    })
+                                {
+                                    carried_saved_pending.push(pm.clone());
+                                }
+                            }
+                        }
                         Vec::new()
                     };
                     (abs_old_start, abs_old_start + new_len - 1, was)
