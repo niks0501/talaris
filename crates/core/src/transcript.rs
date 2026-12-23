@@ -1252,9 +1252,7 @@ impl Review {
 
             if new_words_len == 0 {
                 hl.last = 0;
-            } else if hl.last >= old_end {
-                hl.last = shift(hl.last);
-            } else if old_len == 0 && edge_insert && hl.last + 1 == start {
+            } else if hl.last >= old_end || (old_len == 0 && edge_insert && hl.last + 1 == start) {
                 hl.last = shift(hl.last);
             } else if hl.last >= start {
                 hl.last = if new_len > 0 {
