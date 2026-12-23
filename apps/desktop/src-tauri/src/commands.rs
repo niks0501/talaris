@@ -2096,7 +2096,7 @@ fn build_theme_table_from_loaded(
             }
             let slice = data.review.words.get(hl.first..=hl.last);
             let text = slice
-                .map(|s| talaris_core::transcript::join(s))
+                .map(talaris_core::transcript::join)
                 .unwrap_or_default();
             let speaker_code = slice
                 .and_then(|s| s.first())
@@ -2223,11 +2223,10 @@ pub fn combine_theme_rows(
             if let Some(updated) = interviews
                 .iter()
                 .find(|d| d.manifest.interview_id == entry.interview_id)
+                && touched_jobs.insert(job_id.clone())
             {
-                if touched_jobs.insert(job_id.clone()) {
-                    updated.review.save(dir).map_err(|e| e.to_string())?;
-                    state.emit_job_changed(&app, job_id);
-                }
+                updated.review.save(dir).map_err(|e| e.to_string())?;
+                state.emit_job_changed(&app, job_id);
             }
             undo_dtos.push(ThemeUndoEntryDto {
                 job_id: job_id.clone(),
@@ -2282,11 +2281,10 @@ pub fn rename_theme_row(
             if let Some(updated) = interviews
                 .iter()
                 .find(|d| d.manifest.interview_id == entry.interview_id)
+                && touched_jobs.insert(job_id.clone())
             {
-                if touched_jobs.insert(job_id.clone()) {
-                    updated.review.save(dir).map_err(|e| e.to_string())?;
-                    state.emit_job_changed(&app, job_id);
-                }
+                updated.review.save(dir).map_err(|e| e.to_string())?;
+                state.emit_job_changed(&app, job_id);
             }
             undo_dtos.push(ThemeUndoEntryDto {
                 job_id: job_id.clone(),
