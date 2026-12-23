@@ -301,7 +301,7 @@ test("Interviews list shows key moments left and Continue opens exact resume mom
 
 test("Who is in this interview screen and Who said this prompt render cleanly", () => {
   const whoHtml = renderReviewHtml(makeSnapshot(), makeUi({ whoOpen: true }));
-  assert.match(whoHtml, /Who is in this interview\?/);
+  assert.match(whoHtml, /Who is in .+\?/);
   assert.match(whoHtml, /data-action="save-who"/);
 
   const askHtml = renderReviewHtml(

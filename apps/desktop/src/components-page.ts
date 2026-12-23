@@ -170,9 +170,14 @@ function page(theme: "light" | "dark"): string {
       onPage(`<div>
         <button class="who who-0">Interviewer</button><p class="question">What did you do after that?</p>
         <button class="who who-1">P01</button><p class="answer">We started <mark>sharing one boat</mark> with two other families.</p>
-        <button class="who who-2">P02</button></div>` + ["Interviewer", "P01", "P02"]
+        <button class="who who-2">P02</button>
+        <button class="who who-2" title="Speaker not certain">P02?</button></div>` + ["Interviewer", "P01", "P02"]
           .map((code, role) => everyState((c, off) => `<button class="who who-${role} ${c}" ${off}>${code}${icon("chevrons-up-down")}</button>`))
-          .join("")) +
+          .join("") +
+        `<div class="who-form"><div class="plate plate-stack">
+          <div class="who-row who-row-guessed"><button class="round round-sm" aria-label="Hear voice 1">${icon("play")}</button><div class="who-row-meta"><span class="row-title">Voice 1</span><span class="who-sample">\u201cWhat made transcribing hard?\u201d</span></div><span class="who-badge">INT</span></div>
+          <div class="who-row who-row-guessed"><button class="round round-sm" aria-label="Hear voice 2">${icon("play")}</button><div class="who-row-meta"><span class="row-title">Voice 2</span><span class="who-sample">\u201cCampus Wi-Fi kept dropping\u2026\u201d</span></div><input class="who-code" type="text" maxlength="12" value="P02" aria-label="Participant code" /></div>
+        </div><div class="rev-state-actions"><button class="btn btn-primary">Start checking</button><button class="btn btn-quiet btn-sm">Swap the voices</button></div><p class="who-foot">Codes go into the table and every saved file.</p></div>`) +
         `<div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("play")}Listen</button><button class="btn btn-sm btn-quiet">${icon("quote")}Quote</button><button class="btn btn-sm btn-quiet">${icon("chevrons-up-down")}Fix the change below</button></div>
       <div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("arrow-down")}Give “families” to P02</button><button class="btn btn-sm btn-quiet">${icon("play")}Hear the change</button><button class="btn btn-sm btn-quiet">${icon("arrow-up")}Take “It” back</button><button class="round round-sm" title="Done" aria-label="Done">${icon("check")}</button></div>`,
     ),

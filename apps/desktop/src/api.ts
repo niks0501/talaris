@@ -160,6 +160,9 @@ export const api = {
     invoke<ReplaceAudioResultDto>("replace_job_audio", { jobId, srcPath }),
   saveWhoInInterview: (jobId: string, entries: SpeakerCodeEntryDto[]) =>
     invoke<JobDetailDto>("save_who_in_interview", { jobId, entries }),
+  swapVoices: (jobId: string) => invoke<JobDetailDto>("swap_voices", { jobId }),
+  playVoiceSample: (jobId: string, speaker: string) =>
+    invoke<void>("play_voice_sample", { jobId, speaker }),
 
   listInputDevices: () => invoke<InputDeviceInfoDto[]>("list_input_devices"),
   testMicrophone: (deviceName?: string | null) =>

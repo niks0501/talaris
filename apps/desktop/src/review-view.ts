@@ -129,8 +129,12 @@ export function speakerRoleIndex(turn: TurnDto, speakers: string[]): 0 | 1 | 2 {
   return 1;
 }
 
-export function speakerDisplayCode(turn: TurnDto): string {
-  return turn.participant_code || turn.speaker || "Speaker";
+export function speakerDisplayCode(turn: TurnDto, isLocked = false): string {
+  const base = turn.participant_code || turn.speaker || "Speaker";
+  if (turn.speaker_unsure && !isLocked && (turn.participant_code || turn.speaker)) {
+    return `${base}?`;
+  }
+  return base;
 }
 
 function durationWord(ms: number): string {
@@ -409,28 +413,72 @@ function renderTurnBubble(
   </div>`;
 }
 
+function voiceCountWords(count: number): string {
+  if (count === 1) return "one voice";
+  if (count === 2) return "two voices";
+  if (count === 3) return "three voices";
+  return `${count} voices`;
+}
+
 function renderWhoScreen(detail: JobDetailDto): string {
   const speakers =
     detail.speakers.length > 0 ? detail.speakers : ["Interviewer", "Participant 1"];
+  const guessed = Boolean(detail.speakers_guessed);
+  const title = `Who is in ${jobDisplayName(detail)}?`;
+  const subtitle = guessed
+    ? `Talaris heard ${voiceCountWords(speakers.length)}. Check them once.`
+    : "Give each person a code. You confirm who spoke each time you lock a quote.";
+
   const rows = speakers
     .map((label, idx) => {
-      const fallback = idx === 0 && label.toLowerCase() === "interviewer" ? "INT" : `P${String(idx === 0 ? 1 : idx).padStart(2, "0")}`;
+      const isInterviewer = label.toLowerCase() === "interviewer";
+      const fallback = isInterviewer ? "INT" : `P${String(idx === 0 ? 1 : idx).padStart(2, "0")}`;
       const code = detail.participant_codes[label] ?? fallback;
+      const sample = detail.speaker_samples?.[label];
+      const subText = sample?.text
+        ? `\u201c${sample.text}\u201d`
+        : isInterviewer
+          ? "Usually you"
+          : "A code, never a real name";
+      const trailing =
+        guessed && isInterviewer
+          ? `<span class="who-badge">INT</span>`
+          : `<input class="who-code" type="text" maxlength="12" value="${escapeHtml(code)}" data-who-label="${escapeHtml(label)}" aria-label="Participant code" />`;
+
+      if (guessed) {
+        return `<div class="who-row who-row-guessed">
+          <button class="round round-sm" data-action="play-voice-sample" data-speaker="${escapeHtml(label)}" aria-label="Hear voice ${idx + 1}" title="Hear voice ${idx + 1}"${detail.has_audio && sample ? "" : " disabled"}>${icon("play")}</button>
+          <div class="who-row-meta">
+            <span class="row-title">Voice ${idx + 1}</span>
+            <span class="who-sample">${escapeHtml(subText)}</span>
+          </div>
+          ${trailing}
+        </div>`;
+      }
+
       return `<div class="who-row">
         <span class="row-title">${escapeHtml(label)}</span>
         <input class="who-code" type="text" maxlength="12" value="${escapeHtml(code)}" data-who-label="${escapeHtml(label)}" aria-label="Code for ${escapeHtml(label)}" />
       </div>`;
     })
     .join("");
+
+  const extraSwap =
+    guessed && speakers.length >= 2
+      ? `<button class="btn btn-quiet btn-sm" data-action="swap-voices"><span>Swap the voices</span></button>`
+      : "";
+
   return `<div class="rev-page">
-    <h1 class="rev-display">Who is in this interview?</h1>
-    <p class="rev-subtitle">Use short codes only, never real names.</p>
+    <h1 class="rev-display">${escapeHtml(title)}</h1>
+    <p class="rev-subtitle">${escapeHtml(subtitle)}</p>
     <div class="who-form">
       <div class="plate plate-stack">${rows}</div>
       <div class="rev-state-actions">
-        <button class="btn btn-primary" data-action="save-who">Save</button>
-        <button class="btn" data-action="close-who">Cancel</button>
+        <button class="btn btn-primary" data-action="save-who">${guessed ? "Start checking" : "Save"}</button>
+        ${extraSwap}
+        <button class="btn btn-quiet btn-sm" data-action="close-who">Cancel</button>
       </div>
+      <p class="who-foot">Codes go into the table and every saved file.</p>
     </div>
   </div>`;
 }
@@ -483,9 +531,12 @@ function renderMarginCard(
     ? `<span class="rev-card-lock is-locked">${icon("circle-check")}<span>Locked</span></span>`
     : `<span class="rev-card-lock">${icon("check")}<span>${isHeard ? "Ready to lock" : "Listen to lock"}</span></span>`;
 
+  const uncertainSuffix = turn.speaker_unsure && !isLocked ? ", speaker not certain" : "";
   const sourceHint = moment
-    ? `<p class="km-why is-${moment.locked ? "locked" : moment.source}">${icon(moment.locked ? "circle-check" : moment.source === "marked" ? "bookmark" : "audio-lines")}<span>${escapeHtml(keyMomentSourceText(moment.source))}</span></p>`
-    : "";
+    ? `<p class="km-why is-${moment.locked ? "locked" : moment.source}">${icon(moment.locked ? "circle-check" : moment.source === "marked" ? "bookmark" : "audio-lines")}<span>${escapeHtml(keyMomentSourceText(moment.source) + uncertainSuffix)}</span></p>`
+    : uncertainSuffix
+      ? `<p class="km-why is-unclear">${icon("triangle-alert")}<span>Speaker not certain</span></p>`
+      : "";
 
   const whoPrompt = askingWho
     ? `<div class="rev-who-ask" role="group" aria-label="Who said this?">
@@ -687,8 +738,8 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
 
             return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
               <div class="rev-turn-main">
-                <button class="who who-${role} rev-who" data-action="menu-speaker" data-turn-index="${turn.index}" title="Change speaker">
-                  <span>${escapeHtml(speakerDisplayCode(turn))}</span>
+                <button class="who who-${role} rev-who" data-action="menu-speaker" data-turn-index="${turn.index}" title="${turn.speaker_unsure && !primaryHl?.checked ? "Speaker not certain. Click to change" : "Change speaker"}">
+                  <span>${escapeHtml(speakerDisplayCode(turn, Boolean(primaryHl?.checked)))}</span>
                   <time class="mono">${formatClock(turn.start_ms)}</time>
                 </button>
                 ${bodyHtml}

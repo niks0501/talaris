@@ -356,6 +356,8 @@ mod tests {
             segment,
             speaker: Some(format!("S{segment}")),
             p,
+            speaker_source: None,
+            speaker_unsure: false,
         }
     }
 

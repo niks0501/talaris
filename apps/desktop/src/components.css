@@ -3197,6 +3197,43 @@ mark {
   text-align: center;
 }
 
+.who-row-guessed {
+  grid-template-columns: 36px 1fr 110px;
+}
+
+.who-row-meta {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.who-sample {
+  color: var(--text-secondary);
+  font: var(--type-detail);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 var(--space-gap);
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  color: var(--text-secondary);
+  font: var(--type-detail-strong);
+  justify-self: center;
+}
+
+.who-foot {
+  color: var(--text-secondary);
+  font: var(--type-detail);
+  margin: 0;
+}
+
 .rev-state-card {
   max-width: 560px;
   display: grid;

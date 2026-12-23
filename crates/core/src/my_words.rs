@@ -527,6 +527,8 @@ mod tests {
             segment,
             speaker: Some("P04".to_string()),
             p: Some(0.9),
+            speaker_source: None,
+            speaker_unsure: false,
         }
     }
 

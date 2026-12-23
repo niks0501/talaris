@@ -15,6 +15,14 @@ pub const RAW_FILE: &str = "raw_transcript.json";
 pub const REVIEWED_FILE: &str = "transcript.json";
 pub const MASKED_NAME: &str = "[name]";
 
+/// Whether a word's speaker was guessed offline or chosen by the student.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeakerSource {
+    Guessed,
+    Chosen,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,
@@ -27,6 +35,12 @@ pub struct Word {
     /// Token probability reported by the recognizer.
     #[serde(default)]
     pub p: Option<f32>,
+    /// Origin of `speaker`: soft offline guess or explicit student choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_source: Option<SpeakerSource>,
+    /// True when offline speaker guessing was doubtful for this word's turn.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub speaker_unsure: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -190,6 +204,8 @@ pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
                     segment,
                     speaker: None,
                     p: word.p,
+                    speaker_source: None,
+                    speaker_unsure: false,
                 }));
                 segment += 1;
             }
@@ -654,6 +670,8 @@ impl Review {
         self.check_range(first, last)?;
         for word in &mut self.words[first..=last] {
             word.speaker = label.map(str::to_string);
+            word.speaker_source = label.map(|_| SpeakerSource::Chosen);
+            word.speaker_unsure = false;
         }
         Ok(())
     }
@@ -2112,6 +2130,8 @@ fn spread_words(
             segment,
             speaker: speaker.clone(),
             p: None,
+            speaker_source: None,
+            speaker_unsure: false,
         })
         .collect()
 }
@@ -3077,6 +3097,8 @@ mod tests {
                     segment: 0,
                     speaker: Some("S1".into()),
                     p: Some(0.9),
+                    speaker_source: None,
+                    speaker_unsure: false,
                 },
                 Word {
                     text: "two".into(),
@@ -3085,6 +3107,8 @@ mod tests {
                     segment: 0,
                     speaker: Some("S1".into()),
                     p: Some(0.9),
+                    speaker_source: None,
+                    speaker_unsure: false,
                 },
             ],
             ..Review::default()

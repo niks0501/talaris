@@ -15,6 +15,7 @@ pub mod models;
 pub mod my_words;
 pub mod playback;
 pub mod recording;
+pub mod speaker;
 pub mod themes;
 pub mod transcript;
 #[cfg(windows)]

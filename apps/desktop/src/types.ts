@@ -155,6 +155,12 @@ export interface MarkDto {
   created_unix_ms: number;
 }
 
+export interface SpeakerSampleDto {
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
 export interface TurnDto {
   index: number;
   first_word: number;
@@ -165,6 +171,8 @@ export interface TurnDto {
   end_ms: number;
   text: string;
   boundary_ms_after: number | null;
+  speaker_unsure?: boolean;
+  speaker_guessed?: boolean;
 }
 
 export interface HighlightDto {
@@ -242,6 +250,8 @@ export interface JobDetailDto {
   highlights: HighlightDto[];
   participant_codes: Record<string, string>;
   speakers: string[];
+  speakers_guessed?: boolean;
+  speaker_samples?: Record<string, SpeakerSampleDto>;
   last_export_format: ExportFormat | null;
   word_matches?: WordMatchDto[];
   applied_word_matches?: AppliedWordMatchDto[];
