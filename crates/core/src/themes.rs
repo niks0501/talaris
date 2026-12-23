@@ -715,7 +715,7 @@ mod tests {
 
     /// Intent: moving one quote covers used theme (canonical spelling), new theme,
     /// duplicate target, adding, removing last label, and undo by stable ID even
-    /// after another quote is removed.
+    /// after inserting an earlier quote that shifts indices.
     #[test]
     fn move_quote_handles_all_cases_and_undo_by_stable_id() {
         let mut data = sample_interview(

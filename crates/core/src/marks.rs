@@ -152,13 +152,6 @@ fn unclear_span(turn: &Turn<'_>, threshold: f32) -> Option<(f32, u64, usize, usi
     best
 }
 
-fn turn_for_span(turns: &[Turn<'_>], first: usize, last: usize) -> Option<usize> {
-    turns.iter().position(|t| {
-        let t_last = t.first + t.words.len().saturating_sub(1);
-        t.first <= last && t_last >= first
-    })
-}
-
 /// Reconciles live marks (2 s lookback), persisted `pending_moments`, and
 /// unclear candidates in one pass, enforcing at most one moment per turn and
 /// at most 12 unclear spots total.
@@ -187,34 +180,35 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
         }
     }
 
-    // Preserve persisted unclear moments next (live marks come solely from `marks.json`),
-    // clamping spans to the current turn so speaker splits never leave a straddling moment.
+    // Preserve all turn intersections of persisted unclear moments (live marks come
+    // solely from `marks.json`), so splitting a pending spot keeps every half reachable.
     for pm in &review.pending_moments {
         if pm.source == MomentKind::Marked {
             continue;
         }
-        let Some(turn_index) = turn_for_span(&turns, pm.first, pm.last) else {
-            continue;
-        };
-        if used_turns.contains(&turn_index) || unclear_count >= MAX_UNCLEAR_SPOTS {
-            continue;
+        for (turn_index, turn) in turns.iter().enumerate() {
+            let turn_last = turn.first + turn.words.len().saturating_sub(1);
+            if turn.first > pm.last || turn_last < pm.first {
+                continue;
+            }
+            if used_turns.contains(&turn_index) || unclear_count >= MAX_UNCLEAR_SPOTS {
+                continue;
+            }
+            let first_word = pm.first.max(turn.first);
+            let last_word = pm.last.min(turn_last);
+            if first_word > last_word {
+                continue;
+            }
+            unclear_count += 1;
+            used_turns.insert(turn_index);
+            moments.push(KeyMoment {
+                turn_index,
+                first_word,
+                last_word,
+                time_ms: pm.time_ms,
+                source: MomentKind::Unclear,
+            });
         }
-        let turn = &turns[turn_index];
-        let turn_last = turn.first + turn.words.len().saturating_sub(1);
-        let first_word = pm.first.max(turn.first);
-        let last_word = pm.last.min(turn_last);
-        if first_word > last_word {
-            continue;
-        }
-        unclear_count += 1;
-        used_turns.insert(turn_index);
-        moments.push(KeyMoment {
-            turn_index,
-            first_word,
-            last_word,
-            time_ms: pm.time_ms,
-            source: MomentKind::Unclear,
-        });
     }
 
     // Fill remaining unclear slots with the lowest-confidence unrepresented turns.
@@ -310,7 +304,7 @@ mod tests {
 
     /// Intent: 2s lookback moves a mark from turn 2 back to turn 1, unclear spots
     /// cap at 12 lowest-first including [inaudible], persisted moments keep the cap
-    /// across edits and reloads, and partial unclear runs advance resume_point.
+    /// across edits and reloads, and partial locking does not advance resume_point.
     #[test]
     fn key_moments_lookback_cap_persistence_and_exact_span() {
         let mut words = Vec::new();
@@ -433,6 +427,29 @@ mod tests {
             resume_point(&review, &moments, Some(5)),
             Some(ResumeTarget::LastRead(5))
         );
+    }
+
+    /// Intent: splitting a pending 4-word unclear spot across two speakers keeps
+    /// both halves reachable in key_moments.
+    #[test]
+    fn splitting_pending_unclear_spot_keeps_both_halves() {
+        let mut review = Review {
+            words: vec![
+                make_word("one", 0, 200, 0, Some(0.2)),
+                make_word("two", 300, 500, 0, Some(0.2)),
+                make_word("three", 600, 800, 0, Some(0.2)),
+                make_word("four", 900, 1100, 0, Some(0.2)),
+            ],
+            ..Review::default()
+        };
+        review.assign_speaker(0, 3, Some("S1")).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 1);
+        review.assign_speaker(2, 3, Some("S2")).unwrap();
+        let split = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(split.len(), 2);
+        assert_eq!((split[0].first_word, split[0].last_word), (0, 1));
+        assert_eq!((split[1].first_word, split[1].last_word), (2, 3));
     }
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives
