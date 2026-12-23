@@ -80,7 +80,8 @@ pub enum FixMode {
     /// `first..=last` holds the replacement words; `was` holds the original words.
     #[default]
     Replace,
-    /// Pure deletion with no anchor word in `was`; undo inserts `was` at `first`.
+    /// Pure deletion with no anchor word in `was`; undo inserts `was` at `first`
+    /// where `0 <= first <= words.len()`.
     DeleteAt,
     /// Pure deletion anchored after `first`; `was[0]` is anchor, `was[1..]` are deleted.
     DeleteAfterAnchor,
@@ -99,6 +100,10 @@ pub struct Fix {
     pub mode: FixMode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_highlights: Vec<SavedHighlightSpan>,
+    /// Highlights whose entire word span was deleted, kept here for Undo so they
+    /// never attach to an unrelated neighbor word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_highlights: Vec<(usize, Highlight)>,
 }
 
 /// A key moment span persisted across word edits and reloads until locked.
@@ -300,7 +305,7 @@ impl Review {
         let reviewed = job_dir.join(REVIEWED_FILE);
         if reviewed.exists() {
             let mut review: Self = read_json(&reviewed)?;
-            review.ensure_highlight_ids();
+            review.ensure_highlight_ids()?;
             return Ok(review);
         }
         Self::fresh(job_dir)
@@ -338,8 +343,9 @@ impl Review {
     }
 
     /// Ensures every highlight has a stable unique ID (replacing blank or
-    /// duplicate IDs) and advances `next_highlight_id` with checked arithmetic.
-    pub fn ensure_highlight_ids(&mut self) {
+    /// duplicate IDs) and advances `next_highlight_id` with checked arithmetic
+    /// so exhausted IDs return an error instead of looping forever.
+    pub fn ensure_highlight_ids(&mut self) -> Result<()> {
         let mut max_num = self.next_highlight_id.saturating_sub(1);
         for hl in &self.highlights {
             if let Some(num) = hl.id.strip_prefix("q-").and_then(|s| s.parse::<u64>().ok()) {
@@ -350,21 +356,25 @@ impl Review {
         for hl in &mut self.highlights {
             let trimmed = hl.id.trim();
             if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
-                max_num = max_num.saturating_add(1);
-                let mut candidate = format!("q-{max_num}");
-                while seen.contains(&candidate) {
-                    max_num = max_num.saturating_add(1);
-                    candidate = format!("q-{max_num}");
-                }
+                let mut candidate = loop {
+                    max_num = max_num
+                        .checked_add(1)
+                        .ok_or_else(|| Error::Invalid("highlight ID counter exhausted".into()))?;
+                    let id = format!("q-{max_num}");
+                    if !seen.contains(&id) {
+                        break id;
+                    }
+                };
                 seen.insert(candidate.clone());
-                hl.id = candidate;
+                std::mem::swap(&mut hl.id, &mut candidate);
             }
         }
         self.next_highlight_id = max_num.saturating_add(1);
+        Ok(())
     }
 
     fn alloc_highlight_id(&mut self) -> Result<String> {
-        self.ensure_highlight_ids();
+        self.ensure_highlight_ids()?;
         let next = self
             .next_highlight_id
             .checked_add(1)
@@ -607,58 +617,92 @@ impl Review {
                 .collect();
 
             if new_len == 0 {
-                let mut anchor_before = hunk.old_start > 0;
-                let mut fix_pos = if anchor_before {
+                let mut fix_pos = if hunk.old_start > 0 {
                     abs_old_start - 1
                 } else {
                     abs_old_start
                 };
+                let mut carried_saved = Vec::new();
+                let mut carried_removed = Vec::new();
                 let (combined_was, mode) = if !overlapping.is_empty() {
                     let (orig_was, min_first) =
                         self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
+                    let max_end = overlapping
+                        .iter()
+                        .map(|&i| fix_end_exclusive(&self.fixes[i]))
+                        .max()
+                        .unwrap_or(abs_old_end)
+                        .max(abs_old_end);
                     for &idx in overlapping.iter().rev() {
-                        self.fixes.remove(idx);
-                        for a in &mut added {
-                            if *a > idx {
-                                *a -= 1;
-                            }
-                        }
+                        let old_fx = self.fixes.remove(idx);
+                        carried_saved.extend(old_fx.saved_highlights);
+                        carried_removed.extend(old_fx.removed_highlights);
+                        remove_added_index(&mut added, idx);
                     }
+                    let remaining_len = max_end.saturating_sub(min_first.min(abs_old_start))
+                        .saturating_sub(old_len);
                     fix_pos = min_first.min(abs_old_start);
-                    // Composed `orig_was` holds only original words, no anchor word.
-                    (orig_was, FixMode::DeleteAt)
-                } else if anchor_before {
+                    if remaining_len > 0 {
+                        // A multi-word replacement was partially deleted; keep Replace
+                        // covering the surviving words so Undo restores the full original.
+                        (orig_was, FixMode::Replace)
+                    } else {
+                        (orig_was, FixMode::DeleteAt)
+                    }
+                } else if hunk.old_start > 0 {
                     let mut was = vec![self.words[abs_old_start - 1].clone()];
                     was.extend(self.words[abs_old_start..abs_old_end].iter().cloned());
                     (was, FixMode::DeleteAfterAnchor)
                 } else {
                     let mut was = self.words[abs_old_start..abs_old_end].to_vec();
                     was.push(self.words[abs_old_end].clone());
-                    anchor_before = false;
                     (was, FixMode::DeleteBeforeAnchor)
                 };
-                let saved_highlights: Vec<SavedHighlightSpan> = self
-                    .highlights
-                    .iter()
-                    .filter(|hl| hl.first < abs_old_end && hl.last >= abs_old_start)
-                    .map(|hl| SavedHighlightSpan {
-                        id: hl.id.clone(),
-                        first: hl.first,
-                        last: hl.last,
-                        hidden: hl.hidden.clone(),
-                    })
-                    .collect();
-                let _ = anchor_before;
+
+                // Record partial-overlap quotes for exact mask/bounds restoration.
+                for hl in &self.highlights {
+                    let whole_deleted = hl.first >= abs_old_start && hl.last < abs_old_end;
+                    let partial_overlap =
+                        !whole_deleted && hl.first < abs_old_end && hl.last >= abs_old_start;
+                    if partial_overlap {
+                        carried_saved.push(SavedHighlightSpan {
+                            id: hl.id.clone(),
+                            first: hl.first,
+                            last: hl.last,
+                            hidden: hl.hidden.clone(),
+                        });
+                    }
+                }
+
+                // Move wholly-deleted quotes out of active highlights so they never
+                // attach to an unrelated neighbor word.
+                let mut kept_highlights = Vec::with_capacity(self.highlights.len());
+                for (hl_idx, mut hl) in self.highlights.drain(..).enumerate() {
+                    if hl.first >= abs_old_start && hl.last < abs_old_end {
+                        hl.checked = false;
+                        hl.heard = false;
+                        carried_removed.push((hl_idx, hl));
+                    } else {
+                        kept_highlights.push(hl);
+                    }
+                }
+                self.highlights = kept_highlights;
+
                 self.words.drain(abs_old_start..abs_old_end);
                 self.shift_after_splice(abs_old_start, old_len, 0, first, line_last, false);
                 line_last = line_last.saturating_sub(old_len);
-                let safe_pos = fix_pos.min(self.words.len().saturating_sub(1));
+                let last_pos = if mode == FixMode::DeleteAt {
+                    fix_pos.min(self.words.len())
+                } else {
+                    fix_pos.min(self.words.len().saturating_sub(1))
+                };
                 let fix = Fix {
-                    first: safe_pos,
-                    last: safe_pos,
+                    first: last_pos,
+                    last: last_pos,
                     was: combined_was,
                     mode,
-                    saved_highlights,
+                    saved_highlights: carried_saved,
+                    removed_highlights: carried_removed,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -677,26 +721,27 @@ impl Review {
                 };
                 let replacement = spread_words(new_slice, span_start, span_end, speaker, segment);
 
+                let mut carried_saved = Vec::new();
+                let mut carried_removed = Vec::new();
                 let (fix_first, fix_last, was) = if !overlapping.is_empty() {
                     let (orig_was, min_first) =
                         self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
-                    let max_last = overlapping
+                    let max_end = overlapping
                         .iter()
-                        .map(|&i| self.fixes[i].last)
+                        .map(|&i| fix_end_exclusive(&self.fixes[i]))
                         .max()
-                        .unwrap_or(abs_old_end.saturating_sub(1))
-                        .max(abs_old_end.saturating_sub(1));
+                        .unwrap_or(abs_old_end)
+                        .max(abs_old_end);
                     for &idx in overlapping.iter().rev() {
-                        self.fixes.remove(idx);
-                        for a in &mut added {
-                            if *a > idx {
-                                *a -= 1;
-                            }
-                        }
+                        let old_fx = self.fixes.remove(idx);
+                        carried_saved.extend(old_fx.saved_highlights);
+                        carried_removed.extend(old_fx.removed_highlights);
+                        remove_added_index(&mut added, idx);
                     }
                     let delta = new_len as isize - old_len as isize;
-                    let shifted_max = (max_last as isize + delta).max(0) as usize;
-                    (min_first.min(abs_old_start), shifted_max, orig_was)
+                    let shifted_end = (max_end as isize + delta).max(0) as usize;
+                    let fix_first = min_first.min(abs_old_start);
+                    (fix_first, shifted_end.saturating_sub(1).max(fix_first), orig_was)
                 } else {
                     let was = if old_len > 0 {
                         self.words[abs_old_start..abs_old_end].to_vec()
@@ -715,17 +760,19 @@ impl Review {
                     last: fix_last.max(fix_first),
                     was,
                     mode: FixMode::Replace,
-                    saved_highlights: Vec::new(),
+                    saved_highlights: carried_saved,
+                    removed_highlights: carried_removed,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
             }
         }
-        added.reverse();
+        added.sort_unstable();
+        added.dedup();
         Ok(added)
     }
 
-    /// Reconstructs the original engine words across `[min_first..=max_last]`
+    /// Reconstructs the original engine words across `[min_first..max_end]`
     /// by substituting each overlapping fix's `was` back in place.
     fn reconstruct_original(
         &self,
@@ -738,15 +785,25 @@ impl Review {
         for &idx in overlapping {
             let fx = &self.fixes[idx];
             min_first = min_first.min(fx.first);
-            max_end = max_end.max(fx.last + 1);
+            max_end = max_end.max(fix_end_exclusive(fx));
         }
         let mut orig = self.words[min_first..max_end].to_vec();
         let mut sorted: Vec<&Fix> = overlapping.iter().map(|&i| &self.fixes[i]).collect();
         sorted.sort_by_key(|fx| fx.first);
         for fx in sorted.into_iter().rev() {
             let rel_start = fx.first - min_first;
-            let rel_end = fx.last + 1 - min_first;
-            orig.splice(rel_start..rel_end, fx.was.clone());
+            let rel_end = fix_end_exclusive(fx) - min_first;
+            let restored: Vec<Word> = match fx.mode {
+                FixMode::DeleteAfterAnchor => fx.was.iter().skip(1).cloned().collect(),
+                FixMode::DeleteBeforeAnchor => fx
+                    .was
+                    .iter()
+                    .take(fx.was.len().saturating_sub(1))
+                    .cloned()
+                    .collect(),
+                FixMode::Replace | FixMode::DeleteAt => fx.was.clone(),
+            };
+            orig.splice(rel_start..rel_end, restored);
         }
         (orig, min_first)
     }
@@ -760,7 +817,13 @@ impl Review {
             .get(fix_index)
             .ok_or_else(|| Error::Invalid("no such fix".into()))?
             .clone();
-        self.check_range(fix.first, fix.last)?;
+        if fix.mode == FixMode::DeleteAt {
+            if fix.first > self.words.len() {
+                return Err(Error::Invalid("that fix is outside the transcript".into()));
+            }
+        } else {
+            self.check_range(fix.first, fix.last)?;
+        }
         self.fixes.remove(fix_index);
 
         match fix.mode {
@@ -805,6 +868,10 @@ impl Review {
                 hl.checked = false;
                 hl.heard = false;
             }
+        }
+        for (at, hl) in &fix.removed_highlights {
+            let pos = (*at).min(self.highlights.len());
+            self.highlights.insert(pos, hl.clone());
         }
         Ok(fix)
     }
@@ -935,6 +1002,36 @@ impl Review {
                 existing.first = shift(existing.first);
                 existing.last = shift(existing.last);
             }
+            for saved in &mut existing.saved_highlights {
+                if saved.first >= old_end {
+                    saved.first = shift(saved.first);
+                } else if saved.first >= start && new_words_len > 0 {
+                    saved.first = shift(saved.first).min(new_words_len - 1);
+                }
+                if saved.last >= old_end {
+                    saved.last = shift(saved.last);
+                } else if saved.last >= start && new_words_len > 0 {
+                    saved.last = shift(saved.last).min(new_words_len - 1);
+                }
+                for h in &mut saved.hidden {
+                    if *h >= old_end {
+                        *h = shift(*h);
+                    }
+                }
+            }
+            for (_, rem) in &mut existing.removed_highlights {
+                if rem.first >= old_end {
+                    rem.first = shift(rem.first);
+                }
+                if rem.last >= old_end {
+                    rem.last = shift(rem.last);
+                }
+                for h in &mut rem.hidden {
+                    if *h >= old_end {
+                        *h = shift(*h);
+                    }
+                }
+            }
         }
     }
 
@@ -944,11 +1041,31 @@ impl Review {
     }
 }
 
-fn fix_overlaps(fx: &Fix, start: usize, end: usize) -> bool {
-    if start == end {
-        fx.first <= start && start <= fx.last + 1
+fn fix_end_exclusive(fx: &Fix) -> usize {
+    if fx.mode == FixMode::DeleteAt {
+        fx.first
     } else {
-        fx.first < end && fx.last >= start
+        fx.last + 1
+    }
+}
+
+fn remove_added_index(added: &mut Vec<usize>, removed: usize) {
+    added.retain(|&a| a != removed);
+    for a in added.iter_mut() {
+        if *a > removed {
+            *a -= 1;
+        }
+    }
+}
+
+fn fix_overlaps(fx: &Fix, start: usize, end: usize) -> bool {
+    let fx_end = fix_end_exclusive(fx);
+    if start == end {
+        fx.first <= start && start <= fx_end
+    } else if fx.mode == FixMode::DeleteAt {
+        start <= fx.first && fx.first <= end
+    } else {
+        fx.first < end && fx_end > start
     }
 }
 
@@ -1368,25 +1485,70 @@ mod tests {
         review.set_hidden(victim_hl, vec![1]).unwrap();
         review.set_last_word(Some(4)).unwrap();
 
+        // Deleting the only word of victim_hl keeps it in removed_highlights
+        // rather than attaching its labels/note to anchor word "And".
         let del = review.replace_words(0, 3, "And my fellow").unwrap();
-        assert_eq!(review.highlights.len(), 2);
-        assert_eq!(review.highlights[victim_hl].labels, vec!["Cost"]);
-        assert_eq!(review.highlights[victim_hl].note, "keep me");
-        // Neighbor word "my" (now at index 1) must NOT be masked.
+        assert_eq!(review.highlights.len(), 1);
+        assert_eq!(review.highlights[0].id, "q-1");
+        assert_eq!(review.fixes[del[0]].removed_highlights[0].1.id, "q-2");
         assert_eq!(review.masked_words()[1].text, "my");
         assert_eq!(review.last_word, Some(3));
 
         review.undo_fix(del[0]).unwrap();
+        assert_eq!(review.highlights.len(), 2);
         assert_eq!(
             (review.highlights[anchor_hl].first, review.highlights[anchor_hl].last),
             (0, 0)
         );
         assert!(review.highlights[anchor_hl].checked);
         assert_eq!(review.words[1].text, "so,");
+        assert_eq!(review.highlights[victim_hl].labels, vec!["Cost"]);
+        assert_eq!(review.highlights[victim_hl].note, "keep me");
         assert_eq!(review.highlights[victim_hl].hidden, vec![1]);
-        assert_eq!(review.masked_words()[1].text, MASKED_NAME);
+        assert_eq!(review.masked_words()[1].text, "[name]");
         assert_eq!(review.masked_words()[2].text, "my");
         assert_eq!(review.last_word, Some(4));
+
+        // Multi-edit mask restoration: delete hidden word 2 ("my"), prepend "Well",
+        // then undo the deletion: "my" returns at index 3 and stays masked while "so," stays unmasked.
+        let mut r2 = jfk();
+        let h2 = r2.add_highlight(0, 4).unwrap();
+        r2.set_hidden(h2, vec![2]).unwrap();
+        let d2 = r2.replace_words(0, 4, "And so, fellow Americans,").unwrap();
+        r2.replace_words(0, 3, "Well And so, fellow").unwrap();
+        r2.undo_fix(d2[0]).unwrap();
+        assert_eq!(r2.words[3].text, "my");
+        assert_eq!(r2.masked_words()[3].text, "[name]");
+        assert_eq!(r2.masked_words()[2].text, "so,");
+    }
+
+    /// Intent: deleting the last word after replacing it (A B -> A X -> A) and
+    /// replacing B with X Y then deleting Y both restore original A B cleanly.
+    #[test]
+    fn composed_delete_at_end_and_partial_multiword_restore_original() {
+        let mut review = jfk();
+        review.words.truncate(2);
+        let orig_a = review.words[0].text.clone();
+        let orig_b = review.words[1].text.clone();
+        review.replace_words(0, 1, "And X").unwrap();
+        let del = review.replace_words(0, 1, "And").unwrap();
+        review.undo_fix(del[0]).unwrap();
+        assert_eq!(review.words[0].text, orig_a);
+        assert_eq!(review.words[1].text, orig_b);
+
+        let mut r2 = jfk();
+        r2.words.truncate(3);
+        let orig_b2 = r2.words[1].text.clone();
+        r2.replace_words(0, 2, "And X Y my").unwrap();
+        let del2 = r2.replace_words(0, 3, "And X my").unwrap();
+        review_assert_text(&r2, &["And", "X", "my"]);
+        r2.undo_fix(del2[0]).unwrap();
+        assert_eq!(r2.words[1].text, orig_b2);
+    }
+
+    fn review_assert_text(review: &Review, expected: &[&str]) {
+        let actual: Vec<&str> = review.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(actual, expected);
     }
 
     /// Intent: two separate edits in one line return distinct valid indices even
@@ -1407,14 +1569,21 @@ mod tests {
         assert_eq!(review.words[2].p, orig_my.p);
         assert_eq!(review.words[3].text, "dear");
         assert_eq!(review.words[4].text, "Americans,");
-        // Undoing the first returned fix restores "And", leaving the second intact.
         review.undo_fix(added[0]).unwrap();
         assert_eq!(review.words[0].text, "And");
         assert_eq!(review.words[3].text, "dear");
+
+        // Expanding A -> X Y Z then editing both ends P Y Q returns one unique fix index.
+        let mut r3 = jfk();
+        r3.words.truncate(1);
+        r3.replace_words(0, 0, "X Y Z").unwrap();
+        let both = r3.replace_words(0, 2, "P Y Q").unwrap();
+        assert_eq!(both.len(), 1);
     }
 
     /// Intent: hidden word indexes are validated, masked_slice renders [name]
-    /// without altering stored words, and duplicate legacy IDs are repaired.
+    /// without altering stored words, duplicate legacy IDs are repaired, and
+    /// u64::MAX ID exhaustion returns Err instead of looping forever.
     #[test]
     fn masking_validates_bounds_and_duplicate_ids_are_repaired() {
         let mut review = jfk();
@@ -1422,14 +1591,19 @@ mod tests {
         assert!(review.set_hidden(hl, vec![999]).is_err());
         review.set_hidden(hl, vec![2]).unwrap();
         let masked = review.masked_slice(0, 3).unwrap();
-        assert_eq!(masked[2].text, MASKED_NAME);
+        assert_eq!(masked[2].text, "[name]");
         assert_eq!(review.words[2].text, "my");
 
         let mut dup = review.highlights[0].clone();
         dup.id = "q-1".into();
         assert!(review.restore_highlight(1, dup.clone()).is_err());
         review.highlights.push(dup);
-        review.ensure_highlight_ids();
+        review.ensure_highlight_ids().unwrap();
         assert_ne!(review.highlights[0].id, review.highlights[1].id);
+
+        // Exhausted numeric ID returns Err instead of hanging.
+        review.highlights[0].id = format!("q-{}", u64::MAX);
+        review.highlights[1].id = String::new();
+        assert!(review.ensure_highlight_ids().is_err());
     }
 }

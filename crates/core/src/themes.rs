@@ -242,7 +242,7 @@ pub fn move_quote(
     to: Option<&str>,
     known_labels: &[String],
 ) -> Result<LabelEditUndo> {
-    review.ensure_highlight_ids();
+    review.ensure_highlight_ids()?;
     let hl = review
         .highlights
         .get_mut(highlight_index)
@@ -384,7 +384,7 @@ fn replace_theme_label(
         if excluded.contains(interview.manifest.interview_id.as_str()) {
             continue;
         }
-        interview.review.ensure_highlight_ids();
+        interview.review.ensure_highlight_ids()?;
         for hl in &mut interview.review.highlights {
             if !hl.labels.iter().any(|l| label_key(l) == from_key) {
                 continue;
@@ -477,7 +477,8 @@ fn preflight_local_folder(path: &Path) -> Result<()> {
             path.display()
         )));
     }
-    // Check every existing ancestor from the local root without following links.
+    // Check every existing ancestor from the local root without following links;
+    // allow only NotFound as absence.
     let mut current = PathBuf::new();
     for comp in path.components() {
         current.push(comp);
@@ -487,11 +488,17 @@ fn preflight_local_folder(path: &Path) -> Result<()> {
         ) {
             continue;
         }
-        if fs::symlink_metadata(&current).is_ok() && is_link_or_reparse(&current)? {
-            return Err(Error::Invalid(format!(
-                "refused to access linked path: {}",
-                current.display()
-            )));
+        match fs::symlink_metadata(&current) {
+            Ok(_) => {
+                if is_link_or_reparse(&current)? {
+                    return Err(Error::Invalid(format!(
+                        "refused to access linked path: {}",
+                        current.display()
+                    )));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).at(&current),
         }
     }
     Ok(())
@@ -571,10 +578,15 @@ pub fn import_interview_folder(
     }
 
     let dest_dir = jobs_root.join(&initial.interview_id);
-    if dest_dir.exists() {
-        return Ok(ImportOutcome::ClashDetected {
-            clashes: vec![Clash::InterviewId(initial.interview_id)],
-        });
+    preflight_local_folder(&dest_dir)?;
+    match fs::symlink_metadata(&dest_dir) {
+        Ok(_) => {
+            return Ok(ImportOutcome::ClashDetected {
+                clashes: vec![Clash::InterviewId(initial.interview_id)],
+            });
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).at(&dest_dir),
     }
 
     let stage = tempfile::Builder::new()
@@ -635,7 +647,7 @@ fn unapproved_clash_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::{Highlight, MASKED_NAME, Word};
+    use crate::transcript::{Highlight, Word};
 
     fn sample_interview(
         id: &str,
@@ -742,7 +754,7 @@ mod tests {
         assert!(data.review.highlights[0].labels.is_empty());
         assert!(data.review.highlights[0].checked);
 
-        // Inserting an earlier quote changes index, but undo by ID still hits q-1.
+        // Inserting an earlier quote shifts q-1's index, but undo by ID still targets q-1.
         data.review.highlights.insert(
             0,
             Highlight {
@@ -762,8 +774,33 @@ mod tests {
             data.review.highlights[1].labels,
             vec!["Safety First", "Time lost"]
         );
+        assert!(data.review.highlights[1].checked);
+        assert!(data.review.highlights[1].heard);
+        assert_eq!(data.review.highlights[1].note, "important");
         undo_label_edit(&mut data.review, u1).unwrap();
         assert_eq!(data.review.highlights[1].labels, vec!["Cost", "Time lost"]);
+    }
+
+    /// Intent: themes break people-count ties by quote count, then alphabetically
+    /// by theme name.
+    #[test]
+    fn themes_break_ties_by_quotes_then_name() {
+        let mut a = sample_interview("INT-1", "1", "P01", &["one", "two"], &["Zebra"], true);
+        a.review.highlights.push(Highlight {
+            id: "q-2".into(),
+            first: 0,
+            last: 0,
+            checked: true,
+            labels: vec!["Zebra".into()],
+            note: String::new(),
+            heard: true,
+            hidden: Vec::new(),
+        });
+        let b = sample_interview("INT-2", "1", "P02", &["three"], &["Beta"], true);
+        let c = sample_interview("INT-3", "1", "P03", &["four"], &["Alpha"], true);
+        let rows = build_themes(&[a, b, c], &[]);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["Zebra", "Alpha", "Beta"]);
     }
 
     /// Intent: themes mask hidden names, skip unattributed quotes, rank by people
@@ -793,7 +830,7 @@ mod tests {
         assert_eq!(rows[0].people_count, 2);
         assert_eq!(rows[1].name, "Alpha");
         assert_eq!(rows[1].people_count, 1);
-        assert!(rows[1].quotes[0].text.contains(MASKED_NAME));
+        assert!(rows[1].quotes[0].text.contains("[name]"));
         assert!(!rows[1].quotes[0].text.contains("Maria"));
 
         // Offline suggestions exclude masked names and excluded/unlocked quotes.
@@ -816,7 +853,7 @@ mod tests {
         )
         .unwrap();
         let txt = String::from_utf8(rendered).unwrap();
-        assert!(txt.contains(MASKED_NAME));
+        assert!(txt.contains("[name]"));
         assert!(!txt.contains("Maria"));
 
         // Combine respects excluded_ids, changes the combined row, and can undo.
