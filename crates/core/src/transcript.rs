@@ -664,8 +664,9 @@ impl Review {
                 let mut composed_span_end = abs_old_end;
                 let mut components: Vec<(usize, usize, usize)> = Vec::new();
                 let (combined_was, mode, fix_last_pos) = if !overlapping.is_empty() {
+                    let splices = self.component_splices(&overlapping);
                     let (orig_was, min_first) =
-                        self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
+                        reconstruct_from_splices(&self.words, &splices, abs_old_start, abs_old_end);
                     let max_end = overlapping
                         .iter()
                         .map(|&i| fix_end_exclusive(&self.fixes[i]))
@@ -673,29 +674,33 @@ impl Review {
                         .unwrap_or(abs_old_end)
                         .max(abs_old_end);
                     composed_span_end = max_end;
-                    for &idx in &overlapping {
-                        let fx = &self.fixes[idx];
-                        let (c_start, c_end, c_len) = match fx.mode {
-                            FixMode::DeleteAfterAnchor => {
-                                (fx.first + 1, fx.first + 1, fx.was.len().saturating_sub(1))
-                            }
-                            FixMode::DeleteBeforeAnchor => {
-                                (fx.first, fx.first, fx.was.len().saturating_sub(1))
-                            }
-                            FixMode::Replace | FixMode::DeleteAt => {
-                                (fx.first, fix_end_exclusive(fx), fx.was.len())
-                            }
-                        };
-                        components.push((c_start, c_end, c_len));
-                    }
-                    // Apply right-to-left so earlier component positions stay valid.
-                    components.sort_by(|a, b| b.0.cmp(&a.0));
-                    for &idx in overlapping.iter().rev() {
+                    components = splices
+                        .iter()
+                        .map(|(s, e, words)| (*s, *e, words.len()))
+                        .collect();
+                    let mut remove_list: Vec<(usize, (usize, usize, usize))> = overlapping
+                        .iter()
+                        .map(|&i| {
+                            let s = fix_splice(&self.fixes[i]);
+                            (i, (s.0, s.1, s.2.len()))
+                        })
+                        .collect();
+                    remove_list.sort_by(|a, b| b.0.cmp(&a.0));
+                    for (idx, own_comp) in remove_list {
                         let old_fx = self.fixes.remove(idx);
-                        carried_saved.extend(old_fx.saved_highlights);
-                        carried_removed.extend(old_fx.removed_highlights);
-                        carried_pending.extend(old_fx.removed_pending);
-                        carried_saved_pending.extend(old_fx.saved_pending);
+                        let others: Vec<(usize, usize, usize)> = components
+                            .iter()
+                            .copied()
+                            .filter(|c| *c != own_comp)
+                            .collect();
+                        carry_rebased_snapshots(
+                            old_fx,
+                            &others,
+                            &mut carried_saved,
+                            &mut carried_removed,
+                            &mut carried_pending,
+                            &mut carried_saved_pending,
+                        );
                         remove_added_index(&mut added, idx);
                     }
                     let remaining_len = max_end
@@ -720,8 +725,8 @@ impl Review {
                 };
 
                 // Record partial-overlap quotes for exact mask/bounds restoration.
-                // When composing over an existing replacement, map through the FULL
-                // replaced interval (`fix_pos..composed_span_end`) to `combined_was.len()`.
+                // When composing over existing fixes, map through each actual
+                // component splice so unchanged neighboring quotes keep their bounds.
                 if overlapping.is_empty() {
                     for hl in &self.highlights {
                         let whole_deleted = hl.first >= abs_old_start && hl.last < abs_old_end;
@@ -741,41 +746,44 @@ impl Review {
                     let span_end = composed_span_end;
                     for hl in &self.highlights {
                         let touches = hl.first < span_end && hl.last >= span_start;
-                        if touches {
-                            let (mf, ml, mh) = map_span_through_components(
+                        if touches
+                            && let Some((mf, ml, mh)) = map_span_through_components(
                                 hl.first,
                                 hl.last,
                                 &hl.hidden,
                                 &components,
-                            );
-                            if !carried_saved.iter().any(|s| s.id == hl.id) {
-                                carried_saved.push(SavedHighlightSpan {
-                                    id: hl.id.clone(),
-                                    first: mf,
-                                    last: ml,
-                                    hidden: mh,
-                                });
-                            }
+                            )
+                            && !carried_saved.iter().any(|s| s.id == hl.id)
+                        {
+                            carried_saved.push(SavedHighlightSpan {
+                                id: hl.id.clone(),
+                                first: mf,
+                                last: ml,
+                                hidden: mh,
+                            });
                         }
                     }
                 }
 
                 // Move wholly-deleted quotes out of active highlights so they never
                 // attach to an unrelated neighbor word, mapping through each actual
-                // component splice when composed over existing replacements.
+                // component splice and dropping quotes with zero surviving words.
                 let mut kept_highlights = Vec::with_capacity(self.highlights.len());
                 for (hl_idx, mut hl) in self.highlights.drain(..).enumerate() {
                     if hl.first >= abs_old_start && hl.last < abs_old_end {
-                        if !overlapping.is_empty() && !combined_was.is_empty() {
-                            let (mf, ml, mh) = map_span_through_components(
+                        if !overlapping.is_empty() {
+                            if let Some((mf, ml, mh)) = map_span_through_components(
                                 hl.first,
                                 hl.last,
                                 &hl.hidden,
                                 &components,
-                            );
-                            hl.first = mf;
-                            hl.last = ml;
-                            hl.hidden = mh;
+                            ) {
+                                hl.first = mf;
+                                hl.last = ml;
+                                hl.hidden = mh;
+                            } else {
+                                continue;
+                            }
                         }
                         hl.checked = false;
                         hl.heard = false;
@@ -790,24 +798,23 @@ impl Review {
                 // partially-shrunk ones mapped through each component splice.
                 let mut kept_pending = Vec::with_capacity(self.pending_moments.len());
                 for pm in self.pending_moments.drain(..) {
-                    if !overlapping.is_empty()
-                        && !combined_was.is_empty()
-                        && pm.first < composed_span_end
-                        && pm.last >= fix_pos
+                    if !overlapping.is_empty() && pm.first < composed_span_end && pm.last >= fix_pos
                     {
-                        let (mf, ml, _) =
-                            map_span_through_components(pm.first, pm.last, &[], &components);
-                        let mapped = PendingMoment {
-                            first: mf,
-                            last: ml,
-                            time_ms: pm.time_ms,
-                            source: pm.source,
-                        };
-                        if pm.first >= abs_old_start && pm.last < abs_old_end {
-                            carried_pending.push(mapped);
-                        } else {
-                            carried_saved_pending.push(mapped);
-                            kept_pending.push(pm);
+                        if let Some((mf, ml, _)) =
+                            map_span_through_components(pm.first, pm.last, &[], &components)
+                        {
+                            let mapped = PendingMoment {
+                                first: mf,
+                                last: ml,
+                                time_ms: pm.time_ms,
+                                source: pm.source,
+                            };
+                            if pm.first >= abs_old_start && pm.last < abs_old_end {
+                                carried_pending.push(mapped);
+                            } else {
+                                carried_saved_pending.push(mapped);
+                                kept_pending.push(pm);
+                            }
                         }
                     } else if pm.first >= abs_old_start && pm.last < abs_old_end {
                         carried_pending.push(pm);
@@ -874,20 +881,42 @@ impl Review {
                 let mut carried_pending = Vec::new();
                 let mut carried_saved_pending = Vec::new();
                 let (fix_first, fix_last, was) = if !overlapping.is_empty() {
+                    let splices = self.component_splices(&overlapping);
                     let (orig_was, min_first) =
-                        self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
+                        reconstruct_from_splices(&self.words, &splices, abs_old_start, abs_old_end);
                     let max_end = overlapping
                         .iter()
                         .map(|&i| fix_end_exclusive(&self.fixes[i]))
                         .max()
                         .unwrap_or(abs_old_end)
                         .max(abs_old_end);
-                    for &idx in overlapping.iter().rev() {
+                    let components: Vec<(usize, usize, usize)> = splices
+                        .iter()
+                        .map(|(s, e, words)| (*s, *e, words.len()))
+                        .collect();
+                    let mut remove_list: Vec<(usize, (usize, usize, usize))> = overlapping
+                        .iter()
+                        .map(|&i| {
+                            let s = fix_splice(&self.fixes[i]);
+                            (i, (s.0, s.1, s.2.len()))
+                        })
+                        .collect();
+                    remove_list.sort_by(|a, b| b.0.cmp(&a.0));
+                    for (idx, own_comp) in remove_list {
                         let old_fx = self.fixes.remove(idx);
-                        carried_saved.extend(old_fx.saved_highlights);
-                        carried_removed.extend(old_fx.removed_highlights);
-                        carried_pending.extend(old_fx.removed_pending);
-                        carried_saved_pending.extend(old_fx.saved_pending);
+                        let others: Vec<(usize, usize, usize)> = components
+                            .iter()
+                            .copied()
+                            .filter(|c| *c != own_comp)
+                            .collect();
+                        carry_rebased_snapshots(
+                            old_fx,
+                            &others,
+                            &mut carried_saved,
+                            &mut carried_removed,
+                            &mut carried_pending,
+                            &mut carried_saved_pending,
+                        );
                         remove_added_index(&mut added, idx);
                     }
                     let delta = new_len as isize - old_len as isize;
@@ -931,53 +960,15 @@ impl Review {
         Ok(added)
     }
 
-    /// Reconstructs the original engine words across `[min_first..max_end]`
-    /// by substituting each overlapping fix's `was` back in place.
-    fn reconstruct_original(
-        &self,
-        overlapping: &[usize],
-        abs_old_start: usize,
-        abs_old_end: usize,
-    ) -> (Vec<Word>, usize) {
-        let mut min_first = abs_old_start;
-        let mut max_end = abs_old_end;
-        for &idx in overlapping {
-            let fx = &self.fixes[idx];
-            min_first = min_first.min(fx.first);
-            max_end = max_end.max(fix_end_exclusive(fx));
-        }
-        let mut orig = self.words[min_first..max_end].to_vec();
-        let mut sorted: Vec<&Fix> = overlapping.iter().map(|&i| &self.fixes[i]).collect();
-        sorted.sort_by_key(|fx| fx.first);
-        for fx in sorted.into_iter().rev() {
-            let (rel_start, rel_end, restored): (usize, usize, Vec<Word>) = match fx.mode {
-                FixMode::DeleteAfterAnchor => {
-                    let at = (fx.first + 1).saturating_sub(min_first);
-                    (at, at, fx.was.iter().skip(1).cloned().collect())
-                }
-                FixMode::DeleteBeforeAnchor => {
-                    let at = fx.first - min_first;
-                    (
-                        at,
-                        at,
-                        fx.was
-                            .iter()
-                            .take(fx.was.len().saturating_sub(1))
-                            .cloned()
-                            .collect(),
-                    )
-                }
-                FixMode::Replace | FixMode::DeleteAt => (
-                    fx.first - min_first,
-                    fix_end_exclusive(fx) - min_first,
-                    fx.was.clone(),
-                ),
-            };
-            let rel_end = rel_end.min(orig.len());
-            let rel_start = rel_start.min(rel_end);
-            orig.splice(rel_start..rel_end, restored);
-        }
-        (orig, min_first)
+    /// Ordered component splices `(start, end_exclusive, orig_words)` sorted
+    /// descending by `start` so reconstruction and span mapping share one definition.
+    fn component_splices(&self, overlapping: &[usize]) -> Vec<(usize, usize, Vec<Word>)> {
+        let mut splices: Vec<(usize, usize, Vec<Word>)> = overlapping
+            .iter()
+            .map(|&i| fix_splice(&self.fixes[i]))
+            .collect();
+        splices.sort_by(|a, b| b.0.cmp(&a.0));
+        splices
     }
 
     /// Puts the engine's original words back for `self.fixes[fix_index]`, and
@@ -1267,12 +1258,96 @@ impl Review {
     }
 }
 
+fn fix_splice(fx: &Fix) -> (usize, usize, Vec<Word>) {
+    match fx.mode {
+        FixMode::DeleteAfterAnchor => (
+            fx.first + 1,
+            fx.first + 1,
+            fx.was.iter().skip(1).cloned().collect(),
+        ),
+        FixMode::DeleteBeforeAnchor => (
+            fx.first,
+            fx.first,
+            fx.was
+                .iter()
+                .take(fx.was.len().saturating_sub(1))
+                .cloned()
+                .collect(),
+        ),
+        FixMode::Replace | FixMode::DeleteAt => (fx.first, fix_end_exclusive(fx), fx.was.clone()),
+    }
+}
+
+fn reconstruct_from_splices(
+    words: &[Word],
+    splices: &[(usize, usize, Vec<Word>)],
+    abs_old_start: usize,
+    abs_old_end: usize,
+) -> (Vec<Word>, usize) {
+    let mut min_first = abs_old_start;
+    let mut max_end = abs_old_end;
+    for (s, e, _) in splices {
+        min_first = min_first.min(*s);
+        max_end = max_end.max(*e);
+    }
+    let mut orig = words[min_first..max_end].to_vec();
+    for (s, e, restored) in splices {
+        let rel_end = (e - min_first).min(orig.len());
+        let rel_start = (s - min_first).min(rel_end);
+        orig.splice(rel_start..rel_end, restored.clone());
+    }
+    (orig, min_first)
+}
+
+fn carry_rebased_snapshots(
+    old_fx: Fix,
+    others: &[(usize, usize, usize)],
+    carried_saved: &mut Vec<SavedHighlightSpan>,
+    carried_removed: &mut Vec<(usize, Highlight)>,
+    carried_pending: &mut Vec<PendingMoment>,
+    carried_saved_pending: &mut Vec<PendingMoment>,
+) {
+    for mut s in old_fx.saved_highlights {
+        if let Some((mf, ml, mh)) = map_span_through_components(s.first, s.last, &s.hidden, others)
+        {
+            s.first = mf;
+            s.last = ml;
+            s.hidden = mh;
+            carried_saved.push(s);
+        }
+    }
+    for (at, mut hl) in old_fx.removed_highlights {
+        if let Some((mf, ml, mh)) =
+            map_span_through_components(hl.first, hl.last, &hl.hidden, others)
+        {
+            hl.first = mf;
+            hl.last = ml;
+            hl.hidden = mh;
+            carried_removed.push((at, hl));
+        }
+    }
+    for mut pm in old_fx.removed_pending {
+        if let Some((mf, ml, _)) = map_span_through_components(pm.first, pm.last, &[], others) {
+            pm.first = mf;
+            pm.last = ml;
+            carried_pending.push(pm);
+        }
+    }
+    for mut pm in old_fx.saved_pending {
+        if let Some((mf, ml, _)) = map_span_through_components(pm.first, pm.last, &[], others) {
+            pm.first = mf;
+            pm.last = ml;
+            carried_saved_pending.push(pm);
+        }
+    }
+}
+
 fn map_span_through_components(
     first: usize,
     last: usize,
     hidden: &[usize],
     components: &[(usize, usize, usize)],
-) -> (usize, usize, Vec<usize>) {
+) -> Option<(usize, usize, Vec<usize>)> {
     let mut cur_first = first;
     let mut cur_last = last;
     let mut cur_hidden = hidden.to_vec();
@@ -1284,12 +1359,12 @@ fn map_span_through_components(
             span_start,
             span_end,
             orig_len,
-        );
+        )?;
         cur_first = nf;
         cur_last = nl;
         cur_hidden = nh;
     }
-    (cur_first, cur_last, cur_hidden)
+    Some((cur_first, cur_last, cur_hidden))
 }
 
 fn map_span_to_original(
@@ -1299,7 +1374,10 @@ fn map_span_to_original(
     span_start: usize,
     span_end: usize,
     orig_len: usize,
-) -> (usize, usize, Vec<usize>) {
+) -> Option<(usize, usize, Vec<usize>)> {
+    if orig_len == 0 && first >= span_start && last < span_end {
+        return None;
+    }
     let orig_end = span_start + orig_len;
     let span_len = span_end.saturating_sub(span_start);
     let delta = orig_len as isize - span_len as isize;
@@ -1315,7 +1393,7 @@ fn map_span_to_original(
             }
         })
         .collect();
-    if had_hidden_in_span {
+    if had_hidden_in_span && orig_len > 0 {
         mapped_hidden.extend(span_start..orig_end);
     }
     mapped_hidden.sort_unstable();
@@ -1334,7 +1412,7 @@ fn map_span_to_original(
     } else {
         last.max(mapped_first)
     };
-    (mapped_first, mapped_last, mapped_hidden)
+    Some((mapped_first, mapped_last, mapped_hidden))
 }
 
 fn fix_end_exclusive(fx: &Fix) -> usize {
@@ -2003,6 +2081,34 @@ mod tests {
         assert_eq!(r12.highlights[0].labels, vec!["Privacy"]);
         assert_eq!(r12.masked_words()[1].text, "so,");
         assert_eq!(r12.masked_words()[2].text, "[name]");
+
+        // Expand B -> X Y in A B C D, quote/hide C, delete C, then delete X Y and undo:
+        // carried removed quote must rebase from index 3 back to C at index 2 (not D at 3).
+        let mut r13 = jfk();
+        r13.words.truncate(4);
+        let orig_r13 = r13.words.clone();
+        r13.replace_words(0, 3, "And X Y my fellow").unwrap();
+        let q13 = r13.add_highlight(3, 3).unwrap();
+        r13.set_hidden(q13, vec![3]).unwrap();
+        r13.replace_words(0, 4, "And X Y fellow").unwrap();
+        let d13 = r13.replace_words(0, 3, "And fellow").unwrap();
+        r13.undo_fix(d13[0]).unwrap();
+        assert_eq!(r13.words, orig_r13);
+        assert_eq!((r13.highlights[0].first, r13.highlights[0].last), (2, 2));
+        assert_eq!(r13.masked_words()[2].text, "[name]");
+        assert_eq!(r13.masked_words()[3].text, "fellow");
+
+        // Insert X into A B C, label X alone, delete X B together, undo:
+        // zero-original component drops X's quote rather than attaching it to B.
+        let mut r14 = jfk();
+        r14.words.truncate(3);
+        let orig_r14 = r14.words.clone();
+        r14.replace_words(0, 2, "And X so, my").unwrap();
+        r14.add_highlight(1, 1).unwrap();
+        let d14 = r14.replace_words(0, 3, "And my").unwrap();
+        r14.undo_fix(d14[0]).unwrap();
+        assert_eq!(r14.words, orig_r14);
+        assert!(r14.highlights.is_empty());
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
