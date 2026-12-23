@@ -23,8 +23,8 @@ use talaris_core::recording::{
     test_input_device,
 };
 use talaris_core::themes::{
-    DEFAULT_SUGGESTION_LIMIT, InterviewData, clean_label, label_key, move_quote,
-    suggest_labels as core_suggest_labels,
+    DEFAULT_SUGGESTION_LIMIT, InterviewData, build_themes, clean_label, combine_themes, label_key,
+    move_quote, rename_theme, suggest_labels as core_suggest_labels,
 };
 use talaris_core::transcript::{RAW_FILE, Review};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -150,6 +150,71 @@ pub struct ReplaceAudioResultDto {
 pub struct SpeakerCodeEntryDto {
     pub label: String,
     pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeQuoteDto {
+    pub job_id: String,
+    pub interview_id: String,
+    pub interview_name: String,
+    pub highlight_index: usize,
+    pub highlight_id: String,
+    pub first_word: usize,
+    pub speaker_code: String,
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub note: String,
+    pub checked: bool,
+    pub heard: bool,
+    pub has_audio: bool,
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeRowDto {
+    pub key: String,
+    pub name: String,
+    pub people_count: usize,
+    pub quote_count: usize,
+    pub quotes: Vec<ThemeQuoteDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LeftOutQuoteDto {
+    pub job_id: String,
+    pub interview_id: String,
+    pub interview_name: String,
+    pub highlight_index: usize,
+    pub first_word: usize,
+    pub speaker_code: String,
+    pub text: String,
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeTableDto {
+    pub rows: Vec<ThemeRowDto>,
+    pub people: Vec<String>,
+    pub left_out_count: usize,
+    pub first_left_out: Option<LeftOutQuoteDto>,
+    pub left_out: Vec<LeftOutQuoteDto>,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct ThemeUndoEntryDto {
+    pub job_id: String,
+    pub interview_id: String,
+    pub highlight_id: String,
+    pub old_labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeMutationResultDto {
+    pub table: ThemeTableDto,
+    pub undo: Vec<ThemeUndoEntryDto>,
+    pub joined_existing: bool,
+    pub canonical_name: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1929,6 +1994,343 @@ pub fn suggest_labels(
     ))
 }
 
+fn load_all_jobs_with_data(j_root: &Path) -> Vec<(String, PathBuf, bool, InterviewData)> {
+    let Ok(entries) = fs::read_dir(j_root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let dir = entry.path();
+        if storage::is_link_or_reparse(&dir) || !dir.is_dir() {
+            continue;
+        }
+        let Some(job_id) = dir.file_name().and_then(|n| n.to_str()).map(String::from) else {
+            continue;
+        };
+        let Ok(manifest) = Manifest::load(&dir) else {
+            continue;
+        };
+        if !dir.join(RAW_FILE).is_file() {
+            continue;
+        }
+        let Ok(review) = Review::load(&dir) else {
+            continue;
+        };
+        let has_audio = dir.join(AUDIO_FILE).is_file();
+        out.push((job_id, dir, has_audio, InterviewData { manifest, review }));
+    }
+    out
+}
+
+fn build_theme_table_from_loaded(
+    loaded: &[(String, PathBuf, bool, InterviewData)],
+) -> ThemeTableDto {
+    let interviews: Vec<InterviewData> = loaded.iter().map(|(_, _, _, d)| d.clone()).collect();
+    let core_rows = build_themes(&interviews, &[]);
+
+    let mut job_meta: BTreeMap<&str, (&str, &str, bool, &InterviewData)> = BTreeMap::new();
+    for (job_id, _dir, has_audio, data) in loaded {
+        let display = data
+            .manifest
+            .display_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(data.manifest.interview_id.as_str());
+        job_meta.insert(
+            data.manifest.interview_id.as_str(),
+            (job_id.as_str(), display, *has_audio, data),
+        );
+    }
+
+    let mut people_set = std::collections::BTreeSet::new();
+    let mut rows = Vec::with_capacity(core_rows.len());
+    for row in core_rows {
+        let mut quotes = Vec::with_capacity(row.quotes.len());
+        for q in row.quotes {
+            let Some((job_id, display, has_audio, data)) = job_meta.get(q.interview_id.as_str())
+            else {
+                continue;
+            };
+            let hl = data.review.highlights.get(q.highlight_index);
+            let first_word = hl.map_or(0, |h| h.first);
+            let labels = hl.map_or_else(Vec::new, |h| h.labels.clone());
+            people_set.insert(q.speaker_code.clone());
+            quotes.push(ThemeQuoteDto {
+                job_id: (*job_id).to_string(),
+                interview_id: q.interview_id,
+                interview_name: (*display).to_string(),
+                highlight_index: q.highlight_index,
+                highlight_id: q.highlight_id,
+                first_word,
+                speaker_code: q.speaker_code,
+                text: q.text,
+                start_ms: q.start_ms,
+                end_ms: q.end_ms,
+                note: q.note,
+                checked: q.checked,
+                heard: q.heard,
+                has_audio: *has_audio,
+                labels,
+            });
+        }
+        rows.push(ThemeRowDto {
+            key: row.key,
+            name: row.name,
+            people_count: row.people_count,
+            quote_count: quotes.len(),
+            quotes,
+        });
+    }
+
+    let mut left_out = Vec::new();
+    for (job_id, _dir, _has_audio, data) in loaded {
+        let display = data
+            .manifest
+            .display_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(data.manifest.interview_id.as_str());
+        for (hl_idx, hl) in data.review.highlights.iter().enumerate() {
+            if hl.checked || hl.labels.is_empty() {
+                continue;
+            }
+            let slice = data.review.words.get(hl.first..=hl.last);
+            let text = slice
+                .map(|s| talaris_core::transcript::join(s))
+                .unwrap_or_default();
+            let speaker_code = slice
+                .and_then(|s| s.first())
+                .and_then(|w| w.speaker.as_ref())
+                .and_then(|sp| data.manifest.participant_codes.get(sp).cloned())
+                .unwrap_or_else(|| "Speaker".to_string());
+            left_out.push(LeftOutQuoteDto {
+                job_id: job_id.clone(),
+                interview_id: data.manifest.interview_id.clone(),
+                interview_name: display.to_string(),
+                highlight_index: hl_idx,
+                first_word: hl.first,
+                speaker_code,
+                text,
+                labels: hl.labels.clone(),
+            });
+        }
+    }
+
+    let left_out_count = left_out.len();
+    let first_left_out = left_out.first().cloned();
+
+    ThemeTableDto {
+        rows,
+        people: people_set.into_iter().collect(),
+        left_out_count,
+        first_left_out,
+        left_out,
+    }
+}
+
+pub fn build_theme_table(j_root: &Path) -> ThemeTableDto {
+    let loaded = load_all_jobs_with_data(j_root);
+    build_theme_table_from_loaded(&loaded)
+}
+
+#[tauri::command]
+pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    Ok(build_theme_table(&j_root))
+}
+
+#[tauri::command]
+pub fn move_theme_quote(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    highlight_index: usize,
+    highlight_id: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+) -> Result<ThemeMutationResultDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let all = load_all_jobs_with_data(&j_root);
+    let interviews: Vec<InterviewData> = all.iter().map(|(_, _, _, d)| d.clone()).collect();
+    let known = known_labels_from(&interviews);
+    let (joined_existing, canonical_name) = match to.as_deref() {
+        Some(target) => {
+            let (canon, joined) = talaris_core::themes::unify_label(&known, target)
+                .map_err(|e| e.to_string())?;
+            (joined, canon)
+        }
+        None => (false, String::new()),
+    };
+    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review.ensure_highlight_ids().map_err(|e| e.to_string())?;
+    let resolved_index = if let Some(ref hid) = highlight_id {
+        review
+            .highlights
+            .iter()
+            .position(|h| h.id == *hid)
+            .unwrap_or(highlight_index)
+    } else {
+        highlight_index
+    };
+    let undo_tok = move_quote(
+        &mut review,
+        resolved_index,
+        from.as_deref(),
+        to.as_deref(),
+        &known,
+    )
+    .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
+    Ok(ThemeMutationResultDto {
+        table: build_theme_table(&j_root),
+        undo: vec![ThemeUndoEntryDto {
+            job_id,
+            interview_id: manifest.interview_id,
+            highlight_id: undo_tok.highlight_id,
+            old_labels: undo_tok.old_labels,
+        }],
+        joined_existing,
+        canonical_name,
+    })
+}
+
+#[tauri::command]
+pub fn combine_theme_rows(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    into: String,
+) -> Result<ThemeMutationResultDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let loaded = load_all_jobs_with_data(&j_root);
+    let mut interviews: Vec<InterviewData> = loaded.iter().map(|(_, _, _, d)| d.clone()).collect();
+    let known = known_labels_from(&interviews);
+    let (canonical_name, joined_existing) =
+        talaris_core::themes::unify_label(&known, &into).map_err(|e| e.to_string())?;
+    let undo = combine_themes(&mut interviews, &[], &from, &into).map_err(|e| e.to_string())?;
+    let mut touched_jobs = HashSet::new();
+    let mut undo_dtos = Vec::with_capacity(undo.entries.len());
+    for entry in undo.entries {
+        if let Some((job_id, dir, _, _)) = loaded
+            .iter()
+            .find(|(_, _, _, d)| d.manifest.interview_id == entry.interview_id)
+        {
+            if let Some(updated) = interviews
+                .iter()
+                .find(|d| d.manifest.interview_id == entry.interview_id)
+            {
+                if touched_jobs.insert(job_id.clone()) {
+                    updated.review.save(dir).map_err(|e| e.to_string())?;
+                    state.emit_job_changed(&app, job_id);
+                }
+            }
+            undo_dtos.push(ThemeUndoEntryDto {
+                job_id: job_id.clone(),
+                interview_id: entry.interview_id,
+                highlight_id: entry.highlight_id,
+                old_labels: entry.old_labels,
+            });
+        }
+    }
+    state.emit_state(&app);
+    Ok(ThemeMutationResultDto {
+        table: build_theme_table(&j_root),
+        undo: undo_dtos,
+        joined_existing,
+        canonical_name,
+    })
+}
+
+#[tauri::command]
+pub fn rename_theme_row(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    old_name: String,
+    new_name: String,
+) -> Result<ThemeMutationResultDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let loaded = load_all_jobs_with_data(&j_root);
+    let mut interviews: Vec<InterviewData> = loaded.iter().map(|(_, _, _, d)| d.clone()).collect();
+    let known = known_labels_from(&interviews);
+    let cleaned = clean_label(&new_name);
+    let new_key = label_key(&cleaned);
+    let old_key = label_key(&old_name);
+    let joined_existing = new_key != old_key && known.iter().any(|l| label_key(l) == new_key);
+    let canonical_name = if joined_existing {
+        known
+            .iter()
+            .find(|l| label_key(l) == new_key)
+            .cloned()
+            .unwrap_or_else(|| cleaned.clone())
+    } else {
+        cleaned
+    };
+    let undo = rename_theme(&mut interviews, &[], &old_name, &canonical_name)
+        .map_err(|e| e.to_string())?;
+    let mut touched_jobs = HashSet::new();
+    let mut undo_dtos = Vec::with_capacity(undo.entries.len());
+    for entry in undo.entries {
+        if let Some((job_id, dir, _, _)) = loaded
+            .iter()
+            .find(|(_, _, _, d)| d.manifest.interview_id == entry.interview_id)
+        {
+            if let Some(updated) = interviews
+                .iter()
+                .find(|d| d.manifest.interview_id == entry.interview_id)
+            {
+                if touched_jobs.insert(job_id.clone()) {
+                    updated.review.save(dir).map_err(|e| e.to_string())?;
+                    state.emit_job_changed(&app, job_id);
+                }
+            }
+            undo_dtos.push(ThemeUndoEntryDto {
+                job_id: job_id.clone(),
+                interview_id: entry.interview_id,
+                highlight_id: entry.highlight_id,
+                old_labels: entry.old_labels,
+            });
+        }
+    }
+    state.emit_state(&app);
+    Ok(ThemeMutationResultDto {
+        table: build_theme_table(&j_root),
+        undo: undo_dtos,
+        joined_existing,
+        canonical_name,
+    })
+}
+
+#[tauri::command]
+pub fn restore_theme_labels(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    entries: Vec<ThemeUndoEntryDto>,
+) -> Result<ThemeTableDto, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let mut by_job: BTreeMap<String, Vec<ThemeUndoEntryDto>> = BTreeMap::new();
+    for entry in entries {
+        by_job.entry(entry.job_id.clone()).or_default().push(entry);
+    }
+    for (job_id, job_entries) in by_job {
+        let dir = resolve_job_dir(&j_root, &job_id)?;
+        let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+        for entry in job_entries {
+            if let Some((_, hl)) = review.highlight_by_id_mut(&entry.highlight_id) {
+                hl.labels = entry.old_labels;
+            }
+        }
+        review.save(&dir).map_err(|e| e.to_string())?;
+        state.emit_job_changed(&app, &job_id);
+    }
+    state.emit_state(&app);
+    Ok(build_theme_table(&j_root))
+}
+
 #[tauri::command]
 pub fn play_range(
     state: State<'_, AppState>,
@@ -2433,5 +2835,68 @@ mod tests {
         let (spec, notice) = select_model_for_settings(&settings, false, Some(min - 1));
         assert_eq!(spec.file, models::BASE.file);
         assert!(notice.is_none());
+    }
+
+    /// Intent: TALA-24 — 12 interviews with 60 locked labelled quotes load into
+    /// the theme table in under a second, and unlocked labelled quotes appear in
+    /// the left-out count.
+    #[test]
+    fn build_theme_table_handles_12_interviews_60_quotes_and_left_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let themes = ["Cost", "Time lost", "Safety", "Trust", "Routes", "Comfort"];
+        for i in 0..12 {
+            let job_id = format!("job-{i:02}");
+            let dir = tmp.path().join(&job_id);
+            fs::create_dir_all(&dir).unwrap();
+            let mut manifest = Manifest::create(&dir, &format!("INT-{i:02}")).unwrap();
+            manifest.display_name = Some(format!("Interview {:02}", i + 1));
+            manifest
+                .participant_codes
+                .insert("S1".into(), format!("P{:02}", i + 1));
+            manifest.save(&dir).unwrap();
+            fs::write(dir.join(RAW_FILE), b"{}").unwrap();
+
+            let mut review = Review::default();
+            let mut cursor = 0usize;
+            for q in 0..5 {
+                for w in ["Um", "sample", "quote", "words", "here"] {
+                    review.words.push(talaris_core::transcript::Word {
+                        text: w.into(),
+                        start_ms: (cursor as u64) * 200,
+                        end_ms: (cursor as u64) * 200 + 180,
+                        segment: 0,
+                        speaker: Some("S1".into()),
+                        p: Some(0.95),
+                    });
+                    cursor += 1;
+                }
+                let hl_idx = review.add_highlight(cursor - 5, cursor - 1).unwrap();
+                review.highlights[hl_idx].labels = vec![themes[(i + q) % themes.len()].into()];
+                review.highlights[hl_idx].checked = true;
+                review.highlights[hl_idx].heard = true;
+            }
+            if i == 0 {
+                // Add one unlocked labelled quote to verify left-out tracking.
+                let hl_idx = review.add_highlight(0, 4).unwrap();
+                review.highlights[hl_idx].labels = vec!["Cost".into()];
+                review.highlights[hl_idx].checked = false;
+            }
+            review.save(&dir).unwrap();
+        }
+
+        let start = std::time::Instant::now();
+        let table = build_theme_table(tmp.path());
+        let elapsed = start.elapsed();
+
+        assert_eq!(table.people.len(), 12);
+        let total_quotes: usize = table.rows.iter().map(|r| r.quote_count).sum();
+        assert_eq!(total_quotes, 60);
+        assert_eq!(table.left_out_count, 1);
+        assert!(table.first_left_out.is_some());
+        assert!(
+            elapsed.as_millis() < 1000,
+            "expected build_theme_table < 1000ms, got {}ms",
+            elapsed.as_millis()
+        );
     }
 }

@@ -22,6 +22,16 @@ import {
   voiceRibbonSvg,
 } from "./panel-view.ts";
 import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
+import {
+  canOpenThemeTable,
+  eligibleTargetThemes,
+  shouldFillThemeTableButton,
+} from "./theme-table.ts";
+import {
+  type ThemeTableUiState,
+  createInitialThemeTableUiState,
+  renderThemeTablePage,
+} from "./theme-table-view.ts";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -42,6 +52,18 @@ export type ReviewMenuKind =
   | { type: "fmt" }
   | { type: "more" }
   | { type: "speaker"; turnIndex: number }
+  | {
+      type: "tt-quote";
+      themeKey: string;
+      themeName: string;
+      jobId: string;
+      highlightIndex: number;
+      highlightId: string;
+      firstWord: number;
+      person: string;
+      mode: "menu" | "handle" | "move-list" | "also-list";
+    }
+  | { type: "tt-theme"; themeKey: string; themeName: string }
   | null;
 
 export interface ReviewToast {
@@ -53,8 +75,9 @@ export interface ReviewToast {
 }
 
 export interface ReviewUiState {
-  view: "list" | "detail";
+  view: "list" | "detail" | "themes";
   selectedJobId: string | null;
+  themeTable?: ThemeTableUiState;
   detail: JobDetailDto | null;
   selectedTurnIndex: number | null;
   fixingBoundary: boolean;
@@ -197,6 +220,11 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   const helpButton = `<button class="round rev-cap-icon" data-action="toggle-help" aria-label="Help" title="Help" aria-pressed="${Boolean(ui.helpOpen)}">${icon("circle-help")}</button>`;
 
   if (ui.view === "list") {
+    const showTable = canOpenThemeTable(snapshot);
+    const fillTable = shouldFillThemeTableButton(snapshot);
+    const tableBtn = showTable
+      ? `<button class="${fillTable ? "btn btn-primary rev-single-primary" : "btn"}" data-action="open-theme-table">${icon("table")}<span>Theme table</span></button>`
+      : "";
     return `<div class="rev-bar">
       <div class="glass rev-cap">
         <button class="rev-cap-btn" data-action="go-list" aria-label="Talaris interviews">
@@ -204,6 +232,17 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
           <img class="rev-logo rev-logo-dark" src="${escapeHtml(logos.dark)}" alt="" />
           <span>Talaris</span>
         </button>
+      </div>
+      <span class="grow"></span>
+      <div class="glass rev-cap">${helpButton}</div>
+      ${tableBtn}
+    </div>`;
+  }
+
+  if (ui.view === "themes") {
+    return `<div class="rev-bar">
+      <div class="glass rev-cap">
+        <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
       </div>
       <span class="grow"></span>
       <div class="glass rev-cap">${helpButton}</div>
@@ -240,9 +279,14 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     myWordsCount > 0
       ? `<button class="rev-cap-btn" data-action="toggle-match-aside" aria-pressed="${Boolean(ui.matchAsideOpen)}">${icon("tag")}<span>My words (${myWordsCount})</span></button>`
       : "";
+  const showDetailTable = Boolean(ready && d && canOpenThemeTable(snapshot, d));
+  const detailTableBtn = showDetailTable
+    ? `<button class="rev-cap-btn" data-action="open-theme-table">${icon("table")}<span>Theme table</span></button>`
+    : "";
 
   const rightControls = ready
     ? `<div class="glass rev-cap">
+        ${detailTableBtn}
         ${myWordsBtn}
         <button class="rev-cap-btn" data-action="toggle-ai" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
         ${helpButton}
@@ -862,6 +906,63 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
         <input id="rev-speaker-code-input" type="text" value="${escapeHtml(currentCode)}" placeholder="P01" aria-label="Participant code for ${escapeHtml(currentLabel)}" data-speaker="${escapeHtml(currentLabel)}" />
         <button class="btn btn-sm" data-action="save-speaker-code" data-speaker="${escapeHtml(currentLabel)}">Save</button>
       </div>`;
+  } else if (ui.menu.type === "tt-quote" && ui.themeTable?.table) {
+    const m = ui.menu;
+    const rows = ui.themeTable.table.rows;
+    const currentRow = rows.find((r) => r.key === m.themeKey);
+    const quoteObj = currentRow?.quotes.find(
+      (q) => q.job_id === m.jobId && q.highlight_id === m.highlightId,
+    );
+    const quoteLabels = quoteObj?.labels ?? [m.themeName];
+    const targets = eligibleTargetThemes(rows, quoteLabels, m.themeKey);
+
+    if (m.mode === "handle" || m.mode === "move-list") {
+      body = `<p class="section-label">Move ${escapeHtml(m.person)}\u2019s quote to</p>
+        ${targets
+          .map(
+            (row) => `<button role="menuitem" data-action="tt-move-quote-to" data-target-name="${escapeHtml(row.name)}">
+              <span>${escapeHtml(row.name)}</span>
+            </button>`,
+          )
+          .join("")}
+        ${targets.length === 0 ? `<p class="rev-note-text" style="padding:4px 12px">No other themes yet.</p>` : ""}
+        <hr />
+        <button role="menuitem" data-action="tt-new-theme-from-menu" data-mode="move">${icon("plus")}<span>New theme\u2026</span></button>`;
+    } else if (m.mode === "also-list") {
+      body = `<p class="section-label">Also put in</p>
+        ${targets
+          .map(
+            (row) => `<button role="menuitem" data-action="tt-also-put-in" data-target-name="${escapeHtml(row.name)}">
+              <span>${escapeHtml(row.name)}</span>
+            </button>`,
+          )
+          .join("")}
+        ${targets.length === 0 ? `<p class="rev-note-text" style="padding:4px 12px">Already in every theme.</p>` : ""}
+        <hr />
+        <button role="menuitem" data-action="tt-new-theme-from-menu" data-mode="also">${icon("plus")}<span>New theme\u2026</span></button>`;
+    } else {
+      const fixEnabled = ui.themeTable.fixWordsEnabled;
+      body = `<button role="menuitem" data-action="tt-open-move-list"><span>Move to another theme\u2026</span></button>
+        <button role="menuitem" data-action="tt-open-also-list"><span>Also put in another theme\u2026</span></button>
+        <button role="menuitem" data-action="tt-take-out"><span>Take out of ${escapeHtml(m.themeName)}</span></button>
+        <hr />
+        <button role="menuitem" data-action="tt-open-in-interview" data-fix="false"><span>Open in interview</span></button>
+        ${fixEnabled && quoteObj?.has_audio ? `<button role="menuitem" data-action="tt-open-in-interview" data-fix="true"><span>Fix the words</span></button>` : ""}`;
+    }
+  } else if (ui.menu.type === "tt-theme" && ui.themeTable?.table) {
+    const m = ui.menu;
+    const others = ui.themeTable.table.rows.filter((r) => r.key !== m.themeKey);
+    body = `<p class="section-label">Combine ${escapeHtml(m.themeName)} with</p>
+      ${others
+        .map(
+          (row) => `<button role="menuitem" data-action="tt-combine-with" data-target-name="${escapeHtml(row.name)}">
+            <span>${escapeHtml(row.name)}</span>
+          </button>`,
+        )
+        .join("")}
+      ${others.length === 0 ? `<p class="rev-note-text" style="padding:4px 12px">No other themes yet.</p>` : ""}
+      <hr />
+      <button role="menuitem" data-action="tt-start-rename-menu" data-theme-key="${escapeHtml(m.themeKey)}" data-theme-name="${escapeHtml(m.themeName)}">${icon("pencil")}<span>Rename theme\u2026</span></button>`;
   }
 
   return `<div class="glass thick menu panel-menu rev-menu" role="menu" style="${ui.menuStyle}">${body}</div>`;
@@ -1093,7 +1194,9 @@ export function renderReviewHtml(
   const pageBody =
     ui.view === "list"
       ? renderListPage(snapshot)
-      : renderDetailPage(snapshot, ui);
+      : ui.view === "themes"
+        ? renderThemeTablePage(snapshot, ui.themeTable ?? createInitialThemeTableUiState())
+        : renderDetailPage(snapshot, ui);
 
   return `<div class="${scrollClasses.join(" ")}">
       ${renderErrorBanner(ui)}

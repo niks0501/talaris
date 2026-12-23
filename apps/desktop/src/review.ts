@@ -24,7 +24,23 @@ import {
   renderReviewHtml,
 } from "./review-view";
 import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
-import type { AppSnapshotDto, ExportFormat } from "./types";
+import {
+  autoScrollDelta,
+  insertThemeKeyAfter,
+  nextOverviewQuoteKey,
+  orderThemeRows,
+  themeKeyOf,
+} from "./theme-table";
+import {
+  type ThemeTableUiState,
+  createInitialThemeTableUiState,
+} from "./theme-table-view";
+import type {
+  AppSnapshotDto,
+  ExportFormat,
+  ThemeQuoteDto,
+  ThemeUndoEntryDto,
+} from "./types";
 
 const rootEl = document.getElementById("review-root");
 if (!rootEl) throw new Error("Missing #review-root");
@@ -35,6 +51,13 @@ let toastTimer: number | null = null;
 let playTimer: number | null = null;
 let previewSeq = 0;
 let undoAction: (() => Promise<void>) | null = null;
+const themeUndoStack: { undo: () => Promise<void> }[] = [];
+let themePlayTimer: number | null = null;
+let dragScrollRaf: number | null = null;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragWasMoved = false;
+let suppressNextThemeClick = false;
 const initializedAiJobs = new Set<string>();
 const playPositions = new Map<string, number>();
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -74,7 +97,274 @@ const ui: ReviewUiState = {
   deleteDialogOpen: false,
   toast: null,
   errorMessage: null,
+  themeTable: createInitialThemeTableUiState(window.innerWidth || 1280),
 };
+
+function getThemeState(): ThemeTableUiState {
+  if (!ui.themeTable) {
+    ui.themeTable = createInitialThemeTableUiState(window.innerWidth || 1280);
+  }
+  return ui.themeTable;
+}
+
+function stopThemeQuotePlayback(): void {
+  if (themePlayTimer !== null) {
+    window.clearTimeout(themePlayTimer);
+    themePlayTimer = null;
+  }
+  const ts = getThemeState();
+  if (ts.playingKey !== null) {
+    ts.playingKey = null;
+    api.stopPlayback().catch(() => {});
+  }
+}
+
+function stopDragAutoScroll(): void {
+  if (dragScrollRaf !== null) {
+    window.cancelAnimationFrame(dragScrollRaf);
+    dragScrollRaf = null;
+  }
+}
+
+function stepDragAutoScroll(): void {
+  const ts = getThemeState();
+  if (!ts.drag) {
+    stopDragAutoScroll();
+    return;
+  }
+  const scrollEl = root.querySelector<HTMLElement>(".rev-scroll");
+  if (scrollEl) {
+    const rect = scrollEl.getBoundingClientRect();
+    const delta = autoScrollDelta(ts.drag.pointerY, rect.top, rect.bottom, ts.drag.movedPx);
+    if (delta !== 0) {
+      scrollEl.scrollTop += delta;
+      updateThemeDragTarget(ts.drag.pointerX, ts.drag.pointerY);
+    }
+  }
+  dragScrollRaf = window.requestAnimationFrame(stepDragAutoScroll);
+}
+
+function updateThemeDragTarget(clientX: number, clientY: number): void {
+  const ts = getThemeState();
+  if (!ts.drag) return;
+  const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+  const newZone = el?.closest<HTMLElement>("[data-tt-new-theme-drop]");
+  if (ts.drag.kind === "quote" && newZone) {
+    ts.drag.targetNewTheme = true;
+    ts.drag.targetThemeKey = null;
+    return;
+  }
+  ts.drag.targetNewTheme = false;
+  const rowEl = el?.closest<HTMLElement>("[data-tt-row-key]");
+  const rowKey = rowEl?.dataset.ttRowKey ?? null;
+  ts.drag.targetThemeKey = rowKey && rowKey !== ts.drag.sourceThemeKey ? rowKey : null;
+}
+
+function updateDragHighlightDom(): void {
+  const ts = getThemeState();
+  const drag = ts.drag;
+  root.querySelectorAll<HTMLElement>("[data-tt-row-key]").forEach((row) => {
+    const rKey = row.dataset.ttRowKey ?? "";
+    const isDropTheme = Boolean(
+      drag && drag.kind === "theme" && drag.targetThemeKey === rKey && rKey !== drag.sourceThemeKey,
+    );
+    row.classList.toggle("is-drop-theme", isDropTheme);
+  });
+  root.querySelectorAll<HTMLElement>("[data-tt-cell-row]").forEach((cell) => {
+    const rKey = cell.dataset.ttCellRow ?? "";
+    const person = cell.dataset.ttCellPerson ?? "";
+    const isDropCell = Boolean(
+      drag &&
+        drag.kind === "quote" &&
+        drag.quote?.speaker_code === person &&
+        drag.targetThemeKey === rKey &&
+        rKey !== drag.sourceThemeKey,
+    );
+    cell.classList.toggle("is-drop-cell", isDropCell);
+  });
+  const newZone = root.querySelector<HTMLElement>("[data-tt-new-theme-drop]");
+  if (newZone) {
+    newZone.classList.toggle("is-drop-active", Boolean(drag?.targetNewTheme));
+  }
+}
+
+async function markTipSeen(tipId: string): Promise<void> {
+  if (!snapshot) return;
+  if ((snapshot.settings.tips_seen ?? []).includes(tipId)) return;
+  try {
+    snapshot = await api.saveSettings(withTipSeen(snapshot.settings, tipId));
+  } catch {
+    // Non-fatal: tip will simply reappear later.
+  }
+}
+
+async function openThemeTableView(): Promise<void> {
+  stopPlaybackTicker();
+  stopThemeQuotePlayback();
+  ui.menu = null;
+  ui.aiOpen = false;
+  ui.helpOpen = false;
+  ui.whoOpen = false;
+  ui.view = "themes";
+  const ts = getThemeState();
+  ts.loading = true;
+  ts.frozenOrder = null;
+  ts.renamingThemeKey = null;
+  ts.newThemePrompt = null;
+  ts.drag = null;
+  ts.viewportWidth = window.innerWidth || 1280;
+  render();
+  try {
+    const table = await api.getThemeTable();
+    ts.table = table;
+    ts.frozenOrder = table.rows.map((r) => r.key);
+  } catch (e) {
+    showError(String(e));
+  } finally {
+    ts.loading = false;
+    render();
+  }
+}
+
+function findThemeQuote(
+  themeKey: string,
+  jobId: string,
+  highlightId: string,
+): { rowName: string; quote: ThemeQuoteDto } | null {
+  const ts = getThemeState();
+  const row = ts.table?.rows.find((r) => r.key === themeKey);
+  if (!row) return null;
+  const quote = row.quotes.find((q) => q.job_id === jobId && q.highlight_id === highlightId);
+  if (!quote) return null;
+  return { rowName: row.name, quote };
+}
+
+function restoreFocusToQuote(themeKey: string, jobId: string, highlightId: string): void {
+  const target = root.querySelector<HTMLElement>(
+    `[data-tt-quote="true"][data-theme-key="${CSS.escape(themeKey)}"][data-job-id="${CSS.escape(jobId)}"][data-highlight-id="${CSS.escape(highlightId)}"]`,
+  );
+  target?.focus({ preventScroll: true });
+}
+
+function pushThemeUndo(
+  entries: ThemeUndoEntryDto[],
+  prevFrozenOrder: string[],
+  label: string,
+  afterMessage?: string,
+): void {
+  const undoFn = async () => {
+    const nextTable = await api.restoreThemeLabels(entries);
+    const ts = getThemeState();
+    ts.table = nextTable;
+    ts.frozenOrder = prevFrozenOrder;
+    clearToast();
+    showToast({ message: `Undid: ${label}.`, iconName: "rotate-ccw" });
+  };
+  themeUndoStack.push({ undo: undoFn });
+  showToast(
+    {
+      message: afterMessage ?? label,
+      iconName: "circle-check",
+      actionLabel: "Undo",
+      actionId: "toast-undo",
+    },
+    async () => {
+      const top = themeUndoStack.pop();
+      if (top) await top.undo();
+    },
+  );
+}
+
+async function applyMoveThemeQuote(
+  quote: ThemeQuoteDto,
+  sourceThemeKey: string,
+  sourceThemeName: string,
+  targetThemeName: string | null,
+  mode: "move" | "also" | "remove",
+  insertAfterKey?: string | null,
+): Promise<void> {
+  const ts = getThemeState();
+  const prevFrozen = ts.frozenOrder ? [...ts.frozenOrder] : (ts.table?.rows.map((r) => r.key) ?? []);
+  const from = mode === "also" ? null : sourceThemeName;
+  const to = mode === "remove" ? null : targetThemeName;
+  const res = await api.moveThemeQuote(
+    quote.job_id,
+    quote.highlight_index,
+    quote.highlight_id,
+    from,
+    to,
+  );
+  await markTipSeen(TIP_IDS.themeMoveQuote);
+  const targetKey = res.canonical_name ? themeKeyOf(res.canonical_name) : null;
+  ts.table = res.table;
+  if (insertAfterKey && targetKey && !prevFrozen.includes(targetKey)) {
+    ts.frozenOrder = insertThemeKeyAfter(prevFrozen, insertAfterKey, targetKey);
+  } else {
+    ts.frozenOrder = prevFrozen;
+  }
+
+  let message = "";
+  const sourceStillExists = res.table.rows.some((r) => r.key === sourceThemeKey);
+  if (mode === "remove") {
+    message = `Took ${quote.speaker_code}\u2019s quote out of ${sourceThemeName}.`;
+  } else if (mode === "also") {
+    message = `Also put ${quote.speaker_code}\u2019s quote in ${res.canonical_name}.`;
+  } else {
+    message = `Moved ${quote.speaker_code}\u2019s quote to ${res.canonical_name}.`;
+  }
+  if (mode !== "also" && !sourceStillExists) {
+    message += ` ${sourceThemeName} left the table.`;
+  }
+  if (targetKey && mode !== "remove") {
+    const newRow = res.table.rows.find((r) => r.key === targetKey);
+    const cellCount =
+      newRow?.quotes.filter((q) => q.speaker_code === quote.speaker_code).length ?? 0;
+    if (cellCount > 1) {
+      ts.overviewChoice[`${targetKey}::${quote.speaker_code}`] = `${quote.job_id}:${quote.highlight_id}`;
+      if (ts.viewMode === "overview") {
+        message += " Detailed shows all their quotes.";
+      }
+    }
+  }
+  pushThemeUndo(res.undo, prevFrozen, message, message);
+  if (targetKey && mode !== "remove") {
+    restoreFocusToQuote(targetKey, quote.job_id, quote.highlight_id);
+  }
+}
+
+async function applyCombineThemes(sourceKey: string, sourceName: string, targetName: string): Promise<void> {
+  const ts = getThemeState();
+  const prevFrozen = ts.frozenOrder ? [...ts.frozenOrder] : (ts.table?.rows.map((r) => r.key) ?? []);
+  const res = await api.combineThemeRows(sourceName, targetName);
+  await markTipSeen(TIP_IDS.themeCombine);
+  ts.table = res.table;
+  ts.frozenOrder = prevFrozen.filter((k) => k !== sourceKey);
+  const msg = `Combined ${sourceName} with ${res.canonical_name}.`;
+  pushThemeUndo(res.undo, prevFrozen, msg, msg);
+}
+
+async function applyRenameTheme(oldKey: string, oldName: string, newName: string): Promise<void> {
+  const trimmed = newName.trim();
+  const ts = getThemeState();
+  ts.renamingThemeKey = null;
+  if (!trimmed || trimmed === oldName) {
+    render();
+    return;
+  }
+  const prevFrozen = ts.frozenOrder ? [...ts.frozenOrder] : (ts.table?.rows.map((r) => r.key) ?? []);
+  const res = await api.renameThemeRow(oldName, trimmed);
+  ts.table = res.table;
+  const newKey = themeKeyOf(res.canonical_name);
+  if (res.joined_existing) {
+    ts.frozenOrder = prevFrozen.filter((k) => k !== oldKey);
+    const msg = `Joined ${oldName} into ${res.canonical_name}.`;
+    pushThemeUndo(res.undo, prevFrozen, msg, msg);
+  } else {
+    ts.frozenOrder = prevFrozen.map((k) => (k === oldKey ? newKey : k));
+    const msg = `Renamed ${oldName} to ${res.canonical_name}.`;
+    pushThemeUndo(res.undo, prevFrozen, msg, msg);
+  }
+}
 
 function clearToast(): void {
   if (toastTimer !== null) {
@@ -553,6 +843,269 @@ async function previewAi(): Promise<void> {
 
 async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (!snapshot) return;
+
+  if (action === "open-theme-table") {
+    await openThemeTableView();
+    return;
+  }
+
+  if (action === "tt-view-mode") {
+    const mode = el.dataset.mode === "detailed" ? "detailed" : "overview";
+    getThemeState().viewMode = mode;
+    render();
+    return;
+  }
+
+  if (action === "tt-words-mode") {
+    const mode = el.dataset.mode === "trimmed" ? "trimmed" : "spoken";
+    getThemeState().wordsMode = mode;
+    render();
+    return;
+  }
+
+  if (action === "tt-sort-most-people") {
+    const ts = getThemeState();
+    ts.frozenOrder = ts.table ? ts.table.rows.map((r) => r.key) : null;
+    render();
+    return;
+  }
+
+  if (action === "tt-next-quote") {
+    const ts = getThemeState();
+    const cellKey = el.dataset.cellKey ?? "";
+    const themeKey = el.dataset.themeKey ?? "";
+    const person = el.dataset.person ?? "";
+    const row = ts.table?.rows.find((r) => r.key === themeKey);
+    const quotes = row?.quotes.filter((q) => q.speaker_code === person) ?? [];
+    const next = nextOverviewQuoteKey(quotes, ts.overviewChoice[cellKey]);
+    if (next) {
+      ts.overviewChoice[cellKey] = next;
+      render();
+    }
+    return;
+  }
+
+  if (action === "tt-play-quote") {
+    const cardKey = el.dataset.cardKey ?? "";
+    const jobId = el.dataset.jobId ?? "";
+    const startMs = Number(el.dataset.startMs ?? 0);
+    const endMs = Number(el.dataset.endMs ?? startMs);
+    const ts = getThemeState();
+    if (ts.playingKey === cardKey) {
+      stopThemeQuotePlayback();
+      render();
+      return;
+    }
+    stopThemeQuotePlayback();
+    ts.playingKey = cardKey;
+    render();
+    const win = replayWindowMs(startMs, endMs, endMs + 1000);
+    try {
+      await api.playRange(jobId, win.startMs, win.endMs);
+      themePlayTimer = window.setTimeout(() => {
+        stopThemeQuotePlayback();
+        render();
+      }, Math.max(200, win.durationMs));
+    } catch (e) {
+      stopThemeQuotePlayback();
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "tt-quote-handle" || action === "tt-quote-menu") {
+    if (suppressNextThemeClick) {
+      suppressNextThemeClick = false;
+      return;
+    }
+    const mode = action === "tt-quote-handle" ? "handle" : "menu";
+    const themeKey = el.dataset.themeKey ?? "";
+    const themeName = el.dataset.themeName ?? "";
+    const jobId = el.dataset.jobId ?? "";
+    const highlightIndex = Number(el.dataset.highlightIndex ?? 0);
+    const highlightId = el.dataset.highlightId ?? "";
+    const firstWord = Number(el.dataset.firstWord ?? 0);
+    const person = el.dataset.person ?? "";
+    ui.menu = {
+      type: "tt-quote",
+      themeKey,
+      themeName,
+      jobId,
+      highlightIndex,
+      highlightId,
+      firstWord,
+      person,
+      mode,
+    };
+    ui.menuStyle = computeMenuStyle(el);
+    render();
+    return;
+  }
+
+  if (action === "tt-theme-handle") {
+    if (suppressNextThemeClick) {
+      suppressNextThemeClick = false;
+      return;
+    }
+    ui.menu = {
+      type: "tt-theme",
+      themeKey: el.dataset.themeKey ?? "",
+      themeName: el.dataset.themeName ?? "",
+    };
+    ui.menuStyle = computeMenuStyle(el);
+    render();
+    return;
+  }
+
+  if (action === "tt-open-move-list" && ui.menu?.type === "tt-quote") {
+    ui.menu = { ...ui.menu, mode: "move-list" };
+    render();
+    return;
+  }
+
+  if (action === "tt-open-also-list" && ui.menu?.type === "tt-quote") {
+    ui.menu = { ...ui.menu, mode: "also-list" };
+    render();
+    return;
+  }
+
+  if (action === "tt-move-quote-to" && ui.menu?.type === "tt-quote") {
+    const m = ui.menu;
+    const targetName = el.dataset.targetName ?? "";
+    ui.menu = null;
+    const found = findThemeQuote(m.themeKey, m.jobId, m.highlightId);
+    if (found && targetName) {
+      await applyMoveThemeQuote(found.quote, m.themeKey, m.themeName, targetName, "move");
+    }
+    return;
+  }
+
+  if (action === "tt-also-put-in" && ui.menu?.type === "tt-quote") {
+    const m = ui.menu;
+    const targetName = el.dataset.targetName ?? "";
+    ui.menu = null;
+    const found = findThemeQuote(m.themeKey, m.jobId, m.highlightId);
+    if (found && targetName) {
+      await applyMoveThemeQuote(found.quote, m.themeKey, m.themeName, targetName, "also");
+    }
+    return;
+  }
+
+  if (action === "tt-take-out" && ui.menu?.type === "tt-quote") {
+    const m = ui.menu;
+    ui.menu = null;
+    const found = findThemeQuote(m.themeKey, m.jobId, m.highlightId);
+    if (found) {
+      await applyMoveThemeQuote(found.quote, m.themeKey, m.themeName, null, "remove");
+    }
+    return;
+  }
+
+  if (action === "tt-new-theme-from-menu" && ui.menu?.type === "tt-quote") {
+    const m = ui.menu;
+    const mode = el.dataset.mode === "also" ? "also" : "move";
+    ui.menu = null;
+    const found = findThemeQuote(m.themeKey, m.jobId, m.highlightId);
+    if (found) {
+      getThemeState().newThemePrompt = {
+        afterThemeKey: m.themeKey,
+        sourceThemeName: m.themeName,
+        quote: found.quote,
+        mode,
+        draftName: "",
+      };
+      render();
+      document.getElementById("tt-new-theme-input")?.focus();
+    }
+    return;
+  }
+
+  if (action === "tt-confirm-new-theme") {
+    const ts = getThemeState();
+    const prompt = ts.newThemePrompt;
+    const input = document.getElementById("tt-new-theme-input") as HTMLInputElement | null;
+    const name = (input?.value ?? prompt?.draftName ?? "").trim();
+    if (!prompt || !name) return;
+    ts.newThemePrompt = null;
+    await applyMoveThemeQuote(
+      prompt.quote,
+      prompt.afterThemeKey,
+      prompt.sourceThemeName,
+      name,
+      prompt.mode,
+      prompt.afterThemeKey,
+    );
+    return;
+  }
+
+  if (action === "tt-cancel-new-theme") {
+    getThemeState().newThemePrompt = null;
+    render();
+    return;
+  }
+
+  if (action === "tt-combine-with" && ui.menu?.type === "tt-theme") {
+    const m = ui.menu;
+    const targetName = el.dataset.targetName ?? "";
+    ui.menu = null;
+    if (targetName) {
+      await applyCombineThemes(m.themeKey, m.themeName, targetName);
+    }
+    return;
+  }
+
+  if (action === "tt-start-rename" || action === "tt-start-rename-menu") {
+    const ts = getThemeState();
+    ui.menu = null;
+    ts.renamingThemeKey = el.dataset.themeKey ?? null;
+    ts.renameDraft = el.dataset.themeName ?? "";
+    render();
+    const input = document.getElementById("tt-rename-input") as HTMLInputElement | null;
+    input?.focus();
+    input?.select();
+    return;
+  }
+
+  if (action === "tt-open-in-interview" && ui.menu?.type === "tt-quote") {
+    const m = ui.menu;
+    const openFix = el.dataset.fix === "true";
+    ui.menu = null;
+    stopThemeQuotePlayback();
+    await selectJob(m.jobId);
+    if (ui.detail) {
+      const turn = ui.detail.turns.find(
+        (t) => m.firstWord >= t.first_word && m.firstWord <= t.last_word,
+      );
+      if (turn) {
+        ui.selectedTurnIndex = turn.index;
+        render();
+        if (openFix) {
+          openFixEditorForTurn(turn.index);
+        }
+      }
+    }
+    return;
+  }
+
+  if (action === "tt-go-left-out") {
+    const first = getThemeState().table?.first_left_out;
+    if (!first) return;
+    stopThemeQuotePlayback();
+    await selectJob(first.job_id);
+    if (ui.detail) {
+      const turn = ui.detail.turns.find(
+        (t) => first.first_word >= t.first_word && first.first_word <= t.last_word,
+      );
+      if (turn) {
+        ui.selectedTurnIndex = turn.index;
+        render();
+        root
+          .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${turn.index}"]`)
+          ?.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "center" });
+      }
+    }
+    return;
+  }
 
   if (action === "toggle-help") {
     ui.menu = null;
@@ -1481,6 +2034,157 @@ root.addEventListener("input", (ev) => {
   const target = ev.target as HTMLElement | null;
   if (target?.id === "rev-fix-input") {
     ui.fixDraftText = (target as HTMLTextAreaElement).value;
+  } else if (target?.id === "tt-rename-input") {
+    getThemeState().renameDraft = (target as HTMLInputElement).value;
+  } else if (target?.id === "tt-new-theme-input" && getThemeState().newThemePrompt) {
+    getThemeState().newThemePrompt!.draftName = (target as HTMLInputElement).value;
+  }
+});
+
+// Pointer drag for theme table: mouse anywhere on a quote, touch/pen from handle,
+// and theme combine from the theme handle.
+root.addEventListener("pointerdown", (ev) => {
+  if (ui.view !== "themes" || ev.button !== 0) return;
+  const target = ev.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest("button:not([data-tt-quote-handle]):not([data-tt-theme-handle]), input, textarea")) {
+    return;
+  }
+  const themeHandle = target.closest<HTMLElement>("[data-tt-theme-handle]");
+  const quoteHandle = target.closest<HTMLElement>("[data-tt-quote-handle]");
+  const quoteCard = target.closest<HTMLElement>("[data-tt-quote]");
+  const ts = getThemeState();
+
+  if (themeHandle) {
+    const key = themeHandle.dataset.themeKey ?? "";
+    const name = themeHandle.dataset.themeName ?? "";
+    if (!key) return;
+    dragStartX = ev.clientX;
+    dragStartY = ev.clientY;
+    dragWasMoved = false;
+    ts.drag = {
+      kind: "theme",
+      sourceThemeKey: key,
+      sourceThemeName: name,
+      movedPx: 0,
+      pointerX: ev.clientX,
+      pointerY: ev.clientY,
+      targetThemeKey: null,
+      targetNewTheme: false,
+    };
+    return;
+  }
+
+  const canDragQuote = quoteHandle || (quoteCard && ev.pointerType === "mouse");
+  if (canDragQuote) {
+    const srcEl = quoteHandle ?? quoteCard!;
+    const themeKey = srcEl.dataset.themeKey ?? "";
+    const jobId = srcEl.dataset.jobId ?? "";
+    const highlightId = srcEl.dataset.highlightId ?? "";
+    const found = findThemeQuote(themeKey, jobId, highlightId);
+    if (!found) return;
+    dragStartX = ev.clientX;
+    dragStartY = ev.clientY;
+    dragWasMoved = false;
+    ts.drag = {
+      kind: "quote",
+      sourceThemeKey: themeKey,
+      sourceThemeName: found.rowName,
+      quote: found.quote,
+      movedPx: 0,
+      pointerX: ev.clientX,
+      pointerY: ev.clientY,
+      targetThemeKey: null,
+      targetNewTheme: false,
+    };
+  }
+});
+
+window.addEventListener("pointermove", (ev) => {
+  const ts = getThemeState();
+  if (!ts.drag) return;
+  const dist = Math.hypot(ev.clientX - dragStartX, ev.clientY - dragStartY);
+  ts.drag.movedPx = dist;
+  ts.drag.pointerX = ev.clientX;
+  ts.drag.pointerY = ev.clientY;
+  if (dist >= 6 && !dragWasMoved) {
+    dragWasMoved = true;
+    render();
+    dragScrollRaf = window.requestAnimationFrame(stepDragAutoScroll);
+  }
+  if (!dragWasMoved) return;
+  updateThemeDragTarget(ev.clientX, ev.clientY);
+  updateDragHighlightDom();
+  const ghost = root.querySelector<HTMLElement>(".tt-drag-ghost");
+  if (ghost) {
+    ghost.style.left = `${Math.round(ev.clientX + 14)}px`;
+    ghost.style.top = `${Math.round(ev.clientY + 14)}px`;
+    const rows = ts.table ? orderThemeRows(ts.table.rows, ts.frozenOrder).orderedRows : [];
+    ghost.textContent =
+      ts.drag.kind === "quote" && ts.drag.quote
+        ? ts.drag.targetNewTheme
+          ? `Move ${ts.drag.quote.speaker_code}\u2019s quote to New theme`
+          : ts.drag.targetThemeKey
+            ? `Move ${ts.drag.quote.speaker_code}\u2019s quote to ${rows.find((r) => r.key === ts.drag!.targetThemeKey)?.name ?? "theme"}`
+            : `Moving ${ts.drag.quote.speaker_code}\u2019s quote`
+        : ts.drag.targetThemeKey
+          ? `Combine ${ts.drag.sourceThemeName} with ${rows.find((r) => r.key === ts.drag!.targetThemeKey)?.name ?? "theme"}`
+          : `Combining ${ts.drag.sourceThemeName}`;
+  }
+});
+
+window.addEventListener("pointerup", () => {
+  const ts = getThemeState();
+  if (!ts.drag) return;
+  stopDragAutoScroll();
+  const drag = ts.drag;
+  ts.drag = null;
+  if (!dragWasMoved) {
+    return;
+  }
+  suppressNextThemeClick = true;
+  if (drag.kind === "quote" && drag.quote) {
+    if (drag.targetNewTheme) {
+      ts.newThemePrompt = {
+        afterThemeKey: drag.sourceThemeKey,
+        sourceThemeName: drag.sourceThemeName,
+        quote: drag.quote,
+        mode: "move",
+        draftName: "",
+      };
+      render();
+      document.getElementById("tt-new-theme-input")?.focus();
+      return;
+    }
+    if (drag.targetThemeKey && drag.targetThemeKey !== drag.sourceThemeKey) {
+      const targetRow = ts.table?.rows.find((r) => r.key === drag.targetThemeKey);
+      if (targetRow) {
+        void applyMoveThemeQuote(
+          drag.quote,
+          drag.sourceThemeKey,
+          drag.sourceThemeName,
+          targetRow.name,
+          "move",
+        ).catch((e) => showError(String(e)));
+        return;
+      }
+    }
+  } else if (drag.kind === "theme" && drag.targetThemeKey && drag.targetThemeKey !== drag.sourceThemeKey) {
+    const targetRow = ts.table?.rows.find((r) => r.key === drag.targetThemeKey);
+    if (targetRow) {
+      void applyCombineThemes(drag.sourceThemeKey, drag.sourceThemeName, targetRow.name).catch(
+        (e) => showError(String(e)),
+      );
+      return;
+    }
+  }
+  render();
+});
+
+window.addEventListener("resize", () => {
+  if (ui.view === "themes") {
+    getThemeState().viewportWidth = window.innerWidth || 1280;
+    render();
   }
 });
 
@@ -1665,6 +2369,26 @@ root.addEventListener("keydown", (ev) => {
   }
 
   if (ev.key === "Escape") {
+    if (ui.view === "themes") {
+      const ts = getThemeState();
+      if (ts.drag) {
+        stopDragAutoScroll();
+        ts.drag = null;
+        dragWasMoved = false;
+        render();
+        return;
+      }
+      if (ts.newThemePrompt) {
+        ts.newThemePrompt = null;
+        render();
+        return;
+      }
+      if (ts.renamingThemeKey) {
+        ts.renamingThemeKey = null;
+        render();
+        return;
+      }
+    }
     if (ui.deleteDialogOpen) {
       ui.deleteDialogOpen = false;
       render();
@@ -1696,6 +2420,32 @@ root.addEventListener("keydown", (ev) => {
       api.stopPlayback().catch(() => {});
       render();
       return;
+    }
+  }
+
+  if (ui.view === "themes") {
+    if (ev.key === "Enter" && target?.id === "tt-rename-input") {
+      ev.preventDefault();
+      const input = target as HTMLInputElement;
+      const oldKey = input.dataset.ttRenameKey ?? "";
+      const oldName = input.dataset.ttRenameOld ?? "";
+      void applyRenameTheme(oldKey, oldName, input.value).catch((e) => showError(String(e)));
+      return;
+    }
+    if (ev.key === "Enter" && target?.id === "tt-new-theme-input") {
+      ev.preventDefault();
+      const btn = root.querySelector<HTMLElement>('[data-action="tt-confirm-new-theme"]');
+      if (btn) void handleAction("tt-confirm-new-theme", btn).catch((e) => showError(String(e)));
+      return;
+    }
+    const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && !inInput) {
+      const top = themeUndoStack.pop();
+      if (top) {
+        ev.preventDefault();
+        void top.undo().catch((e) => showError(String(e)));
+        return;
+      }
     }
   }
 

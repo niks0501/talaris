@@ -262,6 +262,54 @@ function page(theme: "light" | "dark"): string {
         <p class="match-note">Hear it first. Press Space.</p>
       </div>`,
     ),
+    group(
+      "Theme table",
+      onPage(
+        `<div class="tt-left-out">${icon("triangle-alert")}<span class="grow">2 labeled quotes left out. Listen and lock them first.</span><button class="btn btn-sm">Go to them</button></div>` +
+        `<div class="tt-controls">
+          <div class="mode-toggle"><button class="seg-btn seg-active">Overview</button><button class="seg-btn">Detailed</button></div>
+          <div class="mode-toggle"><button class="seg-btn seg-active">As spoken</button><button class="seg-btn">Trimmed</button></div>
+          <button class="btn btn-sm">Put most people first</button>
+        </div>` +
+        `<div class="states">
+          <div class="state"><button class="tt-handle" aria-label="Move theme">${icon("grip-vertical")}</button><small>Handle rest</small></div>
+          <div class="state"><button class="tt-handle is-hover" aria-label="Move theme">${icon("grip-vertical")}</button><small>hover</small></div>
+          <div class="state"><button class="tt-handle is-pressed" aria-label="Move theme">${icon("grip-vertical")}</button><small>pressed</small></div>
+          <div class="state"><button class="tt-handle is-focus" aria-label="Move theme">${icon("grip-vertical")}</button><small>focus</small></div>
+          <div class="state"><button class="tt-handle" disabled aria-label="Move theme">${icon("grip-vertical")}</button><small>disabled</small></div>
+        </div>` +
+        `<div class="tt-stack">
+          <div class="tt-stack-row">
+            <div class="tt-row-head">
+              <button class="tt-handle" aria-label="Combine or reorder Cost">${icon("grip-vertical")}</button>
+              <div class="tt-theme-meta">
+                <button class="tt-theme-name-btn">Cost</button>
+                <span class="tt-theme-count">2 people, 2 quotes</span>
+              </div>
+            </div>
+            <div class="tt-stack-cell">
+              <span class="tt-stack-person">P01</span>
+              <div class="tt-quote">
+                <div class="tt-quote-side">
+                  <button class="tt-play" aria-label="Play quote">${icon("play")}</button>
+                  <button class="tt-handle" aria-label="Move quote">${icon("grip-vertical")}</button>
+                </div>
+                <div class="tt-quote-body">
+                  <p class="tt-quote-text">Um, the bus fare is too high every morning.</p>
+                  <div class="tt-quote-meta"><span>INT-01</span><span class="mono">0:12–0:18</span></div>
+                  <div class="tt-quote-foot">
+                    <span class="tt-more-count">1 more</span>
+                    <button class="btn btn-sm btn-quiet">Show another quote</button>
+                    <button class="tt-quote-menu-btn" aria-label="Quote actions">${icon("ellipsis")}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="tt-new-theme-drop is-drop-active">${icon("plus")}<span>New theme</span></div>
+        </div>`,
+      ),
+    ),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }
