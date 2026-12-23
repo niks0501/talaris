@@ -1263,10 +1263,8 @@ impl Review {
                 _ => (start, old_end),
             };
             let snap_words_len = match existing_zero_width {
-                Some((slot, removed_len)) if !same_slot_newer && start >= slot => {
-                    new_words_len + removed_len
-                }
-                _ => new_words_len,
+                Some((_, removed_len)) => new_words_len + removed_len,
+                None => new_words_len,
             };
             let map_snap_bounds = |f: &mut usize, l: &mut usize| {
                 if snap_words_len == 0 {
@@ -2369,6 +2367,30 @@ mod tests {
         );
         assert_eq!((r20.highlights[0].first, r20.highlights[0].last), (1, 2));
         assert_eq!(r20.masked_words()[2].text, "[name]");
+    }
+
+    /// Intent: deleting a word before a deleted end-of-line quote keeps the
+    /// restored quote and its mask aligned with the restored final word.
+    #[test]
+    fn deleted_end_quote_survives_preceding_deletion() {
+        // r21: quote/hide D alone in A B C D, delete D, delete A, undo D.
+        let mut r21 = jfk();
+        r21.words.truncate(4);
+        let q21 = r21.add_highlight(3, 3).unwrap();
+        r21.set_hidden(q21, vec![3]).unwrap();
+        let del_d = r21.replace_words(0, 3, "And so, my").unwrap();
+        r21.replace_words(0, 2, "so, my").unwrap();
+        r21.undo_fix(del_d[0]).unwrap();
+        assert_eq!(
+            r21.words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["so,", "my", "fellow"]
+        );
+        assert_eq!((r21.highlights[0].first, r21.highlights[0].last), (2, 2));
+        assert_eq!(r21.masked_words()[1].text, "my");
+        assert_eq!(r21.masked_words()[2].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
