@@ -87,6 +87,11 @@ export interface ReviewUiState {
   deleteDialogOpen: boolean;
   toast: ReviewToast | null;
   errorMessage: string | null;
+  matchAsideOpen?: boolean;
+  matchIndex?: number;
+  matchHeard?: Record<string, boolean>;
+  matchPlaying?: boolean;
+  matchResults?: { entry: string; text: string; accepted: boolean }[];
 }
 
 const MARK_WINDOW_MS = 10_000;
@@ -228,8 +233,17 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       (isFailed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording")),
   );
 
+  const matches = d?.word_matches ?? [];
+  const applied = (d?.applied_word_matches ?? []).filter((a) => !a.undone);
+  const myWordsCount = matches.length + applied.length;
+  const myWordsBtn =
+    myWordsCount > 0
+      ? `<button class="rev-cap-btn" data-action="toggle-match-aside" aria-pressed="${Boolean(ui.matchAsideOpen)}">${icon("tag")}<span>My words (${myWordsCount})</span></button>`
+      : "";
+
   const rightControls = ready
     ? `<div class="glass rev-cap">
+        ${myWordsBtn}
         <button class="rev-cap-btn" data-action="toggle-ai" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
         ${helpButton}
         <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
@@ -976,6 +990,98 @@ export function highlightRestoreMeta(hl: HighlightDto) {
   };
 }
 
+function matchKey(entry: string, first: number, last: number): string {
+  return `${entry.toLowerCase()}:${first}-${last}`;
+}
+
+export function renderMatchAside(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
+  if (!ui.matchAsideOpen || !ui.detail) return "";
+  const mode = snapshot.settings.word_match_mode ?? "auto";
+  const matches = ui.detail.word_matches ?? [];
+  const applied = (ui.detail.applied_word_matches ?? []).filter((a) => !a.undone);
+
+  let body = "";
+  if (mode === "auto") {
+    const appliedItems =
+      applied.length > 0
+        ? `<p class="section-label">${applied.length} word${applied.length === 1 ? "" : "s"} changed</p>
+           <ul class="match-list">${applied
+             .map(
+               (a) => `<li>
+                 <span class="match-list-text">${icon("check").replace('class="icon"', 'class="icon match-ok"')}<span>${escapeHtml(a.original_text)} is now ${escapeHtml(a.entry)}</span></span>
+                 <button type="button" class="btn btn-sm btn-quiet" data-action="undo-word-match" data-match-id="${escapeHtml(a.id)}">Undo</button>
+               </li>`,
+             )
+             .join("")}</ul>`
+        : `<p class="match-note">No words were changed by themselves.</p>`;
+
+    const lookalikes =
+      matches.length > 0
+        ? `<p class="section-label">Check these yourself</p>
+           <ul class="match-list">${matches
+             .map(
+               (m) => `<li>
+                 <span class="match-list-text">${icon("triangle-alert").replace('class="icon"', 'class="icon match-warn"')}<span>${escapeHtml(m.text)} / ${escapeHtml(m.entry)}</span></span>
+                 <button type="button" class="btn btn-sm" data-action="play-specific-match" data-start-ms="${m.start_ms}" data-end-ms="${m.end_ms}">${icon("play")}<span>Play</span></button>
+               </li>`,
+             )
+             .join("")}</ul>
+           <p class="match-note">Look-alike words are never changed without asking.</p>`
+        : "";
+
+    body = `${appliedItems}${lookalikes}`;
+  } else {
+    const total = matches.length;
+    const results = ui.matchResults ?? [];
+    if (total === 0) {
+      if (results.length > 0) {
+        const acceptedCount = results.filter((r) => r.accepted).length;
+        const summaryItems = results
+          .map(
+            (r) => `<li>
+              <span class="match-list-text">${icon(r.accepted ? "check" : "x").replace('class="icon"', r.accepted ? 'class="icon match-ok"' : 'class="icon"')}<span>${r.accepted ? `${escapeHtml(r.text)} is now ${escapeHtml(r.entry)}` : `${escapeHtml(r.text)} stays`}</span></span>
+            </li>`,
+          )
+          .join("");
+        body = `<p class="section-label">All ${results.length} heard</p>
+          <ul class="match-list">${summaryItems}</ul>
+          <p class="match-note">${acceptedCount} changed, ${results.length - acceptedCount} left as heard. The first text is kept.</p>
+          <div class="match-aside-actions">
+            <button type="button" class="btn btn-primary" data-action="toggle-match-aside">Done</button>
+          </div>`;
+      } else {
+        body = `<p class="match-note">No words sound like your My words list right now.</p>`;
+      }
+    } else {
+      const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), total - 1);
+      const cur = matches[idx];
+      const heard = Boolean(ui.matchHeard?.[matchKey(cur.entry, cur.first, cur.last)]);
+      const pct = Math.round((idx / total) * 100);
+      const speakerLabel = cur.speaker ?? "Speaker";
+      body = `<div class="rev-side-head"><h2>Is this ${escapeHtml(cur.entry)}?</h2><span class="my-words-quiet">${idx + 1} of ${total}</span></div>
+        <div class="match-bar"><i style="width:${pct}%"></i></div>
+        <p class="match-ctx">${escapeHtml(cur.before)} <span class="match-word${ui.matchPlaying ? " is-now" : ""}">${escapeHtml(cur.text)}</span> ${escapeHtml(cur.after)}<small>${escapeHtml(speakerLabel)}, ${formatClock(cur.start_ms)}</small></p>
+        <div class="match-play-row">
+          <button type="button" class="btn btn-sm" data-action="play-current-match">${icon(ui.matchPlaying ? "pause" : "play")}<span>${ui.matchPlaying ? "Playing" : heard ? "Play again" : "Play"}</span></button>
+          <span class="my-words-quiet">2 seconds of sound</span>
+        </div>
+        <div class="match-aside-actions">
+          <button type="button" class="btn btn-primary" data-action="accept-current-match"${heard ? "" : " disabled"}>Yes, use ${escapeHtml(cur.entry)}</button>
+          <button type="button" class="btn btn-sm btn-quiet" data-action="refuse-current-match"${heard ? "" : " disabled"}>No, leave it</button>
+        </div>
+        <p class="match-note">${heard ? "Enter for yes, N for no." : "Hear it first. Press Space."}</p>`;
+    }
+  }
+
+  return `<aside class="glass thick rev-side" aria-label="My words">
+    <div class="rev-side-head">
+      <h2>My words</h2>
+      <button class="round round-sm" data-action="toggle-match-aside" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">${body}</div>
+  </aside>`;
+}
+
 export function renderReviewHtml(
   snapshot: AppSnapshotDto,
   ui: ReviewUiState,
@@ -997,6 +1103,7 @@ export function renderReviewHtml(
     ${renderTopBar(snapshot, ui, logos)}
     ${renderPlayer(ui)}
     ${renderToast(ui)}
+    ${renderMatchAside(snapshot, ui)}
     ${renderAiSheet(ui)}
     ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}

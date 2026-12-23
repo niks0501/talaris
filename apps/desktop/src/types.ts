@@ -4,6 +4,38 @@ export type ListeningChoice = "fast" | "accurate";
 
 export type FirstOpenListeningMode = "minutes" | "none";
 
+export type WordMatchMode = "hear" | "auto";
+
+export interface MyWordEntryDto {
+  text: string;
+  hidden: boolean;
+}
+
+export interface WordMatchDto {
+  entry: string;
+  first: number;
+  last: number;
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  speaker?: string | null;
+  before: string;
+  after: string;
+  distance: number;
+  auto_safe: boolean;
+}
+
+export interface AppliedWordMatchDto {
+  id: string;
+  entry: string;
+  original_text: string;
+  first: number;
+  last: number;
+  start_ms: number;
+  end_ms: number;
+  undone?: boolean;
+}
+
 export type ExportFormat = "docx" | "markdown" | "txt" | "json" | "srt" | "vtt";
 
 export interface SettingsDto {
@@ -24,6 +56,9 @@ export interface SettingsDto {
   first_open_listening?: FirstOpenListeningMode;
   measured_fast_seconds_per_hour?: number | null;
   measured_accurate_seconds_per_hour?: number | null;
+  my_words?: MyWordEntryDto[];
+  my_words_setup_done?: boolean;
+  word_match_mode?: WordMatchMode;
 }
 
 export interface InputDeviceInfoDto {
@@ -204,6 +239,8 @@ export interface JobDetailDto {
   participant_codes: Record<string, string>;
   speakers: string[];
   last_export_format: ExportFormat | null;
+  word_matches?: WordMatchDto[];
+  applied_word_matches?: AppliedWordMatchDto[];
 }
 
 export interface ModelInfoDto {

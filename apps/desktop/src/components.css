@@ -3222,3 +3222,236 @@ mark {
   gap: var(--space-sm);
   align-items: center;
 }
+
+/* My words sheet and Review word-match aside */
+.my-words-sub {
+  margin: 0 0 var(--space-sm);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.my-words-label {
+  display: block;
+  margin-bottom: var(--space-xs);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.my-words-input {
+  width: 100%;
+  min-height: 92px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: var(--space-sm) var(--space-gap);
+  border: 0;
+  border-radius: var(--radius-field);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  color: var(--text);
+  font: var(--type-body);
+}
+
+.my-words-input:focus-visible {
+  outline: 2px solid var(--selected);
+  outline-offset: 2px;
+}
+
+.my-words-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: var(--space-gap);
+  min-height: 28px;
+}
+
+.my-words-tags .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.my-words-tags .tag[aria-pressed="true"] {
+  box-shadow: var(--shadow-selected);
+}
+
+.my-words-tags .tag .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.my-words-quiet {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.my-words-hint {
+  margin: var(--space-sm) 0 0;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.my-words-hint .icon {
+  display: inline;
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+
+.my-words-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-top: var(--space-gap);
+  padding: var(--space-sm) var(--space-gap);
+  border-radius: var(--radius-plate);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+}
+
+.my-words-mode span {
+  font: var(--type-detail-strong);
+}
+
+.my-words-actions {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  margin-top: var(--space-md);
+}
+
+.my-words-actions .btn-primary {
+  flex: 1;
+}
+
+.match-bar {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  overflow: hidden;
+  margin: 0 0 var(--space-gap);
+}
+
+.match-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--selected);
+  transition: width var(--move) var(--ease-move);
+}
+
+.match-ctx {
+  margin: 0 0 var(--space-gap);
+  padding: var(--space-sm) var(--space-gap);
+  border-radius: var(--radius-field);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-body);
+}
+
+.match-ctx small {
+  display: block;
+  margin-top: var(--space-xs);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.match-word {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--highlight);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.match-word.is-now {
+  box-shadow: var(--shadow-selected);
+}
+
+.match-play-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-gap);
+}
+
+.match-list {
+  list-style: none;
+  margin: 0 0 var(--space-gap);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.match-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 6px var(--space-sm);
+  border-radius: var(--radius-field);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-detail);
+}
+
+.match-list li .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.match-list li .match-ok {
+  color: var(--ok);
+}
+
+.match-list li .match-warn {
+  color: var(--warn);
+}
+
+.match-list-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.match-aside-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.match-aside-actions .btn-primary {
+  width: 100%;
+}
+
+.match-note {
+  margin: var(--space-sm) 0 0;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.match-inline-word {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--highlight);
+}
+
+.match-inline-word.is-done {
+  border-bottom: 2px solid var(--ok);
+  background: transparent;
+}
+
+.match-inline-word.is-refused {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .match-bar i {
+    transition: none;
+  }
+}

@@ -1,5 +1,6 @@
 import { formatBytes, formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
+import { myWordsSummaryText, parseMyWordsText } from "./my-words.ts";
 import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
 import {
   type VoiceNoteDraft,
@@ -16,6 +17,7 @@ import type {
   ModelInfoDto,
   QueueMode,
   SettingsDto,
+  WordMatchMode,
 } from "./types.ts";
 
 export interface PanelLogos {
@@ -26,7 +28,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help" | "listening" | "voice-notes";
+export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -78,6 +80,9 @@ export interface PanelUiState {
   voiceNotesOrderedByName?: boolean;
   voiceNotesParticipantCode?: string;
   voiceNoteFailures?: VoiceNoteFailure[];
+  myWordsText?: string;
+  myWordsOverrides?: Record<string, boolean>;
+  myWordsMode?: WordMatchMode;
 }
 
 export const MIC_TEST_VOICE_THRESHOLD = 0.03;
@@ -281,11 +286,10 @@ export function listeningSummaryText(settings: SettingsDto): string {
 
 export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {
   if (ui.firstRunDismissed || snapshot.recording.active || snapshot.jobs.length > 0) return false;
-  if (snapshot.settings.mic_setup_done && (!snapshot.bundled_both_ready || snapshot.settings.listening_setup_done)) {
-    return false;
-  }
-  if (snapshot.settings.mic_setup_done && !snapshot.bundled_both_ready) return false;
-  return true;
+  if (!snapshot.settings.mic_setup_done) return true;
+  if (snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) return true;
+  if (!snapshot.settings.my_words_setup_done) return true;
+  return false;
 }
 
 export function voiceRibbonSvg(seed: string, barCount = 16, className = "ribbon"): string {
@@ -507,10 +511,59 @@ function renderListeningPage(
     <p class="listen-foot">Both are already on this PC. Nothing is downloaded.</p>`;
 }
 
+function renderMyWordsPage(
+  snapshot: AppSnapshotDto,
+  ui: PanelUiState,
+  isFirstOpen: boolean,
+): string {
+  const s = snapshot.settings;
+  const raw = ui.myWordsText ?? (s.my_words ?? []).map((w) => w.text).join(", ");
+  const entries = parseMyWordsText(raw, ui.myWordsOverrides ?? {}, s.my_words ?? []);
+  const mode: WordMatchMode = ui.myWordsMode ?? s.word_match_mode ?? "auto";
+  const count = entries.length;
+  const saveLabel = count > 0 ? `Save ${count} word${count === 1 ? "" : "s"}` : "Save";
+
+  const tagsHtml =
+    entries.length > 0
+      ? entries
+          .map((e) => {
+            const key = e.text.toLowerCase();
+            const stateLabel = e.hidden ? "Hidden in saved files" : "Shown in saved files";
+            return `<button class="tag" type="button" data-action="toggle-my-word" data-key="${escapeHtml(key)}" aria-pressed="${e.hidden}" aria-label="${escapeHtml(e.text)}: ${stateLabel}. Press to change." title="${stateLabel}">${e.hidden ? icon("lock") : ""}${escapeHtml(e.text)}</button>`;
+          })
+          .join("")
+      : `<span class="my-words-quiet">No words yet</span>`;
+
+  return `${renderSheetHead("My words", isFirstOpen ? undefined : "back")}
+    <p class="my-words-sub">Paste your thesis title, places and names once. Talaris listens for them in every interview.</p>
+    <label class="my-words-label" for="my-words-input">Separate with commas or new lines (up to 60)</label>
+    <textarea id="my-words-input" class="my-words-input" data-field="my-words" spellcheck="false" placeholder="GCash, Brgy. San Roque, Ate Liwayway">${escapeHtml(raw)}</textarea>
+    <div class="my-words-tags" aria-label="Words found">${tagsHtml}</div>
+    <p class="my-words-hint">${icon("lock")} means the name becomes [name] in saved files. Press a word to change it.</p>
+    <div class="my-words-mode">
+      <span>A word that sounds like yours</span>
+      <div class="mode-toggle" role="group" aria-label="A word that sounds like yours">
+        <button type="button" class="seg-btn${mode === "hear" ? " seg-active" : ""}" data-action="set-my-words-mode" data-mode="hear" aria-pressed="${mode === "hear"}">Hear each one</button>
+        <button type="button" class="seg-btn${mode === "auto" ? " seg-active" : ""}" data-action="set-my-words-mode" data-mode="auto" aria-pressed="${mode === "auto"}">Change by itself</button>
+      </div>
+    </div>
+    <div class="my-words-actions">
+      <button type="button" class="btn btn-primary" data-action="save-my-words">${saveLabel}</button>
+      ${isFirstOpen ? `<button type="button" class="btn" data-action="skip-my-words">Later</button>` : ""}
+    </div>`;
+}
+
 function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: PanelLogos): string {
   if (isFirstRun(snapshot, ui)) {
     if (snapshot.settings.mic_setup_done && snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) {
       return renderListeningPage(snapshot, true);
+    }
+    if (
+      snapshot.settings.mic_setup_done &&
+      (!snapshot.bundled_both_ready || snapshot.settings.listening_setup_done) &&
+      !snapshot.settings.my_words_setup_done
+    ) {
+      return renderMyWordsPage(snapshot, ui, true);
     }
     const hasModel = Boolean(
       snapshot.bundled_speech_ready || ui.models.some((m) => m.installed),
@@ -841,6 +894,13 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
         <div class="grow">
           <span class="row-title">Listening</span>
           <span class="row-sub">${escapeHtml(listeningSummaryText(s))}</span>
+        </div>
+        <span class="row-chevron">${icon("chevron-right")}</span>
+      </button>
+      <button class="row" data-action="go-my-words">
+        <div class="grow">
+          <span class="row-title">My words</span>
+          <span class="row-sub">${escapeHtml(myWordsSummaryText(s))}</span>
         </div>
         <span class="row-chevron">${icon("chevron-right")}</span>
       </button>
@@ -1259,6 +1319,7 @@ export function renderPanelHtml(
     } else if (view === "set") inner = renderSettingsPage(snapshot, ui);
     else if (view === "models") inner = renderModelsPage(snapshot, ui);
     else if (view === "listening") inner = renderListeningPage(snapshot, false);
+    else if (view === "my-words") inner = renderMyWordsPage(snapshot, ui, false);
     else if (view === "storage") inner = renderStoragePage(snapshot, ui);
     else if (view === "help") inner = renderHelpPage(snapshot);
     else if (view === "voice-notes") inner = renderVoiceNotesPage(ui);

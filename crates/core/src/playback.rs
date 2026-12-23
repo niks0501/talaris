@@ -104,6 +104,7 @@ mod tests {
             next_highlight_id: 1,
             last_word: None,
             pending_moments: Vec::new(),
+            ..Review::default()
         };
         let at = review.boundary_ms(0).unwrap();
         assert_eq!(at, 4_500);

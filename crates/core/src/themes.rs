@@ -694,6 +694,7 @@ mod tests {
                 next_highlight_id: 2,
                 last_word: None,
                 pending_moments: Vec::new(),
+                ..Review::default()
             },
         }
     }

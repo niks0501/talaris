@@ -499,7 +499,7 @@ test("first open stays until microphone is tested or skipped, with bundled speec
   const doneSnap = makeSnapshot({
     jobs: [],
     bundled_speech_ready: true,
-    settings: { ...makeSnapshot().settings, mic_setup_done: true },
+    settings: { ...makeSnapshot().settings, mic_setup_done: true, my_words_setup_done: true },
   });
   const afterHtml = renderPanelHtml(doneSnap, makeUi());
   assert.doesNotMatch(afterHtml, /Welcome to Talaris/);

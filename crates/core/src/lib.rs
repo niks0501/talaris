@@ -12,6 +12,7 @@ pub mod job;
 pub mod manifest;
 pub mod marks;
 pub mod models;
+pub mod my_words;
 pub mod playback;
 pub mod recording;
 pub mod themes;

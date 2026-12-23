@@ -388,6 +388,7 @@ mod tests {
             next_highlight_id: 1,
             last_word: Some(9),
             pending_moments: Vec::new(),
+            ..Review::default()
         };
         let marks = vec![Mark {
             offset_ms: 4_200,

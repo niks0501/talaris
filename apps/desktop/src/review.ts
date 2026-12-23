@@ -447,11 +447,22 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
       ui.activePlayMs = playPositions.get(jobId) ?? 0;
       ui.activeTurnIndex = null;
     }
-    const detail = await api.getJobDetail(jobId);
+    let detail = await api.getJobDetail(jobId);
+    if (
+      snapshot?.settings.word_match_mode !== "hear" &&
+      detail.has_raw_transcript &&
+      (detail.word_matches?.some((m) => m.auto_safe) ?? false)
+    ) {
+      detail = await api.applyAutoWordMatches(jobId);
+    }
     ui.selectedJobId = jobId;
     ui.detail = detail;
     ui.view = "detail";
     ui.menu = null;
+    ui.matchIndex = 0;
+    ui.matchHeard = {};
+    ui.matchPlaying = false;
+    ui.matchResults = [];
     syncAiSelection();
     if (jumpToResume) {
       const targetTurn = resumeTurnIndex(detail);
@@ -546,8 +557,60 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "toggle-help") {
     ui.menu = null;
     ui.helpOpen = !ui.helpOpen;
-    if (ui.helpOpen) ui.aiOpen = false;
+    if (ui.helpOpen) {
+      ui.aiOpen = false;
+      ui.matchAsideOpen = false;
+    }
     render();
+    return;
+  }
+
+  if (action === "toggle-match-aside") {
+    ui.menu = null;
+    ui.matchAsideOpen = !ui.matchAsideOpen;
+    if (ui.matchAsideOpen) {
+      ui.aiOpen = false;
+      ui.helpOpen = false;
+      ui.matchIndex = 0;
+    }
+    render();
+    return;
+  }
+
+  if (action === "play-specific-match") {
+    const startMs = Number(el.dataset.startMs ?? "0");
+    const endMs = Number(el.dataset.endMs ?? "0");
+    if (ui.detail) {
+      await api.playWordMatch(ui.detail.job_id, startMs, endMs).catch((e) => showError(String(e)));
+    }
+    return;
+  }
+
+  if (action === "play-current-match") {
+    await playCurrentWordMatch();
+    return;
+  }
+
+  if (action === "accept-current-match") {
+    await acceptCurrentWordMatch();
+    return;
+  }
+
+  if (action === "refuse-current-match") {
+    await refuseCurrentWordMatch();
+    return;
+  }
+
+  if (action === "undo-word-match") {
+    const matchId = el.dataset.matchId;
+    if (matchId && ui.detail) {
+      try {
+        ui.detail = await api.undoAppliedWordMatch(ui.detail.job_id, matchId);
+        showToast({ message: "Original word restored.", iconName: "rotate-ccw" });
+      } catch (e) {
+        showError(String(e));
+      }
+    }
     return;
   }
 
@@ -1295,7 +1358,11 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "toggle-ai") {
     ui.menu = null;
     ui.aiOpen = !ui.aiOpen;
-    if (ui.aiOpen) syncAiSelection();
+    if (ui.aiOpen) {
+      ui.matchAsideOpen = false;
+      ui.helpOpen = false;
+      syncAiSelection();
+    }
     render();
     return;
   }
@@ -1439,6 +1506,55 @@ root.addEventListener("change", (ev) => {
   }
 });
 
+async function playCurrentWordMatch(): Promise<void> {
+  const matches = ui.detail?.word_matches ?? [];
+  if (!ui.detail || matches.length === 0) return;
+  const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
+  const cur = matches[idx];
+  const key = `${cur.entry.toLowerCase()}:${cur.first}-${cur.last}`;
+  ui.matchPlaying = true;
+  render();
+  try {
+    await api.playWordMatch(ui.detail.job_id, cur.start_ms, cur.end_ms);
+    ui.matchHeard = { ...(ui.matchHeard ?? {}), [key]: true };
+  } catch (e) {
+    showError(String(e));
+  } finally {
+    ui.matchPlaying = false;
+    render();
+  }
+}
+
+async function acceptCurrentWordMatch(): Promise<void> {
+  const matches = ui.detail?.word_matches ?? [];
+  if (!ui.detail || matches.length === 0) return;
+  const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
+  const cur = matches[idx];
+  try {
+    ui.detail = await api.applyWordMatch(ui.detail.job_id, cur.first, cur.last, cur.entry);
+    ui.matchResults = [...(ui.matchResults ?? []), { entry: cur.entry, text: cur.text, accepted: true }];
+    ui.matchIndex = Math.min(ui.matchIndex ?? 0, Math.max(0, (ui.detail.word_matches?.length ?? 1) - 1));
+    render();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
+async function refuseCurrentWordMatch(): Promise<void> {
+  const matches = ui.detail?.word_matches ?? [];
+  if (!ui.detail || matches.length === 0) return;
+  const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
+  const cur = matches[idx];
+  try {
+    ui.detail = await api.refuseWordMatch(ui.detail.job_id, cur.first, cur.last, cur.entry);
+    ui.matchResults = [...(ui.matchResults ?? []), { entry: cur.entry, text: cur.text, accepted: false }];
+    ui.matchIndex = Math.min(ui.matchIndex ?? 0, Math.max(0, (ui.detail.word_matches?.length ?? 1) - 1));
+    render();
+  } catch (e) {
+    showError(String(e));
+  }
+}
+
 root.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
 
@@ -1490,6 +1606,35 @@ root.addEventListener("keydown", (ev) => {
       return;
     }
     return;
+  }
+
+  if (
+    ui.matchAsideOpen &&
+    snapshot?.settings.word_match_mode === "hear" &&
+    (ui.detail?.word_matches?.length ?? 0) > 0 &&
+    !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+    !ev.ctrlKey &&
+    !ev.metaKey &&
+    !ev.altKey
+  ) {
+    const k = ev.key.toLowerCase();
+    const cur = ui.detail!.word_matches![Math.min(Math.max(0, ui.matchIndex ?? 0), ui.detail!.word_matches!.length - 1)];
+    const heard = Boolean(ui.matchHeard?.[`${cur.entry.toLowerCase()}:${cur.first}-${cur.last}`]);
+    if (k === " ") {
+      ev.preventDefault();
+      void playCurrentWordMatch();
+      return;
+    }
+    if (k === "n" && heard) {
+      ev.preventDefault();
+      void refuseCurrentWordMatch();
+      return;
+    }
+    if (k === "enter" && heard && target?.dataset.action !== "refuse-current-match" && target?.dataset.action !== "play-current-match") {
+      ev.preventDefault();
+      void acceptCurrentWordMatch();
+      return;
+    }
   }
 
   if (ev.key === "Enter" && target?.id === "rev-ai-redaction-input") {

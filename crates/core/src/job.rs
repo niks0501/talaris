@@ -60,6 +60,7 @@ pub fn transcribe_job(
     let chunk_dir = job_dir.join(CHUNK_DIR);
     fs::create_dir_all(&chunk_dir).at(&chunk_dir)?;
     // Chunks made with another model or language are not mixed with new ones.
+    // A resumed job keeps the prompt recorded when it first started.
     let resumable = manifest
         .transcription
         .filter(|t| t.model == engine.model() && t.language == engine.language());
@@ -67,6 +68,7 @@ pub fn transcribe_job(
         audio_sha256,
         model: engine.model(),
         language: engine.language(),
+        prompt: engine.prompt().map(str::to_string),
         chunks: plan_chunks(samples_to_ms(total)),
     });
     Manifest::update(job_dir, |m| m.transcription = Some(transcription.clone()))?;
