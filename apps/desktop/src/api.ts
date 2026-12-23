@@ -13,6 +13,9 @@ import type {
   ReplaceAudioResultDto,
   SettingsDto,
   SpeakerCodeEntryDto,
+  ThemeMutationResultDto,
+  ThemeTableDto,
+  ThemeUndoEntryDto,
 } from "./types";
 
 export const api = {
@@ -130,6 +133,27 @@ export const api = {
     invoke<JobDetailDto>("undo_fix", { jobId, fixIndex }),
   suggestLabels: (quoteText: string, existing: string[]) =>
     invoke<string[]>("suggest_labels", { quoteText, existing }),
+  getThemeTable: () => invoke<ThemeTableDto>("get_theme_table"),
+  moveThemeQuote: (
+    jobId: string,
+    highlightIndex: number,
+    highlightId: string | undefined,
+    from: string | null,
+    to: string | null,
+  ) =>
+    invoke<ThemeMutationResultDto>("move_theme_quote", {
+      jobId,
+      highlightIndex,
+      highlightId: highlightId ?? null,
+      from,
+      to,
+    }),
+  combineThemeRows: (from: string, into: string) =>
+    invoke<ThemeMutationResultDto>("combine_theme_rows", { from, into }),
+  renameThemeRow: (oldName: string, newName: string) =>
+    invoke<ThemeMutationResultDto>("rename_theme_row", { oldName, newName }),
+  restoreThemeLabels: (entries: ThemeUndoEntryDto[]) =>
+    invoke<ThemeTableDto>("restore_theme_labels", { entries }),
   playRange: (jobId: string, startMs: number, endMs: number) =>
     invoke<void>("play_range", { jobId, startMs, endMs }),
   replaceJobAudio: (jobId: string, srcPath: string) =>

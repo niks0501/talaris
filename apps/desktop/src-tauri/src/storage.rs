@@ -37,6 +37,7 @@ pub struct JobSummaryDto {
     pub mark_count: usize,
     pub highlight_count: usize,
     pub checked_highlight_count: usize,
+    pub has_locked_labelled_quote: bool,
     pub total_key_moments: usize,
     pub remaining_key_moments: usize,
     pub resume_word: Option<usize>,
@@ -427,11 +428,12 @@ pub fn list_jobs(
         let (
             highlight_count,
             checked_highlight_count,
+            has_locked_labelled_quote,
             total_key_moments,
             remaining_key_moments,
             resume_word,
         ) = if has_raw_transcript {
-            Review::load(&dir).map_or((0, 0, 0, 0, None), |r| {
+            Review::load(&dir).map_or((0, 0, false, 0, 0, None), |r| {
                 let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
                 let total = moments.len();
                 let remaining = moments
@@ -446,16 +448,21 @@ pub fn list_jobs(
                     ResumeTarget::KeyMoment(m) => m.first_word,
                     ResumeTarget::LastRead(idx) => idx,
                 });
+                let has_table_quote = r
+                    .highlights
+                    .iter()
+                    .any(|h| h.checked && !h.labels.is_empty());
                 (
                     r.highlights.len(),
                     r.highlights.iter().filter(|h| h.checked).count(),
+                    has_table_quote,
                     total,
                     remaining,
                     resume,
                 )
             })
         } else {
-            (0, 0, 0, 0, None)
+            (0, 0, false, 0, 0, None)
         };
         let (chunks_done, chunks_total) = manifest.transcription.as_ref().map_or((0, 0), |t| {
             (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
@@ -490,6 +497,7 @@ pub fn list_jobs(
                 mark_count,
                 highlight_count,
                 checked_highlight_count,
+                has_locked_labelled_quote,
                 total_key_moments,
                 remaining_key_moments,
                 resume_word,

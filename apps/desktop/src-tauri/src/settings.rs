@@ -33,6 +33,15 @@ pub enum FirstOpenListeningMode {
     None,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TableShape {
+    #[default]
+    Auto,
+    Stack,
+    Side,
+}
+
 impl From<QueueMode> for Mode {
     fn from(value: QueueMode) -> Self {
         match value {
@@ -80,6 +89,8 @@ pub struct Settings {
     pub my_words_setup_done: bool,
     #[serde(default)]
     pub word_match_mode: WordMatchMode,
+    #[serde(default)]
+    pub table_shape: TableShape,
 }
 
 impl Default for Settings {
@@ -105,6 +116,7 @@ impl Default for Settings {
             my_words: Vec::new(),
             my_words_setup_done: false,
             word_match_mode: WordMatchMode::Auto,
+            table_shape: TableShape::Auto,
         }
     }
 }

@@ -6,6 +6,8 @@ export type FirstOpenListeningMode = "minutes" | "none";
 
 export type WordMatchMode = "hear" | "auto";
 
+export type TableShape = "auto" | "stack" | "side";
+
 export interface MyWordEntryDto {
   text: string;
   hidden: boolean;
@@ -59,6 +61,7 @@ export interface SettingsDto {
   my_words?: MyWordEntryDto[];
   my_words_setup_done?: boolean;
   word_match_mode?: WordMatchMode;
+  table_shape?: TableShape;
 }
 
 export interface InputDeviceInfoDto {
@@ -106,6 +109,7 @@ export interface JobSummaryDto {
   mark_count: number;
   highlight_count: number;
   checked_highlight_count: number;
+  has_locked_labelled_quote?: boolean;
   total_key_moments?: number;
   remaining_key_moments?: number;
   resume_word?: number | null;
@@ -256,4 +260,63 @@ export interface CopyResultDto {
   ok: boolean;
   message: string;
   text: string;
+}
+
+export interface ThemeQuoteDto {
+  job_id: string;
+  interview_id: string;
+  interview_name: string;
+  highlight_index: number;
+  highlight_id: string;
+  first_word: number;
+  speaker_code: string;
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  note: string;
+  checked: boolean;
+  heard: boolean;
+  has_audio: boolean;
+  labels: string[];
+}
+
+export interface ThemeRowDto {
+  key: string;
+  name: string;
+  people_count: number;
+  quote_count: number;
+  quotes: ThemeQuoteDto[];
+}
+
+export interface LeftOutQuoteDto {
+  job_id: string;
+  interview_id: string;
+  interview_name: string;
+  highlight_index: number;
+  first_word: number;
+  speaker_code: string;
+  text: string;
+  labels: string[];
+}
+
+export interface ThemeTableDto {
+  rows: ThemeRowDto[];
+  people: string[];
+  left_out_count: number;
+  first_left_out: LeftOutQuoteDto | null;
+  left_out: LeftOutQuoteDto[];
+}
+
+export interface ThemeUndoEntryDto {
+  job_id: string;
+  interview_id: string;
+  highlight_id: string;
+  old_labels: string[];
+}
+
+export interface ThemeMutationResultDto {
+  table: ThemeTableDto;
+  undo: ThemeUndoEntryDto[];
+  joined_existing: boolean;
+  canonical_name: string;
 }
