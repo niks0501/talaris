@@ -512,6 +512,7 @@ pub fn select_model_for_settings(
 }
 
 /// Suggests More accurate only when its measured time for one hour is one hour or less.
+#[cfg(test)]
 pub fn suggested_listening_choice(accurate_seconds_per_hour: Option<u32>) -> ListeningChoice {
     match accurate_seconds_per_hour {
         Some(secs) if secs <= 3600 => ListeningChoice::Accurate,

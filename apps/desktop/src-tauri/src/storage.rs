@@ -116,21 +116,6 @@ pub struct BundledModelCheck {
     pub notice: Option<String>,
 }
 
-/// Returns the bundled benchmark WAV sample if shipped or overridden via env var.
-pub fn bundled_benchmark_sample_path(speech_dir: Option<&Path>) -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("TALARIS_BENCHMARK_SAMPLE")
-        && !custom.trim().is_empty()
-    {
-        let path = PathBuf::from(custom);
-        if path.is_file() && preflight_no_network(&path).is_ok() {
-            return Some(path);
-        }
-    }
-    let dir = speech_dir?;
-    let sample = dir.join("benchmark.wav");
-    (sample.is_file() && preflight_no_network(&sample).is_ok()).then_some(sample)
-}
-
 /// Verifies bundled Small and Large v3 Turbo q5_0 model files by SHA-256.
 /// A damaged file is named and does not block the other model.
 pub fn verify_bundled_models(models_dir: &Path, bundled_dir: Option<&Path>) -> BundledModelCheck {
