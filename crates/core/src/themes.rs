@@ -95,8 +95,7 @@ pub fn build_themes(interviews: &[InterviewData], excluded_ids: &[String]) -> Ve
             if !hl.checked || hl.labels.is_empty() {
                 continue;
             }
-            let Ok((text, code, _)) =
-                checked_passage(&interview.review, &interview.manifest, hl)
+            let Ok((text, code, _)) = checked_passage(&interview.review, &interview.manifest, hl)
             else {
                 continue;
             };
@@ -184,8 +183,7 @@ pub fn suggest_labels(
             if !hl.checked || hl.labels.is_empty() {
                 continue;
             }
-            let Ok((text, code, _)) =
-                checked_passage(&interview.review, &interview.manifest, hl)
+            let Ok((text, code, _)) = checked_passage(&interview.review, &interview.manifest, hl)
             else {
                 continue;
             };
@@ -631,9 +629,9 @@ fn unapproved_clash_outcome(
         .into_iter()
         .filter(|c| match c {
             Clash::InterviewId(_) => true,
-            Clash::ParticipantCode { code, .. } => !approved_codes
-                .iter()
-                .any(|a| a.eq_ignore_ascii_case(code)),
+            Clash::ParticipantCode { code, .. } => {
+                !approved_codes.iter().any(|a| a.eq_ignore_ascii_case(code))
+            }
         })
         .collect();
     if !unapproved.is_empty() {
@@ -732,8 +730,14 @@ mod tests {
         let known = vec!["Cost".into(), "Time lost".into(), "Safety First".into()];
 
         // Move to a theme used on another quote with different casing/symbols.
-        let u1 =
-            move_quote(&mut data.review, 0, Some("Cost"), Some("safety-first!"), &known).unwrap();
+        let u1 = move_quote(
+            &mut data.review,
+            0,
+            Some("Cost"),
+            Some("safety-first!"),
+            &known,
+        )
+        .unwrap();
         assert_eq!(
             data.review.highlights[0].labels,
             vec!["Safety First", "Time lost"]
@@ -742,9 +746,14 @@ mod tests {
         assert_eq!(data.review.words, words_before);
 
         // Move to a theme the quote already has: only removes `from`.
-        let u2 =
-            move_quote(&mut data.review, 0, Some("Safety First"), Some("time-lost!"), &known)
-                .unwrap();
+        let u2 = move_quote(
+            &mut data.review,
+            0,
+            Some("Safety First"),
+            Some("time-lost!"),
+            &known,
+        )
+        .unwrap();
         assert_eq!(data.review.highlights[0].labels, vec!["Time lost"]);
 
         // Add another theme (from = None) and remove down to empty.
@@ -809,10 +818,38 @@ mod tests {
     #[test]
     fn themes_mask_rank_ties_exclude_mutations_suggest_and_undo() {
         let mut interviews = vec![
-            sample_interview("INT-1", "1", "P01", &["fare", "Maria", "bus"], &["Alpha"], true),
-            sample_interview("INT-2", "1", "P02", &["fare", "price", "bus"], &["Beta"], true),
-            sample_interview("INT-3", "1", "P03", &["wait", "queue", "hour"], &["Beta"], true),
-            sample_interview("INT-4", "1", "P04", &["wait", "slow", "line"], &["Beta"], true),
+            sample_interview(
+                "INT-1",
+                "1",
+                "P01",
+                &["fare", "Maria", "bus"],
+                &["Alpha"],
+                true,
+            ),
+            sample_interview(
+                "INT-2",
+                "1",
+                "P02",
+                &["fare", "price", "bus"],
+                &["Beta"],
+                true,
+            ),
+            sample_interview(
+                "INT-3",
+                "1",
+                "P03",
+                &["wait", "queue", "hour"],
+                &["Beta"],
+                true,
+            ),
+            sample_interview(
+                "INT-4",
+                "1",
+                "P04",
+                &["wait", "slow", "line"],
+                &["Beta"],
+                true,
+            ),
             sample_interview("INT-5", "1", "P05", &["fare", "late"], &["Unlocked"], false),
         ];
         // Mask "Maria" in INT-1.
@@ -942,8 +979,7 @@ mod tests {
             last_export_format: None,
             transcription: None,
         };
-        let id_clash =
-            import_interview_folder(&src, &root, &[dup_id], &["P09".into()]).unwrap();
+        let id_clash = import_interview_folder(&src, &root, &[dup_id], &["P09".into()]).unwrap();
         assert!(matches!(id_clash, ImportOutcome::ClashDetected { .. }));
 
         // Unapproved code clash detected without writing.

@@ -639,7 +639,8 @@ impl Review {
                         carried_removed.extend(old_fx.removed_highlights);
                         remove_added_index(&mut added, idx);
                     }
-                    let remaining_len = max_end.saturating_sub(min_first.min(abs_old_start))
+                    let remaining_len = max_end
+                        .saturating_sub(min_first.min(abs_old_start))
                         .saturating_sub(old_len);
                     fix_pos = min_first.min(abs_old_start);
                     if remaining_len > 0 {
@@ -741,7 +742,11 @@ impl Review {
                     let delta = new_len as isize - old_len as isize;
                     let shifted_end = (max_end as isize + delta).max(0) as usize;
                     let fix_first = min_first.min(abs_old_start);
-                    (fix_first, shifted_end.saturating_sub(1).max(fix_first), orig_was)
+                    (
+                        fix_first,
+                        shifted_end.saturating_sub(1).max(fix_first),
+                        orig_was,
+                    )
                 } else {
                     let was = if old_len > 0 {
                         self.words[abs_old_start..abs_old_end].to_vec()
@@ -769,6 +774,7 @@ impl Review {
         }
         added.sort_unstable();
         added.dedup();
+        added.sort_by_key(|&i| self.fixes[i].first);
         Ok(added)
     }
 
@@ -1086,10 +1092,7 @@ fn diff_hunks(old: &[Word], new: &[&str]) -> Vec<Hunk> {
     }
     let mut old_end = old.len();
     let mut new_end = new.len();
-    while old_end > prefix
-        && new_end > prefix
-        && old[old_end - 1].text == new[new_end - 1]
-    {
+    while old_end > prefix && new_end > prefix && old[old_end - 1].text == new[new_end - 1] {
         old_end -= 1;
         new_end -= 1;
     }
@@ -1442,19 +1445,29 @@ mod tests {
         // Prepend to speaker 2's line (starting at index 2); adjacent speaker-1 quote stays locked.
         let s1_hl = review.add_highlight(0, 1).unwrap();
         review.set_checked(s1_hl, true).unwrap();
-        let ins = review.replace_words(2, 5, "Well my fellow Americans, ask").unwrap();
+        let ins = review
+            .replace_words(2, 5, "Well my fellow Americans, ask")
+            .unwrap();
         assert_eq!(review.words[2].speaker.as_deref(), Some("2"));
         assert!(!review.highlights[hl].checked);
         assert!(!review.highlights[hl].heard);
         assert_eq!(review.highlights[hl].first, 2);
         assert!(review.highlights[s1_hl].checked);
-        assert_eq!((review.highlights[s1_hl].first, review.highlights[s1_hl].last), (0, 1));
+        assert_eq!(
+            (
+                review.highlights[s1_hl].first,
+                review.highlights[s1_hl].last
+            ),
+            (0, 1)
+        );
         review.undo_fix(ins[0]).unwrap();
         assert_eq!(review.words[2].text, orig_my.text);
 
         // Edit A -> B then B -> C: Undo must restore original A.
         assert!(review.replace_words(2, 4, "   ").is_err());
-        review.replace_words(2, 4, "your fellow Americans,").unwrap();
+        review
+            .replace_words(2, 4, "your fellow Americans,")
+            .unwrap();
         let f2 = review.replace_words(2, 4, "our fellow Americans,").unwrap();
         assert_eq!(review.fixes.len(), 1);
         assert_eq!(review.fixes[0].was[0].text, "my");
@@ -1497,7 +1510,10 @@ mod tests {
         review.undo_fix(del[0]).unwrap();
         assert_eq!(review.highlights.len(), 2);
         assert_eq!(
-            (review.highlights[anchor_hl].first, review.highlights[anchor_hl].last),
+            (
+                review.highlights[anchor_hl].first,
+                review.highlights[anchor_hl].last
+            ),
             (0, 0)
         );
         assert!(review.highlights[anchor_hl].checked);
@@ -1557,7 +1573,9 @@ mod tests {
     fn two_separate_fixes_in_one_line_stay_separate() {
         let mut review = jfk();
         let orig_my = review.words[2].clone();
-        review.replace_words(0, 4, "First so, my fellow Americans,").unwrap();
+        review
+            .replace_words(0, 4, "First so, my fellow Americans,")
+            .unwrap();
         let added = review
             .replace_words(0, 4, "Second so, my dear Americans,")
             .unwrap();

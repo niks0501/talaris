@@ -279,9 +279,10 @@ pub fn resume_point(
     last_word: Option<usize>,
 ) -> Option<ResumeTarget> {
     for moment in moments {
-        let locked = review.highlights.iter().any(|hl| {
-            hl.checked && hl.first <= moment.first_word && hl.last >= moment.last_word
-        });
+        let locked = review
+            .highlights
+            .iter()
+            .any(|hl| hl.checked && hl.first <= moment.first_word && hl.last >= moment.last_word);
         if !locked {
             return Some(ResumeTarget::KeyMoment(moment.clone()));
         }
@@ -428,7 +429,10 @@ mod tests {
         );
         let full = review.add_highlight(1, 4).unwrap();
         review.set_checked(full, true).unwrap();
-        assert_eq!(resume_point(&review, &moments, Some(5)), Some(ResumeTarget::LastRead(5)));
+        assert_eq!(
+            resume_point(&review, &moments, Some(5)),
+            Some(ResumeTarget::LastRead(5))
+        );
     }
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives
