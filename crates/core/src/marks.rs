@@ -259,18 +259,27 @@ fn reconcile_key_moments(
                 current_score.min(pm.score.unwrap_or(f32::INFINITY))
             };
             let saved_score = if locked { None } else { pm.score };
-            unclear_candidates.push((
-                rank_score,
-                last_word - first_word + 1,
-                KeyMoment {
-                    turn_index,
-                    first_word,
-                    last_word,
-                    time_ms,
-                    source: MomentKind::Unclear,
-                },
-                saved_score,
-            ));
+            // Reconcile identical spans in place so a saved original wins before
+            // Lock and a fresh duplicate cannot restore retired priority after Lock.
+            if let Some(existing) = unclear_candidates.iter_mut().find(|(_, _, m, _)| {
+                m.turn_index == turn_index && m.first_word == first_word && m.last_word == last_word
+            }) {
+                existing.0 = existing.0.min(rank_score);
+                existing.3 = saved_score;
+            } else {
+                unclear_candidates.push((
+                    rank_score,
+                    last_word - first_word + 1,
+                    KeyMoment {
+                        turn_index,
+                        first_word,
+                        last_word,
+                        time_ms,
+                        source: MomentKind::Unclear,
+                    },
+                    saved_score,
+                ));
+            }
         }
     }
     unclear_candidates.sort_by(|a, b| {
@@ -556,37 +565,40 @@ mod tests {
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(review.pending_moments[0].score, Some(0.05));
 
-        review.replace_words(0, 2, "clear words now").unwrap();
-        assert!(review.words[0..=2].iter().all(|w| w.p.is_none()));
+        // Single-word [inaudible] creates an identical fresh candidate tying on
+        // score 0.0, length 1 and time; saved original 0.05 must still win.
+        review.replace_words(0, 2, "[inaudible]").unwrap();
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
-        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+        review.replace_words(0, 0, "clear").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
         assert_eq!(
             (
                 review.pending_moments[0].first,
                 review.pending_moments[0].last
             ),
-            (0, 2)
+            (0, 0)
         );
-        assert_eq!(review.pending_moments[0].score, Some(0.05));
 
         let moments = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert!(matches!(
             resume_point(&review, &moments, None),
-            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 0 && m.last_word == 2
+            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 0 && m.last_word == 0
         ));
 
         // Once Lock covers the whole corrected passage, its old priority drops
         // so turn 12 takes its place and Continue advances to turn 1.
-        let hl = review.add_highlight(0, 2).unwrap();
+        let hl = review.add_highlight(0, 0).unwrap();
         review.set_checked(hl, true).unwrap();
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(review.pending_moments.len(), 12);
         assert!(!review.pending_moments.iter().any(|pm| pm.first == 0));
-        assert!(review.pending_moments.iter().any(|pm| pm.first == 36));
+        assert!(review.pending_moments.iter().any(|pm| pm.first == 34));
         let after_lock = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert!(matches!(
             resume_point(&review, &after_lock, None),
-            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 3 && m.last_word == 5
+            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 3
         ));
     }
 }
