@@ -485,7 +485,7 @@ impl Review {
             .into_iter()
             .filter(|m| m.auto_safe)
             .collect();
-        safe.sort_by(|a, b| b.first.cmp(&a.first));
+        safe.sort_by_key(|a| std::cmp::Reverse(a.first));
         let mut applied = 0usize;
         for m in safe {
             let entry_len = m.entry.split_whitespace().count();

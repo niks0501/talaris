@@ -92,9 +92,7 @@ pub fn starts_with_title(entry: &str) -> bool {
         return false;
     }
     let first = trimmed.split_whitespace().next().unwrap_or("");
-    let normalized = first
-        .trim_end_matches(|c: char| matches!(c, '.' | ',' | ':' | ';'))
-        .to_lowercase();
+    let normalized = first.trim_end_matches(['.', ',', ':', ';']).to_lowercase();
     TITLE_PREFIXES.contains(&normalized.as_str())
 }
 
@@ -106,7 +104,7 @@ pub fn parse_my_words(raw: &str, existing: &[MyWordEntry]) -> Vec<MyWordEntry> {
     let mut out = Vec::new();
     let mut seen_lower = std::collections::HashSet::new();
 
-    for piece in raw.split(|c| matches!(c, ',' | ';' | '\n' | '\r')) {
+    for piece in raw.split([',', ';', '\n', '\r']) {
         let trimmed = piece.split_whitespace().collect::<Vec<_>>().join(" ");
         if trimmed.is_empty() {
             continue;
@@ -232,17 +230,11 @@ pub fn sound_key(raw: &str) -> String {
     let lowered: String = raw
         .to_lowercase()
         .replace('ñ', "n")
-        .replace('á', "a")
-        .replace('à', "a")
-        .replace('â', "a")
-        .replace('é', "e")
-        .replace('è', "e")
-        .replace('í', "i")
-        .replace('ì', "i")
-        .replace('ó', "o")
-        .replace('ò', "o")
-        .replace('ú', "u")
-        .replace('ù', "u");
+        .replace(['á', 'à', 'â'], "a")
+        .replace(['é', 'è'], "e")
+        .replace(['í', 'ì'], "i")
+        .replace(['ó', 'ò'], "o")
+        .replace(['ú', 'ù'], "u");
 
     // Expand common Filipino abbreviations word by word before stripping spaces.
     let expanded = lowered
@@ -295,7 +287,7 @@ pub fn sound_key(raw: &str) -> String {
                 continue;
             }
         };
-        if mapped.chars().last() != Some(ch) {
+        if !mapped.ends_with(ch) {
             mapped.push(ch);
         }
         i += 1;
@@ -341,7 +333,7 @@ fn max_distance_for(key_len: usize) -> usize {
     } else if key_len <= 6 {
         2
     } else {
-        (key_len / 3).max(2).min(5)
+        (key_len / 3).clamp(2, 5)
     }
 }
 
@@ -519,7 +511,7 @@ pub fn find_word_matches(
     }
 
     // Return in reading order for the student.
-    selected.sort_by(|a, b| a.first.cmp(&b.first));
+    selected.sort_by_key(|a| a.first);
     selected
 }
 
