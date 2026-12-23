@@ -156,11 +156,22 @@ fn unclear_span(turn: &Turn<'_>, threshold: f32) -> Option<(f32, u64, usize, usi
 /// unclear candidates in one pass, enforcing at most one moment per turn and
 /// at most 12 unclear spots total.
 pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMoment> {
+    reconcile_key_moments(review, marks, threshold)
+        .into_iter()
+        .map(|(m, _)| m)
+        .collect()
+}
+
+fn reconcile_key_moments(
+    review: &Review,
+    marks: &[Mark],
+    threshold: f32,
+) -> Vec<(KeyMoment, Option<f32>)> {
     let turns = review.turns();
     if turns.is_empty() {
         return Vec::new();
     }
-    let mut moments = Vec::new();
+    let mut moments: Vec<(KeyMoment, Option<f32>)> = Vec::new();
     let mut used_turns = BTreeSet::new();
     let mut unclear_count = 0usize;
 
@@ -170,13 +181,16 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
         if let Some(turn_index) = turn_at_ms(&turns, target_ms) {
             let turn = &turns[turn_index];
             used_turns.insert(turn_index);
-            moments.push(KeyMoment {
-                turn_index,
-                first_word: turn.first,
-                last_word: turn.first + turn.words.len() - 1,
-                time_ms: mark.offset_ms,
-                source: MomentKind::Marked,
-            });
+            moments.push((
+                KeyMoment {
+                    turn_index,
+                    first_word: turn.first,
+                    last_word: turn.first + turn.words.len() - 1,
+                    time_ms: mark.offset_ms,
+                    source: MomentKind::Marked,
+                },
+                None,
+            ));
         }
     }
 
@@ -220,7 +234,7 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
                 .words
                 .get(first_word)
                 .map_or(pm.time_ms, |w| w.start_ms);
-            let score = review.words[first_word..=last_word]
+            let current_score = review.words[first_word..=last_word]
                 .iter()
                 .map(|w| {
                     if is_inaudible_word(&w.text) {
@@ -230,6 +244,9 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
                     }
                 })
                 .fold(f32::INFINITY, f32::min);
+            // Keep the saved original confidence score until Lock so replacing
+            // every word of a pending moment does not evict it behind fresh runs.
+            let score = current_score.min(pm.score.unwrap_or(f32::INFINITY));
             unclear_candidates.push((
                 score,
                 last_word - first_word + 1,
@@ -248,20 +265,21 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
             .then_with(|| b.1.cmp(&a.1))
             .then_with(|| a.2.time_ms.cmp(&b.2.time_ms))
     });
-    for (_, _, moment) in unclear_candidates {
+    for (score, _, moment) in unclear_candidates {
         if unclear_count >= MAX_UNCLEAR_SPOTS {
             break;
         }
         if used_turns.insert(moment.turn_index) {
             unclear_count += 1;
-            moments.push(moment);
+            let saved_score = if score.is_finite() { Some(score) } else { None };
+            moments.push((moment, saved_score));
         }
     }
 
     moments.sort_by(|a, b| {
-        a.time_ms
-            .cmp(&b.time_ms)
-            .then_with(|| a.turn_index.cmp(&b.turn_index))
+        a.0.time_ms
+            .cmp(&b.0.time_ms)
+            .then_with(|| a.0.turn_index.cmp(&b.0.turn_index))
     });
     moments
 }
@@ -269,15 +287,16 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
 /// Persists reconciled unclear moments into `review.pending_moments`.
 /// Live marks are always derived from `marks.json`.
 pub fn sync_pending_moments(review: &mut Review, marks: &[Mark], threshold: f32) {
-    let reconciled = key_moments(review, marks, threshold);
+    let reconciled = reconcile_key_moments(review, marks, threshold);
     review.pending_moments = reconciled
         .into_iter()
-        .filter(|m| m.source == MomentKind::Unclear)
-        .map(|m| PendingMoment {
+        .filter(|(m, _)| m.source == MomentKind::Unclear)
+        .map(|(m, score)| PendingMoment {
             first: m.first_word,
             last: m.last_word,
             time_ms: m.time_ms,
             source: m.source,
+            score,
         })
         .collect();
 }
@@ -491,5 +510,53 @@ mod tests {
         };
         assert!(review.words.iter().any(|w| w.p.is_some()));
         assert!(key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD).is_empty());
+    }
+
+    /// Intent: replacing every word of a pending unclear moment keeps its saved
+    /// original confidence score until Lock so 12 fresh candidates cannot evict it.
+    #[test]
+    fn fully_corrected_pending_moment_keeps_original_score_until_lock() {
+        let mut words = vec![
+            make_word("mumble", 0, 200, 0, Some(0.05)),
+            make_word("blur", 200, 400, 0, Some(0.10)),
+            make_word("fade", 400, 600, 0, Some(0.15)),
+        ];
+        for t in 1..=12 {
+            let base = t as u64 * 2000;
+            words.push(make_word("a", base, base + 200, t, Some(0.30)));
+            words.push(make_word("b", base + 200, base + 400, t, Some(0.30)));
+            words.push(make_word("c", base + 400, base + 600, t, Some(0.30)));
+        }
+        let mut review = Review {
+            words,
+            ..Review::default()
+        };
+        for t in 0..=12 {
+            let spk = if t % 2 == 0 { "S1" } else { "S2" };
+            review.assign_speaker(t * 3, t * 3 + 2, Some(spk)).unwrap();
+        }
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+
+        // Replace all three words of turn 0 so all probabilities become None.
+        review.replace_words(0, 2, "clear words now").unwrap();
+        assert!(review.words[0..=2].iter().all(|w| w.p.is_none()));
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last
+            ),
+            (0, 2)
+        );
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+
+        let moments = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert!(matches!(
+            resume_point(&review, &moments, None),
+            Some(ResumeTarget::KeyMoment(m)) if m.first_word == 0 && m.last_word == 2
+        ));
     }
 }

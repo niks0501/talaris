@@ -113,12 +113,16 @@ pub struct Fix {
 }
 
 /// A key moment span persisted across word edits and reloads until locked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingMoment {
     pub first: usize,
     pub last: usize,
     pub time_ms: u64,
     pub source: MomentKind,
+    /// Original lowest confidence score preserved until Lock so fully corrected
+    /// passages keep their ranking instead of falling behind newer candidates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
 }
 
 /// Words that belong together: one speaker's run, or one unlabelled phrase.
@@ -786,6 +790,7 @@ impl Review {
                                 last: ml,
                                 time_ms: pm.time_ms,
                                 source: pm.source,
+                                score: pm.score,
                             };
                             if pm.first >= abs_old_start && pm.last < abs_old_end {
                                 carried_pending.push(mapped);
