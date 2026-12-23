@@ -1094,13 +1094,7 @@ impl Review {
         }
         for (at, hl) in &fix.removed_highlights {
             if let Some((_, existing)) = self.highlight_by_id_mut(&hl.id) {
-                existing.first = existing.first.min(hl.first);
-                existing.last = existing.last.max(hl.last);
-                existing.hidden.extend(hl.hidden.iter().copied());
-                existing.hidden.sort_unstable();
-                existing.hidden.dedup();
-                existing.checked = false;
-                existing.heard = false;
+                merge_highlight_fragment(existing, hl.first, hl.last, &hl.hidden);
             } else {
                 let pos = (*at).min(self.highlights.len());
                 self.highlights.insert(pos, hl.clone());
@@ -1108,52 +1102,47 @@ impl Review {
         }
         for saved in &fix.saved_highlights {
             if let Some((_, hl)) = self.highlight_by_id_mut(&saved.id) {
-                hl.first = hl.first.min(saved.first);
-                hl.last = hl.last.max(saved.last);
-                // Merge restored masks with any newer masks added after deletion
-                // so Undo never exposes a newly hidden word.
-                hl.hidden.extend(saved.hidden.iter().copied());
-                hl.hidden.sort_unstable();
-                hl.hidden.dedup();
-                hl.checked = false;
-                hl.heard = false;
+                merge_highlight_fragment(hl, saved.first, saved.last, &saved.hidden);
             } else {
                 // Quote is still held as a removed fragment in another remaining fix;
-                // reconcile this restored fragment into it so later Undo keeps both.
-                for other in &mut self.fixes {
-                    if let Some((_, rem)) = other
+                // immediately activate this restored fragment with the held quote's
+                // metadata so its hidden words stay masked between individual Undos.
+                let held = self.fixes.iter().find_map(|other| {
+                    other
                         .removed_highlights
-                        .iter_mut()
+                        .iter()
                         .find(|(_, hl)| hl.id == saved.id)
-                    {
-                        rem.first = rem.first.min(saved.first);
-                        rem.last = rem.last.max(saved.last);
-                        rem.hidden.extend(saved.hidden.iter().copied());
-                        rem.hidden.sort_unstable();
-                        rem.hidden.dedup();
-                        rem.checked = false;
-                        rem.heard = false;
-                        break;
-                    }
+                });
+                if let Some((at, rem)) = held {
+                    let max_idx = self.words.len().saturating_sub(1);
+                    let first = saved.first.min(max_idx);
+                    let last = saved.last.min(max_idx).max(first);
+                    let hidden: Vec<usize> = saved
+                        .hidden
+                        .iter()
+                        .copied()
+                        .filter(|&h| h < self.words.len())
+                        .collect();
+                    let active = Highlight {
+                        id: rem.id.clone(),
+                        first,
+                        last,
+                        checked: false,
+                        heard: false,
+                        labels: rem.labels.clone(),
+                        note: rem.note.clone(),
+                        hidden,
+                    };
+                    let pos = (*at).min(self.highlights.len());
+                    self.highlights.insert(pos, active);
                 }
             }
         }
-        self.pending_moments
-            .extend(fix.removed_pending.iter().cloned());
+        for pm in &fix.removed_pending {
+            merge_pending_fragment(&mut self.pending_moments, pm);
+        }
         for saved in &fix.saved_pending {
-            if let Some(existing) = self
-                .pending_moments
-                .iter_mut()
-                .find(|pm| pm.time_ms == saved.time_ms && pm.source == saved.source)
-            {
-                existing.first = existing.first.min(saved.first);
-                existing.last = existing.last.max(saved.last);
-                if existing.score.is_none() {
-                    existing.score = saved.score;
-                }
-            } else {
-                self.pending_moments.push(saved.clone());
-            }
+            merge_pending_fragment(&mut self.pending_moments, saved);
         }
         Ok(fix)
     }
@@ -1591,6 +1580,33 @@ fn fix_end_exclusive(fx: &Fix) -> usize {
         fx.first
     } else {
         fx.last + 1
+    }
+}
+
+fn merge_highlight_fragment(target: &mut Highlight, first: usize, last: usize, hidden: &[usize]) {
+    target.first = target.first.min(first);
+    target.last = target.last.max(last);
+    // Merge restored masks with any newer masks added after deletion
+    // so Undo never exposes a newly hidden word.
+    target.hidden.extend(hidden.iter().copied());
+    target.hidden.sort_unstable();
+    target.hidden.dedup();
+    target.checked = false;
+    target.heard = false;
+}
+
+fn merge_pending_fragment(moments: &mut Vec<PendingMoment>, incoming: &PendingMoment) {
+    if let Some(existing) = moments
+        .iter_mut()
+        .find(|pm| pm.time_ms == incoming.time_ms && pm.source == incoming.source)
+    {
+        existing.first = existing.first.min(incoming.first);
+        existing.last = existing.last.max(incoming.last);
+        if existing.score.is_none() {
+            existing.score = incoming.score;
+        }
+    } else {
+        moments.push(incoming.clone());
     }
 }
 
@@ -2525,6 +2541,7 @@ mod tests {
         let del_b = bc.replace_words(0, 3, "And my fellow").unwrap();
         let _del_c = bc.replace_words(0, 2, "And fellow").unwrap();
         bc.undo_fix(del_b[0]).unwrap();
+        assert_eq!(bc.masked_words()[1].text, "[name]");
         bc.undo_fix(0).unwrap();
         assert_eq!(bc.words, orig);
         assert_eq!((bc.highlights[0].first, bc.highlights[0].last), (1, 2));
@@ -2558,6 +2575,27 @@ mod tests {
         assert_eq!((comb.highlights[0].first, comb.highlights[0].last), (1, 2));
         assert_eq!(comb.masked_words()[1].text, "[name]");
         assert_eq!(comb.masked_words()[2].text, "my");
+
+        // r26: pending fragment reconciliation when B and C are deleted separately
+        // and undone B then C leaves one combined pending moment covering B C.
+        let mut pend = jfk();
+        pend.words.truncate(4);
+        pend.pending_moments.push(PendingMoment {
+            first: 1,
+            last: 2,
+            time_ms: pend.words[1].start_ms,
+            source: MomentKind::Unclear,
+            score: Some(0.2),
+        });
+        let pdel_b = pend.replace_words(0, 3, "And my fellow").unwrap();
+        let _pdel_c = pend.replace_words(0, 2, "And fellow").unwrap();
+        pend.undo_fix(pdel_b[0]).unwrap();
+        pend.undo_fix(0).unwrap();
+        assert_eq!(pend.pending_moments.len(), 1);
+        assert_eq!(
+            (pend.pending_moments[0].first, pend.pending_moments[0].last),
+            (1, 2)
+        );
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
