@@ -1069,11 +1069,14 @@ impl Review {
                 let old_len = fix.last - fix.first + 1;
                 let new_len = fix.was.len();
                 if new_len == 0 {
-                    // Undoing an insertion removes any quote covering only those words
-                    // rather than clamping it onto an unrelated neighbor.
+                    // Undoing an insertion removes any quote or pending moment
+                    // covering only those words rather than clamping it onto an
+                    // unrelated neighbor.
                     let end = fix.last + 1;
                     self.highlights
                         .retain(|hl| !(hl.first >= fix.first && hl.last < end));
+                    self.pending_moments
+                        .retain(|pm| !(pm.first >= fix.first && pm.last < end));
                 }
                 self.words.splice(fix.first..=fix.last, fix.was.clone());
                 self.shift_after_splice(
@@ -1133,10 +1136,10 @@ impl Review {
             }
         }
         for pm in &fix.removed_pending {
-            merge_pending_fragment(&mut self.pending_moments, pm);
+            merge_pending_fragment(&mut self.pending_moments, pm, &self.words);
         }
         for saved in &fix.saved_pending {
-            merge_pending_fragment(&mut self.pending_moments, saved);
+            merge_pending_fragment(&mut self.pending_moments, saved, &self.words);
         }
         Ok(fix)
     }
@@ -1589,9 +1592,29 @@ fn merge_highlight_fragment(target: &mut Highlight, first: usize, last: usize, h
     target.heard = false;
 }
 
-fn merge_pending_fragment(moments: &mut Vec<PendingMoment>, incoming: &PendingMoment) {
+fn same_turn(words: &[Word], a: usize, b: usize) -> bool {
+    let (lo, hi) = (a.min(b), a.max(b));
+    if hi >= words.len() {
+        return false;
+    }
+    words[lo..=hi].windows(2).all(|pair| {
+        pair[0].speaker == pair[1].speaker
+            && (pair[0].speaker.is_some() || pair[0].segment == pair[1].segment)
+    })
+}
+
+fn merge_pending_fragment(
+    moments: &mut Vec<PendingMoment>,
+    incoming: &PendingMoment,
+    words: &[Word],
+) {
     if let Some(existing) = moments.iter_mut().find(|pm| {
         pm.source == incoming.source
+            && same_turn(
+                words,
+                pm.first.min(incoming.first),
+                pm.last.max(incoming.last),
+            )
             && (pm.time_ms == incoming.time_ms
                 || (pm.last.saturating_add(1) >= incoming.first
                     && incoming.last.saturating_add(1) >= pm.first))
@@ -1599,9 +1622,11 @@ fn merge_pending_fragment(moments: &mut Vec<PendingMoment>, incoming: &PendingMo
         existing.first = existing.first.min(incoming.first);
         existing.last = existing.last.max(incoming.last);
         existing.time_ms = existing.time_ms.min(incoming.time_ms);
-        if existing.score.is_none() {
-            existing.score = incoming.score;
-        }
+        existing.score = match (existing.score, incoming.score) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
     } else {
         moments.push(incoming.clone());
     }
@@ -2573,7 +2598,8 @@ mod tests {
         assert_eq!(comb.masked_words()[1].text, "[name]");
         assert_eq!(comb.masked_words()[2].text, "my");
 
-        // r26: pending fragment reconciliation across sync between deletions.
+        // r26: sync shifts a surviving fragment's playback time to C's start,
+        // so reconciliation matches adjacent fragments within the same turn.
         let mut pend = jfk();
         pend.words.truncate(4);
         pend.pending_moments.push(PendingMoment {
@@ -2603,8 +2629,8 @@ mod tests {
             Some(crate::marks::ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 2
         ));
 
-        // r27: quote B C D with only D hidden in A B C D, delete B, C, A separately,
-        // and undo combined: only D (index 3) stays masked, not C (index 2).
+        // r27: older snapshots must translate a surviving mask past a later
+        // tied deletion so D stays hidden instead of spilling onto C.
         let mut r27 = jfk();
         r27.words.truncate(4);
         let orig_r27 = r27.words.clone();
@@ -2619,6 +2645,39 @@ mod tests {
         assert_eq!(r27.masked_words()[1].text, "so,");
         assert_eq!(r27.masked_words()[2].text, "my");
         assert_eq!(r27.masked_words()[3].text, "[name]");
+    }
+
+    /// Intent: undoing an inserted `[inaudible]` marker discards its pending
+    /// moment instead of clamping it onto a clear neighbor word.
+    #[test]
+    fn cancelled_insertion_discards_pending_moment_and_falls_back() {
+        let mut review = jfk();
+        review.words.truncate(2);
+        review.last_word = Some(1);
+        for w in &mut review.words {
+            w.p = Some(0.95);
+        }
+        let ins = review.replace_words(0, 1, "And [inaudible] so,").unwrap();
+        assert_eq!(ins.len(), 1);
+        crate::marks::sync_pending_moments(
+            &mut review,
+            &[],
+            crate::marks::DEFAULT_UNCLEAR_THRESHOLD,
+        );
+        assert_eq!(review.pending_moments.len(), 1);
+        review.undo_fix(ins[0]).unwrap();
+        crate::marks::sync_pending_moments(
+            &mut review,
+            &[],
+            crate::marks::DEFAULT_UNCLEAR_THRESHOLD,
+        );
+        assert!(review.pending_moments.is_empty());
+        let moments =
+            crate::marks::key_moments(&review, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(
+            crate::marks::resume_point(&review, &moments, None),
+            Some(crate::marks::ResumeTarget::LastRead(1))
+        );
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {

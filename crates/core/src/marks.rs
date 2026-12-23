@@ -605,4 +605,63 @@ mod tests {
             Some(ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 3
         ));
     }
+
+    /// Intent: undoing a deleted unclear passage leaves an adjacent speaker's
+    /// pending moment separate so neither passage loses its own score.
+    #[test]
+    fn restored_pending_fragment_does_not_merge_across_speakers() {
+        let mut words = vec![
+            make_word("lead", 0, 100, 0, Some(0.95)),
+            make_word("mumble", 100, 250, 0, Some(0.05)),
+            make_word("blur", 250, 400, 0, Some(0.10)),
+            make_word("fade", 400, 550, 0, Some(0.15)),
+        ];
+        for t in 1..=12 {
+            let base = t as u64 * 2000;
+            words.push(make_word("a", base, base + 200, t, Some(0.30)));
+            words.push(make_word("b", base + 200, base + 400, t, Some(0.30)));
+            words.push(make_word("c", base + 400, base + 600, t, Some(0.30)));
+        }
+        let mut review = Review {
+            words,
+            ..Review::default()
+        };
+        review.assign_speaker(0, 3, Some("S1")).unwrap();
+        for t in 1..=12 {
+            let spk = if t % 2 == 0 { "S1" } else { "S2" };
+            let start = 4 + (t - 1) * 3;
+            review.assign_speaker(start, start + 2, Some(spk)).unwrap();
+        }
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+        assert_eq!(review.pending_moments[1].score, Some(0.30));
+
+        let del = review.replace_words(0, 3, "lead").unwrap();
+        review.undo_fix(del[0]).unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(
+            (
+                review.pending_moments[0].first,
+                review.pending_moments[0].last,
+                review.pending_moments[0].score
+            ),
+            (1, 3, Some(0.05))
+        );
+        assert_eq!(
+            (
+                review.pending_moments[1].first,
+                review.pending_moments[1].last,
+                review.pending_moments[1].score
+            ),
+            (4, 6, Some(0.30))
+        );
+
+        review.replace_words(1, 3, "clear").unwrap();
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(review.pending_moments.len(), 12);
+        assert_eq!(review.pending_moments[0].first, 1);
+        assert_eq!(review.pending_moments[0].score, Some(0.05));
+    }
 }
