@@ -806,7 +806,7 @@ impl Review {
                 self.pending_moments = kept_pending;
 
                 self.words.drain(abs_old_start..abs_old_end);
-                self.shift_after_splice(abs_old_start, old_len, 0, first, line_last, false);
+                self.shift_after_splice(abs_old_start, old_len, 0, first, line_last, None);
                 line_last = line_last.saturating_sub(old_len);
 
                 // A canceled insertion leaves zero original words: drop the fix
@@ -886,7 +886,7 @@ impl Review {
                 };
 
                 self.words.splice(abs_old_start..abs_old_end, replacement);
-                self.shift_after_splice(abs_old_start, old_len, new_len, first, line_last, false);
+                self.shift_after_splice(abs_old_start, old_len, new_len, first, line_last, None);
                 line_last =
                     (line_last as isize + new_len as isize - old_len as isize).max(0) as usize;
                 let fix = Fix {
@@ -925,7 +925,8 @@ impl Review {
         carried_pending: &mut Vec<PendingMoment>,
         carried_saved_pending: &mut Vec<PendingMoment>,
     ) -> ComposedFixes {
-        // Order descending by start, then descending by fix index so equal-slot
+        // Order descending by start, then non-empty ranges before zero-width
+        // insertions at a tied start, then descending by fix index so equal-slot
         // deletions restore in their exact original order.
         let mut tagged: Vec<(usize, usize, usize, Vec<Word>)> = overlapping
             .iter()
@@ -934,7 +935,11 @@ impl Review {
                 (i, s, e, w)
             })
             .collect();
-        tagged.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        tagged.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| (a.1 == a.2).cmp(&(b.1 == b.2)))
+                .then_with(|| b.0.cmp(&a.0))
+        });
 
         let (orig_was, min_first, max_end) =
             reconstruct_from_tagged_splices(&self.words, &tagged, abs_old_start, abs_old_end);
@@ -1005,7 +1010,14 @@ impl Review {
                 let insert_at = fix.first;
                 let new_len = fix.was.len();
                 self.words.splice(insert_at..insert_at, fix.was.clone());
-                self.shift_after_splice(insert_at, 0, new_len, insert_at, insert_at, true);
+                self.shift_after_splice(
+                    insert_at,
+                    0,
+                    new_len,
+                    insert_at,
+                    insert_at,
+                    Some((fix_index, true)),
+                );
             }
             FixMode::DeleteAfterAnchor => {
                 let insert_at = fix.first + 1;
@@ -1013,7 +1025,14 @@ impl Review {
                 let new_len = restored.len();
                 self.words.splice(insert_at..insert_at, restored);
                 // Restoring a deletion must not expand an unrelated anchor quote.
-                self.shift_after_splice(insert_at, 0, new_len, insert_at, insert_at, true);
+                self.shift_after_splice(
+                    insert_at,
+                    0,
+                    new_len,
+                    insert_at,
+                    insert_at,
+                    Some((fix_index, true)),
+                );
             }
             FixMode::DeleteBeforeAnchor => {
                 let insert_at = fix.first;
@@ -1025,7 +1044,14 @@ impl Review {
                     .collect();
                 let new_len = restored.len();
                 self.words.splice(insert_at..insert_at, restored);
-                self.shift_after_splice(insert_at, 0, new_len, insert_at, insert_at, true);
+                self.shift_after_splice(
+                    insert_at,
+                    0,
+                    new_len,
+                    insert_at,
+                    insert_at,
+                    Some((fix_index, true)),
+                );
             }
             FixMode::Replace => {
                 let old_len = fix.last - fix.first + 1;
@@ -1038,7 +1064,14 @@ impl Review {
                         .retain(|hl| !(hl.first >= fix.first && hl.last < end));
                 }
                 self.words.splice(fix.first..=fix.last, fix.was.clone());
-                self.shift_after_splice(fix.first, old_len, new_len, fix.first, fix.last, true);
+                self.shift_after_splice(
+                    fix.first,
+                    old_len,
+                    new_len,
+                    fix.first,
+                    fix.last,
+                    Some((fix_index, false)),
+                );
             }
         }
         for (at, hl) in &fix.removed_highlights {
@@ -1077,8 +1110,9 @@ impl Review {
         new_len: usize,
         line_first: usize,
         line_last: usize,
-        is_undo: bool,
+        undo_ctx: Option<(usize, bool)>,
     ) {
+        let is_undo = undo_ctx.is_some();
         let old_end = start + old_len;
         let delta = new_len as isize - old_len as isize;
         let shift = |idx: usize| (idx as isize + delta).max(0) as usize;
@@ -1191,8 +1225,41 @@ impl Review {
             }
         }
 
-        for existing in &mut self.fixes {
-            if (existing.mode == FixMode::DeleteAfterAnchor
+        for (i, existing) in self.fixes.iter_mut().enumerate() {
+            let (same_slot_older, same_slot_newer) = match undo_ctx {
+                Some((undone_idx, true)) if old_len == 0 && new_len > 0 => {
+                    let existing_slot = match existing.mode {
+                        FixMode::DeleteAt => Some(existing.first),
+                        FixMode::DeleteAfterAnchor => Some(existing.first + 1),
+                        FixMode::DeleteBeforeAnchor => Some(existing.first),
+                        FixMode::Replace => None,
+                    };
+                    if existing_slot == Some(start) {
+                        let orig_idx = if i < undone_idx { i } else { i + 1 };
+                        (orig_idx < undone_idx, orig_idx > undone_idx)
+                    } else {
+                        (false, false)
+                    }
+                }
+                _ => (false, false),
+            };
+            let should_shift_idx = |v: usize| {
+                if same_slot_older {
+                    v > old_end
+                } else {
+                    v >= old_end
+                }
+            };
+
+            if same_slot_newer {
+                existing.was = fix_splice(existing).2;
+                existing.mode = FixMode::DeleteAt;
+                existing.first = (start + new_len).min(new_words_len);
+                existing.last = existing.first;
+            } else if same_slot_older {
+                // Older sibling at the same deletion slot belongs before the
+                // words just restored, so its slot and snapshots stay put.
+            } else if (existing.mode == FixMode::DeleteAfterAnchor
                 || existing.mode == FixMode::DeleteBeforeAnchor)
                 && old_len > 0
                 && existing.first >= start
@@ -1221,48 +1288,48 @@ impl Review {
                 existing.last = shift(existing.last);
             }
             for saved in &mut existing.saved_highlights {
-                if saved.first >= old_end {
+                if should_shift_idx(saved.first) {
                     saved.first = shift(saved.first);
-                } else if saved.first >= start && new_words_len > 0 {
+                } else if !same_slot_older && saved.first >= start && new_words_len > 0 {
                     saved.first = shift(saved.first).min(new_words_len - 1);
                 }
-                if saved.last >= old_end {
+                if should_shift_idx(saved.last) {
                     saved.last = shift(saved.last);
-                } else if saved.last >= start && new_words_len > 0 {
+                } else if !same_slot_older && saved.last >= start && new_words_len > 0 {
                     saved.last = shift(saved.last).min(new_words_len - 1);
                 }
                 for h in &mut saved.hidden {
-                    if *h >= old_end {
+                    if should_shift_idx(*h) {
                         *h = shift(*h);
                     }
                 }
             }
             for (_, rem) in &mut existing.removed_highlights {
-                if rem.first >= old_end {
+                if should_shift_idx(rem.first) {
                     rem.first = shift(rem.first);
                 }
-                if rem.last >= old_end {
+                if should_shift_idx(rem.last) {
                     rem.last = shift(rem.last);
                 }
                 for h in &mut rem.hidden {
-                    if *h >= old_end {
+                    if should_shift_idx(*h) {
                         *h = shift(*h);
                     }
                 }
             }
             for pm in &mut existing.removed_pending {
-                if pm.first >= old_end {
+                if should_shift_idx(pm.first) {
                     pm.first = shift(pm.first);
                 }
-                if pm.last >= old_end {
+                if should_shift_idx(pm.last) {
                     pm.last = shift(pm.last);
                 }
             }
             for pm in &mut existing.saved_pending {
-                if pm.first >= old_end {
+                if should_shift_idx(pm.first) {
                     pm.first = shift(pm.first);
                 }
-                if pm.last >= old_end {
+                if should_shift_idx(pm.last) {
                     pm.last = shift(pm.last);
                 }
             }
@@ -2158,6 +2225,59 @@ mod tests {
         assert_eq!((r16.highlights[0].first, r16.highlights[0].last), (1, 1));
         assert_eq!(r16.masked_words()[1].text, "[name]");
         assert_eq!(r16.masked_words()[2].text, "my");
+    }
+
+    /// Intent: undoing same-slot deletions individually in either order and
+    /// composing a tied-start replacement with a deletion restore exact original
+    /// words and masks.
+    #[test]
+    fn individual_undo_and_tied_start_restore_exact_order() {
+        // r16 undo C then B: B's mask must stay on B (index 1), not shift to C (index 2).
+        let mut r16_cb = jfk();
+        r16_cb.words.truncate(4);
+        let orig = r16_cb.words.clone();
+        let q = r16_cb.add_highlight(1, 1).unwrap();
+        r16_cb.set_hidden(q, vec![1]).unwrap();
+        let del_b = r16_cb.replace_words(0, 3, "And my fellow").unwrap();
+        let del_c = r16_cb.replace_words(0, 2, "And fellow").unwrap();
+        r16_cb.undo_fix(del_c[0]).unwrap();
+        r16_cb.undo_fix(del_b[0]).unwrap();
+        assert_eq!(r16_cb.words, orig);
+        assert_eq!(
+            (r16_cb.highlights[0].first, r16_cb.highlights[0].last),
+            (1, 1)
+        );
+        assert_eq!(r16_cb.masked_words()[1].text, "[name]");
+        assert_eq!(r16_cb.masked_words()[2].text, "my");
+
+        // r16 undo B then C: C must shift past restored B so order is A B C D.
+        let mut r16_bc = jfk();
+        r16_bc.words.truncate(4);
+        let orig_bc = r16_bc.words.clone();
+        let q_bc = r16_bc.add_highlight(1, 1).unwrap();
+        r16_bc.set_hidden(q_bc, vec![1]).unwrap();
+        let del_b2 = r16_bc.replace_words(0, 3, "And my fellow").unwrap();
+        let _del_c2 = r16_bc.replace_words(0, 2, "And fellow").unwrap();
+        r16_bc.undo_fix(del_b2[0]).unwrap();
+        r16_bc.undo_fix(0).unwrap();
+        assert_eq!(r16_bc.words, orig_bc);
+        assert_eq!(
+            (r16_bc.highlights[0].first, r16_bc.highlights[0].last),
+            (1, 1)
+        );
+        assert_eq!(r16_bc.masked_words()[1].text, "[name]");
+        assert_eq!(r16_bc.masked_words()[2].text, "my");
+
+        // r17: change C -> X in A B C D, delete B, delete A X together, undo:
+        // non-empty replacement (X -> C) must restore before zero-width insertion (B).
+        let mut r17 = jfk();
+        r17.words.truncate(4);
+        let orig_r17 = r17.words.clone();
+        r17.replace_words(0, 3, "And so, X fellow").unwrap();
+        r17.replace_words(0, 3, "And X fellow").unwrap();
+        let del_ax = r17.replace_words(0, 2, "fellow").unwrap();
+        r17.undo_fix(del_ax[0]).unwrap();
+        assert_eq!(r17.words, orig_r17);
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
