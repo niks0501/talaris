@@ -971,7 +971,14 @@ impl Review {
                                 Some((_, os, oe, _)) if *s == os && *e == oe && *s == *e && *i > idx
                             )
                     })
-                    .map(|(_, s, e, l)| (*s, *e, *l))
+                    .map(|(_, s, e, l)| match own_meta {
+                        // A zero-width deletion's snapshots use pre-deletion coordinates,
+                        // so sibling edits at or after its slot sit past the removed run.
+                        Some((_, os, oe, ol)) if os == oe && (*s > os || (*s == os && *e > *s)) => {
+                            (*s + ol, *e + ol, *l)
+                        }
+                        _ => (*s, *e, *l),
+                    })
                     .collect();
                 carry_rebased_snapshots(
                     old_fx,
@@ -1226,30 +1233,38 @@ impl Review {
         }
 
         for (i, existing) in self.fixes.iter_mut().enumerate() {
-            let (same_slot_older, same_slot_newer) = match undo_ctx {
-                Some((undone_idx, true)) if old_len == 0 && new_len > 0 => {
-                    let existing_slot = match existing.mode {
-                        FixMode::DeleteAt => Some(existing.first),
-                        FixMode::DeleteAfterAnchor => Some(existing.first + 1),
-                        FixMode::DeleteBeforeAnchor => Some(existing.first),
-                        FixMode::Replace => None,
-                    };
-                    if existing_slot == Some(start) {
-                        let orig_idx = if i < undone_idx { i } else { i + 1 };
-                        (orig_idx < undone_idx, orig_idx > undone_idx)
-                    } else {
-                        (false, false)
-                    }
+            let existing_zero_width = match existing.mode {
+                FixMode::DeleteAt => Some((existing.first, existing.was.len())),
+                FixMode::DeleteAfterAnchor => {
+                    Some((existing.first + 1, existing.was.len().saturating_sub(1)))
+                }
+                FixMode::DeleteBeforeAnchor => {
+                    Some((existing.first, existing.was.len().saturating_sub(1)))
+                }
+                FixMode::Replace => None,
+            };
+            let (same_slot_older, same_slot_newer) = match (undo_ctx, existing_zero_width) {
+                (Some((undone_idx, true)), Some((existing_slot, _)))
+                    if old_len == 0 && new_len > 0 && existing_slot == start =>
+                {
+                    let orig_idx = if i < undone_idx { i } else { i + 1 };
+                    (orig_idx < undone_idx, orig_idx > undone_idx)
                 }
                 _ => (false, false),
             };
-            let should_shift_idx = |v: usize| {
-                if same_slot_older {
-                    v > old_end
-                } else {
-                    v >= old_end
+            // Snapshots on a zero-width deletion use pre-deletion coordinates.
+            // Any splice at or after its slot (unless it is a newer same-slot undo)
+            // happens past the entire removed run, so offsets inside it stay put.
+            let inside_removed_run =
+                !same_slot_newer && matches!(existing_zero_width, Some((slot, _)) if start >= slot);
+            let snap_threshold = match existing_zero_width {
+                Some((slot, removed_len)) if !same_slot_newer && start >= slot => {
+                    old_end + removed_len
                 }
+                _ if same_slot_older => old_end + 1,
+                _ => old_end,
             };
+            let should_shift_idx = |v: usize| v >= snap_threshold;
 
             if same_slot_newer {
                 existing.was = fix_splice(existing).2;
@@ -1290,12 +1305,20 @@ impl Review {
             for saved in &mut existing.saved_highlights {
                 if should_shift_idx(saved.first) {
                     saved.first = shift(saved.first);
-                } else if !same_slot_older && saved.first >= start && new_words_len > 0 {
+                } else if !inside_removed_run
+                    && !same_slot_older
+                    && saved.first >= start
+                    && new_words_len > 0
+                {
                     saved.first = shift(saved.first).min(new_words_len - 1);
                 }
                 if should_shift_idx(saved.last) {
                     saved.last = shift(saved.last);
-                } else if !same_slot_older && saved.last >= start && new_words_len > 0 {
+                } else if !inside_removed_run
+                    && !same_slot_older
+                    && saved.last >= start
+                    && new_words_len > 0
+                {
                     saved.last = shift(saved.last).min(new_words_len - 1);
                 }
                 for h in &mut saved.hidden {
@@ -2278,6 +2301,43 @@ mod tests {
         let del_ax = r17.replace_words(0, 2, "fellow").unwrap();
         r17.undo_fix(del_ax[0]).unwrap();
         assert_eq!(r17.words, orig_r17);
+    }
+
+    /// Intent: offsets inside a multi-word removed run stay intact when a later
+    /// word is deleted and undone, and a removed quote at a zero-width slot is
+    /// not erased by an adjacent canceled insertion sharing the same index.
+    #[test]
+    fn multiword_removed_run_and_adjacent_insertion_preserve_mask() {
+        // r18: quote/hide C in A B C D E, delete B C together, delete D, undo D then B C.
+        let mut r18 = jfk();
+        r18.words.truncate(5);
+        let orig_r18 = r18.words.clone();
+        let q18 = r18.add_highlight(2, 2).unwrap();
+        r18.set_hidden(q18, vec![2]).unwrap();
+        let del_bc = r18.replace_words(0, 4, "And fellow Americans,").unwrap();
+        let del_d = r18.replace_words(0, 2, "And Americans,").unwrap();
+        r18.undo_fix(del_d[0]).unwrap();
+        r18.undo_fix(del_bc[0]).unwrap();
+        assert_eq!(r18.words, orig_r18);
+        assert_eq!((r18.highlights[0].first, r18.highlights[0].last), (2, 2));
+        assert_eq!(r18.masked_words()[1].text, "so,");
+        assert_eq!(r18.masked_words()[2].text, "[name]");
+
+        // r19: insert X after B in A B C, quote/hide B alone, delete B,
+        // then delete A X together and undo.
+        let mut r19 = jfk();
+        r19.words.truncate(3);
+        let orig_r19 = r19.words.clone();
+        r19.replace_words(0, 2, "And so, X my").unwrap();
+        let q19 = r19.add_highlight(1, 1).unwrap();
+        r19.set_hidden(q19, vec![1]).unwrap();
+        r19.replace_words(0, 3, "And X my").unwrap();
+        let del_ax = r19.replace_words(0, 2, "my").unwrap();
+        r19.undo_fix(del_ax[0]).unwrap();
+        assert_eq!(r19.words, orig_r19);
+        assert_eq!(r19.highlights.len(), 1);
+        assert_eq!((r19.highlights[0].first, r19.highlights[0].last), (1, 1));
+        assert_eq!(r19.masked_words()[1].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
