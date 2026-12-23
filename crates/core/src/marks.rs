@@ -180,20 +180,35 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
         }
     }
 
-    // Preserve all turn intersections of persisted unclear moments (live marks come
-    // solely from `marks.json`), deriving each half's true start_ms and ranking
-    // competing spans on merged turns by lowest confidence before enforcing limits.
-    let mut pending_candidates: Vec<(f32, KeyMoment)> = Vec::new();
+    // Reconcile persisted unclear spans and fresh complete runs together (live
+    // marks always come from `marks.json`), scoring `[inaudible]` as 0.0 and
+    // preferring lowest confidence, then longest span, before enforcing limits.
+    let mut unclear_candidates: Vec<(f32, usize, KeyMoment)> = Vec::new();
+    for (turn_index, turn) in turns.iter().enumerate() {
+        if used_turns.contains(&turn_index) {
+            continue;
+        }
+        if let Some((score, time_ms, rel_first, rel_last)) = unclear_span(turn, threshold) {
+            unclear_candidates.push((
+                score,
+                rel_last - rel_first + 1,
+                KeyMoment {
+                    turn_index,
+                    first_word: turn.first + rel_first,
+                    last_word: turn.first + rel_last,
+                    time_ms,
+                    source: MomentKind::Unclear,
+                },
+            ));
+        }
+    }
     for pm in &review.pending_moments {
         if pm.source == MomentKind::Marked {
             continue;
         }
         for (turn_index, turn) in turns.iter().enumerate() {
             let turn_last = turn.first + turn.words.len().saturating_sub(1);
-            if turn.first > pm.last || turn_last < pm.first {
-                continue;
-            }
-            if used_turns.contains(&turn_index) {
+            if turn.first > pm.last || turn_last < pm.first || used_turns.contains(&turn_index) {
                 continue;
             }
             let first_word = pm.first.max(turn.first);
@@ -207,10 +222,17 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
                 .map_or(pm.time_ms, |w| w.start_ms);
             let score = review.words[first_word..=last_word]
                 .iter()
-                .filter_map(|w| w.p)
+                .map(|w| {
+                    if is_inaudible_word(&w.text) {
+                        0.0
+                    } else {
+                        w.p.unwrap_or(f32::INFINITY)
+                    }
+                })
                 .fold(f32::INFINITY, f32::min);
-            pending_candidates.push((
+            unclear_candidates.push((
                 score,
+                last_word - first_word + 1,
                 KeyMoment {
                     turn_index,
                     first_word,
@@ -221,46 +243,17 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
             ));
         }
     }
-    pending_candidates.sort_by(|a, b| {
+    unclear_candidates.sort_by(|a, b| {
         a.0.total_cmp(&b.0)
-            .then_with(|| a.1.time_ms.cmp(&b.1.time_ms))
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.time_ms.cmp(&b.2.time_ms))
     });
-    for (_, moment) in pending_candidates {
+    for (_, _, moment) in unclear_candidates {
         if unclear_count >= MAX_UNCLEAR_SPOTS {
             break;
         }
         if used_turns.insert(moment.turn_index) {
             unclear_count += 1;
-            moments.push(moment);
-        }
-    }
-
-    // Fill remaining unclear slots with the lowest-confidence unrepresented turns.
-    if unclear_count < MAX_UNCLEAR_SPOTS {
-        let mut unclear: Vec<(f32, KeyMoment)> = turns
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| !used_turns.contains(idx))
-            .filter_map(|(turn_index, turn)| {
-                let (score, time_ms, rel_first, rel_last) = unclear_span(turn, threshold)?;
-                Some((
-                    score,
-                    KeyMoment {
-                        turn_index,
-                        first_word: turn.first + rel_first,
-                        last_word: turn.first + rel_last,
-                        time_ms,
-                        source: MomentKind::Unclear,
-                    },
-                ))
-            })
-            .collect();
-        unclear.sort_by(|a, b| {
-            a.0.total_cmp(&b.0)
-                .then_with(|| a.1.time_ms.cmp(&b.1.time_ms))
-        });
-        for (_, moment) in unclear.into_iter().take(MAX_UNCLEAR_SPOTS - unclear_count) {
-            used_turns.insert(moment.turn_index);
             moments.push(moment);
         }
     }
@@ -476,6 +469,13 @@ mod tests {
         assert_eq!(split[0].time_ms, 0);
         assert_eq!((split[1].first_word, split[1].last_word), (2, 3));
         assert_eq!(split[1].time_ms, 600);
+
+        // Sync both halves, then merge speakers back: the reunited 4-word run wins.
+        sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        review.assign_speaker(0, 3, Some("S1")).unwrap();
+        let merged = key_moments(&review, &[], DEFAULT_UNCLEAR_THRESHOLD);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].first_word, merged[0].last_word), (0, 3));
     }
 
     /// Intent: DEFAULT_UNCLEAR_THRESHOLD (0.55) produces zero false positives

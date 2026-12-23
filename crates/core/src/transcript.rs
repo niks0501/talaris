@@ -107,6 +107,9 @@ pub struct Fix {
     /// Pending unclear moments whose entire span was deleted, restored on Undo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_pending: Vec<PendingMoment>,
+    /// Original bounds of pending unclear moments partially shrunk by a deletion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_pending: Vec<PendingMoment>,
 }
 
 /// A key moment span persisted across word edits and reloads until locked.
@@ -657,6 +660,7 @@ impl Review {
                 let mut carried_saved = Vec::new();
                 let mut carried_removed = Vec::new();
                 let mut carried_pending = Vec::new();
+                let mut carried_saved_pending = Vec::new();
                 let (combined_was, mode, fix_last_pos) = if !overlapping.is_empty() {
                     let (orig_was, min_first) =
                         self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
@@ -671,6 +675,7 @@ impl Review {
                         carried_saved.extend(old_fx.saved_highlights);
                         carried_removed.extend(old_fx.removed_highlights);
                         carried_pending.extend(old_fx.removed_pending);
+                        carried_saved_pending.extend(old_fx.saved_pending);
                         remove_added_index(&mut added, idx);
                     }
                     let remaining_len = max_end
@@ -695,8 +700,8 @@ impl Review {
                 };
 
                 // Record partial-overlap quotes for exact mask/bounds restoration.
-                // Skip snapshots when composing over an existing replacement so
-                // expanded post-edit indices do not spill onto unrelated words on Undo.
+                // When composing over an existing replacement, map bounds/masks to the
+                // original `combined_was` span so expanded indices never spill onto neighbors.
                 if overlapping.is_empty() {
                     for hl in &self.highlights {
                         let whole_deleted = hl.first >= abs_old_start && hl.last < abs_old_end;
@@ -709,6 +714,54 @@ impl Review {
                                 last: hl.last,
                                 hidden: hl.hidden.clone(),
                             });
+                        }
+                    }
+                } else if !combined_was.is_empty() {
+                    let orig_end = fix_pos + combined_was.len();
+                    for hl in &self.highlights {
+                        let touches = hl.first < abs_old_end && hl.last >= abs_old_start;
+                        if touches {
+                            let had_hidden_in_span = hl
+                                .hidden
+                                .iter()
+                                .any(|&h| h >= abs_old_start && h < abs_old_end);
+                            let mut mapped_hidden: Vec<usize> = hl
+                                .hidden
+                                .iter()
+                                .filter(|&&h| h < fix_pos || h >= abs_old_end)
+                                .map(|&h| {
+                                    if h >= abs_old_end {
+                                        let delta = combined_was.len() as isize - old_len as isize;
+                                        (h as isize + delta).max(0) as usize
+                                    } else {
+                                        h
+                                    }
+                                })
+                                .collect();
+                            if had_hidden_in_span {
+                                mapped_hidden.extend(fix_pos..orig_end);
+                            }
+                            mapped_hidden.sort_unstable();
+                            mapped_hidden.dedup();
+                            let mapped_first = if hl.first >= fix_pos && hl.first < abs_old_end {
+                                fix_pos
+                            } else {
+                                hl.first
+                            };
+                            let mapped_last = if hl.last >= fix_pos && hl.last < abs_old_end {
+                                orig_end.saturating_sub(1)
+                            } else {
+                                let delta = combined_was.len() as isize - old_len as isize;
+                                (hl.last as isize + delta).max(mapped_first as isize) as usize
+                            };
+                            if !carried_saved.iter().any(|s| s.id == hl.id) {
+                                carried_saved.push(SavedHighlightSpan {
+                                    id: hl.id.clone(),
+                                    first: mapped_first,
+                                    last: mapped_last,
+                                    hidden: mapped_hidden,
+                                });
+                            }
                         }
                     }
                 }
@@ -727,13 +780,16 @@ impl Review {
                 }
                 self.highlights = kept_highlights;
 
-                // Move wholly-deleted pending unclear moments out so they are not
-                // clamped onto a neighbor word and can return on Undo.
+                // Move wholly-deleted pending unclear moments out, and snapshot
+                // partially-shrunk ones so Undo restores the full run bounds.
                 let mut kept_pending = Vec::with_capacity(self.pending_moments.len());
                 for pm in self.pending_moments.drain(..) {
                     if pm.first >= abs_old_start && pm.last < abs_old_end {
                         carried_pending.push(pm);
                     } else {
+                        if pm.first < abs_old_end && pm.last >= abs_old_start {
+                            carried_saved_pending.push(pm.clone());
+                        }
                         kept_pending.push(pm);
                     }
                 }
@@ -769,6 +825,7 @@ impl Review {
                     saved_highlights: carried_saved,
                     removed_highlights: carried_removed,
                     removed_pending: carried_pending,
+                    saved_pending: carried_saved_pending,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -790,6 +847,7 @@ impl Review {
                 let mut carried_saved = Vec::new();
                 let mut carried_removed = Vec::new();
                 let mut carried_pending = Vec::new();
+                let mut carried_saved_pending = Vec::new();
                 let (fix_first, fix_last, was) = if !overlapping.is_empty() {
                     let (orig_was, min_first) =
                         self.reconstruct_original(&overlapping, abs_old_start, abs_old_end);
@@ -804,6 +862,7 @@ impl Review {
                         carried_saved.extend(old_fx.saved_highlights);
                         carried_removed.extend(old_fx.removed_highlights);
                         carried_pending.extend(old_fx.removed_pending);
+                        carried_saved_pending.extend(old_fx.saved_pending);
                         remove_added_index(&mut added, idx);
                     }
                     let delta = new_len as isize - old_len as isize;
@@ -835,6 +894,7 @@ impl Review {
                     saved_highlights: carried_saved,
                     removed_highlights: carried_removed,
                     removed_pending: carried_pending,
+                    saved_pending: carried_saved_pending,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -967,6 +1027,11 @@ impl Review {
         }
         self.pending_moments
             .extend(fix.removed_pending.iter().cloned());
+        for saved in &fix.saved_pending {
+            self.pending_moments
+                .retain(|pm| !(pm.time_ms == saved.time_ms && pm.source == saved.source));
+            self.pending_moments.push(saved.clone());
+        }
         Ok(fix)
     }
 
@@ -1095,12 +1160,13 @@ impl Review {
             if (existing.mode == FixMode::DeleteAfterAnchor
                 || existing.mode == FixMode::DeleteBeforeAnchor)
                 && old_len > 0
-                && new_len == 0
                 && existing.first >= start
                 && existing.first < old_end
             {
-                // Anchor word disappeared (e.g. an insertion was undone before this
-                // deletion); convert to DeleteAt so Undo still restores to the right slot.
+                // Anchor word disappeared or was replaced (e.g. an insertion or
+                // multi-word replacement was undone before this deletion); convert
+                // to DeleteAt so Undo restores to the exact slot.
+                let was_after = existing.mode == FixMode::DeleteAfterAnchor;
                 existing.was = match existing.mode {
                     FixMode::DeleteAfterAnchor => existing.was.iter().skip(1).cloned().collect(),
                     FixMode::DeleteBeforeAnchor => existing
@@ -1112,7 +1178,8 @@ impl Review {
                     _ => existing.was.clone(),
                 };
                 existing.mode = FixMode::DeleteAt;
-                existing.first = start.min(new_words_len);
+                let slot = if was_after { start + new_len } else { start };
+                existing.first = slot.min(new_words_len);
                 existing.last = existing.first;
             } else if existing.first >= old_end {
                 existing.first = shift(existing.first);
@@ -1149,6 +1216,14 @@ impl Review {
                 }
             }
             for pm in &mut existing.removed_pending {
+                if pm.first >= old_end {
+                    pm.first = shift(pm.first);
+                }
+                if pm.last >= old_end {
+                    pm.last = shift(pm.last);
+                }
+            }
+            for pm in &mut existing.saved_pending {
                 if pm.first >= old_end {
                     pm.first = shift(pm.first);
                 }
@@ -1716,6 +1791,7 @@ mod tests {
             saved_highlights: Vec::new(),
             removed_highlights: Vec::new(),
             removed_pending: Vec::new(),
+            saved_pending: Vec::new(),
         });
         assert!(bad.replace_words(0, 1, "And now").is_err());
         let dir = tempfile::tempdir().unwrap();
@@ -1764,6 +1840,35 @@ mod tests {
         assert_eq!(r8.words, orig_r8);
         assert_eq!(r8.masked_words()[1].text, "[name]");
         assert_eq!(r8.masked_words()[2].text, "my");
+
+        // Replace A -> X Y before B C, quote/hide B, delete B, undo X Y replacement
+        // then undo deletion: anchor Y was replaced, so B must return at index 1 masked.
+        let mut r9 = jfk();
+        r9.words.truncate(3);
+        let orig_r9 = r9.words.clone();
+        let rep9 = r9.replace_words(0, 2, "X Y so, my").unwrap();
+        let q9 = r9.add_highlight(2, 2).unwrap();
+        r9.set_hidden(q9, vec![2]).unwrap();
+        let del9 = r9.replace_words(0, 3, "X Y my").unwrap();
+        r9.undo_fix(rep9[0]).unwrap();
+        assert_eq!(del9, vec![1]);
+        r9.undo_fix(0).unwrap();
+        assert_eq!(r9.words, orig_r9);
+        assert_eq!(r9.masked_words()[1].text, "[name]");
+        assert_eq!(r9.masked_words()[2].text, "my");
+
+        // Quote A B C, hide B, replace B -> X, delete X, undo: B stays masked.
+        let mut r10 = jfk();
+        r10.words.truncate(3);
+        let orig_r10 = r10.words.clone();
+        let q10 = r10.add_highlight(0, 2).unwrap();
+        r10.set_hidden(q10, vec![1]).unwrap();
+        r10.replace_words(0, 2, "And X my").unwrap();
+        let d10 = r10.replace_words(0, 2, "And my").unwrap();
+        r10.undo_fix(d10[0]).unwrap();
+        assert_eq!(r10.words, orig_r10);
+        assert_eq!(r10.masked_words()[1].text, "[name]");
+        assert_eq!(r10.masked_words()[2].text, "my");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
