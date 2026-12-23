@@ -977,12 +977,15 @@ impl Review {
                                 Some((_, os, oe, _)) if *s == os && *e == oe && *s == *e && *i > idx
                             )
                     })
-                    .map(|(_, s, e, l)| match own_meta {
+                    .map(|(i, s, e, l)| match own_meta {
                         // A fix's snapshots use restored coordinates, so sibling edits
                         // (including zero-width siblings at a nonempty replacement's end)
-                        // translate by restored minus live width.
+                        // translate by restored minus live width, except when the snapshot
+                        // belongs to the newer of two tied zero-width deletions.
                         Some((_, os, oe, ol)) => {
-                            let (ns, ne) = translate_snapshot_interval(os, oe, ol, *s, *e, false);
+                            let same_slot_newer = os == oe && *s == *e && *s == os && idx > *i;
+                            let (ns, ne) =
+                                translate_snapshot_interval(os, oe, ol, *s, *e, same_slot_newer);
                             (ns, ne, *l)
                         }
                         None => (*s, *e, *l),
@@ -2448,6 +2451,27 @@ mod tests {
         assert_eq!((r23.highlights[0].first, r23.highlights[0].last), (3, 3));
         assert_eq!(r23.masked_words()[3].text, "[name]");
         assert_eq!(r23.masked_words()[4].text, "Americans,");
+    }
+
+    /// Intent: when the newer of two tied zero-width deletions holds a hidden
+    /// quote, undoing a combined deletion keeps the older word unmasked and the
+    /// newer word masked.
+    #[test]
+    fn newer_tied_deletion_keeps_mask_on_combined_undo() {
+        // r24: quote/hide C alone in A B C D, delete B, delete C, delete A, undo.
+        let mut r24 = jfk();
+        r24.words.truncate(4);
+        let orig_r24 = r24.words.clone();
+        let q24 = r24.add_highlight(2, 2).unwrap();
+        r24.set_hidden(q24, vec![2]).unwrap();
+        r24.replace_words(0, 3, "And my fellow").unwrap();
+        r24.replace_words(0, 2, "And fellow").unwrap();
+        let d24 = r24.replace_words(0, 1, "fellow").unwrap();
+        r24.undo_fix(d24[0]).unwrap();
+        assert_eq!(r24.words, orig_r24);
+        assert_eq!((r24.highlights[0].first, r24.highlights[0].last), (2, 2));
+        assert_eq!(r24.masked_words()[1].text, "so,");
+        assert_eq!(r24.masked_words()[2].text, "[name]");
     }
 
     fn review_assert_text(review: &Review, expected: &[&str]) {
