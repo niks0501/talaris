@@ -3265,6 +3265,8 @@ mod tests {
                         end_ms: (cursor as u64) * 200 + 180,
                         segment: 0,
                         speaker: Some("S1".into()),
+                        speaker_source: None,
+                        speaker_unsure: false,
                         p: Some(0.95),
                     });
                     cursor += 1;
