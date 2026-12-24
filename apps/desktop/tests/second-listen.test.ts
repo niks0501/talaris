@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { coveredWords, openPairs, showsWholeLines, type OpenPair } from "../src/check-quotes.ts";
 import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
@@ -100,7 +101,7 @@ function baseDetail(secondListen: JobDetailDto["second_listen"]): JobDetailDto {
   };
 }
 
-function baseUi(detail: JobDetailDto, selection?: Record<number, "first" | "second">): ReviewUiState {
+function baseUi(detail: JobDetailDto): ReviewUiState {
   return {
     view: "detail",
     selectedJobId: "job-1",
@@ -124,115 +125,143 @@ function baseUi(detail: JobDetailDto, selection?: Record<number, "first" | "seco
     deleteDialogOpen: false,
     toast: null,
     errorMessage: null,
-    secondListenSelection: selection,
   };
 }
 
 const logos = { light: "<svg></svg>", dark: "<svg></svg>" };
 
-test("agree window renders Both listens agree without choice controls", () => {
-  const detail = baseDetail({
-    enabled: true,
-    windows: [
-      {
-        id: 0,
-        start_ms: 0,
-        end_ms: 3_900,
-        turn_indices: [0],
-        has_live_mark: true,
-        first_word: 0,
-        last_word: 3,
-        status: "done",
-        first_text: "Minsan nakakapagod kasi orders",
-        second_text: "Minsan nakakapagod kasi orders",
-        diffs: [],
-        outcome: "agree",
-        decision: "none",
-        heard_first: false,
-        heard_second: false,
-      },
-    ],
-  });
-  const html = renderReviewHtml(baseSnapshot(), baseUi(detail), logos);
+type Window = NonNullable<JobDetailDto["second_listen"]>["windows"][number];
+
+/** A finished listen of the line; `differs` maps a word index to what the second listen read there. */
+function finished(firstText: string[], differs: Record<number, string>, id = 0): Window {
+  return {
+    id,
+    start_ms: 0,
+    end_ms: 3_900,
+    turn_indices: [0],
+    has_live_mark: true,
+    first_word: 0,
+    last_word: firstText.length - 1,
+    status: "done",
+    first_text: firstText.join(" "),
+    second_text: firstText.map((w, i) => differs[i] ?? w).join(" "),
+    diffs: firstText.map((w, i) => ({
+      first_text: w,
+      second_text: differs[i] ?? w,
+      same: differs[i] === undefined,
+      first_word_index: i,
+    })),
+    outcome: Object.keys(differs).length > 0 ? "diff" : "agree",
+    decision: "none",
+    heard_first: false,
+    heard_second: false,
+  };
+}
+
+const LINE = ["Minsan", "nakakapagod", "kasi", "orders"];
+const HEARD = [{ first: 0, last: 3 }];
+const page = (detail: JobDetailDto) => renderReviewHtml(baseSnapshot(), baseUi(detail), logos);
+
+// Intent: "When both listens match it says so" (DESIGN.md, Second listen).
+test("Two listens that match say so and ask nothing", () => {
+  const html = page(baseDetail({ enabled: true, windows: [finished(LINE, {})] }));
   assert.match(html, /Both listens agree/);
-  assert.doesNotMatch(html, /data-action="sl-choose"/);
+  assert.doesNotMatch(html, /data-action="pick-reading"/);
 });
 
-test("diff window shows both options, highlights differing word, and requires hearing before confirm", () => {
-  const detail = baseDetail({
-    enabled: true,
-    windows: [
-      {
-        id: 0,
-        start_ms: 0,
-        end_ms: 3_900,
-        turn_indices: [0],
-        has_live_mark: true,
-        first_word: 0,
-        last_word: 3,
-        status: "done",
-        first_text: "Minsan nakakapagod kasi orders",
-        second_text: "Minsan nakaka-guilty kasi orders",
-        diffs: [
-          { first_text: "Minsan", second_text: "Minsan", same: true, first_word_index: 0 },
-          { first_text: "nakakapagod", second_text: "nakaka-guilty", same: false, first_word_index: 1 },
-          { first_text: "kasi", second_text: "kasi", same: true, first_word_index: 2 },
-          { first_text: "orders", second_text: "orders", same: true, first_word_index: 3 },
-        ],
-        outcome: "diff",
-        decision: "none",
-        heard_first: false,
-        heard_second: false,
-      },
-    ],
-  });
-  const unheardHtml = renderReviewHtml(baseSnapshot(), baseUi(detail, { 0: "second" }), logos);
-  assert.match(unheardHtml, /Two listens, two words/);
-  assert.match(unheardHtml, /is-diff" data-word-index="1"/);
-  assert.match(unheardHtml, /nakaka-guilty/);
-  assert.match(unheardHtml, /data-action="sl-choose"[^>]*disabled/);
+// Intent, the ask: a student judges a quote by ear before seeing the words that
+// can change its meaning, then picks between the readings without being told
+// which listen wrote which. Covers ship off: "If covers find no more, ship them
+// off", and the trial found no more.
+test("A differing word stays readable, and both readings stand in the line once the clip ends", () => {
+  const detail = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
+  const unheard = page(detail);
+  assert.match(unheard, />nakakapagod</);
+  assert.doesNotMatch(unheard, /nakaka-guilty|rev-cover|covered until heard/);
+  assert.match(unheard, /Listen first\. Then both readings appear\./);
+  assert.doesNotMatch(unheard, /data-action="pick-reading"/);
 
-  detail.second_listen!.windows[0].heard_second = true;
-  const heardHtml = renderReviewHtml(baseSnapshot(), baseUi(detail, { 0: "second" }), logos);
-  assert.doesNotMatch(heardHtml, /data-action="sl-choose"[^>]*disabled/);
-  assert.match(heardHtml, /Use second listen/);
+  detail.heard = HEARD;
+  const heard = page(detail);
+  const readings = [...heard.matchAll(/data-action="pick-reading"[^>]*data-side="(\w+)">([^<]+)<kbd>(\d)/g)].map((m) => [m[1], m[2], m[3]]);
+  assert.deepEqual(readings, [
+    ["second", "nakaka-guilty", "1"],
+    ["first", "nakakapagod", "2"],
+  ]);
+  assert.match(heard, /data-action="cant-tell"[^>]*>Can\u2019t tell<kbd>3<\/kbd>/);
+  assert.doesNotMatch(heard, /First listen|Second listen/);
+  assert.match(heard, /Which did you hear\? 1 word left\./);
 });
 
-test("whole-line diff shows both lines whole and chosen state keeps first-listen note", () => {
+// Intent: "more than four pairs show both lines whole".
+test("Lines that differ too much are shown whole, without naming the listens", () => {
+  const second = { 0: "Madalas", 1: "mahirap", 2: "sa", 3: "modules" };
+  const detail = baseDetail({ enabled: true, windows: [finished(LINE, second)] });
+  detail.heard = HEARD;
+  const html = page(detail);
+  const lines = [...html.matchAll(/class="sl-opt"[^>]*data-side="(\w+)">\s*<span class="sl-opt-body"><b>([^<]+)/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(lines, [
+    ["second", "Madalas mahirap sa modules"],
+    ["first", "Minsan nakakapagod kasi orders"],
+  ]);
+  assert.doesNotMatch(html, /First listen|Second listen/);
+
+  const five = Array.from({ length: 5 }, (): OpenPair => ({ words: [0], anchor: 0, first: "a", second: "b", length: 1, sources: [] }));
+  assert.equal(showsWholeLines(five, { first: 0, last: 29 }), true);
+  assert.equal(showsWholeLines(five.slice(1), { first: 0, last: 29 }), false);
+});
+
+// Intent: a cover keeps the room of the word under it (DESIGN.md, Covered words).
+test("A cover is as wide as its word, or the longer reading of that one word", () => {
+  const one = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
+  assert.equal(coveredWords(one, { first: 0, last: 3 }, "until_heard").get(1), 13);
+  const run = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "mahirap na talagang", 2: "gawin" })] });
+  assert.deepEqual([...coveredWords(run, { first: 0, last: 3 }, "until_heard")], [[1, 11], [2, 4]]);
+});
+
+// Intent: "If covers find no more, ship them off"; the trial found no more.
+test("Covers ship off, so an unheard number stays readable", () => {
+  const detail = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
+  assert.equal(coveredWords(detail, { first: 0, last: 3 }).size, 0);
+});
+
+// Intent: "cover numbers, not-words and differing words in the passage in hand
+// until the clip ends"; "With off, cover nothing."
+test("Numbers, not-words and dates are covered, everyday words are not", () => {
+  const words = "Hindi ako nakatulog nang tatlong gabi, may exam kami sa May 12.".split(" ");
+  const detail = baseDetail(null);
+  detail.words = words.map((text, index) => ({ ...detail.words![0], index, text, start_ms: index * 300, end_ms: index * 300 + 250 }));
+  const all = { first: 0, last: words.length - 1 };
+
+  // Hindi, tatlong, May (beside 12) and 12; the lower-case "may" means "there is".
+  assert.deepEqual([...coveredWords(detail, all, "until_heard").keys()], [0, 4, 10, 11]);
+  assert.equal(coveredWords(detail, all, "off").size, 0);
+  detail.heard = [all];
+  assert.equal(coveredWords(detail, all, "until_heard").size, 0);
+});
+
+// Intent: "a later difference brings the quote back into the count and never
+// changes text or removes a lock."
+test("A locked quote a later listen disagrees with asks to be heard again", () => {
+  const detail = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
+  detail.highlights = [{ index: 0, id: "q-1", first: 0, last: 3, checked: true, labels: [] } as unknown as JobDetailDto["highlights"][number]];
+  detail.key_moments = [];
+  const html = page(detail);
+  assert.match(html, /<span>Quote, one word to hear<\/span>/);
+  assert.match(html, />nakakapagod</);
+  assert.doesNotMatch(html, /nakaka-guilty/);
+});
+
+// Intent: two listens of the same words are answered once.
+test("The same difference heard by two windows is one question for both", () => {
   const detail = baseDetail({
     enabled: true,
-    windows: [
-      {
-        id: 0,
-        start_ms: 0,
-        end_ms: 3_900,
-        turn_indices: [0],
-        has_live_mark: false,
-        first_word: 0,
-        last_word: 3,
-        status: "done",
-        first_text: "Minsan nakakapagod kasi orders",
-        second_text: "Madalas mahirap sa modules",
-        diffs: [
-          { first_text: "Minsan", second_text: "Madalas", same: false, first_word_index: 0 },
-          { first_text: "nakakapagod", second_text: "mahirap", same: false, first_word_index: 1 },
-          { first_text: "kasi", second_text: "sa", same: false, first_word_index: 2 },
-          { first_text: "orders", second_text: "modules", same: false, first_word_index: 3 },
-        ],
-        outcome: "whole_line_diff",
-        decision: "none",
-        heard_first: false,
-        heard_second: false,
-      },
-    ],
+    windows: [finished(LINE, { 1: "nakaka-guilty" }, 0), finished(LINE, { 1: "nakaka-guilty" }, 1)],
   });
-  const wholeHtml = renderReviewHtml(baseSnapshot(), baseUi(detail), logos);
-  assert.match(wholeHtml, /Two listens differ/);
-  assert.match(wholeHtml, /Minsan nakakapagod kasi orders/);
-  assert.match(wholeHtml, /Madalas mahirap sa modules/);
-
-  detail.second_listen!.windows[0].decision = "second";
-  const doneHtml = renderReviewHtml(baseSnapshot(), baseUi(detail), logos);
-  assert.match(doneHtml, /Second listen chosen/);
-  assert.match(doneHtml, /First listen kept so you can put it back/);
+  const pairs = openPairs(detail, { first: 0, last: 3 });
+  assert.equal(pairs.length, 1);
+  assert.deepEqual(pairs[0].sources, [
+    { windowId: 0, diffs: [1] },
+    { windowId: 1, diffs: [1] },
+  ]);
 });

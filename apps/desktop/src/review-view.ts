@@ -1,8 +1,10 @@
 import { formatClock } from "./api.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import {
+  type OpenPair,
   type Passage,
   activeQueue,
+  coveredWords,
   fixesForTurn,
   isHeard,
   isSettled,
@@ -11,13 +13,17 @@ import {
   layoutPins,
   quoteCovering,
   quoteInHand,
-  canCantTell,
-  openChoice,
+  inOrder,
+  listenWaitText,
+  openPairs,
   passageInHand,
   queueTimeText,
   rowStateText,
+  showsWholeLines,
+  stillListening,
   turnNeedsSpeaker,
   turnWords,
+  wholeLines,
 } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import {
@@ -113,7 +119,6 @@ export interface ReviewUiState {
   /** The turn whose passage is sounding, and why the last one did not count. */
   playingTurn?: number | null;
   hint?: string;
-  secondListenSelection?: Record<number, "first" | "second">;
   suggestedLabels?: string[];
   askingWhoForTurn?: number | null;
   audioLengthWarning?: string | null;
@@ -410,12 +415,17 @@ function renderTurnBubble(
   const canFixBoundary = Boolean(nextTurn && nextTurn.speaker !== turn.speaker);
   if (ui.fixingBoundary && nextTurn && canFixBoundary) {
     const nextCode = speakerDisplayCode(nextTurn);
+    const inHand = passageInHand(detail, turn.index, ui.selectedWordRange)!;
+    const covered = coveredWords(detail, inHand);
     const giveWord = lastWord(turn.text);
     const takeWord = firstWord(nextTurn.text);
+    const give = covered.has(turn.last_word) ? "the last word" : `\u201c${escapeHtml(giveWord)}\u201d`;
+    const nextCovered = coveredWords(detail, passageInHand(detail, nextTurn.index, null)!);
+    const take = nextCovered.has(nextTurn.first_word) ? "the first word" : `\u201c${escapeHtml(takeWord)}\u201d`;
     return `<div class="glass bubble rev-bubble" role="group" aria-label="Fix the speaker change">
-      <button data-action="move-word-next" data-turn-index="${turn.index}"${giveWord ? "" : " disabled"}>${icon("arrow-down")}<span>Give \u201c${escapeHtml(giveWord)}\u201d to ${escapeHtml(nextCode)}</span></button>
+      <button data-action="move-word-next" data-turn-index="${turn.index}"${giveWord ? "" : " disabled"}>${icon("arrow-down")}<span>Give ${give} to ${escapeHtml(nextCode)}</span></button>
       <button data-action="replay-boundary" data-turn-index="${turn.index}"${detail.has_audio ? "" : " disabled"}>${icon("play")}<span>Hear the change</span></button>
-      <button data-action="move-word-prev" data-turn-index="${turn.index}"${takeWord ? "" : " disabled"}>${icon("arrow-up")}<span>Take \u201c${escapeHtml(takeWord)}\u201d back</span></button>
+      <button data-action="move-word-prev" data-turn-index="${turn.index}"${takeWord ? "" : " disabled"}>${icon("arrow-up")}<span>Take ${take} back</span></button>
       <button data-action="toggle-fix" aria-label="Done" title="Done">${icon("check")}</button>
     </div>`;
   }
@@ -525,73 +535,78 @@ function renderWhoScreen(detail: JobDetailDto): string {
   </div>`;
 }
 
-export function secondListenWindowForTurn(detail: JobDetailDto, turnIndex: number) {
-  return (
-    openChoice(detail, turnIndex) ??
-    detail.second_listen?.windows.find(
-      (w) => w.status === "done" && w.turn_indices.includes(turnIndex),
-    ) ??
-    null
-  );
-}
-
+/** What the margin says about the second listen of the passage in hand. */
 function renderSecondListenCard(
   turn: TurnDto,
   detail: JobDetailDto,
   ui: ReviewUiState,
+  passage: Passage,
+  inHand: boolean,
+  quoted: boolean,
 ): string {
-  const win = secondListenWindowForTurn(detail, turn.index);
-  if (!win || !win.outcome) return "";
-
-  if (win.outcome === "agree") {
-    return `<div class="sl-agree">${icon("circle-check")}<span>Both listens agree</span></div>`;
+  const line = (text: string) => `<p class="sl-hint">${escapeHtml(text)}</p>`;
+  const pairs = openPairs(detail, passage);
+  if (pairs.length === 0) {
+    if (stillListening(detail, passage)) {
+      if (!inHand && !quoted) return "";
+      const waits = listenWaitText(detail);
+      return line(waits || "Listening again to this passage. You can go on.");
+    }
+    const agreed = detail.second_listen?.windows.some(
+      (w) => w.status === "done" && w.outcome === "agree" && w.turn_indices.includes(turn.index),
+    );
+    return agreed ? `<div class="sl-agree">${icon("circle-check")}<span>Both listens agree</span></div>` : "";
   }
-
-  if (win.decision === "none" && !openChoice(detail, turn.index)) return "";
-
-  if (win.decision !== "none") {
-    return `<div class="sl-card">
-      <div class="sl-card-head">${icon("circle-check")}<span>${win.decision === "second" ? "Second listen chosen" : "First listen kept"}</span></div>
-      <p class="sl-done-note">${win.decision === "second" ? "First listen kept so you can put it back. Hear again before locking." : "Kept as first heard."}</p>
-    </div>`;
+  if (!inHand) return "";
+  if (!isHeard(detail, passage.first, passage.last)) {
+    return line("Listen first. Then both readings appear.");
   }
-
-  const isWhole = win.outcome === "whole_line_diff";
-  const picked = ui.secondListenSelection?.[win.id] ?? null;
-  // A choice writes every difference of the window, so it names them all.
-  const diffs = win.diffs.filter((d) => !d.same);
-  // Choosing while the editor is open would be undone by its Save.
-  const editing = ui.fixTurnIndex != null;
-  const firstLabel = isWhole
-    ? win.first_text
-    : (diffs.filter((d) => d.first_text).map((d) => d.first_text).join(" ") || win.first_text);
-  const secondText = win.second_text ?? "";
-  const secondLabel = isWhole
-    ? secondText
-    : (diffs.filter((d) => d.second_text).map((d) => d.second_text).join(" ") || secondText);
-  const heardPicked =
-    (picked === "first" && win.heard_first) ||
-    (picked === "second" && win.heard_second);
-  const canPlay = detail.has_audio;
-
-  return `<div class="sl-card" data-sl-window="${win.id}">
-    <div class="sl-card-head">${icon("audio-lines")}<span>${isWhole ? "Two listens differ" : "Two listens, two words"}</span></div>
-    <button class="sl-opt" data-action="sl-hear" data-window-id="${win.id}" data-side="first" aria-pressed="${picked === "first"}"${canPlay ? "" : " disabled"}>
-      ${icon("play")}
-      <span class="sl-opt-body"><b>${escapeHtml(firstLabel)}</b><small>First listen${win.heard_first ? " · Heard" : ""}</small></span>
-      <kbd>1</kbd>
-    </button>
-    <button class="sl-opt" data-action="sl-hear" data-window-id="${win.id}" data-side="second" aria-pressed="${picked === "second"}"${canPlay ? "" : " disabled"}>
-      ${icon("play")}
-      <span class="sl-opt-body"><b>${escapeHtml(secondLabel)}</b><small>Second listen${win.heard_second ? " · Heard" : ""}</small></span>
-      <kbd>2</kbd>
-    </button>
-    <div class="sl-actions">
-      ${!canCantTell(detail, win, turn.index) ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}"${editing ? " disabled" : ""}>Can\u2019t tell<kbd>3</kbd></button>`}
-      <button class="btn btn-sm" data-action="sl-choose" data-window-id="${win.id}" data-choice="${picked ?? ""}"${picked && heardPicked && !editing ? "" : " disabled"}>${icon("check")}<span>${picked === "second" ? "Use second listen" : picked === "first" ? "Keep first listen" : "Use choice"}</span></button>
-    </div>
-    <p class="sl-hint">${picked && heardPicked ? "You heard it. Confirm your choice, or hear the other one." : "Press one to hear it. You decide by ear."}</p>
+  // A choice made under an open editor would be undone by its Save.
+  if (ui.fixTurnIndex === turn.index) return line("The two readings wait while you fix the words.");
+  if (!showsWholeLines(pairs, passage)) {
+    const left = pairs.length === 1 ? "1 word" : `${pairs.length} words`;
+    return line(`Which did you hear? ${left} left.`);
+  }
+  const lines = wholeLines(detail, passage, pairs);
+  const options = inOrder(lines.first, lines.second)
+    .map(
+      (r, at) => `<button class="sl-opt" data-action="pick-reading" data-turn-index="${turn.index}" data-side="${r.side}">
+      <span class="sl-opt-body"><b>${escapeHtml(r.text)}</b></span>
+      <kbd>${at + 1}</kbd>
+    </button>`,
+    )
+    .join("");
+  const cantTell = pairs.some((p) => p.words.length > 0)
+    ? `<div class="sl-actions"><button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}">Can\u2019t tell<kbd>3</kbd></button></div>`
+    : "";
+  return `<div class="sl-card" role="group" aria-label="Which line did you hear?">
+    <div class="sl-card-head"><span>Which did you hear?</span></div>
+    ${options}
+    ${cantTell}
   </div>`;
+}
+
+/** Both readings where the word stands. The first open pair takes the keys. */
+function renderPair(turn: TurnDto, pair: OpenPair, at: number): string {
+  const next = at === 0;
+  const key = (n: number) => (next ? `<kbd>${n}</kbd>` : "");
+  const readings = inOrder(pair.first, pair.second)
+    .map(
+      (r, i) =>
+        `<button data-action="pick-reading" data-turn-index="${turn.index}" data-pair="${at}" data-side="${r.side}">${escapeHtml(r.text)}${key(i + 1)}</button>`,
+    )
+    .join("");
+  const cantTell =
+    pair.words.length > 0
+      ? `<button class="rev-pair-none" data-action="cant-tell" data-turn-index="${turn.index}" data-pair="${at}">Can\u2019t tell${key(3)}</button>`
+      : "";
+  return `<span class="rev-pair${next ? " is-next" : ""}" role="group" aria-label="Which did you hear?">${readings}${cantTell}</span>`;
+}
+
+/** What the passage in hand holds back, and what it asks. */
+interface Asking {
+  covered: Map<number, number>;
+  pairs: OpenPair[];
 }
 
 function renderTurnTextContent(
@@ -599,42 +614,55 @@ function renderTurnTextContent(
   detail: JobDetailDto,
   ui: ReviewUiState,
   turnHighlights: HighlightDto[],
+  asking: Asking,
 ): string {
   const words = turnWords(detail, turn);
   const activeSel = ui.selectedWordRange;
   const activeWord = ui.isListening ? (ui.activeWordIndex ?? null) : null;
-  const slWin = secondListenWindowForTurn(detail, turn.index);
-  const diffWordIndices = new Set<number>();
-  if (slWin && slWin.outcome === "diff" && openChoice(detail, turn.index)) {
-    for (const d of slWin.diffs) {
-      if (!d.same && d.first_text && d.first_word_index !== null) diffWordIndices.add(d.first_word_index);
-    }
-  }
   if (words.length === 0) return highlightTurnText(turn.text, turnHighlights);
 
   return words
     .map((w) => {
+      // Words only the second listen heard are asked after the word they follow.
+      const added = asking.pairs
+        .map((p, at) => (p.words.length === 0 && p.anchor === w.index ? ` ${renderPair(turn, p, at)}` : ""))
+        .join("");
+      const at = asking.pairs.findIndex((p) => p.words.includes(w.index));
+      if (at >= 0) {
+        return asking.pairs[at].words[0] === w.index ? renderPair(turn, asking.pairs[at], at) + added : added;
+      }
       const classes = ["rev-word"];
       if (w.unclear) classes.push("is-unclear");
-      if (diffWordIndices.has(w.index)) classes.push("is-diff");
       if (w.fixed) classes.push("is-fixed");
       if (w.hidden) classes.push("is-hidden");
       if (activeWord === w.index) classes.push("is-now");
       const inQuote = turnHighlights.some((h) => w.index >= h.first && w.index <= h.last);
       const inSel = activeSel && w.index >= activeSel.first && w.index <= activeSel.last;
       if (inQuote || inSel) classes.push("is-sel");
-      return `<span class="${classes.join(" ")}" data-word-index="${w.index}" data-turn-index="${turn.index}">${escapeHtml(w.text)}</span>`;
+      const where = `data-word-index="${w.index}" data-turn-index="${turn.index}"`;
+      const width = asking.covered.get(w.index);
+      if (width !== undefined) {
+        // The word is left out of the page, not only out of sight.
+        const covered = classes.filter((c) => c !== "is-unclear" && c !== "is-fixed").join(" ");
+        return `<span class="${covered} rev-cover" ${where} style="width:${width}ch"><span class="sr-only">covered until heard</span></span>${added}`;
+      }
+      return `<span class="${classes.join(" ")}" ${where}>${escapeHtml(w.text)}</span>${added}`;
     })
+    .filter(Boolean)
     .join(" ");
 }
 
 /** The six states of a passage, each with its own words, icon and colour. */
 function passageState(detail: JobDetailDto, passage: Passage) {
   const quote = quoteCovering(detail, passage);
-  const locked = Boolean(quote?.checked);
+  // A locked quote a second listen disagrees with asks for one more answer.
+  const reopened = Boolean(quote?.checked) && openPairs(detail, passage).length > 0;
+  const locked = Boolean(quote?.checked) && !reopened;
   const heard = isHeard(detail, passage.first, passage.last);
   const settled = locked || (!quote && isSettled(detail, passage.first, passage.last));
-  const [kind, iconName, label]: [string, Parameters<typeof icon>[0], string] = quote
+  const [kind, iconName, label]: [string, Parameters<typeof icon>[0], string] = reopened
+    ? ["is-waiting", "quote", "Quote, one word to hear"]
+    : quote
     ? locked
       ? ["is-locked", "lock", "Quote, locked"]
       : heard
@@ -671,10 +699,10 @@ function renderMarginCard(
   isSelected: boolean,
 ): string {
   const moment = keyMomentForTurn(detail, turn.index);
-  const slHtml = renderSecondListenCard(turn, detail, ui);
   const passage = passageInHand(detail, turn.index, isSelected ? ui.selectedWordRange : null)!;
   const hl = quoteInHand(detail, passage);
   const state = passageState(detail, passage);
+  const slHtml = renderSecondListenCard(turn, detail, ui, passage, isSelected, Boolean(hl));
   if (!hl && !moment && !isSelected && !slHtml && !state.settled) return "";
 
   const isLocked = Boolean(hl?.checked);
@@ -853,6 +881,11 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
             const primaryHl = turnHighlights[0] ?? null;
             const turnFixes = fixesForTurn(d, turn);
 
+            const inHand = isSelected ? passageInHand(d, turn.index, ui.selectedWordRange) : null;
+            const covered = inHand ? coveredWords(d, inHand) : new Map<number, number>();
+            const open =
+              inHand && !isFixingWords && isHeard(d, inHand.first, inHand.last) ? openPairs(d, inHand) : [];
+            const pairs = inHand && !showsWholeLines(open, inHand) ? open : [];
             const bodyHtml = isFixingWords
               ? `<textarea class="rev-fix-editor ${isQuestion ? "question" : "answer"}" id="rev-fix-input" data-fix-turn="${turn.index}" spellcheck="false" aria-label="Fix the words">${escapeHtml(ui.fixDraftText ?? turn.text)}</textarea>
                 <div class="rev-fix-actions">
@@ -861,9 +894,14 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
                   <button class="btn btn-sm btn-quiet" data-action="cant-tell-selection" data-turn-index="${turn.index}">Can\u2019t tell</button>
                   <span class="rev-note-text">Enter saves and replays. Ctrl+Space plays.</span>
                 </div>`
-              : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words" role="button" tabindex="0" data-action="select-turn" data-turn-index="${turn.index}" aria-expanded="${isSelected}">${renderTurnTextContent(turn, d, ui, turnHighlights)}</div>`;
+              : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words"${
+                  // Buttons cannot stand inside a button.
+                  pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`
+                } data-action="select-turn" data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
 
             const fixDiffHtml = turnFixes
+              // The line beneath a fix would spell a covered word out.
+              .filter((fx) => ![...covered.keys()].some((i) => i >= fx.first && i <= fx.last))
               .map(
                 (fx) => `<div class="rev-fix-diff">
                   ${icon("rotate-ccw")}

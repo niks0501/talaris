@@ -263,20 +263,19 @@ function page(theme: "light" | "dark"): string {
     group(
       "Second listen",
       onPage(
-        `<p class="answer">Minsan <span class="rev-word is-diff">nakakapagod</span> kasi inuuna ko yung orders.</p>` +
-        `<div class="sl-agree">${icon("circle-check")}<span>Both listens agree</span></div>` +
-        `<div class="sl-card">
-          <div class="sl-card-head">${icon("audio-lines")}<span>Two listens, two words</span></div>
-          <button class="sl-opt" aria-pressed="false">${icon("play")}<span class="sl-opt-body"><b>nakakapagod</b><small>First listen</small></span><kbd>1</kbd></button>
-          <button class="sl-opt" aria-pressed="true">${icon("pause")}<span class="sl-opt-body"><b>nakaka-guilty</b><small>Second listen</small></span><kbd>2</kbd></button>
-          <div class="sl-actions"><button class="btn btn-sm btn-quiet">Can’t tell<kbd>3</kbd></button><button class="btn btn-sm" disabled>${icon("check")}<span>Sounds right</span></button></div>
-          <p class="sl-hint">Press one to hear it. You decide by ear.</p>
-        </div>` +
-        `<div class="sl-card">
-          <div class="sl-card-head">${icon("audio-lines")}<span>Two listens differ</span></div>
-          <button class="sl-opt" disabled>${icon("play")}<span class="sl-opt-body"><b>First version whole line</b><small>First listen</small></span><kbd>1</kbd></button>
-          <p class="sl-hint">Disabled state</p>
-        </div>`,
+        `<p class="answer">Minsan <span class="rev-word rev-cover" style="width:11ch"><span class="sr-only">covered until heard</span></span> kasi inuuna ko yung <span class="rev-word rev-cover is-now" style="width:6ch"><span class="sr-only">covered until heard</span></span> orders.</p>` +
+          `<p class="answer">Minsan <span class="rev-pair is-next" role="group" aria-label="Which did you hear?"><button>nakaka-guilty<kbd>1</kbd></button><button>nakakapagod<kbd>2</kbd></button><button class="rev-pair-none">Can’t tell<kbd>3</kbd></button></span> kasi <span class="rev-pair" role="group" aria-label="Which did you hear?"><button>inuuna</button><button>no word</button><button class="rev-pair-none">Can’t tell</button></span> ko.</p>` +
+          everyState((c, off) => `<span class="rev-pair"><button class="${c}" ${off}>fifteen</button><button class="rev-pair-none ${c}" ${off}>Can’t tell</button></span>`) +
+          `<p class="sl-hint">Listening again to this passage. You can go on.</p>` +
+          `<p class="sl-hint">Listen first. Then both readings appear.</p>` +
+          `<div class="sl-agree">${icon("circle-check")}<span>Both listens agree</span></div>` +
+          `<div class="sl-card" role="group" aria-label="Which line did you hear?">
+            <div class="sl-card-head"><span>Which did you hear?</span></div>
+            <button class="sl-opt"><span class="sl-opt-body"><b>Hindi ako nakatulog nang tatlong gabi.</b></span><kbd>1</kbd></button>
+            <button class="sl-opt"><span class="sl-opt-body"><b>Ako nakatulog nang dalawang gabi.</b></span><kbd>2</kbd></button>
+            <div class="sl-actions"><button class="btn btn-sm btn-quiet">Can’t tell<kbd>3</kbd></button></div>
+          </div>` +
+          everyState((c, off) => `<button class="sl-opt ${c}" ${off}><span class="sl-opt-body"><b>Whole line</b></span><kbd>1</kbd></button>`),
       ),
     ),
     group(

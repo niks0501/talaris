@@ -13,6 +13,7 @@ use talaris_core::marks::{
     DEFAULT_UNCLEAR_THRESHOLD, ResumeTarget, key_moments, load_marks, resume_point,
 };
 use talaris_core::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
+use talaris_core::second_listen::load_second_listen;
 use talaris_core::transcript::{RAW_FILE, Review};
 
 static NEUTRAL_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -483,7 +484,13 @@ pub fn list_jobs(
                     total,
                     remaining,
                     resume,
-                    r.check_queue(&moments),
+                    {
+                        let mut queue = r.check_queue(&moments);
+                        if let Ok(Some(listen)) = load_second_listen(&dir) {
+                            listen.reopen_quotes(&r, &mut queue);
+                        }
+                        queue
+                    },
                 )
             })
         } else {

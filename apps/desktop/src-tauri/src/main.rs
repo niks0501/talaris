@@ -5,6 +5,7 @@ mod clipboard;
 mod commands;
 mod desktop_glass;
 mod queue;
+mod second_listen;
 mod settings;
 mod storage;
 
@@ -372,6 +373,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     state.quitting.store(true, Ordering::SeqCst);
                     let _ = commands::stop_recording_inner(&state, None);
                     state.queue.pause();
+                    state.second_listen.stop(None);
                 }
                 app.exit(0);
             }
@@ -448,8 +450,6 @@ fn main() {
             commands::toggle_hidden_word,
             commands::set_last_word,
             commands::replace_words,
-            commands::start_second_listen,
-            commands::mark_second_listen_heard,
             commands::choose_second_listen,
             commands::undo_fix,
             commands::suggest_labels,

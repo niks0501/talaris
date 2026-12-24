@@ -130,12 +130,15 @@ export const api = {
     invoke<void>("set_last_word", { jobId, wordIndex }),
   replaceWords: (jobId: string, first: number, last: number, text: string) =>
     invoke<JobDetailDto>("replace_words", { jobId, first, last, text }),
-  startSecondListen: (jobId: string) =>
-    invoke<JobDetailDto>("start_second_listen", { jobId }),
-  markSecondListenHeard: (jobId: string, windowId: number, side: "first" | "second") =>
-    invoke<JobDetailDto>("mark_second_listen_heard", { jobId, windowId, side }),
-  chooseSecondListen: (jobId: string, windowId: number, choice: "first" | "second") =>
-    invoke<JobDetailDto>("choose_second_listen", { jobId, windowId, choice }),
+  chooseSecondListen: (
+    jobId: string,
+    windowId: number,
+    diffs: number[],
+    choice: "first" | "second",
+    first: number,
+    last: number,
+  ) =>
+    invoke<JobDetailDto>("choose_second_listen", { jobId, windowId, diffs, choice, first, last }),
   undoFix: (jobId: string, fixIndex: number) =>
     invoke<JobDetailDto>("undo_fix", { jobId, fixIndex }),
   suggestLabels: (quoteText: string, existing: string[]) =>
