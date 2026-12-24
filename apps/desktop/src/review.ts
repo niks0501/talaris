@@ -9,12 +9,16 @@ import {
   activeWordIndexAtMs,
   clampSelectionToSameSpeaker,
   firstUnclearRangeInTurn,
-  highlightForTurn,
   isHeard,
   isSettled,
   nextInQueue,
+  addedFixes,
+  cantTellWords,
   openChoice,
   passageInHand,
+  quoteCovering,
+  quoteInHand,
+  unclearOver,
   replayWindowMs,
   resolveCheckQuoteKey,
   resumeTurnIndex,
@@ -661,7 +665,7 @@ async function refreshSuggestionsForTurn(turnIndex: number): Promise<void> {
     ui.suggestedLabels = [];
     return;
   }
-  const hl = highlightForTurn(ui.detail, turn);
+  const hl = quoteOnTurn(turnIndex);
   try {
     ui.suggestedLabels = await api.suggestLabels(hl?.text ?? turn.text, hl?.labels ?? []);
   } catch {
@@ -684,13 +688,53 @@ function currentPassage() {
   return passageInHand(ui.detail, ui.selectedTurnIndex, ui.selectedWordRange);
 }
 
+/** The quote labels, notes and removal act on: the one in the passage in hand. */
+function quoteOnTurn(turnIndex: number) {
+  if (!ui.detail) return null;
+  const p = passageInHand(ui.detail, turnIndex, ui.selectedWordRange);
+  return p ? quoteInHand(ui.detail, p) : null;
+}
+
 function currentItem(): QueueItemDto | null {
   const p = currentPassage();
   if (!p) return null;
+  const queue = ui.detail?.queue ?? [];
   return (
-    ui.detail?.queue?.find((q) => q.turn_index === p.turnIndex && q.first <= p.last && q.last >= p.first) ??
+    queue.find((q) => q.first === p.first && q.last === p.last) ??
+    queue.find((q) => q.first >= p.first && q.last <= p.last) ??
     null
   );
+}
+
+/**
+ * A new quote over checked words waits, unlocked, while its speaker is unknown,
+ * so ask here. True when it asked.
+ */
+function askWhoIfWaiting(turnIndex: number, range: { first: number; last: number }): boolean {
+  const detail = ui.detail;
+  const turn = detail?.turns.find((t) => t.index === turnIndex);
+  if (!detail || !turn || !turnNeedsSpeaker(turn) || !isSettled(detail, range.first, range.last)) return false;
+  ui.askingWhoForTurn = turnIndex;
+  render();
+  return true;
+}
+
+/** Puts a label on the quote in the passage in hand, quoting it first if needed. */
+async function labelPassage(turnIndex: number, label: string): Promise<boolean> {
+  const detail = ui.detail;
+  const p = detail && passageInHand(detail, turnIndex, ui.selectedWordRange);
+  if (!detail || !p) return false;
+  let hl = quoteInHand(detail, p);
+  const isNew = !hl;
+  if (!hl) {
+    ui.detail = await api.addHighlight(detail.job_id, p.first, p.last, false);
+    hl = quoteInHand(ui.detail, p);
+  }
+  if (!hl) return false;
+  ui.detail = await api.moveQuoteLabel(detail.job_id, hl.index, null, label);
+  await refreshSuggestionsForTurn(turnIndex);
+  if (isNew) askWhoIfWaiting(turnIndex, p);
+  return true;
 }
 
 /** Space: plays the passage in hand, or stops the one playing. */
@@ -767,6 +811,11 @@ async function goToTurn(turnIndex: number, range: { first: number; last: number 
   tabReleased = false;
   await refreshSuggestionsForTurn(turnIndex);
   render();
+  // "Marked moments only" may hide where Tab, Enter or a pin is going.
+  if (ui.showMarkedOnly && !root.querySelector(`.rev-turn[data-turn-index="${turnIndex}"]`)) {
+    ui.showMarkedOnly = false;
+    render();
+  }
   // Keys act on the passage, not on whichever button was pressed to get here.
   (document.activeElement as HTMLElement | null)?.blur();
   showTurn(turnIndex);
@@ -808,7 +857,9 @@ async function soundsRight(): Promise<void> {
   }
   const item = currentItem();
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
-  const quote = detail.highlights.find((h) => h.first <= p.last && h.last >= p.first);
+  const quote = quoteCovering(detail, p);
+  // Judging the passage locks every open quote inside it.
+  const locks = detail.highlights.filter((h) => !h.checked && h.first >= p.first && h.last <= p.last);
   if (quote ? quote.checked : isSettled(detail, p.first, p.last)) {
     await goNext(item);
     return;
@@ -821,7 +872,7 @@ async function soundsRight(): Promise<void> {
     showHint("Pick the word you heard first. Press 3 if you can\u2019t tell.");
     return;
   }
-  if (quote && turnNeedsSpeaker(turn)) {
+  if (locks.length > 0 && turnNeedsSpeaker(turn)) {
     ui.askingWhoForTurn = p.turnIndex;
     render();
     return;
@@ -830,7 +881,7 @@ async function soundsRight(): Promise<void> {
     if (ui.isPractice) {
       ui.detail = withPracticeQueue({
         ...detail,
-        highlights: detail.highlights.map((h) => (h === quote ? { ...h, checked: true } : h)),
+        highlights: detail.highlights.map((h) => (locks.includes(h) ? { ...h, checked: true } : h)),
         checks: [...(detail.checks ?? []), { first: p.first, last: p.last }],
       });
     } else {
@@ -844,9 +895,18 @@ async function soundsRight(): Promise<void> {
   }
   ui.askingWhoForTurn = null;
   ui.hint = undefined;
-  if (quote) showToast({ message: "Quote locked.", iconName: "lock" });
+  if (locks.length > 0) showToast({ message: "Quote locked.", iconName: "lock" });
   // With no quote or mark left, stay: the finish card says so.
   if (!ui.checkingSpots && !(ui.detail.queue ?? []).some((q) => q.kind !== "spot")) {
+    // The card is at the top and the passage may be far down, so point to it.
+    if (item && item.kind !== "spot") {
+      showToast({
+        message: "Nothing left to check in this interview.",
+        iconName: "circle-check",
+        actionLabel: "Show",
+        actionId: "show-finish",
+      });
+    }
     render();
     return;
   }
@@ -896,7 +956,7 @@ async function quotePassage(): Promise<void> {
   const p = currentPassage();
   if (!detail || !p) return;
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
-  const existing = detail.highlights.find((h) => h.first <= p.last && h.last >= p.first);
+  const existing = quoteCovering(detail, p);
   if (existing) {
     await removeQuote(existing.index, "Taken out of your quotes.");
     return;
@@ -938,7 +998,7 @@ async function quotePassage(): Promise<void> {
     return;
   }
   if (locked) showToast({ message: "Quoted and locked. Add a label if you like.", iconName: "lock" });
-  else render();
+  else if (!askWhoIfWaiting(p.turnIndex, p)) render();
   if (ui.playingTurn == null && !isHeard(ui.detail!, p.first, p.last)) await playPassage();
 }
 
@@ -972,32 +1032,36 @@ async function markUnclear(turnIndex: number, words: number[]): Promise<void> {
       inside ? p.last : turn.last_word,
       words,
     );
-    const fixIndex = Math.max(0, (ui.detail.fixes?.length ?? 1) - 1);
+    const added = addedFixes(detail.fixes ?? [], ui.detail.fixes ?? []);
     ui.fixTurnIndex = null;
     ui.fixDraftText = undefined;
     showToast(
-      { message: "Written as [unclear].", iconName: "circle-check", actionLabel: "Undo", actionId: "toast-undo" },
-      async () => {
-        invalidateAiPreview();
-        ui.detail = await api.undoFix(jobId, fixIndex);
-        clearToast();
-        render();
+      {
+        message: "Written as [unclear].",
+        iconName: "circle-check",
+        ...(added.length > 0 ? { actionLabel: "Undo", actionId: "toast-undo" } : {}),
       },
+      added.length > 0 ? () => undoFixes(jobId, added) : undefined,
     );
   } catch (e) {
     showError(String(e));
   }
 }
 
+async function undoFixes(jobId: string, indexes: number[]): Promise<void> {
+  invalidateAiPreview();
+  for (const index of indexes) ui.detail = await api.undoFix(jobId, index);
+  clearToast();
+  render();
+}
+
 /** 3: neither reading of a second listen can be told apart. */
-async function cantTell(): Promise<void> {
-  if (!ui.detail || ui.selectedTurnIndex === null) return;
-  const win = openChoice(ui.detail, ui.selectedTurnIndex);
+async function cantTell(turnIndex: number | null = ui.selectedTurnIndex): Promise<void> {
+  if (!ui.detail || turnIndex === null) return;
+  const win = openChoice(ui.detail, turnIndex);
   if (!win || win.outcome !== "diff") return;
-  const words = win.diffs
-    .filter((d) => !d.same && d.first_word_index !== null)
-    .map((d) => d.first_word_index!);
-  await markUnclear(ui.selectedTurnIndex, words);
+  if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
+  await markUnclear(turnIndex, cantTellWords(ui.detail, win, turnIndex));
 }
 
 function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
@@ -1697,7 +1761,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   }
 
   if (action === "cant-tell") {
-    await cantTell();
+    await cantTell(Number(el.dataset.turnIndex));
     return;
   }
 
@@ -1705,6 +1769,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const turnIdx = Number(el.dataset.turnIndex);
     const input = document.getElementById("rev-fix-input") as HTMLTextAreaElement | null;
     if (!input) return;
+    const turn = ui.detail?.turns.find((t) => t.index === turnIdx);
+    if (turn && input.value !== turn.text) {
+      // Other edits are waiting, so the marker joins them and Save writes all.
+      ui.fixDraftText = unclearOver(input.value, input.selectionStart, input.selectionEnd);
+      render();
+      return;
+    }
     await markUnclear(turnIdx, wordsBetween(turnIdx, input.selectionStart, input.selectionEnd));
     return;
   }
@@ -1720,6 +1791,14 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       await api.replayMark(ui.detail.job_id, offsetMs).catch((e) => showError(String(e)));
       startPlaybackTicker(Math.max(0, offsetMs - 5000), 10_000);
     }
+    return;
+  }
+
+  if (action === "show-finish") {
+    clearToast();
+    render();
+    const page = root.querySelector<HTMLElement>(".rev-scroll");
+    if (page) page.scrollTop = 0;
     return;
   }
 
@@ -1822,8 +1901,9 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     }
     try {
       invalidateAiPreview();
+      const fixesBefore = ui.detail.fixes ?? [];
       ui.detail = await api.replaceWords(ui.detail.job_id, turn.first_word, turn.last_word, nextText);
-      const fixIndex = Math.max(0, (ui.detail.fixes?.length ?? 1) - 1);
+      const added = addedFixes(fixesBefore, ui.detail.fixes ?? []);
       const jobId = ui.detail.job_id;
       ui.fixTurnIndex = null;
       ui.fixDraftText = undefined;
@@ -1834,18 +1914,12 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
         {
           message: "Words saved. Listen again before locking.",
           iconName: "rotate-ccw",
-          actionLabel: "Undo",
-          actionId: "toast-undo",
+          ...(added.length > 0 ? { actionLabel: "Undo", actionId: "toast-undo" } : {}),
           second: pendingWord
             ? { label: `Add \u201c${pendingWord}\u201d to My words`, actionId: "add-my-word" }
             : undefined,
         },
-        async () => {
-          invalidateAiPreview();
-          ui.detail = await api.undoFix(jobId, fixIndex);
-          clearToast();
-          render();
-        },
+        added.length > 0 ? () => undoFixes(jobId, added) : undefined,
         pendingWord ? 10_000 : undefined,
       );
       await playPassage();
@@ -1971,16 +2045,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const turn = ui.detail.turns.find((t) => t.index === turnIdx);
     if (!turn || !label) return;
     try {
-      let hl = highlightForTurn(ui.detail, turn);
-      if (!hl) {
-        const first = ui.selectedWordRange?.first ?? turn.first_word;
-        const last = ui.selectedWordRange?.last ?? turn.last_word;
-        ui.detail = await api.addHighlight(ui.detail.job_id, first, last, false);
-        hl = highlightForTurn(ui.detail, turn);
-      }
-      if (!hl) return;
-      ui.detail = await api.moveQuoteLabel(ui.detail.job_id, hl.index, null, label);
-      await refreshSuggestionsForTurn(turnIdx);
+      if (!(await labelPassage(turnIdx, label))) return;
       showToast({ message: `Added label ${label}.`, iconName: "circle-check" });
     } catch (e) {
       showError(String(e));
@@ -2062,6 +2127,12 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     ui.menu = null;
     ui.showMarkedOnly = !ui.showMarkedOnly;
     render();
+    // Keys must not act on a passage the filter just hid.
+    if (ui.selectedTurnIndex !== null && !root.querySelector(`.rev-turn[data-turn-index="${ui.selectedTurnIndex}"]`)) {
+      ui.selectedTurnIndex = null;
+      ui.selectedWordRange = null;
+      render();
+    }
     return;
   }
 
@@ -2756,18 +2827,7 @@ document.addEventListener("keydown", (ev) => {
     if (label && turn) {
       input.value = "";
       void (async () => {
-        let hl = highlightForTurn(ui.detail!, turn);
-        if (!hl) {
-          const first = ui.selectedWordRange?.first ?? turn.first_word;
-          const last = ui.selectedWordRange?.last ?? turn.last_word;
-          ui.detail = await api.addHighlight(ui.detail!.job_id, first, last, false);
-          hl = highlightForTurn(ui.detail, turn);
-        }
-        if (hl) {
-          ui.detail = await api.moveQuoteLabel(ui.detail!.job_id, hl.index, null, label);
-          await refreshSuggestionsForTurn(turnIdx);
-          render();
-        }
+        if (await labelPassage(turnIdx, label)) render();
       })().catch((e) => showError(String(e)));
     }
     return;
@@ -2876,6 +2936,8 @@ document.addEventListener("keydown", (ev) => {
   }
 
   if (ev.key === "Escape") {
+    // Whatever else Escape closes, it also hands Tab back.
+    if (ui.view === "detail") tabReleased = true;
     if (ui.view === "themes") {
       const ts = getThemeState();
       if (ts.drag) {
@@ -2972,7 +3034,7 @@ document.addEventListener("keydown", (ev) => {
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
     const activeTurnIdx = ui.selectedTurnIndex;
     const activeTurn = activeTurnIdx !== null ? ui.detail.turns.find((t) => t.index === activeTurnIdx) : undefined;
-    const activeHl = activeTurn ? highlightForTurn(ui.detail, activeTurn) : null;
+    const activeHl = activeTurn ? quoteOnTurn(activeTurn.index) : null;
     // Buttons other than the passage's own keep their Enter and Space.
     const own = ["play-passage", "sounds-right", "select-turn"];
     const action = target?.closest<HTMLElement>("[data-action]")?.dataset.action;
@@ -2984,7 +3046,8 @@ document.addEventListener("keydown", (ev) => {
       target!.click();
       return;
     }
-    const onText = target === document.body || Boolean(target?.closest(".rev-page"));
+    // Tab moves on only from the reading itself: every other control keeps its own.
+    const onText = target === document.body || own.includes(action ?? "");
     const keyAction = resolveCheckQuoteKey(ev.key, {
       ctrlOrMeta: ev.ctrlKey || ev.metaKey,
       shiftKey: ev.shiftKey,
@@ -3045,8 +3108,9 @@ document.addEventListener("keydown", (ev) => {
       }
       if (keyAction.type === "extend_end") {
         ev.preventDefault();
-        const baseFirst = activeHl?.first ?? ui.selectedWordRange?.first ?? activeTurn.first_word;
-        const baseLast = activeHl?.last ?? ui.selectedWordRange?.last ?? activeTurn.last_word;
+        const base = passageInHand(ui.detail, activeTurnIdx, ui.selectedWordRange)!;
+        const baseFirst = base.first;
+        const baseLast = base.last;
         const nextLast = Math.max(baseFirst, Math.min(activeTurn.last_word, baseLast + keyAction.delta));
         ui.selectedWordRange = { first: baseFirst, last: nextLast };
         render();

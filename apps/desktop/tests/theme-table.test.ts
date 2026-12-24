@@ -153,7 +153,7 @@ test("resolveTableLayout obeys auto, stack, and side settings", () => {
   assert.equal(resolveTableLayout("side", 12, 900), "side");
 });
 
-// Intent: TALA-24 spec — hidden until one labeled quote is locked. TALA-48 — filled only when no quote or mark is open.
+// Intent: TALA-24 spec — hidden until one labeled quote is locked. Filled only when no quote or mark is open.
 test("Theme table entry visibility and filled button state", () => {
   const emptySnap = makeSnapshot({
     jobs: [
@@ -189,7 +189,7 @@ test("Theme table entry visibility and filled button state", () => {
   assert.equal(shouldFillThemeTableButton(partialSnap), false);
 
   const doneSnap = makeSnapshot({
-    jobs: [{ ...emptySnap.jobs[0], has_locked_labelled_quote: true, to_check: 0, spot_count: 1, remaining_key_moments: 1 }],
+    jobs: [{ ...emptySnap.jobs[0], has_locked_labelled_quote: true, to_check: 0, remaining_key_moments: 1 }],
   });
   assert.equal(canOpenThemeTable(doneSnap), true);
   assert.equal(shouldFillThemeTableButton(doneSnap), true);

@@ -3,12 +3,15 @@ import {
   type Passage,
   activeQueue,
   fixesForTurn,
-  highlightForTurn,
   isHeard,
   isSettled,
   keyMomentForTurn,
   keyMomentSourceText,
   layoutPins,
+  quoteCovering,
+  quoteInHand,
+  cantTellWords,
+  shownDiffs,
   openChoice,
   passageInHand,
   queueTimeText,
@@ -293,11 +296,11 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   const myWordsCount = matches.length + applied.length;
   const myWordsBtn =
     myWordsCount > 0
-      ? `<button class="rev-cap-btn" data-action="toggle-match-aside" aria-pressed="${Boolean(ui.matchAsideOpen)}">${icon("tag")}<span>My words (${myWordsCount})</span></button>`
+      ? `<button class="rev-cap-btn" data-action="toggle-match-aside" aria-label="My words (${myWordsCount})" title="My words (${myWordsCount})" aria-pressed="${Boolean(ui.matchAsideOpen)}">${icon("tag")}<span>My words (${myWordsCount})</span></button>`
       : "";
   const showDetailTable = Boolean(ready && d && canOpenThemeTable(snapshot, d));
   const detailTableBtn = showDetailTable
-    ? `<button class="rev-cap-btn" data-action="open-theme-table">${icon("table")}<span>Theme table</span></button>`
+    ? `<button class="rev-cap-btn" data-action="open-theme-table" aria-label="Theme table" title="Theme table">${icon("table")}<span>Theme table</span></button>`
     : "";
 
   const waiting = ready && d?.queue ? activeQueue(d, Boolean(ui.checkingSpots)) : [];
@@ -311,7 +314,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     ? `<div class="glass rev-cap">
         ${detailTableBtn}
         ${myWordsBtn}
-        <button class="rev-cap-btn" data-action="toggle-ai" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
+        <button class="rev-cap-btn" data-action="toggle-ai" aria-label="AI chat" title="AI chat" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
         ${helpButton}
         <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
       </div>
@@ -327,9 +330,9 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
         ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
-  return `<div class="rev-bar">
+  return `<div class="rev-bar${pill ? " has-count" : ""}">
     <div class="glass rev-cap">
-      <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
+      <button class="rev-cap-btn" data-action="go-list" aria-label="Interviews" title="Interviews">${icon("chevron-left")}<span>Interviews</span></button>
     </div>
     <span class="grow"></span>
     ${pill ? `${pill}<span class="grow"></span>` : ""}
@@ -415,7 +418,7 @@ function renderTurnBubble(
   }
 
   const passage = passageInHand(detail, turn.index, ui.selectedWordRange)!;
-  const state = passageState(detail, turn, passage);
+  const state = passageState(detail, passage);
   const playing = ui.playingTurn === turn.index;
   const fixWordsEnabled = ui.fixWordsEnabled ?? true;
   const button = (action: string, iconName: Parameters<typeof icon>[0], label: string, key: string, extra = "") =>
@@ -521,9 +524,11 @@ function renderWhoScreen(detail: JobDetailDto): string {
 
 export function secondListenWindowForTurn(detail: JobDetailDto, turnIndex: number) {
   return (
+    openChoice(detail, turnIndex) ??
     detail.second_listen?.windows.find(
       (w) => w.status === "done" && w.turn_indices.includes(turnIndex),
-    ) ?? null
+    ) ??
+    null
   );
 }
 
@@ -550,13 +555,14 @@ function renderSecondListenCard(
 
   const isWhole = win.outcome === "whole_line_diff";
   const picked = ui.secondListenSelection?.[win.id] ?? null;
+  const diffs = shownDiffs(detail, win, turn.index);
   const firstLabel = isWhole
     ? win.first_text
-    : (win.diffs.filter((d) => !d.same && d.first_text).map((d) => d.first_text).join(" ") || win.first_text);
+    : (diffs.filter((d) => d.first_text).map((d) => d.first_text).join(" ") || win.first_text);
   const secondText = win.second_text ?? "";
   const secondLabel = isWhole
     ? secondText
-    : (win.diffs.filter((d) => !d.same && d.second_text).map((d) => d.second_text).join(" ") || secondText);
+    : (diffs.filter((d) => d.second_text).map((d) => d.second_text).join(" ") || secondText);
   const heardPicked =
     (picked === "first" && win.heard_first) ||
     (picked === "second" && win.heard_second);
@@ -575,7 +581,7 @@ function renderSecondListenCard(
       <kbd>2</kbd>
     </button>
     <div class="sl-actions">
-      ${isWhole ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}">Can\u2019t tell<kbd>3</kbd></button>`}
+      ${isWhole || cantTellWords(detail, win, turn.index).length === 0 ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}">Can\u2019t tell<kbd>3</kbd></button>`}
       <button class="btn btn-sm" data-action="sl-choose" data-window-id="${win.id}" data-choice="${picked ?? ""}"${picked && heardPicked ? "" : " disabled"}>${icon("check")}<span>${picked === "second" ? "Use second listen" : picked === "first" ? "Keep first listen" : "Use choice"}</span></button>
     </div>
     <p class="sl-hint">${picked && heardPicked ? "You heard it. Confirm your choice, or hear the other one." : "Press one to hear it. You decide by ear."}</p>
@@ -617,10 +623,8 @@ function renderTurnTextContent(
 }
 
 /** The six states of a passage, each with its own words, icon and colour. */
-function passageState(detail: JobDetailDto, turn: TurnDto, passage: Passage) {
-  const quote =
-    detail.highlights.find((h) => h.first <= passage.last && h.last >= passage.first) ??
-    highlightForTurn(detail, turn);
+function passageState(detail: JobDetailDto, passage: Passage) {
+  const quote = quoteCovering(detail, passage);
   const locked = Boolean(quote?.checked);
   const heard = isHeard(detail, passage.first, passage.last);
   const settled = locked || (!quote && isSettled(detail, passage.first, passage.last));
@@ -658,13 +662,13 @@ function renderMarginCard(
   turn: TurnDto,
   detail: JobDetailDto,
   ui: ReviewUiState,
-  hl: HighlightDto | null,
   isSelected: boolean,
 ): string {
   const moment = keyMomentForTurn(detail, turn.index);
   const slHtml = renderSecondListenCard(turn, detail, ui);
   const passage = passageInHand(detail, turn.index, isSelected ? ui.selectedWordRange : null)!;
-  const state = passageState(detail, turn, passage);
+  const hl = quoteInHand(detail, passage);
+  const state = passageState(detail, passage);
   if (!hl && !moment && !isSelected && !slHtml && !state.settled) return "";
 
   const isLocked = Boolean(hl?.checked);
@@ -863,7 +867,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
               )
               .join("");
 
-            const marginHtml = renderMarginCard(turn, d, ui, primaryHl, isSelected);
+            const marginHtml = renderMarginCard(turn, d, ui, isSelected);
 
             return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
               <div class="rev-turn-main">
@@ -927,7 +931,9 @@ function renderFinishCard(
     quotes.length === 0
       ? "Quote a line with Q when you find one."
       : [
-          `You heard ${quotes.length === 1 ? "it" : "each one"} to the end.`,
+          quotes.every((h) => isHeard(d, h.first, h.last))
+            ? `You heard ${quotes.length === 1 ? "it" : "each one"} to the end.`
+            : "",
           fixed ? `You corrected ${pluralize(fixed, "word")}.` : "",
           unclear ? `${pluralize(unclear, "word")} ${unclear === 1 ? "stays" : "stay"} as [unclear].` : "",
         ]

@@ -8,7 +8,7 @@ use serde::Serialize;
 use talaris_core::audio::{
     VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
 };
-use talaris_core::checking::{QueueKind, passage_extra_ms};
+use talaris_core::checking::{QueueKind, is_covered, passage_extra_ms};
 use talaris_core::engine::TranscriptionEngine;
 use talaris_core::export::{self, ExportFormat};
 use talaris_core::fsutil::{read_json, write_json};
@@ -37,7 +37,7 @@ use talaris_core::themes::{
     DEFAULT_SUGGESTION_LIMIT, InterviewData, build_themes, clean_label, combine_themes, label_key,
     move_quote, rename_theme, suggest_labels as core_suggest_labels,
 };
-use talaris_core::transcript::{RAW_FILE, Review};
+use talaris_core::transcript::{Highlight, RAW_FILE, Review};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::clipboard::{self, CopyResultDto};
@@ -353,6 +353,7 @@ pub struct AppState {
     pub passage: Mutex<Option<PassagePlay>>,
     /// The passage last played to its end, to time the student's answer.
     pub heard_at: Mutex<Option<(String, usize, usize, Instant)>>,
+    pub removed: Mutex<Vec<RemovedQuote>>,
     pub desktop_glass: Mutex<Option<DesktopGlassController>>,
     pub last_error: Mutex<Option<String>>,
     pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
@@ -431,6 +432,7 @@ impl AppState {
             playback: Mutex::new(None),
             passage: Mutex::new(None),
             heard_at: Mutex::new(None),
+            removed: Mutex::new(Vec::new()),
             desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup_error),
             bundled_check: Mutex::new(None),
@@ -1405,6 +1407,11 @@ pub fn save_settings(
     Ok(snap)
 }
 
+fn job_detail(state: &AppState, jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, String> {
+    build_job_detail_with_words(jobs_root, job_id, &current_my_words(state))
+}
+
+#[cfg(test)]
 fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, String> {
     build_job_detail_with_words(jobs_root, job_id, &[])
 }
@@ -1508,8 +1515,9 @@ fn build_job_detail_with_words(
         let range = |(first, last)| RangeDto { first, last };
         checks_dto = review.checked_ranges().into_iter().map(range).collect();
         heard_dto = review.heard_ranges().into_iter().map(range).collect();
+        let settled = review.settled_ranges();
         for m in moments {
-            let locked = review.is_settled(m.first_word, m.last_word);
+            let locked = is_covered(&settled, m.first_word, m.last_word);
             key_moments_dto.push(KeyMomentDto {
                 turn_index: m.turn_index,
                 first_word: m.first_word,
@@ -1681,13 +1689,13 @@ pub fn start_second_listen(
         sl_state.enabled = false;
         sl_state.skipped_reason = Some("disabled".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     }
     if settings.listening_choice == crate::settings::ListeningChoice::Accurate {
         sl_state.enabled = false;
         sl_state.skipped_reason = Some("accurate_first_listen".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     }
     if state
         .recording
@@ -1698,13 +1706,13 @@ pub fn start_second_listen(
         sl_state.enabled = true;
         sl_state.paused_reason = Some("recording".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     }
     if crate::storage::is_low_battery() {
         sl_state.enabled = true;
         sl_state.paused_reason = Some("low_battery".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     }
     if !crate::storage::has_memory_for_accurate(
         crate::storage::available_memory_bytes(),
@@ -1713,7 +1721,7 @@ pub fn start_second_listen(
         sl_state.enabled = true;
         sl_state.paused_reason = Some("low_memory".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     }
 
     let models_dir = state.app_root.join("models");
@@ -1721,7 +1729,7 @@ pub fn start_second_listen(
         sl_state.enabled = true;
         sl_state.skipped_reason = Some("missing_accurate_model".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     };
     let cli_path = if !settings.whisper_cli_path.trim().is_empty() {
         PathBuf::from(settings.whisper_cli_path.trim())
@@ -1732,7 +1740,7 @@ pub fn start_second_listen(
         sl_state.enabled = true;
         sl_state.skipped_reason = Some("missing_engine".into());
         save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
-        return build_job_detail(&j_root, &job_id);
+        return job_detail(&state, &j_root, &job_id);
     }
 
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
@@ -1810,7 +1818,7 @@ pub fn start_second_listen(
             }
             save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
             state.emit_job_changed(&app, &job_id);
-            return build_job_detail(&j_root, &job_id);
+            return job_detail(&state, &j_root, &job_id);
         }
 
         let engine = WhisperCli::new(&cli_path, &turbo_path, &lang).map_err(|e| e.to_string())?;
@@ -1841,7 +1849,7 @@ pub fn start_second_listen(
         state.emit_job_changed(&app, &job_id);
     }
 
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -1871,7 +1879,7 @@ pub fn mark_second_listen_heard(
     }
     save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -1903,7 +1911,7 @@ pub fn choose_second_listen(
     review.save(&dir).map_err(|e| e.to_string())?;
     save_second_listen(&dir, &sl_state).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2045,7 +2053,7 @@ pub fn assign_speaker(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2068,7 +2076,7 @@ pub fn set_participant_code(
     })
     .map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2092,7 +2100,127 @@ pub fn move_words(
     .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
+}
+
+/// A new lock or check says the words match the sound, so it needs the sound
+/// file, however long ago the words were heard.
+fn require_sound(job_dir: &Path) -> Result<(), String> {
+    if job_dir.join(AUDIO_FILE).is_file() {
+        Ok(())
+    } else {
+        Err("The sound for this passage is missing.".into())
+    }
+}
+
+/// Quotes `first..=last`. Without the sound file the quote waits unlocked.
+fn quote_passage(
+    review: &mut Review,
+    job_dir: &Path,
+    first: usize,
+    last: usize,
+    lock: bool,
+) -> Result<(), String> {
+    let index = review
+        .add_highlight(first, last)
+        .map_err(|e| e.to_string())?;
+    if lock {
+        lock_quote(review, job_dir, index, true)?;
+    } else if require_sound(job_dir).is_err() {
+        review.highlights[index].checked = false;
+    }
+    Ok(())
+}
+
+fn lock_quote(
+    review: &mut Review,
+    job_dir: &Path,
+    index: usize,
+    checked: bool,
+) -> Result<(), String> {
+    if checked {
+        require_sound(job_dir)?;
+    }
+    review
+        .set_checked(index, checked)
+        .map_err(|e| e.to_string())
+}
+
+/// Checks `first..=last` and locks any quote inside it.
+fn check_and_lock(
+    review: &mut Review,
+    job_dir: &Path,
+    first: usize,
+    last: usize,
+) -> Result<(), String> {
+    require_sound(job_dir)?;
+    review.add_check(first, last).map_err(|e| e.to_string())?;
+    let inside: Vec<usize> = review
+        .highlights
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.checked && h.first >= first && h.last <= last)
+        .map(|(i, _)| i)
+        .collect();
+    for index in inside {
+        lock_quote(review, job_dir, index, true)?;
+    }
+    Ok(())
+}
+
+/// A quote taken out while the app has been open, kept so that Undo puts back
+/// what was really there, lock included, and nothing a caller made up.
+pub struct RemovedQuote {
+    job_id: String,
+    highlight: Highlight,
+    text: String,
+}
+
+fn remove_quote(
+    removed: &mut Vec<RemovedQuote>,
+    review: &mut Review,
+    job_id: &str,
+    index: usize,
+) -> Result<(), String> {
+    let highlight = review.remove_highlight(index).map_err(|e| e.to_string())?;
+    let text = talaris_core::transcript::join(
+        review
+            .words
+            .get(highlight.first..=highlight.last)
+            .unwrap_or_default(),
+    );
+    removed.push(RemovedQuote {
+        job_id: job_id.into(),
+        highlight,
+        text,
+    });
+    Ok(())
+}
+
+fn restore_quote(
+    removed: &mut Vec<RemovedQuote>,
+    review: &mut Review,
+    job_id: &str,
+    index: usize,
+    id: &str,
+) -> Result<(), String> {
+    let at = removed
+        .iter()
+        .rposition(|r| r.job_id == job_id && r.highlight.id == id)
+        .ok_or_else(|| "that quote was not taken out here".to_string())?;
+    let was = &removed[at];
+    let unchanged = review
+        .words
+        .get(was.highlight.first..=was.highlight.last)
+        .is_some_and(|words| talaris_core::transcript::join(words) == was.text);
+    if !unchanged {
+        return Err("The words changed since this quote was taken out.".into());
+    }
+    review
+        .restore_highlight(index, was.highlight.clone())
+        .map_err(|e| e.to_string())?;
+    removed.remove(at);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2108,16 +2236,11 @@ pub fn add_highlight(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let idx = review
-        .add_highlight(first, last)
-        .map_err(|e| e.to_string())?;
-    if checked {
-        review.set_checked(idx, true).map_err(|e| e.to_string())?;
-    }
+    quote_passage(&mut review, &dir, first, last, checked)?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2132,13 +2255,11 @@ pub fn set_highlight_checked(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .set_checked(index, checked)
-        .map_err(|e| e.to_string())?;
+    lock_quote(&mut review, &dir, index, checked)?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2176,7 +2297,7 @@ pub fn rename_job(
     .map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2190,52 +2311,41 @@ pub fn remove_highlight(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review.remove_highlight(index).map_err(|e| e.to_string())?;
+    remove_quote(
+        &mut state.removed.lock().unwrap_or_else(|e| e.into_inner()),
+        &mut review,
+        &job_id,
+        index,
+    )?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub fn restore_highlight(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     index: usize,
-    first: usize,
-    last: usize,
-    checked: bool,
-    id: Option<String>,
-    labels: Option<Vec<String>>,
-    note: Option<String>,
-    heard: Option<bool>,
-    hidden: Option<Vec<usize>>,
+    id: String,
 ) -> Result<JobDetailDto, String> {
     let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .restore_highlight(
-            index,
-            talaris_core::transcript::Highlight {
-                id: id.unwrap_or_default(),
-                first,
-                last,
-                checked,
-                labels: labels.unwrap_or_default(),
-                note: note.unwrap_or_default(),
-                heard: heard.unwrap_or(false),
-                hidden: hidden.unwrap_or_default(),
-            },
-        )
-        .map_err(|e| e.to_string())?;
+    restore_quote(
+        &mut state.removed.lock().unwrap_or_else(|e| e.into_inner()),
+        &mut review,
+        &job_id,
+        index,
+        &id,
+    )?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 fn load_all_interviews_data(j_root: &Path) -> Vec<InterviewData> {
@@ -2293,7 +2403,7 @@ pub fn set_highlight_note(
     review.set_note(index, &note).map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2314,7 +2424,7 @@ pub fn move_quote_label(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2344,7 +2454,7 @@ pub fn toggle_hidden_word(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2383,7 +2493,7 @@ pub fn replace_words(
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2401,7 +2511,7 @@ pub fn undo_fix(
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2812,22 +2922,11 @@ pub fn play_passage(
 ) -> Result<u64, String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let words = review
-        .words
-        .get(first..=last)
-        .filter(|w| !w.is_empty())
-        .ok_or_else(|| "that passage is not in the transcript".to_string())?;
     let wav = dir.join(AUDIO_FILE);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
-    let end_ms = words[words.len() - 1].end_ms;
-    // The recognizer may time a last word a little past the file.
-    if end_ms > total_ms + 1_000 {
-        return Err("The sound for this passage is missing.".into());
-    }
-    let window = playback::Window {
-        start_ms: words[0].start_ms.saturating_sub(500).min(total_ms),
-        end_ms: end_ms.min(total_ms),
-    };
+    let window = review
+        .passage_window(first, last, total_ms)
+        .map_err(|e| e.to_string())?;
     let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
     let id = player.id();
     *state.passage.lock().unwrap_or_else(|e| e.into_inner()) = Some(PassagePlay {
@@ -2835,7 +2934,7 @@ pub fn play_passage(
         job_id,
         first,
         last,
-        text: talaris_core::transcript::join(words),
+        text: talaris_core::transcript::join(&review.words[first..=last]),
     });
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(id)
@@ -2895,7 +2994,7 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     state.emit_job_changed(app, &play.job_id);
     Ok(PassageResultDto {
         completed: true,
-        detail: Some(build_job_detail(&j_root, &play.job_id)?),
+        detail: Some(job_detail(&state, &j_root, &play.job_id)?),
     })
 }
 
@@ -2918,7 +3017,7 @@ pub fn mark_unclear(
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 /// "Sounds right": checks the passage and locks any quote inside it.
@@ -2934,17 +3033,7 @@ pub fn check_passage(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review.add_check(first, last).map_err(|e| e.to_string())?;
-    let inside: Vec<usize> = review
-        .highlights
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| !h.checked && h.first >= first && h.last <= last)
-        .map(|(i, _)| i)
-        .collect();
-    for index in inside {
-        review.set_checked(index, true).map_err(|e| e.to_string())?;
-    }
+    check_and_lock(&mut review, &dir, first, last)?;
     review.save(&dir).map_err(|e| e.to_string())?;
 
     let heard = state
@@ -2964,7 +3053,7 @@ pub fn check_passage(
     }
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2991,7 +3080,7 @@ pub async fn replace_job_audio(
     let length_mismatch = old_duration_ms > 0 && new_duration_ms.abs_diff(old_duration_ms) > 2_000;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    let detail = build_job_detail(&j_root, &job_id)?;
+    let detail = job_detail(&state, &j_root, &job_id)?;
     Ok(ReplaceAudioResultDto {
         detail,
         length_mismatch,
@@ -3027,7 +3116,7 @@ pub fn save_who_in_interview(
     .map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -3045,7 +3134,7 @@ pub fn swap_voices(
         state.emit_job_changed(&app, &job_id);
         state.emit_state(&app);
     }
-    build_job_detail(&j_root, &job_id)
+    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -3755,5 +3844,69 @@ mod tests {
             "expected build_theme_table < 1000ms, got {}ms",
             elapsed.as_millis()
         );
+    }
+
+    /// Two spoken words and, unless `sound` is false, a sound file beside them.
+    fn heard_job(dir: &Path, sound: bool) -> Review {
+        let word = |text: &str, start_ms, end_ms| talaris_core::transcript::Word {
+            text: text.into(),
+            start_ms,
+            end_ms,
+            segment: 0,
+            speaker: Some("1".into()),
+            p: Some(0.95),
+            speaker_source: None,
+            speaker_unsure: false,
+        };
+        let mut review = Review {
+            words: vec![word("Mahal", 0, 400), word("talaga.", 420, 900)],
+            ..Review::default()
+        };
+        review.mark_heard(0, 1).unwrap();
+        if sound {
+            fs::write(dir.join(AUDIO_FILE), b"sound").unwrap();
+        }
+        review
+    }
+
+    /// Intent: a new lock or check needs the sound, while a quote may still wait.
+    #[test]
+    fn a_missing_sound_file_takes_no_new_lock_or_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut review = heard_job(tmp.path(), false);
+        review.add_check(0, 1).unwrap();
+
+        quote_passage(&mut review, tmp.path(), 0, 1, false).unwrap();
+        assert!(!review.highlights[0].checked);
+        assert!(lock_quote(&mut review, tmp.path(), 0, true).is_err());
+        assert!(check_and_lock(&mut review, tmp.path(), 0, 1).is_err());
+        assert!(quote_passage(&mut review, tmp.path(), 0, 0, true).is_err());
+
+        fs::write(tmp.path().join(AUDIO_FILE), b"sound").unwrap();
+        check_and_lock(&mut review, tmp.path(), 0, 1).unwrap();
+        assert!(review.highlights[0].checked);
+    }
+
+    /// Intent: Undo puts back a quote that was taken out, lock and all, and
+    /// cannot make up a locked quote over words nobody heard or that changed.
+    #[test]
+    fn undo_restores_only_a_quote_that_was_really_taken_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut review = heard_job(tmp.path(), true);
+        quote_passage(&mut review, tmp.path(), 0, 1, true).unwrap();
+        let id = review.highlights[0].id.clone();
+        let mut removed = Vec::new();
+
+        assert!(restore_quote(&mut removed, &mut review, "a", 0, "made-up").is_err());
+        remove_quote(&mut removed, &mut review, "a", 0).unwrap();
+        assert!(restore_quote(&mut removed, &mut review, "b", 0, &id).is_err());
+
+        review.replace_words(0, 0, "Mura").unwrap();
+        assert!(restore_quote(&mut removed, &mut review, "a", 0, &id).is_err());
+        review.undo_fix(0).unwrap();
+
+        restore_quote(&mut removed, &mut review, "a", 0, &id).unwrap();
+        assert!(review.highlights[0].checked);
+        assert!(restore_quote(&mut removed, &mut review, "a", 0, &id).is_err());
     }
 }

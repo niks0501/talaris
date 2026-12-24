@@ -195,6 +195,13 @@ function page(theme: "light" | "dark"): string {
       "Check quotes",
       onPage(
         `<div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
+        <div style="position:relative;width:560px;height:46px"><div class="rev-bar has-count" style="inset:0">
+          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="Interviews">${icon("chevron-left")}<span>Interviews</span></button></div>
+          <span class="grow"></span>
+          <div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
+          <span class="grow"></span>
+          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="AI chat">${icon("message-square-text")}<span>AI chat</span></button></div>
+        </div></div>
         <p class="rev-spots">Then 2 hard-to-hear spots, if you have time</p>
         <p class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></p>
         <p class="km-why is-unclear">${icon("audio-lines")}<span>Talaris found this hard to hear</span></p>

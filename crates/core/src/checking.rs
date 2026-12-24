@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::marks::KeyMoment;
+use crate::playback::Window;
 use crate::transcript::{MomentKind, Review, join, turns};
 
 /// What each passage costs on top of its sound, until the student's own times say otherwise.
@@ -45,6 +46,11 @@ fn covers(outer: (usize, usize), first: usize, last: usize) -> bool {
     outer.0 <= first && outer.1 >= last
 }
 
+/// True when one of `ranges` holds all of `first..=last`.
+pub fn is_covered(ranges: &[(usize, usize)], first: usize, last: usize) -> bool {
+    ranges.iter().any(|&r| covers(r, first, last))
+}
+
 impl Review {
     fn passage(&self, first: usize, last: usize) -> Result<Passage> {
         let words = self
@@ -76,14 +82,27 @@ impl Review {
         self.checks.iter().filter_map(|p| self.locate(p)).collect()
     }
 
-    /// Word ranges a replay has run to the end of.
+    /// Word ranges a replay has run to the end of. A quote's own `heard` flag
+    /// is left out: the previous release set it as playback started.
     pub fn heard_ranges(&self) -> Vec<(usize, usize)> {
-        self.highlights
-            .iter()
-            .filter(|h| h.heard)
-            .map(|h| (h.first, h.last))
-            .chain(self.heard.iter().filter_map(|p| self.locate(p)))
-            .collect()
+        self.heard.iter().filter_map(|p| self.locate(p)).collect()
+    }
+
+    /// What to play for `first..=last`: the words and half a second before them.
+    /// Refuses words that a recording of `total_ms` does not hold, or a replay
+    /// of the half second alone would count as hearing them.
+    pub fn passage_window(&self, first: usize, last: usize, total_ms: u64) -> Result<Window> {
+        let passage = self.passage(first, last)?;
+        // The recognizer may time a last word a little past the file.
+        if passage.start_ms >= total_ms || passage.end_ms > total_ms + 1_000 {
+            return Err(Error::Invalid(
+                "The sound for this passage is missing.".into(),
+            ));
+        }
+        Ok(Window {
+            start_ms: passage.start_ms.saturating_sub(500),
+            end_ms: passage.end_ms.min(total_ms),
+        })
     }
 
     /// True once a replay of these words, or of a passage around them, ran to its end.
@@ -123,15 +142,19 @@ impl Review {
         self.mark_heard(first, last)
     }
 
-    /// The one answer to "does this still need the student?": a locked quote or a check covers it.
+    /// The one answer to "what no longer needs the student?": locked quotes and
+    /// checks. Finding a check reads the whole transcript, so a caller with many
+    /// passages takes this once and asks [`is_covered`].
+    pub fn settled_ranges(&self) -> Vec<(usize, usize)> {
+        let locked = self.highlights.iter().filter(|h| h.checked);
+        locked
+            .map(|h| (h.first, h.last))
+            .chain(self.checked_ranges())
+            .collect()
+    }
+
     pub fn is_settled(&self, first: usize, last: usize) -> bool {
-        self.highlights
-            .iter()
-            .any(|h| h.checked && covers((h.first, h.last), first, last))
-            || self
-                .checked_ranges()
-                .into_iter()
-                .any(|r| covers(r, first, last))
+        is_covered(&self.settled_ranges(), first, last)
     }
 
     /// Records that the player reached the end of these words.
@@ -188,6 +211,7 @@ impl Review {
             .map(|h| item(h.first, h.last, QueueKind::Quote))
             .collect();
         let turns = turns(&self.words);
+        let settled = self.settled_ranges();
         for kind in [QueueKind::Marked, QueueKind::Spot] {
             let source = match kind {
                 QueueKind::Marked => MomentKind::Marked,
@@ -197,7 +221,7 @@ impl Review {
                 let waiting = queue
                     .iter()
                     .any(|q| covers((q.first, q.last), m.first_word, m.last_word));
-                if waiting || self.is_settled(m.first_word, m.last_word) {
+                if waiting || is_covered(&settled, m.first_word, m.last_word) {
                     continue;
                 }
                 if let Some(turn) = turns.get(m.turn_index)

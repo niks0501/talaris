@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use talaris_core::audio::{samples_to_ms, wav_len};
-use talaris_core::checking::{QueueItem, QueueKind};
+use talaris_core::checking::{QueueItem, QueueKind, is_covered};
 use talaris_core::export::ExportFormat;
 use talaris_core::fsutil::{read_json, synced_folder_reason};
 use talaris_core::manifest::{MANIFEST_FILE, Manifest};
@@ -45,8 +45,6 @@ pub struct JobSummaryDto {
     pub to_check: usize,
     pub to_check_sound_ms: u64,
     /// Hard-to-hear spots, which finishing does not need.
-    pub spot_count: usize,
-    pub spot_sound_ms: u64,
     pub resume_word: Option<usize>,
     pub last_export_format: Option<ExportFormat>,
     pub queued: bool,
@@ -466,9 +464,10 @@ pub fn list_jobs(
             Review::load(&dir).map_or((0, 0, false, 0, 0, None, Vec::new()), |r| {
                 let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
                 let total = moments.len();
+                let settled = r.settled_ranges();
                 let remaining = moments
                     .iter()
-                    .filter(|m| !r.is_settled(m.first_word, m.last_word))
+                    .filter(|m| !is_covered(&settled, m.first_word, m.last_word))
                     .count();
                 let resume = resume_point(&r, &moments, r.last_word).map(|t| match t {
                     ResumeTarget::KeyMoment(m) => m.first_word,
@@ -491,10 +490,8 @@ pub fn list_jobs(
         } else {
             (0, 0, false, 0, 0, None, Vec::new())
         };
-        let (spots, needed): (Vec<_>, Vec<_>) =
-            queue.iter().partition(|q| q.kind == QueueKind::Spot);
-        let sound =
-            |items: &[&QueueItem]| -> u64 { items.iter().map(|q| q.end_ms - q.start_ms).sum() };
+        // Hard-to-hear spots are extra, so a row does not count them.
+        let needed: Vec<&QueueItem> = queue.iter().filter(|q| q.kind != QueueKind::Spot).collect();
         let (chunks_done, chunks_total) = manifest.transcription.as_ref().map_or((0, 0), |t| {
             (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
         });
@@ -532,9 +529,7 @@ pub fn list_jobs(
                 total_key_moments,
                 remaining_key_moments,
                 to_check: needed.len(),
-                to_check_sound_ms: sound(&needed),
-                spot_count: spots.len(),
-                spot_sound_ms: sound(&spots),
+                to_check_sound_ms: needed.iter().map(|q| q.end_ms - q.start_ms).sum(),
                 resume_word,
                 last_export_format: manifest.last_export_format,
                 chunks_done,

@@ -126,7 +126,7 @@ pub struct Fix {
     pub saved_pending: Vec<PendingMoment>,
 }
 
-/// A key moment span persisted across word edits and reloads until locked.
+/// A key moment span persisted across word edits and reloads until a lock or a check covers it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingMoment {
     pub first: usize,
@@ -732,7 +732,9 @@ impl Review {
         let id = self.alloc_highlight_id()?;
         // Quoting a passage already confirmed needs no second answer.
         let heard = self.is_heard(first, last);
-        let checked = heard && self.is_settled(first, last);
+        // A locked quote says who spoke, so an unnamed one waits to be asked.
+        let spoken = self.words[first..=last].iter().all(|w| w.speaker.is_some());
+        let checked = heard && spoken && self.is_settled(first, last);
         self.highlights.push(Highlight {
             id,
             first,
@@ -749,12 +751,12 @@ impl Review {
     /// Locking needs a replay that reached the end. Unlocking also takes back the
     /// check, or the passage would stay settled with its quote open.
     pub fn set_checked(&mut self, highlight: usize, checked: bool) -> Result<()> {
-        let (first, last, heard) = self
+        let (first, last) = self
             .highlights
             .get(highlight)
-            .map(|h| (h.first, h.last, h.heard))
+            .map(|h| (h.first, h.last))
             .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
-        if checked && !heard && !self.is_heard(first, last) {
+        if checked && !self.is_heard(first, last) {
             return Err(Error::Invalid("Listen to the end first".into()));
         }
         if !checked {
@@ -764,12 +766,14 @@ impl Review {
         Ok(())
     }
 
-    pub fn set_heard(&mut self, highlight: usize, heard: bool) -> Result<()> {
-        self.highlights
-            .get_mut(highlight)
-            .ok_or_else(|| Error::Invalid("no such highlight".into()))?
-            .heard = heard;
-        Ok(())
+    /// Records a finished replay of one quote's words.
+    pub fn set_heard(&mut self, highlight: usize) -> Result<()> {
+        let (first, last) = self
+            .highlights
+            .get(highlight)
+            .map(|h| (h.first, h.last))
+            .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+        self.mark_heard(first, last)
     }
 
     pub fn set_note(&mut self, highlight: usize, note: &str) -> Result<()> {
@@ -2230,7 +2234,7 @@ mod tests {
     fn a_highlight_can_be_removed_and_restored() {
         let mut review = jfk();
         let idx = review.add_highlight(0, 3).unwrap();
-        review.set_heard(idx, true).unwrap();
+        review.set_heard(idx).unwrap();
         review.set_checked(idx, true).unwrap();
         let removed = review.remove_highlight(idx).unwrap();
         assert!(review.highlights.is_empty());
@@ -2349,13 +2353,13 @@ mod tests {
         review.assign_speaker(2, 5, Some("2")).unwrap();
         let orig_my = review.words[2].clone();
         let hl = review.add_highlight(2, 4).unwrap();
-        review.set_heard(hl, true).unwrap();
+        review.set_heard(hl).unwrap();
         review.set_checked(hl, true).unwrap();
-        review.set_heard(hl, true).unwrap();
+        review.set_heard(hl).unwrap();
 
         // Prepend to speaker 2's line (starting at index 2); adjacent speaker-1 quote stays locked.
         let s1_hl = review.add_highlight(0, 1).unwrap();
-        review.set_heard(s1_hl, true).unwrap();
+        review.set_heard(s1_hl).unwrap();
         review.set_checked(s1_hl, true).unwrap();
         let ins = review
             .replace_words(2, 5, "Well my fellow Americans, ask")
@@ -2403,7 +2407,7 @@ mod tests {
     fn deletion_and_undo_preserve_anchor_and_quote_state() {
         let mut review = jfk();
         let anchor_hl = review.add_highlight(0, 0).unwrap();
-        review.set_heard(anchor_hl, true).unwrap();
+        review.set_heard(anchor_hl).unwrap();
         review.set_checked(anchor_hl, true).unwrap();
         let victim_hl = review.add_highlight(1, 1).unwrap();
         review.highlights[victim_hl].labels.push("Cost".into());
@@ -2957,7 +2961,7 @@ mod tests {
             (1, 2)
         );
         let qb = pend.add_highlight(1, 1).unwrap();
-        pend.set_heard(qb, true).unwrap();
+        pend.set_heard(qb).unwrap();
         pend.set_checked(qb, true).unwrap();
         let pmoments =
             crate::marks::key_moments(&pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);

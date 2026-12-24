@@ -115,8 +115,6 @@ export interface JobSummaryDto {
   to_check?: number;
   to_check_sound_ms?: number;
   /** Hard-to-hear spots, which are offered but never required. */
-  spot_count?: number;
-  spot_sound_ms?: number;
   total_key_moments?: number;
   remaining_key_moments?: number;
   resume_word?: number | null;

@@ -1980,6 +1980,21 @@ mark {
   pointer-events: auto;
 }
 
+/* The count and the save button keep their words; the rest give way to them. */
+.rev-bar.has-count {
+  container-type: inline-size;
+}
+
+@container (max-width: 1000px) {
+  .has-count .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .has-count .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
 .rev-cap {
   height: 46px;
   padding: 5px;

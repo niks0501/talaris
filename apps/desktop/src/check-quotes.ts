@@ -1,4 +1,6 @@
+import { MAX_MY_WORD_LEN } from "./my-words.ts";
 import type {
+  FixDto,
   HighlightDto,
   JobDetailDto,
   JobSummaryDto,
@@ -43,9 +45,7 @@ export function resolveKeyMoments(detail: JobDetailDto): KeyMomentDto[] {
       detail.turns[0];
     if (!hit || seenTurns.has(hit.index)) continue;
     seenTurns.add(hit.index);
-    const locked = detail.highlights.some(
-      (hl) => hl.checked && hl.first <= hit.first_word && hl.last >= hit.last_word,
-    );
+    const locked = isSettled(detail, hit.first_word, hit.last_word);
     out.push({
       turn_index: hit.index,
       first_word: hit.first_word,
@@ -88,10 +88,24 @@ export function keyMomentSourceText(source: "marked" | "unclear"): string {
   return source === "marked" ? "You marked this" : "Talaris found this hard to hear";
 }
 
-/** Finds the highlight overlapping a turn, preferring an exact or primary match. */
-export function highlightForTurn(detail: JobDetailDto, turn: TurnDto): HighlightDto | null {
+/**
+ * The quote a passage stands for when it is judged: its exact words, else one
+ * holding all of them. A shorter quote inside it does not speak for the rest.
+ */
+export function quoteCovering(detail: JobDetailDto, range: RangeDto): HighlightDto | null {
   return (
-    detail.highlights.find((hl) => hl.first <= turn.last_word && hl.last >= turn.first_word) ?? null
+    detail.highlights.find((h) => h.first === range.first && h.last === range.last) ??
+    detail.highlights.find((h) => covers(h, range.first, range.last)) ??
+    null
+  );
+}
+
+/** The quote a label, note or Take back goes to: the covering one, else one in the passage. */
+export function quoteInHand(detail: JobDetailDto, range: RangeDto): HighlightDto | null {
+  return (
+    quoteCovering(detail, range) ??
+    detail.highlights.find((h) => h.first <= range.last && h.last >= range.first) ??
+    null
   );
 }
 
@@ -117,8 +131,11 @@ export function layoutPins(detail: JobDetailDto): PositionedPin[] {
   const pins: PositionedPin[] = moments
     .map((m, index) => {
       const trueLeftPct = Math.max(0, Math.min(100, (m.time_ms / duration) * 100));
+      const quoted = detail.highlights.some((h) => h.checked && covers(h, m.first_word, m.last_word));
       const sourceLabel = m.locked
-        ? "Locked quote"
+        ? quoted
+          ? "Locked quote"
+          : "Checked, not a quote"
         : m.source === "marked"
           ? "You marked this"
           : "Talaris found this hard to hear";
@@ -352,7 +369,6 @@ export function isSettled(detail: JobDetailDto, first: number, last: number): bo
 
 export function isHeard(detail: JobDetailDto, first: number, last: number): boolean {
   return (
-    detail.highlights.some((h) => h.heard && covers(h, first, last)) ||
     (detail.heard ?? []).some((r) => covers(r, first, last))
   );
 }
@@ -428,9 +444,35 @@ export function queueTimeText(queue: QueueItemDto[], extraMs?: number): string {
   return timeLeftText(sound, queue.length, extraMs);
 }
 
+type ListenWindow = NonNullable<JobDetailDto["second_listen"]>["windows"][number];
+
+const inTurnWord = (turn: TurnDto | undefined, index: number | null | undefined) =>
+  turn !== undefined && index != null && index >= turn.first_word && index <= turn.last_word;
+
+/** The differences a turn's card shows: its own, or all of them when none falls in it. */
+export function shownDiffs(detail: JobDetailDto, win: ListenWindow, turnIndex: number) {
+  const turn = detail.turns.find((t) => t.index === turnIndex);
+  const all = win.diffs.filter((d) => !d.same);
+  const own = all.filter((d) => inTurnWord(turn, d.first_word_index));
+  return own.length > 0 ? own : all;
+}
+
+/** The words Can't tell writes over: the shown differences this turn has. */
+export function cantTellWords(detail: JobDetailDto, win: ListenWindow, turnIndex: number): number[] {
+  const turn = detail.turns.find((t) => t.index === turnIndex);
+  return shownDiffs(detail, win, turnIndex)
+    .map((d) => d.first_word_index)
+    .filter((i): i is number => inTurnWord(turn, i));
+}
+
 /** A second listen still waiting for the student to pick a word. */
 export function openChoice(detail: JobDetailDto, turnIndex: number) {
   const words = detail.words ?? [];
+  // Answered by Can't tell only when every difference shown here reads [unclear].
+  const cantBeTold = (win: ListenWindow) => {
+    const shown = shownDiffs(detail, win, turnIndex).filter((d) => d.first_word_index != null);
+    return shown.length > 0 && shown.every((d) => words[d.first_word_index!]?.text.includes("[unclear]"));
+  };
   return (
     detail.second_listen?.windows.find(
       (w) =>
@@ -439,7 +481,7 @@ export function openChoice(detail: JobDetailDto, turnIndex: number) {
         w.outcome !== "agree" &&
         w.decision === "none" &&
         w.turn_indices.includes(turnIndex) &&
-        !words.slice(w.first_word, w.last_word + 1).some((word) => word.text.includes("[unclear]")),
+        !cantBeTold(w),
     ) ?? null
   );
 }
@@ -447,7 +489,7 @@ export function openChoice(detail: JobDetailDto, turnIndex: number) {
 // Words that turn a sentence round: hearing one differently is a mistake to fix
 // by ear each time, never a name to teach the recognizer.
 const NOT_WORDS = new Set([
-  "not", "no", "never", "none", "don't", "didn't", "doesn't", "can't", "won't", "isn't", "wasn't",
+  "not", "no", "never", "none", "cannot",
   "hindi", "di", "'di", "wala", "walang", "huwag", "wag", "ayaw", "dili", "walay",
 ]);
 
@@ -457,10 +499,18 @@ const NUMBER_WORDS = new Set(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen " +
     "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million half " +
     "isa dalawa tatlo apat lima anim pito walo siyam sampu labing-isa dalawampu tatlumpu apatnapu limampu animnapu pitumpu walumpu siyamnapu " +
-    "daan libo milyon bente trenta kwarenta singkwenta sisenta sitenta otsenta nobenta"
+    "daan libo milyon bente trenta kwarenta singkwenta sisenta sitenta otsenta nobenta " +
+    "uno dos tres kwatro singko sais siyete otso nuwebe dies onse dose trese katorse kinse " +
+    "disisais disisiyete disiotso disinuwebe siyento mil milyones"
   ).split(" "),
 );
 const isNumber = (word: string) => /\p{N}/u.test(word) || word.toLowerCase().split("-").some((part) => NUMBER_WORDS.has(part));
+
+// Transcripts and keyboards write the apostrophe both ways.
+const isNot = (word: string) => {
+  const plain = word.toLowerCase().replace(/\u2019/g, "'");
+  return plain.endsWith("n't") || NOT_WORDS.has(plain);
+};
 
 const bare = (word: string) => word.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, "");
 
@@ -482,8 +532,10 @@ export function wordToRemember(
   }
   const changed = now.slice(start, now.length - end).map(bare).filter(Boolean);
   if (changed.length === 0 || changed.length > 3 || myWords.length >= max) return null;
-  if (changed.some((w) => isNumber(w) || NOT_WORDS.has(w.toLowerCase()) || /unclear/i.test(w))) return null;
+  if (changed.some((w) => isNumber(w) || isNot(w) || /unclear/i.test(w))) return null;
   const entry = changed.join(" ");
+  // Saving would cut a longer entry short, and Undo could not find it again.
+  if ([...entry].length > MAX_MY_WORD_LEN) return null;
   const old = new Set(was.map((w) => bare(w).toLowerCase()));
   if (changed.every((w) => old.has(w.toLowerCase()))) return null;
   return myWords.some((w) => w.text.toLowerCase() === entry.toLowerCase()) ? null : entry;
@@ -522,4 +574,27 @@ export function withPracticeQueue(detail: JobDetailDto): JobDetailDto {
     ...detail,
     queue: [...quotes, ...moments.map((m) => at(m.first_word, m.last_word, m.turn_index, "marked"))],
   };
+}
+
+/** Writes [unclear] over the words of `draft` that a selection touches, keeping every other edit. */
+export function unclearOver(draft: string, from: number, to: number): string {
+  return draft.replace(/\S+/g, (word, at: number) => {
+    const end = at + word.length;
+    const hit = from === to ? from >= at && from <= end : at < to && end > from;
+    return hit ? "[unclear]" : word;
+  });
+}
+
+/**
+ * The fixes one edit added, newest index first, for its Undo. None when it
+ * changed nothing or folded into an earlier fix, whose removal would revert more.
+ */
+export function addedFixes(before: FixDto[], after: FixDto[]): number[] {
+  const left = [...after];
+  for (const old of before) {
+    const at = left.findIndex((f) => f.was_text === old.was_text && f.now_text === old.now_text);
+    if (at < 0) return [];
+    left.splice(at, 1);
+  }
+  return left.map((f) => f.index).sort((a, b) => b - a);
 }

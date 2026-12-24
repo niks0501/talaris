@@ -51,7 +51,7 @@ fn turn_range(review: &Review, turn: usize) -> (usize, usize) {
     )
 }
 
-/// Intent: TALA-48, "heard means the player reached the end, in the core as well".
+/// Intent: "heard means the player reached the end, in the core as well".
 #[test]
 fn nothing_locks_or_checks_until_the_passage_was_heard() {
     let (_job, mut review) = open("unheard");
@@ -75,8 +75,8 @@ fn nothing_locks_or_checks_until_the_passage_was_heard() {
     assert!(!review.is_settled(first, last));
 }
 
-/// Intent: TALA-48, a passage can be checked without being a quote, and themes,
-/// exports and the proof pack read only locked quotes.
+/// Intent: a passage can be checked without being a quote, and themes
+/// and exports read only locked quotes.
 #[test]
 fn a_checked_passage_leaves_the_queue_and_never_becomes_a_quote() {
     let (_job, mut review) = open("checked");
@@ -121,7 +121,7 @@ fn a_checked_passage_leaves_the_queue_and_never_becomes_a_quote() {
     assert!(!quoted[0].contains(&spoken));
 }
 
-/// Intent: TALA-48, old saved interviews open with every lock, label, note and fix.
+/// Intent: old saved interviews open with every lock, label, note and fix.
 #[test]
 fn a_review_saved_by_the_previous_release_opens_unchanged() {
     let (job, review) = open("old");
@@ -144,14 +144,16 @@ fn a_review_saved_by_the_previous_release_opens_unchanged() {
     assert_eq!(review.fixes.len(), 1);
     assert_eq!(review.fixes[0].was[0].text, "Hati-hati");
     assert!(review.checked_ranges().is_empty());
-    assert!(review.is_heard(34, 43));
+    // The previous release set `heard` as playback started, so it proves nothing.
+    assert!(!review.is_heard(34, 43));
+    assert!(review.clone().set_checked(1, true).is_err());
 
     review.save(&job.0).unwrap();
     let saved = fs::read_to_string(job.0.join(REVIEWED_FILE)).unwrap();
     assert!(!saved.contains("\"checks\""), "{saved}");
 }
 
-/// Intent: TALA-48, a fix inside a checked passage reopens it.
+/// Intent: a fix inside a checked passage reopens it.
 #[test]
 fn a_fix_reopens_a_checked_passage_and_undo_settles_it_again() {
     let (job, mut review) = open("fix");
@@ -172,7 +174,7 @@ fn a_fix_reopens_a_checked_passage_and_undo_settles_it_again() {
     assert!(review.is_settled(first, last));
 }
 
-/// Intent: TALA-48, "add Can't tell as [unclear]".
+/// Intent: "add Can't tell as [unclear]".
 #[test]
 fn cant_tell_writes_unclear_over_a_heard_word_and_undo_restores_it() {
     let (_job, mut review) = open("unclear");
@@ -190,7 +192,7 @@ fn cant_tell_writes_unclear_over_a_heard_word_and_undo_restores_it() {
     assert_eq!(review.words[first + 1].text, was);
 }
 
-/// Intent: TALA-48, five seconds a passage until ten checks give the student's own middle time.
+/// Intent: five seconds a passage until ten checks give the student's own middle time.
 #[test]
 fn the_time_per_passage_is_the_median_once_ten_checks_are_timed() {
     let nine = [9_000; 9];
@@ -199,4 +201,38 @@ fn the_time_per_passage_is_the_median_once_ten_checks_are_timed() {
         1_000, 2_000, 3_000, 4_000, 7_000, 9_000, 20_000, 20_000, 30_000, 90_000,
     ];
     assert_eq!(passage_extra_ms(&ten), 8_000);
+}
+
+/// Intent: heard means the player reached the end of the words, so words the
+/// recording does not hold are never played as if they were there.
+#[test]
+fn a_passage_the_recording_does_not_reach_is_not_played() {
+    let (_job, review) = open("short-sound");
+    let (first, last) = turn_range(&review, FAMILY_TURN);
+    let (starts, ends) = (review.words[first].start_ms, review.words[last].end_ms);
+
+    let window = review.passage_window(first, last, ends - 200).unwrap();
+    assert_eq!((window.start_ms, window.end_ms), (starts - 500, ends - 200));
+    // Only the half second before the words is on the recording.
+    assert!(review.passage_window(first, last, starts).is_err());
+    assert!(review.passage_window(first, last, ends - 1_001).is_err());
+}
+
+/// Intent: a locked quote says who spoke, so quoting checked words nobody has
+/// named leaves the quote waiting for the speaker question.
+#[test]
+fn quoting_checked_words_with_no_speaker_leaves_the_quote_unlocked() {
+    let (_job, mut review) = open("unnamed");
+    let (first, last) = turn_range(&review, FAMILY_TURN);
+    review.mark_heard(first, last).unwrap();
+    review.add_check(first, last).unwrap();
+
+    review.assign_speaker(first, last, None).unwrap();
+    let quote = review.add_highlight(first, last).unwrap();
+    assert!(!review.highlights[quote].checked);
+
+    review.remove_highlight(quote).unwrap();
+    review.assign_speaker(first, last, Some("2")).unwrap();
+    let quote = review.add_highlight(first, last).unwrap();
+    assert!(review.highlights[quote].checked);
 }

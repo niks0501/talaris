@@ -209,8 +209,6 @@ pub fn show_review_window(app: &AppHandle, job_id: Option<String>) -> Result<(),
 
 pub fn destroy_review_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
-        // A clip cut off by closing was not heard.
-        commands::stop_playback(app.state::<AppState>());
         let _ = window.destroy();
     }
 }
@@ -494,6 +492,13 @@ fn main() {
             commands::open_notes_folder,
             commands::open_windows_sound_settings,
         ])
+        .on_window_event(|window, event| {
+            // A clip cut off by closing was not heard. Here rather than at one
+            // close button, so the title bar's Close stops it too.
+            if window.label() == REVIEW_LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::stop_playback(window.state::<AppState>());
+            }
+        })
         .setup(move |app| {
             if let Some(state) = app.try_state::<AppState>() {
                 commands::install_completion_notifier(app.handle().clone(), &state);
