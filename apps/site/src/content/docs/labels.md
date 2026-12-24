@@ -15,7 +15,7 @@ lead: "Say what a quote is about, and keep names out of what you share."
 1. In Review, choose the line that holds your quote.
 2. Choose <b class="app">Hide a name</b> beside it.
 3. Press each word of the name. It reads <b class="app">[name]</b>.
-4. Press <b class="app">Hide a name</b> again, or <kbd>Esc</kbd>, when you are done.
+4. Press <b class="app">Hide a name</b> again, or press Escape, when you are done.
 
 Saved files, your theme table and the AI chat text show <b class="app">[name]</b>. Proof clips are silent there. Press <b class="app">[name]</b> to show the word again.
 
