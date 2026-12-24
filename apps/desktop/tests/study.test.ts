@@ -153,7 +153,7 @@ test("words selected apart from a quote are their own passage", () => {
   const one = twoQuotes();
   one.highlights.pop();
 
-  const p = passageFor(one, turn, { selectedWordRange: { first: 2, last: 3 } });
+  const p = passageFor(one, turn, { selectedWordRange: { first: 2, last: 3 }, study: { highlightId: null } });
 
   assert.deepEqual([p.highlight, p.first, p.last, p.ambiguous], [null, 2, 3, false]);
 });
@@ -191,12 +191,27 @@ test("an opened quote gives way to a selection and is never swapped for another"
 
 test("a selection inside a quote, or matching two, never stands for either", () => {
   const whole = detail(true);
-  const inside = passageFor(whole, turn, { selectedWordRange: { first: 2, last: 3 } });
+  const study = { highlightId: null };
+  const inside = passageFor(whole, turn, { selectedWordRange: { first: 2, last: 3 }, study });
   assert.deepEqual([inside.highlight, inside.first, inside.last, inside.ambiguous], [null, 2, 3, false]);
 
   whole.highlights.push({ ...whole.highlights[0]!, index: 1, id: "q-2" });
-  const twice = passageFor(whole, turn, { selectedWordRange: { first: 0, last: 3 } });
+  const twice = passageFor(whole, turn, { selectedWordRange: { first: 0, last: 3 }, study });
   assert.deepEqual([twice.highlight, twice.ambiguous], [null, true]);
+});
+
+// Approved plan: keep ordinary Review and its labels as they were.
+test("outside Study cues, words selected inside or beside a quote keep the turn's quote", () => {
+  const acted = (from: JobDetailDto, range: { first: number; last: number } | null) => {
+    const p = passageFor(from, turn, { selectedWordRange: range });
+    return [p.highlight?.id ?? null, p.first, p.last, p.ambiguous];
+  };
+  const whole = detail(true);
+  const id = whole.highlights[0]!.id;
+
+  assert.deepEqual(acted(whole, { first: 2, last: 3 }), [id, 0, 3, false]);
+  assert.deepEqual(acted(twoQuotes(), { first: 2, last: 3 }), ["q-1", 0, 1, false]);
+  assert.deepEqual(acted(twoQuotes(), null), ["q-1", 0, 1, false]);
 });
 
 test("a quote that runs into the next turn is replayed whole", () => {
