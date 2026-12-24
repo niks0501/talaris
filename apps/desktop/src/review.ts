@@ -1034,6 +1034,8 @@ async function quotePassage(): Promise<void> {
   if (!detail || !p) return;
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
   if (studyRefuses(p.turnIndex, true)) return;
+  // Study cues stays on the passage, so an earlier "Press Q" would outlive the quote.
+  if (ui.study) ui.hint = undefined;
   const target = studyTargetOn(p.turnIndex);
   const existing = target ? target.quote : quoteCovering(detail, p);
   if (existing) {
