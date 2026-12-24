@@ -9,8 +9,11 @@ interface Props {
   title: string;
   description: string;
   home?: boolean;
+  /** The page the top bar marks as open. */
+  here?: "get" | "privacy" | "support";
 }
-const { title, description, home = false } = Astro.props;
+const { title, description, home = false, here } = Astro.props;
+const page = (name: string) => (here === name ? "page" : undefined);
 ---
 
 <!doctype html>
@@ -35,10 +38,11 @@ const { title, description, home = false } = Astro.props;
       <nav class="nav glass" aria-label="Main">
         <a href={href("/")} aria-current={home ? "page" : undefined}>Overview</a>
         <a href={href("docs/start/")}>Docs</a>
-        <a href={href("privacy/")}>Privacy</a>
-        <a href={href("support/")}>Support</a>
+        <a href={href("privacy/")} aria-current={page("privacy")}>Privacy</a>
+        <a href={href("support/")} aria-current={page("support")}>Support</a>
       </nav>
-      <a class:list={["btn", { main: home }]} href={href("get/")}>Get<span>Talaris</span></a>
+      {/* On the Get page the button would lead to itself; the page has its own filled one. */}
+      <a class:list={["btn", { main: home || here === "privacy" || here === "support", away: here === "get" }]} href={href("get/")}>Get<span>Talaris</span></a>
     </header>
     <main id="main" tabindex="-1"><slot /></main>
     <footer class="foot">

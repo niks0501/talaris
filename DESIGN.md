@@ -460,9 +460,11 @@ The website is Talaris's first interview with a person. It uses the app's colour
 
 **Claims.** A page says only what the released app does. A part that is not in the released app says Not yet available, with the dashed circle and the warn colour, beside the words and never in a footnote. The home page's claims list marks each row Checked or Not yet in the same way.
 
-One filled button on each page: Get Talaris.
+**Plain pages.** Get Talaris, Privacy and Support are one column of at most 760px, read from the left, under the same light as the top of the other pages. Three short facts may stand side by side on quiet fill, and stack on a phone. A warning sits on quiet fill with the triangle. The message finder is a search field over the app's own messages, each under its own heading with a hairline above; before anything is typed it shows the first four.
 
-**Website components.** Top bar (brand, a glass capsule of links, Get Talaris), voice tape (a slider under the listening glass), record demonstration, check demonstration, fieldwork tiles, theme demonstration, proof pack sheet, claims list, page player with one pin for each scene, and the not-found page. Each shows its resting state without scripts, and every demonstration says what is made up or only a picture.
+One filled button on each page: Get Talaris. On the Get Talaris page, where that would lead to itself, it is the page's own next step.
+
+**Website components.** Top bar (brand, a glass capsule of links, Get Talaris), voice tape (a slider under the listening glass), record demonstration, check demonstration, fieldwork tiles, theme demonstration, proof pack sheet, claims list, page player with one pin for each scene, the facts row, the warning, the message finder, and the not-found page. Each shows its resting state without scripts, and every demonstration says what is made up or only a picture.
 
 ## Do's and Don'ts
 

@@ -1,0 +1,69 @@
+---
+import Icon from "../components/Icon.astro";
+import Page from "../layouts/Page.astro";
+import { href, repository } from "../settings";
+
+// The Microsoft Store is given this page's address, so it stays at /privacy/.
+const changed = "24 December 2026";
+---
+
+<Page title="Privacy · Talaris" description="What Talaris uses, where it keeps it, when anything leaves your PC, and how to delete it." here="privacy">
+  <div class="wash" aria-hidden="true"></div>
+  <div class="solo art">
+    <h1>Privacy</h1>
+    <p class="lead">Talaris keeps your interviews on your PC. It has no account and opens no internet connection.</p>
+    <div class="facts">
+      <div><Icon name="lock" /><b>Nobody receives it</b><p>Talaris sends no sound or text to us or to anyone else.</p></div>
+      <div><Icon name="folder" /><b>You hold it</b><p>Open, copy or delete your interviews at any time.</p></div>
+      <div><Icon name="copy" /><b>You decide</b><p>It goes elsewhere only when you save, copy or paste it.</p></div>
+    </div>
+
+    <h2>What Talaris uses</h2>
+    <ul class="bullets">
+      <li><b>Your microphone</b>, only while you record or test it. A test listens for four seconds and keeps nothing. Recording goes on if you close the panel, until you stop it or quit Talaris.</li>
+      <li><b>Audio files you choose.</b> Talaris works on its own copy and never changes the original.</li>
+      <li><b>What you type:</b> interview names, participant codes, labels, notes, hidden words and My words.</li>
+      <li><b>The screen behind its panel</b>, while <b class="app">Liquid glass</b> is on, as it is at first. Talaris reads the part of the screen behind the open panel to draw the glass. Those pictures stay on the graphics processor and are never saved or sent. You can turn it off in <b class="app">Settings</b>.</li>
+    </ul>
+    <p>Speech is turned into text on your own PC.</p>
+
+    <h2>Where it is kept</h2>
+    <p>In one folder on your PC, <b class="path-name">%LOCALAPPDATA%\Talaris</b>. Each interview has its own folder there, with its sound and text. Your settings and My words are kept there too. Talaris does not delete an interview on its own.</p>
+    <p>We have not yet tested what removing the app does to this folder. Copy the interviews you want to keep before you remove Talaris.</p>
+    <p>Talaris adds no password or encryption of its own today. Someone who uses your Windows account, or an administrator of the PC, can open these files. Lock your PC, and turn on device encryption in Windows.</p>
+
+    <h2>When something leaves your PC</h2>
+    <p>Talaris sends nothing itself. Text or sound goes somewhere else when you do one of these:</p>
+    <ul class="bullets">
+      <li><b>You save or copy files.</b> A Word document, a theme table, a copy of an interview or a proof pack goes where you choose. If OneDrive or another service syncs that folder, the service uploads it. Clips in a proof pack are your participants’ real voices.</li>
+      <li><b>You copy a quote.</b> What Talaris’s copy buttons put on the clipboard is kept out of Windows clipboard history and cloud sync. Other programs on your PC can still read the clipboard, and text you select and copy yourself is not protected this way.</li>
+      <li><b>You paste into another app</b>, such as an AI chat. That app’s own rules then apply.</li>
+    </ul>
+    <p>Talaris does not find names by itself. Read a file or a pasted excerpt before you share it.</p>
+    <p>When text is ready and the panel is closed, Windows shows a notification with the interview’s name. Depending on your Windows settings, it can show on the lock screen and stay in the notification list. Do not put a participant’s name in an interview name.</p>
+    <p>Talaris draws its windows with Microsoft’s WebView2. Windows, WebView2 and the Microsoft Store are Microsoft’s, and follow Microsoft’s privacy statement.</p>
+
+    <h2>See it, copy it, delete it</h2>
+    <ul class="bullets">
+      <li><b>See it:</b> <b class="app">Open interviews folder</b>, in <b class="app">Settings</b> under <b class="app">Storage</b> or in the tray menu, shows the files of each interview.</li>
+      <li><b>Copy it:</b> in Review, under <b class="app">More</b>, <b class="app">Copy interview to a folder</b> makes a full copy, hidden words included.</li>
+      <li><b>Delete it:</b> <b class="app">Delete interview</b>, under <b class="app">More</b>, removes that interview’s sound and text from Talaris and cannot be undone. Files you saved or copied elsewhere stay until you delete them too.</li>
+      <li><b>Delete everything:</b> quit Talaris, then delete the <b>Talaris</b> folder named above.</li>
+    </ul>
+
+    <h2>The people you record</h2>
+    <p>Interviews hold other people’s voices. Tell them that you record, why, and who may listen. Your school or adviser can say what the consent form must include.</p>
+
+    <h2>This website</h2>
+    <p>This site sets no cookies of its own, has no analytics and loads nothing from other companies. Vercel hosts it.</p>
+    <p>To send you a page and protect the site, Vercel receives your internet address, your browser’s name and version, and the address of the page you asked for. It works out your city and country from your internet address.</p>
+    <p>The site’s owner can look up recent requests in Vercel, such as which page was asked for and by which kind of browser. On Vercel’s free plan its request logs last one hour. Vercel keeps its own records for as long as it needs them; its privacy notice gives no number of days.</p>
+    <p>If Vercel’s firewall doubts a request, it can block that internet address or ask your browser to pass a check, which then holds for an hour.</p>
+    <p><a class="link" href="https://vercel.com/legal/privacy-notice">Read Vercel’s privacy notice</a></p>
+    <p>Links to GitHub take you to GitHub, which has its own privacy statement.</p>
+
+    <h2>Questions and changes</h2>
+    <p>Ask on <a href={`${repository}/issues`}>GitHub issues</a>. Everyone can read them, so never include a recording, a transcript or a participant’s name. See <a href={href("support/")}>Support</a> first.</p>
+    <p class="quiet">Takes effect when this site opens. Last changed {changed}. If the app or this policy changes, the new date and what changed are written here.</p>
+  </div>
+</Page>

@@ -3,21 +3,10 @@
 // what does not yet", usable in both themes, by keyboard, at 320 px, with less motion and without
 // scripts.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./test";
 
-const test = base.extend<{ faults: void }>({
-  faults: [
-    async ({ page }, use) => {
-      const faults: string[] = [];
-      page.on("pageerror", (error) => faults.push(error.message));
-      // The missing address is asked for on purpose, and the browser logs its 404.
-      page.on("console", (m) => m.type() === "error" && !m.text().includes("404") && faults.push(m.text()));
-      await use();
-      expect(faults).toEqual([]);
-    },
-    { auto: true },
-  ],
-});
+const everyPage = ["/", "/get/", "/privacy/", "/support/", "/no-such-page"];
 
 const scene = (page: Page, name: string) => page.locator(`[data-scene="${name}"]`);
 const tape = (page: Page) => page.getByRole("slider", { name: "Move through the practice interview" });
@@ -198,6 +187,11 @@ test.describe("with JavaScript off", () => {
     await expect(page.getByRole("button").filter({ visible: true })).toHaveCount(0);
     for (const name of ["Read the docs", "How recording works", "Read the privacy policy", "Start with the docs"])
       await expect(page.getByRole("link", { name })).toBeVisible();
+
+    await page.goto("/support/");
+    await expect(page.getByRole("searchbox")).toBeHidden();
+    await expect(page.getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveCount(12);
+    await expect(page.getByRole("link", { name: "Open an issue on GitHub" })).toBeVisible();
   });
 });
 
@@ -231,7 +225,7 @@ for (const [width, height] of [[320, 700], [390, 860], [768, 1000], [1040, 820],
   test(`nothing scrolls sideways or overlaps the top bar at ${width} px`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height });
-    for (const path of ["/", "/no-such-page"]) {
+    for (const path of everyPage) {
       await page.goto(path);
       const faults = await page.evaluate(() => {
         const wide = [...document.querySelectorAll("h1, h2, h3, p, a, button, li")]
@@ -260,9 +254,9 @@ test("on the narrowest phone the voice notes settle inside their tile", async ({
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`both pages pass the WCAG 2.2 AA checks in the ${colorScheme} theme`, async ({ page }) => {
+  test(`every page passes the WCAG 2.2 AA checks in the ${colorScheme} theme`, async ({ page }) => {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    for (const path of ["/", "/no-such-page"]) {
+    for (const path of everyPage) {
       await page.goto(path);
       const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), path).toEqual([]);

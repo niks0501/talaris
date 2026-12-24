@@ -4,8 +4,11 @@ export const settings = {
   base: "/",
   /** The headline saved with the approved plan: "defend", "heard" or "lock". */
   headline: "defend" as Headline,
-  /** False until there is a public download; the release work turns it on. */
-  released: false,
+  /**
+   * The Microsoft Store listing. Null until there is a public download; filling it in, which the
+   * release work does, is the one switch that offers Talaris on the Get page.
+   */
+  storeUrl: null as string | null,
 };
 
 export type Headline = "defend" | "heard" | "lock";
