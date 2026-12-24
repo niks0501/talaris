@@ -171,12 +171,13 @@ test("Two listens that match say so and ask nothing", () => {
 
 // Intent, the ask: a student judges a quote by ear before seeing the words that
 // can change its meaning, then picks between the readings without being told
-// which listen wrote which.
-test("A differing word is covered until the clip ends, then both readings stand in the line", () => {
+// which listen wrote which. Covers ship off: "If covers find no more, ship them
+// off", and the trial found no more.
+test("A differing word stays readable, and both readings stand in the line once the clip ends", () => {
   const detail = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
   const unheard = page(detail);
-  assert.doesNotMatch(unheard, /nakakapagod|nakaka-guilty/);
-  assert.match(unheard, /rev-cover" data-word-index="1"[^>]*><span class="sr-only">covered until heard<\/span>/);
+  assert.match(unheard, />nakakapagod</);
+  assert.doesNotMatch(unheard, /nakaka-guilty|rev-cover|covered until heard/);
   assert.match(unheard, /Listen first\. Then both readings appear\./);
   assert.doesNotMatch(unheard, /data-action="pick-reading"/);
 
@@ -213,9 +214,15 @@ test("Lines that differ too much are shown whole, without naming the listens", (
 // Intent: a cover keeps the room of the word under it (DESIGN.md, Covered words).
 test("A cover is as wide as its word, or the longer reading of that one word", () => {
   const one = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
-  assert.equal(coveredWords(one, { first: 0, last: 3 }).get(1), 13);
+  assert.equal(coveredWords(one, { first: 0, last: 3 }, "until_heard").get(1), 13);
   const run = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "mahirap na talagang", 2: "gawin" })] });
-  assert.deepEqual([...coveredWords(run, { first: 0, last: 3 })], [[1, 11], [2, 4]]);
+  assert.deepEqual([...coveredWords(run, { first: 0, last: 3 }, "until_heard")], [[1, 11], [2, 4]]);
+});
+
+// Intent: "If covers find no more, ship them off"; the trial found no more.
+test("Covers ship off, so an unheard number stays readable", () => {
+  const detail = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
+  assert.equal(coveredWords(detail, { first: 0, last: 3 }).size, 0);
 });
 
 // Intent: "cover numbers, not-words and differing words in the passage in hand
@@ -227,10 +234,10 @@ test("Numbers, not-words and dates are covered, everyday words are not", () => {
   const all = { first: 0, last: words.length - 1 };
 
   // Hindi, tatlong, May (beside 12) and 12; the lower-case "may" means "there is".
-  assert.deepEqual([...coveredWords(detail, all).keys()], [0, 4, 10, 11]);
+  assert.deepEqual([...coveredWords(detail, all, "until_heard").keys()], [0, 4, 10, 11]);
   assert.equal(coveredWords(detail, all, "off").size, 0);
   detail.heard = [all];
-  assert.equal(coveredWords(detail, all).size, 0);
+  assert.equal(coveredWords(detail, all, "until_heard").size, 0);
 });
 
 // Intent: "a later difference brings the quote back into the count and never
@@ -241,8 +248,8 @@ test("A locked quote a later listen disagrees with asks to be heard again", () =
   detail.key_moments = [];
   const html = page(detail);
   assert.match(html, /<span>Quote, one word to hear<\/span>/);
-  assert.match(html, /rev-cover" data-word-index="1"/);
-  assert.doesNotMatch(html, /nakakapagod/);
+  assert.match(html, />nakakapagod</);
+  assert.doesNotMatch(html, /nakaka-guilty/);
 });
 
 // Intent: two listens of the same words are answered once.

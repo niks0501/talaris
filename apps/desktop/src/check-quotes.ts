@@ -13,9 +13,10 @@ import type {
 
 /**
  * Whether numbers, "not" words and differing words stay covered until their
- * passage is heard. "off" covers nothing.
+ * passage is heard. "off" covers nothing, and is what ships: a trial with three
+ * people found no more wrong words with covers.
  */
-export const COVER_WORDS: "until_heard" | "off" = "until_heard";
+export const COVER_WORDS: "until_heard" | "off" = "off";
 
 /** Replay starts half a second before the quote or turn. */
 export const REPLAY_PRE_ROLL_MS = 500;
