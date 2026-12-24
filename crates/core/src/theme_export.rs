@@ -134,6 +134,7 @@ pub fn build_theme_export_table(
         .map(|d| (d.manifest.interview_id.as_str(), d))
         .collect();
 
+    let mut hidden_times: BTreeMap<&str, Vec<(u64, u64)>> = BTreeMap::new();
     let mut people_set = BTreeSet::new();
     let mut interviews_seen = BTreeSet::new();
     let mut unique_quotes = BTreeSet::new();
@@ -168,13 +169,12 @@ pub fn build_theme_export_table(
             // Every hidden word the clip holds, whichever quote carries its mask.
             let from = q.start_ms.saturating_sub(CLIP_PAD_MS);
             let to = q.end_ms.saturating_add(CLIP_PAD_MS);
-            let hidden_spans_ms: Vec<(u64, u64)> = data
-                .review
-                .words
+            let hidden_spans_ms: Vec<(u64, u64)> = hidden_times
+                .entry(data.manifest.interview_id.as_str())
+                .or_insert_with(|| data.review.hidden_times())
                 .iter()
-                .enumerate()
-                .filter(|&(i, w)| data.review.is_hidden(i) && w.end_ms > from && w.start_ms < to)
-                .map(|(_, w)| (w.start_ms, w.end_ms))
+                .copied()
+                .filter(|&(start, end)| end > from && start < to)
                 .collect();
             let clip_ms = q
                 .end_ms
@@ -917,13 +917,26 @@ mod tests {
             Vec::new(),
         );
 
-        let table = build_theme_export_table(&[interview], &[], WordsMode::Spoken);
-        let spans: Vec<_> = table.rows[0]
-            .quotes
-            .iter()
-            .map(|q| q.hidden_spans_ms.clone())
-            .collect();
-        assert_eq!(spans, [vec![(2_400, 2_800)], vec![(2_400, 2_800)]]);
+        let spans = |interview: &InterviewData| -> Vec<Vec<(u64, u64)>> {
+            let table =
+                build_theme_export_table(std::slice::from_ref(interview), &[], WordsMode::Spoken);
+            table.rows[0]
+                .quotes
+                .iter()
+                .map(|q| q.hidden_spans_ms.clone())
+                .collect()
+        };
+        let silenced = [vec![(2_400, 2_800)], vec![(2_400, 2_800)]];
+        assert_eq!(spans(&interview), silenced);
+
+        // Its text deleted, the name is still in the recording.
+        let mut deleted = interview;
+        deleted.review.replace_words(0, 2, "ask today").unwrap();
+        for quote in &mut deleted.review.highlights {
+            quote.checked = true;
+            quote.heard = true;
+        }
+        assert_eq!(spans(&deleted), silenced);
     }
 
     /// Intent: formula guard prefixes =, +, -, and @.

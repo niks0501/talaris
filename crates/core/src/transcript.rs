@@ -660,8 +660,36 @@ impl Review {
         out
     }
 
-    pub(crate) fn is_hidden(&self, index: usize) -> bool {
+    fn is_hidden(&self, index: usize) -> bool {
         self.highlights.iter().any(|h| h.hidden.contains(&index))
+    }
+
+    /// When every hidden word sounds in the recording, once each. A deleted one
+    /// is still heard there, and is found among the words its fix kept.
+    pub(crate) fn hidden_times(&self) -> Vec<(u64, u64)> {
+        let time = |w: &Word| (w.start_ms, w.end_ms);
+        let mut times: Vec<(u64, u64)> = self
+            .highlights
+            .iter()
+            .flat_map(|h| &h.hidden)
+            .filter_map(|&i| self.words.get(i))
+            .map(time)
+            .collect();
+        for fix in &self.fixes {
+            // A snapshot counts words as they stood before its fix.
+            times.extend(
+                fix.saved_highlights
+                    .iter()
+                    .map(|s| &s.hidden)
+                    .chain(fix.removed_highlights.iter().map(|(_, h)| &h.hidden))
+                    .flatten()
+                    .filter_map(|&i| fix.was.get(i.checked_sub(fix.first)?))
+                    .map(time),
+            );
+        }
+        times.sort_unstable();
+        times.dedup();
+        times
     }
 
     /// Hides `index` with the quote whose hidden name stands nearest: a word
