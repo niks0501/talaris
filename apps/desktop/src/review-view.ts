@@ -461,7 +461,9 @@ function renderTurnBubble(
 
   const passage = passageInHand(detail, turn.index, ui.selectedWordRange)!;
   const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
-  const state = target ? passageState(detail, passage, target.quote) : passageState(detail, passage);
+  const state = target
+    ? passageState(detail, passage, target.quote, Boolean(target.refusal))
+    : passageState(detail, passage);
   const playing = ui.playingTurn === turn.index;
   const fixWordsEnabled = ui.fixWordsEnabled ?? true;
   const button = (action: string, iconName: Parameters<typeof icon>[0], label: string, key: string, extra = "") =>
@@ -692,12 +694,18 @@ function isHidingNames(ui: ReviewUiState, turn: TurnDto, turnHighlights: Highlig
 }
 
 /** The six states of a passage, each with its own words, icon and colour. */
-function passageState(detail: JobDetailDto, passage: Passage, quote = quoteCovering(detail, passage)) {
+function passageState(
+  detail: JobDetailDto,
+  passage: Passage,
+  quote = quoteCovering(detail, passage),
+  refused = false,
+) {
   // A locked quote a second listen disagrees with asks for one more answer.
   const reopened = Boolean(quote?.checked) && openPairs(detail, passage).length > 0;
   const locked = Boolean(quote?.checked) && !reopened;
   const heard = isHeard(detail, passage.first, passage.last);
-  const settled = locked || (!quote && isSettled(detail, passage.first, passage.last));
+  // Words Study cues refuses to act on may sit inside quotes, so "not a quote" would be false.
+  const settled = locked || (!quote && !refused && isSettled(detail, passage.first, passage.last));
   const [kind, iconName, label]: [string, Parameters<typeof icon>[0], string] = reopened
     ? ["is-waiting", "quote", "Quote, one word to hear"]
     : quote
@@ -740,8 +748,10 @@ function renderMarginCard(
   const passage = passageInHand(detail, turn.index, isSelected ? ui.selectedWordRange : null)!;
   const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
   const hl = target ? target.quote : quoteInHand(detail, passage);
-  const state = target ? passageState(detail, passage, hl) : passageState(detail, passage);
   const slHtml = renderSecondListenCard(turn, detail, ui, passage, isSelected, Boolean(hl));
+  // With no one passage to describe, the card holds only an open second listen.
+  if (target?.refusal) return slHtml ? `<div class="rev-card is-cur">${slHtml}</div>` : "";
+  const state = target ? passageState(detail, passage, hl) : passageState(detail, passage);
   if (!hl && !moment && !isSelected && !slHtml && !state.settled) return "";
 
   const isLocked = Boolean(hl?.checked);

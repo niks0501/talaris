@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { choiceRange, openChoice, studyJudgement, studyTarget } from "../src/check-quotes.ts";
-import { secondListenWindowForTurn } from "../src/review-view.ts";
+import { renderReviewHtml, secondListenWindowForTurn, type ReviewUiState } from "../src/review-view.ts";
 import {
   renderStudyList,
   renderStudyPreview,
@@ -295,4 +295,28 @@ test("lines that could not be compared are not offered for copying by hand", () 
   const html = renderStudyPreview({ ...preview, unchecked: true }, same, detail(true), []);
   assert.match(html, /data-action="study-refresh"/);
   assert.doesNotMatch(html, /data-action="study-copy"|copy them yourself|0:18/);
+});
+
+// Two quotes in one passage with neither selected: the passage is not "not a quote".
+test("a passage Study cues cannot act on claims no state of its own", () => {
+  const two = twoQuotes();
+  two.speakers = ["Participant 1"];
+  const page = renderReviewHtml(
+    { jobs: [], queue: { status: "idle" }, settings: {} } as unknown as Parameters<typeof renderReviewHtml>[0],
+    {
+      view: "detail",
+      detail: two,
+      selectedJobId: two.job_id,
+      selectedTurnIndex: 0,
+      selectedWordRange: null,
+      selectedAiHighlights: new Set(),
+      redactions: [],
+      study: ui,
+      studyData: study,
+    } as unknown as ReviewUiState,
+    { light: "", dark: "" },
+  );
+
+  assert.match(page, /Select the words you mean first/);
+  assert.doesNotMatch(page, /Checked, not a quote|<span>Checked<\/span>/);
 });
