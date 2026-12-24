@@ -3370,7 +3370,10 @@ document.addEventListener("keydown", (ev) => {
 
   if (ev.key === "Enter" && target?.id === "rev-study-redaction") {
     ev.preventDefault();
-    const val = (target as HTMLInputElement).value.trim();
+    const input = target as HTMLInputElement;
+    const val = input.value.trim();
+    // The redraw keeps what is typed, so an added word has to leave the field first.
+    input.value = "";
     if (val) hideStudyWord(val).catch(() => showError(STUDY_HIDE_FAILED));
     return;
   }

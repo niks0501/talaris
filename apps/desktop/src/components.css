@@ -2265,6 +2265,12 @@ mark {
   cursor: pointer;
 }
 
+/* A fifth labelled tool would otherwise wrap in the reading column. */
+.rev-bubble:has([data-action="open-study"]) button {
+  padding: 0 8px;
+  gap: 6px;
+}
+
 .rev-bubble button:hover:not(:disabled) {
   background: var(--control, var(--fill));
 }
