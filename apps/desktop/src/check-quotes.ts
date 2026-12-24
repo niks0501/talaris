@@ -11,6 +11,12 @@ import type {
   WordDto,
 } from "./types.ts";
 
+/**
+ * Whether numbers, "not" words and differing words stay covered until their
+ * passage is heard. "off" covers nothing.
+ */
+export const COVER_WORDS: "until_heard" | "off" = "until_heard";
+
 /** Replay starts half a second before the quote or turn. */
 export const REPLAY_PRE_ROLL_MS = 500;
 
@@ -446,43 +452,169 @@ export function queueTimeText(queue: QueueItemDto[], extraMs?: number): string {
   return timeLeftText(sound, queue.length, extraMs);
 }
 
-type ListenWindow = NonNullable<JobDetailDto["second_listen"]>["windows"][number];
+/** One difference still to be answered by ear, on one passage. */
+export interface OpenPair {
+  /** This transcript's words the first listen read here; none where only the second heard one. */
+  words: number[];
+  /** The word it stands at, or after when it has none of its own. */
+  anchor: number;
+  first: string;
+  second: string;
+  /** How many words the longer reading holds. */
+  length: number;
+  /** The windows that heard it, so one answer reaches each. */
+  sources: { windowId: number; diffs: number[] }[];
+}
 
-const inTurnWord = (turn: TurnDto | undefined, index: number | null | undefined) =>
-  turn !== undefined && index != null && index >= turn.first_word && index <= turn.last_word;
+/** The differences of the finished second listens that fall inside `range`. */
+export function openPairs(detail: JobDetailDto, range: RangeDto): OpenPair[] {
+  const pairs: OpenPair[] = [];
+  for (const win of detail.second_listen?.windows ?? []) {
+    if (win.status !== "done" || win.decision !== "none") continue;
+    let run: number[] = [];
+    const close = () => {
+      if (run.length === 0) return;
+      const diffs = run.map((i) => win.diffs[i]);
+      const words = diffs.filter((d) => d.first_text !== "").map((d) => d.first_word_index!);
+      const read = (side: "first_text" | "second_text") => diffs.map((d) => d[side]).filter(Boolean);
+      const pair: OpenPair = {
+        words,
+        anchor: words[0] ?? diffs[0].first_word_index!,
+        first: read("first_text").join(" "),
+        second: read("second_text").join(" "),
+        length: Math.max(read("first_text").length, read("second_text").length),
+        sources: [{ windowId: win.id, diffs: run }],
+      };
+      const same = pairs.find((p) =>
+        words.length > 0
+          ? p.words.some((w) => words.includes(w))
+          : p.words.length === 0 && p.anchor === pair.anchor && p.second === pair.second,
+      );
+      if (same) same.sources.push(...pair.sources);
+      else pairs.push(pair);
+      run = [];
+    };
+    win.diffs.forEach((d, i) => {
+      const at = d.first_word_index;
+      if (!d.same && at != null && at >= range.first && at <= range.last) run.push(i);
+      else close();
+    });
+    close();
+  }
+  return pairs.sort((a, b) => a.anchor - b.anchor);
+}
 
-/** The words Can't tell writes over: this turn's words the two listens disagree on. */
-export function cantTellWords(detail: JobDetailDto, win: ListenWindow, turnIndex: number): number[] {
-  const turn = detail.turns.find((t) => t.index === turnIndex);
-  return (
-    win.diffs
-      // A word only the second listen heard has nothing here to write over.
-      .filter((d) => !d.same && d.first_text !== "")
-      .map((d) => d.first_word_index)
-      .filter((i): i is number => inTurnWord(turn, i))
+/** Past this, pairs inside the line are harder to read than the two lines whole. */
+export function showsWholeLines(pairs: OpenPair[], range: RangeDto): boolean {
+  const differing = pairs.reduce((sum, p) => sum + p.length, 0);
+  return pairs.length > 4 || pairs.some((p) => p.length >= 3) || differing * 2 > range.last - range.first + 1;
+}
+
+export interface Reading {
+  side: "first" | "second";
+  text: string;
+}
+
+/** The two readings in alphabetical order, so their place never tells which listen wrote which. */
+export function inOrder(first: string, second: string): [Reading, Reading] {
+  const readings: [Reading, Reading] = [
+    { side: "first", text: first || "no word" },
+    { side: "second", text: second || "no word" },
+  ];
+  return readings.sort((a, b) => a.text.localeCompare(b.text, undefined, { sensitivity: "base" }));
+}
+
+/** The passage as each listen read it. */
+export function wholeLines(detail: JobDetailDto, range: RangeDto, pairs: OpenPair[]): { first: string; second: string } {
+  const first: string[] = [];
+  const second: string[] = [];
+  for (let i = range.first; i <= range.last; i++) {
+    const word = detail.words?.[i]?.text ?? "";
+    first.push(word);
+    const pair = pairs.find((p) => p.words.includes(i));
+    if (!pair) second.push(word);
+    else if (pair.words[0] === i) second.push(pair.second);
+    for (const added of pairs) {
+      if (added.words.length === 0 && added.anchor === i) second.push(added.second);
+    }
+  }
+  return { first: first.filter(Boolean).join(" "), second: second.filter(Boolean).join(" ") };
+}
+
+// "May" and "march" are everyday words (Tagalog "may" is "there is"), so those
+// two count as months only beside a number.
+const MONTHS = new Set(
+  (
+    "january february april june july august september october november december " +
+    "enero pebrero marso abril mayo hunyo hulyo agosto setyembre oktubre nobyembre disyembre"
+  ).split(" "),
+);
+
+/**
+ * The words of the passage in hand that stay covered until its clip has played
+ * to the end, each with the number of letters its cover keeps room for.
+ */
+export function coveredWords(
+  detail: JobDetailDto,
+  range: RangeDto,
+  cover: "until_heard" | "off" = COVER_WORDS,
+): Map<number, number> {
+  const covered = new Map<number, number>();
+  // Without the sound there is nothing to hear them by.
+  if (cover === "off" || !detail.has_audio || isHeard(detail, range.first, range.last)) return covered;
+  const pairs = openPairs(detail, range);
+  if (pairs.length === 0 && isSettled(detail, range.first, range.last)) return covered;
+  const text = (i: number) => bare(detail.words?.[i]?.text ?? "");
+  for (let i = range.first; i <= range.last; i++) {
+    const word = text(i);
+    if (!word) continue;
+    const month = word.toLowerCase();
+    const dated = (month === "may" || month === "march") && (isNumber(text(i - 1)) || isNumber(text(i + 1)));
+    const pair = pairs.find((p) => p.words.includes(i));
+    if (!pair && !isNumber(word) && !isNot(word) && !MONTHS.has(month) && !dated) continue;
+    // A longer reading of several words is not one word's to keep room for.
+    covered.set(i, Math.max(word.length, pair?.words.length === 1 ? pair.second.length : 0));
+  }
+  return covered;
+}
+
+/** A second listen of this passage that has not finished yet. */
+export function stillListening(detail: JobDetailDto, range: RangeDto): boolean {
+  const from = detail.words?.[range.first]?.start_ms;
+  const to = detail.words?.[range.last]?.end_ms;
+  if (from === undefined || to === undefined) return false;
+  return Boolean(
+    detail.second_listen?.windows.some(
+      (w) => (w.status === "pending" || w.status === "running") && w.start_ms <= from && w.end_ms >= to,
+    ),
   );
 }
 
-/** Whether 3 has anything to write over on this line. */
-export function canCantTell(detail: JobDetailDto, win: ListenWindow, turnIndex: number): boolean {
-  return win.outcome === "diff" && cantTellWords(detail, win, turnIndex).length > 0;
+/** Why a waiting listen is not running, in plain words. Empty while it runs. */
+export function listenWaitText(detail: JobDetailDto): string {
+  const state = detail.second_listen;
+  const reason = state?.skipped_reason ?? state?.paused_reason;
+  switch (reason) {
+    case "recording":
+      return "The second listen waits until you stop recording.";
+    case "transcribing":
+      return "The second listen waits until the other text is ready.";
+    case "low_battery":
+      return "The second listen waits until the battery is charged.";
+    case "low_memory":
+      return "The second listen waits for more free memory.";
+    case "missing_accurate_model":
+      return "No second listen: its speech file is not on this computer.";
+    case "missing_engine":
+      return "No second listen: the speech engine was not found.";
+    default:
+      return "";
+  }
 }
 
-/** A second listen still waiting for the student to pick a word on this line. */
-export function openChoice(detail: JobDetailDto, turnIndex: number) {
-  const turn = detail.turns.find((t) => t.index === turnIndex);
-  return (
-    detail.second_listen?.windows.find(
-      (w) =>
-        w.status === "done" &&
-        w.outcome &&
-        w.outcome !== "agree" &&
-        w.decision === "none" &&
-        w.turn_indices.includes(turnIndex) &&
-        // The same second listen may wait on a neighbouring line and not on this one.
-        w.diffs.some((d) => !d.same && inTurnWord(turn, d.first_word_index)),
-    ) ?? null
-  );
+/** Locked quotes that hold an unanswered difference, by id. */
+export function reopenedQuotes(detail: JobDetailDto): string[] {
+  return detail.highlights.filter((h) => h.checked && openPairs(detail, h).length > 0).map((h) => h.id ?? "");
 }
 
 /**
@@ -511,7 +643,7 @@ export function heldAfterEdit(
 // Words that turn a sentence round: hearing one differently is a mistake to fix
 // by ear each time, never a name to teach the recognizer.
 const NOT_WORDS = new Set([
-  "not", "no", "never", "none", "cannot",
+  "not", "no", "never", "none", "nothing", "without", "cannot",
   "hindi", "di", "'di", "wala", "walang", "huwag", "wag", "ayaw", "ayoko", "ayokong", "dili", "walay",
 ]);
 
@@ -523,7 +655,8 @@ const NUMBER_WORDS = new Set(
     "isa dalawa tatlo apat lima anim pito walo siyam sampu labing-isa dalawampu tatlumpu apatnapu limampu animnapu pitumpu walumpu siyamnapu " +
     "daan libo milyon bente trenta kwarenta singkwenta sisenta sitenta otsenta nobenta " +
     "uno dos tres kwatro singko sais siyete otso nuwebe dies onse dose trese katorse kinse " +
-    "disisais disisiyete disiotso disinuwebe siyento mil milyones beinte"
+    "disisais disisiyete disiotso disinuwebe siyento mil milyones beinte " +
+    "dalawang tatlong limang"
   ).split(" "),
 );
 const isNumber = (word: string) => /\p{N}/u.test(word) || word.toLowerCase().split("-").some((part) => NUMBER_WORDS.has(part));

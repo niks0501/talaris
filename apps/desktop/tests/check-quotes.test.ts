@@ -16,9 +16,7 @@ import {
   timeLeftText,
   wordToRemember,
   addedFixes,
-  cantTellWords,
-  openChoice,
-  canCantTell,
+  openPairs,
   heldAfterEdit,
   unclearOver,
 } from "../src/check-quotes.ts";
@@ -476,10 +474,10 @@ test("The passage in hand, not the first quote in the turn, decides what the car
   assert.doesNotMatch(picked, /data-action="remove-highlight" data-highlight-index="0"/);
 });
 
-// Intent: Can't tell answers the difference on the line it is pressed on, and
-// an unrelated difference keeps Enter waiting.
+// Intent: an answer belongs to the line it is pressed on, and an unrelated
+// difference keeps Enter waiting.
 test("A second listen over two lines is answered line by line", () => {
-  const diff = (first_word_index: number | null, first_text: string, second_text: string) => ({
+  const diff = (first_word_index: number, first_text: string, second_text: string) => ({
     first_word_index,
     first_text,
     second_text,
@@ -487,42 +485,24 @@ test("A second listen over two lines is answered line by line", () => {
   });
   const window = {
     id: 1,
-    start_ms: 10_000,
-    end_ms: 13_800,
-    turn_indices: [1, 2],
-    has_live_mark: false,
-    first_word: 2,
-    last_word: 7,
     status: "done" as const,
-    first_text: "About top us hours. Yes really.",
-    second_text: "About tapos hours. Yes rarely.",
-    outcome: "diff" as const,
-    diffs: [diff(3, "top", "tapos"), diff(7, "really.", "rarely."), diff(null, "", "so")],
+    diffs: [diff(3, "top", "tapos"), diff(7, "really.", "rarely."), diff(3, "", "so")],
     decision: "none" as const,
-    heard_first: false,
-    heard_second: false,
   };
-  const detail = makeDetail({ second_listen: { windows: [window] } as unknown as JobDetailDto["second_listen"] });
+  const over = (diffs: (typeof window)["diffs"]) =>
+    makeDetail({ second_listen: { windows: [{ ...window, diffs }] } as unknown as JobDetailDto["second_listen"] });
+  const lineOne = { first: 2, last: 4 };
+  const lineTwo = { first: 5, last: 7 };
+  const asked = (detail: JobDetailDto, range: { first: number; last: number }) =>
+    openPairs(detail, range).map((p) => [p.words, p.first, p.second]);
 
-  assert.deepEqual(cantTellWords(detail, window, 1), [3]);
-  assert.deepEqual(cantTellWords(detail, window, 2), [7]);
-
-  // Line one answered: line two still waits for its own answer.
-  const answered = { ...window, diffs: [{ ...window.diffs[0], same: true }, ...window.diffs.slice(1)] };
-  const after = makeDetail({ second_listen: { windows: [answered] } as unknown as JobDetailDto["second_listen"] });
-  assert.equal(openChoice(after, 1), null);
-  assert.equal(openChoice(after, 2)?.id, 1);
+  assert.deepEqual(asked(over(window.diffs.slice(0, 2)), lineOne), [[[3], "top", "tapos"]]);
+  assert.deepEqual(asked(over(window.diffs.slice(0, 2)), lineTwo), [[[7], "really.", "rarely."]]);
 
   // A word only the second listen heard is asked about on the line it follows,
   // and keeps that line waiting once its other difference is answered.
-  const added = { ...window, diffs: [answered.diffs[0], diff(3, "", "so")] };
-  const pending = makeDetail({ second_listen: { windows: [added] } as unknown as JobDetailDto["second_listen"] });
-  assert.equal(openChoice(pending, 1)?.id, 1);
-  assert.equal(openChoice(pending, 2), null);
-  assert.deepEqual(cantTellWords(detail, added, 1), []);
-  // So 3 is neither offered nor named there, though it is where a word differs.
-  assert.equal(canCantTell(pending, added, 1), false);
-  assert.equal(canCantTell(detail, window, 1), true);
+  const answered = over([{ ...window.diffs[0], same: true }, window.diffs[1], window.diffs[2]]);
+  assert.deepEqual(asked(answered, lineOne), [[[], "", "so"]]);
 });
 
 // Intent: after an edit moves the words, Q and Enter still act on the quote in

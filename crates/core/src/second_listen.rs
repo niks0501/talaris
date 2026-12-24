@@ -3,12 +3,17 @@
 //! in `second_listen.json`, and change nothing until the student chooses by ear.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::audio::{ms_to_samples, read_samples, wav_len, write_wav};
+use crate::checking::{QueueItem, QueueKind};
+use crate::engine::{Control, TranscriptionEngine};
+use crate::error::{Error, IoContext, Result};
 use crate::fsutil::{read_json, write_json};
 use crate::marks::{Mark, key_moments};
+use crate::recording::AUDIO_FILE;
 use crate::transcript::{FixMode, MASKED_NAME, MomentKind, Review, Word, hirschberg_lcs};
 
 pub const SECOND_LISTEN_FILE: &str = "second_listen.json";
@@ -63,6 +68,12 @@ pub struct WordDiff {
     pub second_text: String,
     pub same: bool,
     pub first_word_index: Option<usize>,
+    /// The student heard it and kept the first reading.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+    /// The passage was heard to its end after this difference arrived.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heard: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,6 +124,12 @@ pub struct SecondListenState {
     pub second_proof: Option<ListenProof>,
     #[serde(default)]
     pub windows: Vec<SecondListenWindow>,
+    /// Windows asked for by a quote, which leave when it is taken back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quote_windows: Vec<usize>,
+    /// Key moments are planned once, though quote windows may come first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moments_planned: bool,
 }
 
 impl SecondListenWindow {
@@ -236,6 +253,7 @@ impl SecondListenWindow {
         let mut inserted: Vec<(Option<usize>, &str)> = Vec::new();
         for (diff, read) in now.diffs.iter_mut().zip(&self.diffs) {
             if read.first_text.is_empty() {
+                diff.same |= read.kept;
                 let prev = at[..token].iter().rev().flatten().next().map(|p| p.0);
                 let next = at[token..].iter().flatten().next().map(|p| p.0);
                 // A word only the second listen heard is answered once it has
@@ -287,6 +305,7 @@ impl SecondListenWindow {
             }
             typed_last = None;
             run = inserted.len();
+            diff.same |= read.kept;
             let found = at.get(token).copied().flatten();
             token += 1;
             // A lost word stands after the last one still found, which keeps
@@ -296,7 +315,7 @@ impl SecondListenWindow {
                 .or(Some(after.map_or(from, |i| (i + 1).min(to))));
             after = found.map(|p| p.0).or(after);
             match found {
-                Some((i, false)) if !read.same => replaced.push((i, &read.second_text)),
+                Some((i, false)) if !diff.same => replaced.push((i, &read.second_text)),
                 Some((_, false)) => {}
                 _ => diff.same = true,
             }
@@ -646,6 +665,8 @@ pub fn compare_texts(
                     second_text: raw_b[j - 1].to_string(),
                     same,
                     first_word_index: Some(first_word_offset + i - 1),
+                    kept: false,
+                    heard: false,
                 });
                 i -= 1;
                 j -= 1;
@@ -659,6 +680,8 @@ pub fn compare_texts(
                 second_text: String::new(),
                 same: false,
                 first_word_index: Some(first_word_offset + i - 1),
+                kept: false,
+                heard: false,
             });
             i -= 1;
         } else {
@@ -668,6 +691,8 @@ pub fn compare_texts(
                 second_text: raw_b[j - 1].to_string(),
                 same: false,
                 first_word_index: None,
+                kept: false,
+                heard: false,
             });
             j -= 1;
         }
@@ -802,6 +827,479 @@ pub fn load_second_listen(job_dir: &Path) -> Result<Option<SecondListenState>> {
 
 pub fn save_second_listen(job_dir: &Path, state: &SecondListenState) -> Result<()> {
     write_json(&job_dir.join(SECOND_LISTEN_FILE), state)
+}
+
+/// The words a window read, on the clock.
+fn read_of(window: &SecondListenWindow) -> (u64, u64) {
+    window.read_ms.unwrap_or((window.start_ms, window.end_ms))
+}
+
+/// A waiting window over `first..=last` with air around it.
+fn window_over(review: &Review, first: usize, last: usize, duration_ms: u64) -> SecondListenWindow {
+    let words = &review.words[first..=last];
+    let begins = words[0].start_ms;
+    let ends = words.iter().map(|w| w.end_ms).max().unwrap_or(begins);
+    let start_ms = begins.saturating_sub(WINDOW_AIR_MS);
+    let mut end_ms = ends.saturating_add(WINDOW_AIR_MS);
+    if duration_ms > 0 {
+        end_ms = end_ms.min(duration_ms).max(start_ms);
+    }
+    SecondListenWindow {
+        id: 0,
+        start_ms,
+        end_ms: end_ms.min(start_ms.saturating_add(MAX_WINDOW_MS)),
+        turn_indices: review
+            .turns()
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.first <= last && t.first + t.words.len() > first)
+            .map(|(i, _)| i)
+            .collect(),
+        has_live_mark: false,
+        min_score: None,
+        first_word: first,
+        last_word: last,
+        read_ms: Some((begins, ends)),
+        status: SecondListenWindowStatus::Pending,
+        first_text: words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        second_text: None,
+        diffs: Vec::new(),
+        outcome: None,
+        decision: SecondListenDecision::None,
+        heard_first: false,
+        heard_second: false,
+        error: None,
+    }
+}
+
+/// A difference still waiting for the student's ear.
+struct Open {
+    window: usize,
+    diff: usize,
+    word: usize,
+    heard: bool,
+}
+
+impl SecondListenState {
+    fn next_id(&self) -> usize {
+        self.windows.iter().map(|w| w.id + 1).max().unwrap_or(0)
+    }
+
+    /// Adds the windows for the key moments, behind anything a quote asked for.
+    pub fn plan_moments(
+        &mut self,
+        review: &Review,
+        marks: &[Mark],
+        threshold: f32,
+        duration_ms: u64,
+    ) -> bool {
+        if self.moments_planned {
+            return false;
+        }
+        self.moments_planned = true;
+        // A file saved before the flag was kept already holds its moments.
+        if self
+            .windows
+            .iter()
+            .any(|w| !self.quote_windows.contains(&w.id))
+        {
+            return true;
+        }
+        for mut window in group_and_order_windows(review, marks, threshold, duration_ms) {
+            let (from, to) = read_of(&window);
+            let covered = self.windows.iter().any(|w| {
+                let (a, b) = read_of(w);
+                a <= from && b >= to
+            });
+            if !covered {
+                window.id = self.next_id();
+                self.windows.push(window);
+            }
+        }
+        true
+    }
+
+    /// Gives the quote `first..=last` its second listen, first in line. A window
+    /// that already covers it serves, and quotes that fit one clip share it.
+    pub fn add_quote(
+        &mut self,
+        review: &Review,
+        first: usize,
+        last: usize,
+        duration_ms: u64,
+    ) -> bool {
+        let Some(words) = review.words.get(first..=last).filter(|w| !w.is_empty()) else {
+            return false;
+        };
+        let begins = words[0].start_ms;
+        let ends = words.iter().map(|w| w.end_ms).max().unwrap_or(begins);
+        let covering = self.windows.iter().position(|w| {
+            let (a, b) = read_of(w);
+            a <= begins
+                && b >= ends
+                && !matches!(
+                    w.status,
+                    SecondListenWindowStatus::Failed | SecondListenWindowStatus::Skipped
+                )
+        });
+        if let Some(at) = covering {
+            if self.windows[at].status != SecondListenWindowStatus::Pending {
+                return false;
+            }
+            let window = self.windows.remove(at);
+            self.windows.insert(0, window);
+            return true;
+        }
+        // The clip must hold the words and the air on both sides of them.
+        let longest = MAX_WINDOW_MS - 2 * WINDOW_AIR_MS;
+        let shared = self.windows.iter().position(|w| {
+            let (a, b) = read_of(w);
+            w.status == SecondListenWindowStatus::Pending
+                && self.quote_windows.contains(&w.id)
+                && b.max(ends) - a.min(begins) <= longest
+        });
+        if let Some(at) = shared {
+            let (a, b) = read_of(&self.windows[at]);
+            let (a, b) = (a.min(begins), b.max(ends));
+            let inside = |w: &Word| w.start_ms >= a && w.end_ms <= b;
+            let from = review.words.iter().position(inside).unwrap_or(first);
+            let to = review.words.iter().rposition(inside).unwrap_or(last);
+            let mut window = window_over(review, from, to, duration_ms);
+            window.id = self.windows.remove(at).id;
+            self.windows.insert(0, window);
+            return true;
+        }
+        let mut runs = Vec::new();
+        let mut from = first;
+        for i in first + 1..=last {
+            if review.words[i]
+                .end_ms
+                .saturating_sub(review.words[from].start_ms)
+                > longest
+            {
+                runs.push((from, i - 1));
+                from = i;
+            }
+        }
+        runs.push((from, last));
+        for (at, (from, to)) in runs.into_iter().enumerate() {
+            let mut window = window_over(review, from, to, duration_ms);
+            window.id = self.next_id();
+            self.quote_windows.push(window.id);
+            self.windows.insert(at, window);
+        }
+        true
+    }
+
+    /// Removes the waiting windows of quotes that were taken back.
+    pub fn drop_unquoted(&mut self, review: &Review) -> bool {
+        let before = self.windows.len();
+        let asked = &self.quote_windows;
+        self.windows.retain(|window| {
+            let (a, b) = read_of(window);
+            window.status != SecondListenWindowStatus::Pending
+                || !asked.contains(&window.id)
+                || review.highlights.iter().any(|h| {
+                    review
+                        .words
+                        .get(h.first..=h.last)
+                        .is_some_and(|words| words.iter().any(|w| w.start_ms < b && w.end_ms > a))
+                })
+        });
+        let left = &self.windows;
+        self.quote_windows
+            .retain(|id| left.iter().any(|w| w.id == *id));
+        left.len() != before
+    }
+
+    fn open(&self, review: &Review) -> Vec<Open> {
+        let mut out = Vec::new();
+        for (at, window) in self.windows.iter().enumerate() {
+            if window.status != SecondListenWindowStatus::Done
+                || window.decision != SecondListenDecision::None
+            {
+                continue;
+            }
+            for (d, diff) in window.against(review).diffs.iter().enumerate() {
+                if let Some(word) = diff.first_word_index.filter(|_| !diff.same) {
+                    out.push(Open {
+                        window: at,
+                        diff: d,
+                        word,
+                        heard: diff.heard,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Words whose difference arrived after the student last heard them, so
+    /// their passage has to be heard again before they choose.
+    pub fn unheard_words(&self, review: &Review) -> Vec<usize> {
+        self.open(review)
+            .into_iter()
+            .filter(|o| !o.heard)
+            .map(|o| o.word)
+            .collect()
+    }
+
+    /// A replay of `first..=last` reached its end.
+    pub fn mark_heard(&mut self, review: &Review, first: usize, last: usize) -> bool {
+        let mut changed = false;
+        for o in self.open(review) {
+            if !o.heard && (first..=last).contains(&o.word) {
+                self.windows[o.window].diffs[o.diff].heard = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Puts locked quotes holding an unanswered difference back in the queue.
+    /// Their words and locks stay as they are.
+    pub fn reopen_quotes(&self, review: &Review, queue: &mut Vec<QueueItem>) {
+        let open = self.open(review);
+        for h in review.highlights.iter().filter(|h| h.checked) {
+            if h.last < review.words.len()
+                && open.iter().any(|o| (h.first..=h.last).contains(&o.word))
+                && !queue.iter().any(|q| q.first <= h.first && q.last >= h.last)
+            {
+                queue.push(QueueItem {
+                    first: h.first,
+                    last: h.last,
+                    start_ms: review.words[h.first].start_ms,
+                    end_ms: review.words[h.last].end_ms,
+                    kind: QueueKind::Quote,
+                });
+            }
+        }
+        queue.sort_by_key(|q| (q.kind, q.first));
+    }
+
+    /// Answers the differences `diffs` of one window, asked on the passage
+    /// `first..=last`, with the reading heard by ear. The other differences
+    /// keep waiting, and the passage stays heard: its sound has not changed.
+    pub fn choose(
+        &mut self,
+        review: &mut Review,
+        window_id: usize,
+        diffs: &[usize],
+        choice: SecondListenDecision,
+        (first, last): (usize, usize),
+    ) -> Result<Vec<usize>> {
+        if !review.is_heard(first, last)
+            || self
+                .unheard_words(review)
+                .iter()
+                .any(|i| (first..=last).contains(i))
+        {
+            return Err(Error::Invalid("Listen to the end first".into()));
+        }
+        let window = self
+            .windows
+            .iter_mut()
+            .find(|w| w.id == window_id)
+            .ok_or_else(|| Error::Invalid(format!("second listen window {window_id} not found")))?;
+        if diffs.iter().any(|&d| d >= window.diffs.len()) {
+            return Err(Error::Invalid("that difference is not there".into()));
+        }
+        match choice {
+            SecondListenDecision::None => {
+                Err(Error::Invalid("choose first or second listen".into()))
+            }
+            SecondListenDecision::First => {
+                for &d in diffs {
+                    window.diffs[d].kept = true;
+                }
+                Ok(Vec::new())
+            }
+            SecondListenDecision::Second => {
+                // Written through the whole-window choice, with every other
+                // difference held at its first reading.
+                let mut only = window.clone();
+                for (d, diff) in only.diffs.iter_mut().enumerate() {
+                    diff.kept |= !diffs.contains(&d);
+                }
+                only.heard_second = true;
+                only.decision = SecondListenDecision::None;
+                let mut one = SecondListenState {
+                    windows: vec![only],
+                    ..SecondListenState::default()
+                };
+                let before = review.words.len();
+                let fixes = apply_second_listen_choice(review, &mut one, window_id, choice)?;
+                let last = (last + review.words.len()).saturating_sub(before);
+                review.mark_heard(first, last)?;
+                Ok(fixes)
+            }
+        }
+    }
+}
+
+/// Every writer of `second_listen.json` holds this from load to save, so a
+/// listen finishing in the background and a student's press do not lose each other.
+pub fn hold(file: &Mutex<()>) -> MutexGuard<'_, ()> {
+    file.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Listens to the window next in line and records what it heard. `false` when
+/// none is waiting. A stopped listen leaves its window waiting.
+pub fn listen_next(
+    job_dir: &Path,
+    file: &Mutex<()>,
+    engine: &dyn TranscriptionEngine,
+    control: &Control,
+) -> Result<bool> {
+    let review = Review::load(job_dir)?;
+    let (id, start_ms, end_ms) = {
+        let _held = hold(file);
+        let Some(mut state) = load_second_listen(job_dir)? else {
+            return Ok(false);
+        };
+        let next = next_pending_window(&state);
+        let Some(window) = state.windows.iter_mut().find(|w| Some(w.id) == next) else {
+            return Ok(false);
+        };
+        window.status = SecondListenWindowStatus::Running;
+        let clip = (window.id, window.start_ms, window.end_ms);
+        save_second_listen(job_dir, &state)?;
+        clip
+    };
+    let clips = job_dir.join("second_listen_tmp");
+    let wav = clips.join(format!("win-{id}.wav"));
+    let heard = (|| {
+        std::fs::create_dir_all(&clips).at(&clips)?;
+        let audio = job_dir.join(AUDIO_FILE);
+        let total = wav_len(&audio)?;
+        let from = ms_to_samples(start_ms).min(total);
+        let to = ms_to_samples(end_ms).min(total).max(from);
+        write_wav(&wav, &read_samples(&audio, from, to)?)?;
+        engine.transcribe(&wav, control)
+    })();
+    let _ = std::fs::remove_file(&wav);
+
+    let _held = hold(file);
+    // The interview may have been deleted while it was listened to.
+    let Some(mut state) = load_second_listen(job_dir)? else {
+        return Ok(false);
+    };
+    match heard {
+        Ok(Some(segments)) => {
+            let text = segments
+                .iter()
+                .flat_map(|s| s.words.iter().map(|w| w.text.as_str().trim()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let first_text = state.windows.iter().find(|w| w.id == id);
+            let text = match first_text {
+                Some(window) => {
+                    let spoken = |words: &[Word]| {
+                        words
+                            .iter()
+                            .map(|w| w.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    };
+                    let first = window.first_word.min(review.words.len());
+                    let next = (window.last_word + 1).min(review.words.len());
+                    let end = (next + NEIGHBOURS).min(review.words.len());
+                    without_air(
+                        &spoken(&review.words[first.saturating_sub(NEIGHBOURS)..first]),
+                        &window.first_text,
+                        &spoken(&review.words[next..end]),
+                        &text,
+                    )
+                }
+                None => text,
+            };
+            record_window_result(&mut state, id, &text)?;
+        }
+        Ok(None) => set_status(&mut state, id, SecondListenWindowStatus::Pending, None),
+        Err(err) => set_status(
+            &mut state,
+            id,
+            SecondListenWindowStatus::Failed,
+            Some(err.to_string()),
+        ),
+    }
+    save_second_listen(job_dir, &state)?;
+    Ok(true)
+}
+
+/// How many first-read words on each side of a window can be told apart from it.
+const NEIGHBOURS: usize = 12;
+
+/// The air around the clip holds the neighbours' words, so the second reading is
+/// aligned with the window's words and theirs, and only what falls to the window
+/// is kept. A word heard at its edge that is no neighbour's stays: the first
+/// listen may have lost it, and a lost "not" is what the student must hear.
+/// Told by the text, since two engines time the same word apart.
+fn without_air(before: &str, first: &str, after: &str, second: &str) -> String {
+    let mut asked = normalize_for_compare(before);
+    let from = asked.len();
+    asked.extend(normalize_for_compare(first));
+    let to = asked.len();
+    asked.extend(normalize_for_compare(after));
+    let heard: Vec<&str> = second.split_whitespace().collect();
+    let said: Vec<String> = heard.iter().map(|w| normalize_token(w)).collect();
+
+    let (n, m) = (asked.len(), said.len());
+    let mut cost = vec![vec![0usize; m + 1]; n + 1];
+    for (i, row) in cost.iter_mut().enumerate() {
+        // The clip may begin anywhere among the words before.
+        row[0] = i.saturating_sub(from);
+    }
+    for (j, cell) in cost[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=n {
+        for j in 1..=m {
+            let swapped = cost[i - 1][j - 1] + usize::from(asked[i - 1] != said[j - 1]);
+            cost[i][j] = swapped.min(cost[i - 1][j] + 1).min(cost[i][j - 1] + 1);
+        }
+    }
+
+    // And it may end anywhere among the words after.
+    let mut i = (0..=n)
+        .min_by_key(|&i| cost[i][m] + to.saturating_sub(i))
+        .unwrap_or(n);
+    let mut j = m;
+    let mut kept = Vec::new();
+    while j > 0 {
+        if i > 0 && cost[i][j] == cost[i - 1][j - 1] + usize::from(asked[i - 1] != said[j - 1]) {
+            if (from..to).contains(&(i - 1)) {
+                kept.push(heard[j - 1]);
+            }
+            i -= 1;
+            j -= 1;
+        } else if cost[i][j] == cost[i][j - 1] + 1 {
+            if (from..=to).contains(&i) {
+                kept.push(heard[j - 1]);
+            }
+            j -= 1;
+        } else {
+            i -= 1;
+        }
+    }
+    kept.reverse();
+    kept.join(" ")
+}
+
+fn set_status(
+    state: &mut SecondListenState,
+    id: usize,
+    status: SecondListenWindowStatus,
+    error: Option<String>,
+) {
+    if let Some(window) = state.windows.iter_mut().find(|w| w.id == id) {
+        window.status = status;
+        window.error = error;
+    }
 }
 
 #[cfg(test)]
@@ -1361,5 +1859,251 @@ mod tests {
         assert_eq!(review.fixes[fixes[0]].was[0].text, "nakakapagod");
         // Student must hear again before Lock.
         assert!(!review.highlights[0].heard);
+    }
+
+    /// An interview with one word a second, so a word's index is its second.
+    fn interview(words: usize) -> Review {
+        let said = ["Kasi", "sobrang", "mahal", "ng", "pamasahe", "doon"];
+        Review {
+            words: (0..words as u64)
+                .map(|i| {
+                    let text = said[i as usize % said.len()];
+                    w(text, i * 1_000, i * 1_000 + 600, 0, None)
+                })
+                .collect(),
+            ..Review::default()
+        }
+    }
+
+    fn quoted(first: usize, last: usize, checked: bool) -> Highlight {
+        Highlight {
+            first,
+            last,
+            checked,
+            ..Highlight::default()
+        }
+    }
+
+    fn spans(state: &SecondListenState) -> Vec<(usize, usize)> {
+        state
+            .windows
+            .iter()
+            .map(|w| (w.first_word, w.last_word))
+            .collect()
+    }
+
+    /// Intent: each new quote gets a second listen, first in line; quotes that
+    /// fit one clip share it, and one taken back before its listen is dropped.
+    #[test]
+    fn a_new_quote_goes_first_and_leaves_with_its_quote() {
+        let mut review = interview(80);
+        let mut state = SecondListenState {
+            windows: vec![window_over(&review, 60, 65, 80_000)],
+            ..SecondListenState::default()
+        };
+
+        assert!(state.add_quote(&review, 2, 4, 80_000));
+        assert_eq!(spans(&state), [(2, 4), (60, 65)]);
+        assert!(state.add_quote(&review, 10, 12, 80_000));
+        assert_eq!(spans(&state), [(2, 12), (60, 65)]);
+
+        review.highlights.push(quoted(10, 12, false));
+        assert!(!state.drop_unquoted(&review));
+        review.highlights.clear();
+        assert!(state.drop_unquoted(&review));
+        // The key moment was never a quote's to take back.
+        assert_eq!(spans(&state), [(60, 65)]);
+    }
+
+    /// Intent: a quote a finished second listen already covers gets no other.
+    #[test]
+    fn a_quote_already_listened_to_gets_no_other() {
+        let review = interview(30);
+        let mut done = window_over(&review, 0, 9, 30_000);
+        done.status = SecondListenWindowStatus::Done;
+        let mut state = SecondListenState {
+            windows: vec![done],
+            ..SecondListenState::default()
+        };
+        assert!(!state.add_quote(&review, 2, 4, 30_000));
+        assert_eq!(spans(&state), [(0, 9)]);
+    }
+
+    /// Intent: a quote longer than one 28-second clip is listened to whole.
+    #[test]
+    fn a_long_quote_is_listened_to_in_clips() {
+        let review = interview(60);
+        let mut state = SecondListenState::default();
+        assert!(state.add_quote(&review, 0, 59, 60_000));
+        assert_eq!(spans(&state), [(0, 25), (26, 51), (52, 59)]);
+    }
+
+    /// Intent: words heard in the clip's air belong to the neighbouring lines,
+    /// also where the line's own last words were heard differently.
+    #[test]
+    fn neighbours_heard_in_the_air_are_left_out() {
+        assert_eq!(
+            without_air(
+                "maglola. Oo",
+                "but as a wood cutter siya, impreverage siya.",
+                "So ang ginawa niya, tinalungan",
+                "Oo but as a woodcutter, syempre, brave siya. So, ang ginawa niya,"
+            ),
+            "but as a woodcutter, syempre, brave siya."
+        );
+        assert_eq!(
+            without_air(
+                "sobrang mura ng",
+                "pamasahe doon",
+                "Tapos ayun",
+                "ng pamasahe dito Tapos"
+            ),
+            "pamasahe dito"
+        );
+    }
+
+    /// Intent: a word the first listen never wrote at the edge of a line, a lost
+    /// "not" above all, is not mistaken for a neighbour's. Real readings of one
+    /// recording.
+    #[test]
+    fn a_word_no_neighbour_has_stays_at_the_edge() {
+        assert_eq!(
+            without_air(
+                "Ayun, natopad na yung gusto ng lobo.",
+                "So, iwa ko ba di pa siya wala sa bahay",
+                "na yan? Ayun ako, alam.",
+                "gusto ng lobo. So, ewan ko ba't di po siya umali sa bahay. Ito na yan. And then,"
+            ),
+            "So, ewan ko ba't di po siya umali sa bahay. Ito"
+        );
+    }
+
+    struct Heard(std::result::Result<Option<&'static str>, &'static str>);
+
+    impl TranscriptionEngine for Heard {
+        fn model(&self) -> String {
+            "turbo".into()
+        }
+
+        fn language(&self) -> String {
+            "tl".into()
+        }
+
+        fn transcribe(&self, _: &Path, _: &Control) -> Result<Option<Vec<crate::engine::Segment>>> {
+            match self.0 {
+                Err(said) => Err(Error::Invalid(said.into())),
+                Ok(text) => Ok(text.map(|text| {
+                    vec![crate::engine::Segment {
+                        words: text
+                            .split(' ')
+                            .zip(0..)
+                            .map(|(t, i)| crate::engine::TimedWord {
+                                text: t.into(),
+                                start_ms: i * 1_000,
+                                end_ms: i * 1_000 + 600,
+                                p: None,
+                            })
+                            .collect(),
+                    }]
+                })),
+            }
+        }
+    }
+
+    /// Intent: a listen records what it heard; one stopped by a recording goes
+    /// on later, and one that fails says why and is not tried again.
+    #[test]
+    fn a_listen_records_its_reading_or_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wav(&dir.path().join(AUDIO_FILE), &vec![0; 16_000 * 6]).unwrap();
+        let mut review = interview(6);
+        review.words.insert(0, w("Oo", 0, 200, 0, None));
+        review.words.push(w("Tapos", 5_800, 6_000, 0, None));
+        review.save(dir.path()).unwrap();
+        let waiting = SecondListenState {
+            windows: vec![window_over(&review, 1, 6, 6_000)],
+            ..SecondListenState::default()
+        };
+        let file = Mutex::new(());
+        let listen =
+            |engine: Heard| listen_next(dir.path(), &file, &engine, &Control::default()).unwrap();
+        let saved = || {
+            let state = load_second_listen(dir.path()).unwrap().unwrap();
+            state.windows[0].clone()
+        };
+
+        save_second_listen(dir.path(), &waiting).unwrap();
+        assert!(listen(Heard(Ok(None))));
+        assert_eq!(saved().status, SecondListenWindowStatus::Pending);
+
+        // "Oo" ends the line before and "Tapos" starts the next: both were in the air.
+        let said = "Oo Kasi sobrang mura ng pamasahe doon Tapos";
+        assert!(listen(Heard(Ok(Some(said)))));
+        let done = saved();
+        assert_eq!(done.status, SecondListenWindowStatus::Done);
+        assert_eq!(
+            done.second_text.as_deref(),
+            Some("Kasi sobrang mura ng pamasahe doon")
+        );
+        let differing: Vec<_> = done
+            .diffs
+            .iter()
+            .filter(|d| !d.same)
+            .map(|d| (d.first_text.as_str(), d.second_text.as_str()))
+            .collect();
+        assert_eq!(differing, [("mahal", "mura")]);
+        assert!(!listen(Heard(Ok(None))));
+
+        save_second_listen(dir.path(), &waiting).unwrap();
+        assert!(listen(Heard(Err("out of memory"))));
+        assert_eq!(saved().status, SecondListenWindowStatus::Failed);
+        assert!(saved().error.unwrap().contains("out of memory"));
+        assert!(!listen(Heard(Ok(None))));
+    }
+
+    /// Intent: a difference that arrives after a quote is locked changes no
+    /// words and keeps the lock; the quote comes back to be heard again, and
+    /// each answer settles only the difference it was asked about.
+    #[test]
+    fn a_late_difference_reopens_a_locked_quote_until_answered() {
+        let (mut review, mut state) = second_heard(
+            "Kasi sobrang mahal ng pamasahe doon",
+            "Kasi sobrang mura ng pamasahe dito",
+        );
+        review.highlights.push(quoted(0, 5, true));
+        review.mark_heard(0, 5).unwrap();
+        let queued = |state: &SecondListenState, review: &Review| {
+            let mut queue = Vec::new();
+            state.reopen_quotes(review, &mut queue);
+            queue.iter().map(|q| (q.first, q.last)).collect::<Vec<_>>()
+        };
+
+        assert_eq!(queued(&state, &review), [(0, 5)]);
+        assert_eq!(state.unheard_words(&review), [2, 5]);
+        assert!(review.highlights[0].checked);
+        assert_eq!(
+            crate::transcript::join(&review.words),
+            "Kasi sobrang mahal ng pamasahe doon"
+        );
+        // Heard before the difference arrived is not heard for it.
+        assert!(
+            state
+                .choose(&mut review, 0, &[2], SecondListenDecision::First, (0, 5))
+                .is_err()
+        );
+
+        assert!(state.mark_heard(&review, 0, 5));
+        state
+            .choose(&mut review, 0, &[2], SecondListenDecision::First, (0, 5))
+            .unwrap();
+        assert_eq!(queued(&state, &review), [(0, 5)]);
+        state
+            .choose(&mut review, 0, &[5], SecondListenDecision::Second, (0, 5))
+            .unwrap();
+        assert_eq!(
+            crate::transcript::join(&review.words),
+            "Kasi sobrang mahal ng pamasahe dito"
+        );
+        assert!(queued(&state, &review).is_empty());
     }
 }

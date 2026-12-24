@@ -14,12 +14,13 @@ import {
   isSettled,
   nextInQueue,
   addedFixes,
-  canCantTell,
-  cantTellWords,
-  openChoice,
+  coveredWords,
+  openPairs,
+  reopenedQuotes,
   heldAfterEdit,
   passageInHand,
   quoteCovering,
+  showsWholeLines,
   quoteInHand,
   unclearOver,
   replayWindowMs,
@@ -874,7 +875,9 @@ async function soundsRight(): Promise<void> {
   const quote = quoteCovering(detail, p);
   // Judging the passage locks every open quote inside it.
   const locks = detail.highlights.filter((h) => !h.checked && h.first >= p.first && h.last <= p.last);
-  if (quote ? quote.checked : isSettled(detail, p.first, p.last)) {
+  // A locked quote with a later difference is not done yet.
+  const pairs = openPairs(detail, p);
+  if (pairs.length === 0 && (quote ? quote.checked : isSettled(detail, p.first, p.last))) {
     await goNext(item);
     return;
   }
@@ -882,9 +885,8 @@ async function soundsRight(): Promise<void> {
     await playPassage();
     return;
   }
-  const choice = openChoice(detail, p.turnIndex);
-  if (choice) {
-    const orThree = canCantTell(detail, choice, p.turnIndex) ? " Press 3 if you can\u2019t tell." : "";
+  if (pairs.length > 0) {
+    const orThree = pairs.some((pair) => pair.words.length > 0) ? " Press 3 if you can\u2019t tell." : "";
     showHint(`Pick the word you heard first.${orThree}`);
     return;
   }
@@ -1082,14 +1084,69 @@ async function undoFixes(jobId: string, indexes: number[]): Promise<void> {
   render();
 }
 
-/** 3: neither reading of a second listen can be told apart. */
-async function cantTell(turnIndex: number | null = ui.selectedTurnIndex): Promise<void> {
-  // Writing a reading now would close the editor over what is typed in it.
-  if (!ui.detail || turnIndex === null || ui.fixTurnIndex != null) return;
-  const win = openChoice(ui.detail, turnIndex);
-  if (!win || !canCantTell(ui.detail, win, turnIndex)) return;
-  if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
-  await markUnclear(turnIndex, cantTellWords(ui.detail, win, turnIndex));
+/** The differences still open on the passage in hand, once it has been heard. */
+function askedPairs() {
+  const detail = ui.detail;
+  const p = currentPassage();
+  if (!detail || !p || ui.fixTurnIndex != null || !isHeard(detail, p.first, p.last)) return null;
+  const pairs = openPairs(detail, p);
+  return pairs.length > 0 ? { p, pairs, whole: showsWholeLines(pairs, p) } : null;
+}
+
+/** 1 and 2: answers one pair, or every pair where both lines are shown whole. */
+async function pickReading(side: "first" | "second", at = 0): Promise<void> {
+  const asked = askedPairs();
+  if (!asked || !ui.detail) return;
+  const jobId = ui.detail.job_id;
+  const { p, whole } = asked;
+  let { pairs } = asked;
+  let last = p.last;
+  try {
+    invalidateAiPreview();
+    do {
+      const pair = pairs[whole ? 0 : at];
+      if (!pair) break;
+      // Writing the second reading once answers every window that heard it.
+      for (const source of side === "first" ? pair.sources : pair.sources.slice(0, 1)) {
+        const words = ui.detail.words?.length ?? 0;
+        takeEdited(await api.chooseSecondListen(jobId, source.windowId, source.diffs, side, p.first, last));
+        last += (ui.detail.words?.length ?? 0) - words;
+      }
+      pairs = openPairs(ui.detail, { first: p.first, last });
+    } while (whole);
+    ui.selectedWordRange = { first: p.first, last };
+    ui.hint = undefined;
+    syncAiSelection();
+  } catch (e) {
+    showError(String(e));
+    return;
+  }
+  render();
+}
+
+/** 3: neither reading can be told apart. */
+async function cantTell(at = 0): Promise<void> {
+  // Writing now would close the editor over what is typed in it.
+  const asked = askedPairs();
+  if (!asked || ui.selectedTurnIndex === null) return;
+  const words = asked.whole ? asked.pairs.flatMap((p) => p.words) : (asked.pairs[at]?.words ?? []);
+  await markUnclear(ui.selectedTurnIndex, words);
+}
+
+/** Takes what the background listen found, and says when it disagrees with a locked quote. */
+async function refreshJob(jobId: string): Promise<void> {
+  const held = ui.detail;
+  if (!held || ui.isPractice || held.job_id !== jobId) return;
+  const next = await api.getJobDetail(jobId);
+  // Something the student did meanwhile returned a newer copy.
+  if (ui.detail !== held) return;
+  const before = new Set(reopenedQuotes(held));
+  const late = reopenedQuotes(next).some((id) => !before.has(id));
+  ui.detail = next;
+  if (late) {
+    showToast({ message: "The second listen heard one word of your quote differently.", iconName: "quote" });
+  }
+  render();
 }
 
 function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
@@ -1097,6 +1154,12 @@ function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
   const turn = ui.detail.turns.find((t) => t.index === turnIndex);
   if (!turn) return;
   ui.selectedTurnIndex = turnIndex;
+  const passage = currentPassage();
+  // The editor would print the covered words.
+  if (passage && coveredWords(ui.detail, passage).size > 0) {
+    showHint("Listen to the end first.");
+    return;
+  }
   ui.fixTurnIndex = turnIndex;
   ui.fixDraftText = turn.text;
   render();
@@ -1812,7 +1875,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   }
 
   if (action === "cant-tell") {
-    await cantTell(Number(el.dataset.turnIndex));
+    await cantTell(Number(el.dataset.pair ?? 0));
     return;
   }
 
@@ -2012,41 +2075,10 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "sl-hear") {
-    if (!ui.detail) return;
-    const winId = Number(el.dataset.windowId);
-    const side = el.dataset.side === "second" ? "second" : "first";
-    const win = ui.detail.second_listen?.windows.find((w) => w.id === winId);
-    if (!win) return;
-    ui.secondListenSelection = { ...(ui.secondListenSelection ?? {}), [winId]: side };
-    try {
-      if (ui.detail.has_audio) {
-        await api.playRange(ui.detail.job_id, win.start_ms, win.end_ms);
-      }
-      ui.detail = await api.markSecondListenHeard(ui.detail.job_id, winId, side);
-      render();
-    } catch (e) {
-      showError(String(e));
-    }
-    return;
-  }
-
-  if (action === "sl-choose") {
-    if (!ui.detail) return;
-    const winId = Number(el.dataset.windowId);
-    const choice = el.dataset.choice === "second" ? "second" : el.dataset.choice === "first" ? "first" : null;
-    if (!choice) return;
-    try {
-      invalidateAiPreview();
-      takeEdited(await api.chooseSecondListen(ui.detail.job_id, winId, choice));
-      showToast({
-        message: choice === "second" ? "Second listen applied. First words kept." : "Kept first listen.",
-        iconName: "circle-check",
-      });
-      render();
-    } catch (e) {
-      showError(String(e));
-    }
+  if (action === "pick-reading") {
+    const turnIndex = Number(el.dataset.turnIndex);
+    if (ui.selectedTurnIndex !== turnIndex) return;
+    await pickReading(el.dataset.side === "second" ? "second" : "first", Number(el.dataset.pair ?? 0));
     return;
   }
 
@@ -2958,14 +2990,13 @@ document.addEventListener("keydown", (ev) => {
     ui.detail &&
     ui.selectedTurnIndex !== null
   ) {
-    const win = openChoice(ui.detail, ui.selectedTurnIndex);
-    if (win) {
+    // The keys follow the order on screen, which is alphabetical.
+    const choice = root.querySelectorAll<HTMLElement>(
+      ".rev-pair.is-next [data-action='pick-reading'], .sl-card [data-action='pick-reading']",
+    )[ev.key === "1" ? 0 : 1];
+    if (choice) {
       ev.preventDefault();
-      const side = ev.key === "1" ? "first" : "second";
-      const btn = root.querySelector<HTMLElement>(
-        `[data-action="sl-hear"][data-window-id="${win.id}"][data-side="${side}"]`,
-      );
-      if (btn) void handleAction("sl-hear", btn);
+      void handleAction("pick-reading", choice);
       return;
     }
   }
@@ -3225,6 +3256,9 @@ async function init(): Promise<void> {
       }
     }
     render();
+  });
+  await api.onJobChanged((jobId) => {
+    refreshJob(jobId).catch((e) => showError(String(e)));
   });
   await api.onSelectJob((jobId) => {
     selectJob(jobId).catch(() => {});
