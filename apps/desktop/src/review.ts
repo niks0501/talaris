@@ -594,6 +594,7 @@ function syncAiSelection(): void {
 
 function render(): void {
   if (!snapshot) return;
+  if (ui.study && ui.study.highlightTurn !== ui.selectedTurnIndex) ui.study.highlightId = null;
   const active = document.activeElement as HTMLElement | null;
   const focusId = active?.id || null;
   const focusAction = active?.dataset.action || null;
@@ -1198,13 +1199,23 @@ const STUDY_PLAY_FAILED = "This part could not be played. Check the sound file, 
 let studySeq = 0;
 
 /** Reloads mark times and cues. A newer call or another interview wins. */
-async function refreshStudy(): Promise<void> {
+async function refreshStudy(): Promise<boolean> {
   const jobId = ui.detail?.job_id;
-  if (!jobId || ui.isPractice) return;
+  if (!jobId || ui.isPractice) return false;
   const seq = ++studySeq;
   const data = await api.getStudy(jobId, studyRedactions(jobId));
-  if (seq !== studySeq || ui.detail?.job_id !== jobId) return;
+  if (seq !== studySeq || ui.detail?.job_id !== jobId) return false;
   ui.studyData = data;
+  return true;
+}
+
+/** Hidden words changed: no copy until the preview is built with them. */
+function studyMasksChanged(): void {
+  if (!ui.study) return;
+  ui.study.unchecked = true;
+  refreshStudy()
+    .then(render)
+    .catch(() => showError(STUDY_READ_FAILED));
 }
 
 /** Study masks on top of the AI ones: hiding more is the safe direction. */
@@ -1238,6 +1249,7 @@ function newStudyState(mode: StudyUiState["mode"]): StudyUiState {
 function focusStudyTurn(turnIndex: number, highlightId: string | null = null): void {
   if (!ui.study) return;
   ui.study.highlightId = highlightId;
+  ui.study.highlightTurn = turnIndex;
   // An opened quote replaces whatever words were selected before.
   if (highlightId) ui.selectedWordRange = null;
   ui.selectedTurnIndex = turnIndex;
@@ -1246,10 +1258,11 @@ function focusStudyTurn(turnIndex: number, highlightId: string | null = null): v
 }
 
 async function showStudyPreview(mode: "preview" | "times"): Promise<void> {
-  await refreshStudy();
-  if (!ui.studyData) return;
+  // A newer read is on its way and will show itself.
+  if (!(await refreshStudy()) || !ui.studyData) return;
   ui.study ??= newStudyState(mode);
   ui.study.mode = mode;
+  ui.study.unchecked = false;
   ui.study.shown = mode === "times" ? ui.studyData.times_text : ui.studyData.text;
   ui.study.stamp = (mode === "times" ? ui.studyData.times_stamp : ui.studyData.stamp) ?? "";
   ui.study.copyFailed = null;
@@ -1290,6 +1303,8 @@ async function hideStudyWord(term: string | null, removeIndex?: number): Promise
   if (term && !terms.includes(term)) terms.push(term);
   if (removeIndex !== undefined) terms.splice(removeIndex, 1);
   (ui.studyHidden ??= new Map()).set(jobId, terms);
+  if (ui.study) ui.study.unchecked = true;
+  render();
   await showStudyPreview("preview");
 }
 
@@ -1300,6 +1315,7 @@ const STUDY_FAILED: Record<string, string> = {
   "study-remove": "The cue was not removed. Try again.",
   "study-copy": "Copy did not work.",
 };
+const STUDY_HIDE_FAILED = "The preview could not be updated. Refresh it before you copy.";
 const STUDY_READ_FAILED = "Study cues could not be opened. Your recording and transcript are safe. Try again.";
 
 async function runStudyAction(action: string, el: HTMLElement): Promise<void> {
@@ -1308,7 +1324,8 @@ async function runStudyAction(action: string, el: HTMLElement): Promise<void> {
   } catch {
     const message = STUDY_FAILED[action] ?? STUDY_READ_FAILED;
     if (action === "study-copy" && ui.study) {
-      ui.study.copyFailed = message;
+      // Nothing was compared, so the lines are not offered for copying by hand.
+      ui.study.unchecked = true;
       render();
     } else {
       showError(message);
@@ -1389,6 +1406,7 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
         }
       },
     );
+    root.querySelector<HTMLElement>('[data-action="toast-undo"]')?.focus({ preventScroll: true });
   } else if (action === "study-open-cue") {
     const first = Number(el.dataset.first);
     const turn = detail.turns.find((t) => t.first_word <= first && t.last_word >= first);
@@ -2838,6 +2856,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const idx = Number(el.dataset.index);
     ui.redactions.splice(idx, 1);
     invalidateAiPreview();
+    studyMasksChanged();
     render();
     return;
   }
@@ -2927,6 +2946,7 @@ root.addEventListener("mouseup", (ev) => {
   const clamped = clampSelectionToSameSpeaker(ui.detail, anchor, focusWord);
   if (clamped) {
     ui.selectedWordRange = clamped;
+    if (ui.study) ui.study.highlightId = null;
     const hitTurn = ui.detail.turns.find(
       (t) => clamped.first >= t.first_word && clamped.first <= t.last_word,
     );
@@ -3218,7 +3238,12 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
 
+  const button = (ev.key === "Enter" || ev.key === " ") && target?.closest("button");
+  if (button && (ui.study || button.dataset.action === "open-study")) return;
+
+  // My words keys belong to the transcript; Study cues has its own passage keys.
   if (
+    !ui.study &&
     ui.matchAsideOpen &&
     snapshot?.settings.word_match_mode === "hear" &&
     (ui.detail?.word_matches?.length ?? 0) > 0 &&
@@ -3274,6 +3299,7 @@ document.addEventListener("keydown", (ev) => {
     if (val && !ui.redactions.includes(val)) {
       ui.redactions.push(val);
       invalidateAiPreview();
+      studyMasksChanged();
       input.value = "";
       render();
     }
@@ -3283,7 +3309,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && target?.id === "rev-study-redaction") {
     ev.preventDefault();
     const val = (target as HTMLInputElement).value.trim();
-    if (val) hideStudyWord(val).catch((e) => showError(String(e)));
+    if (val) hideStudyWord(val).catch(() => showError(STUDY_HIDE_FAILED));
     return;
   }
 
@@ -3413,8 +3439,6 @@ document.addEventListener("keydown", (ev) => {
 
   // The preview is not a passage, so the checking keys stay out of it.
   const onPreview = Boolean(ui.study && ui.study.mode !== "list");
-  const button = (ev.key === "Enter" || ev.key === " ") && target?.closest("button");
-  if (button && (ui.study || button.dataset.action === "open-study")) return;
   if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !onPreview && !ui.menu && !ui.deleteDialogOpen && !ui.whoOpen) {
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
     const activeTurnIdx = ui.selectedTurnIndex;

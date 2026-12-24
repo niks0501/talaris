@@ -2,7 +2,7 @@
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { passageFor } from "../src/check-quotes.ts";
+import { passageFor, passageTimes } from "../src/check-quotes.ts";
 import { renderStudyList, renderStudyPreview, renderWaitingMarks, type StudyUiState } from "../src/study-view.ts";
 import type { JobDetailDto, StudyDto, TurnDto } from "../src/types.ts";
 
@@ -175,4 +175,42 @@ test("lines that read the same but come from another cue must be previewed again
 
   assert.match(html, /data-action="study-refresh"/);
   assert.doesNotMatch(html, /data-action="study-copy"/);
+});
+
+test("an opened quote gives way to a selection and is never swapped for another", () => {
+  const two = twoQuotes();
+  const acted = (range: { first: number; last: number } | null, highlightId: string) => {
+    const p = passageFor(two, turn, { selectedWordRange: range, study: { highlightId } });
+    return [p.highlight?.id ?? null, p.ambiguous];
+  };
+
+  assert.deepEqual(acted({ first: 0, last: 3 }, "q-1"), [null, true]);
+  two.highlights.shift();
+  assert.deepEqual(acted(null, "q-1"), [null, true]);
+});
+
+test("a quote that runs into the next turn is replayed whole", () => {
+  const split: JobDetailDto = {
+    ...detail(true),
+    turns: [
+      { ...turn, last_word: 1, end_ms: 21_000, text: "Cold water" },
+      { ...turn, index: 1, first_word: 2, start_ms: 21_000, text: "holds oxygen" },
+    ],
+  };
+
+  assert.deepEqual(passageTimes(split, split.turns[0]!, { first: 0, last: 3 }), {
+    startMs: 18_000,
+    endMs: 24_000,
+  });
+});
+
+test("lines that could not be compared are not offered for copying by hand", () => {
+  const preview: StudyUiState = { ...ui, mode: "preview", shown: "\u2022 0:18 \u00b7 Revisit", copyFailed: "Copy did not work." };
+  const same = { ...study, text: preview.shown };
+
+  assert.match(renderStudyPreview(preview, same, detail(true), []), /copy them yourself/);
+
+  const html = renderStudyPreview({ ...preview, unchecked: true }, same, detail(true), []);
+  assert.match(html, /data-action="study-refresh"/);
+  assert.doesNotMatch(html, /data-action="study-copy"|copy them yourself/);
 });

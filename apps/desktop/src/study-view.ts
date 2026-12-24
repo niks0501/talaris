@@ -21,6 +21,10 @@ export interface StudyUiState {
   textReady: boolean;
   /** The cue's own quote, for a passage that holds more than one. */
   highlightId: string | null;
+  /** The turn that quote was opened in. */
+  highlightTurn?: number;
+  /** The shown lines may no longer match, and could not be or were not compared. */
+  unchecked?: boolean;
   /** Where Transcript and Escape put the reader again. */
   back: {
     selectedTurnIndex: number | null;
@@ -81,11 +85,11 @@ export function renderStudyPreview(
 ): string {
   const times = ui.mode === "times";
   const current = times ? study.times_text : study.text;
-  const stale = current !== ui.shown || ((times ? study.times_stamp : study.stamp) ?? "") !== ui.stamp;
+  const stale = Boolean(ui.unchecked) || current !== ui.shown || ((times ? study.times_stamp : study.stamp) ?? "") !== ui.stamp;
   const hidden = redactions
     .map(
       (term, index) =>
-        `<button class="tag" data-action="study-unhide" data-index="${index}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
+        `<button class="tag" data-action="study-unhide" data-index="${index}" data-term="${escapeHtml(term)}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
     )
     .join("");
   const hideField = times
@@ -95,9 +99,10 @@ export function renderStudyPreview(
         <div class="tags">${hidden}<input id="rev-study-redaction" type="text" placeholder="Add a name" aria-label="Hide a word or name" /></div>
       </div>`;
   const staleNote = stale
-    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.</span></p>`
+    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${ui.unchecked ? "These lines need checking again. Refresh the preview before you copy." : `${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.`}</span></p>`
     : "";
-  const failed = ui.copyFailed
+  // Copying by hand is safe only for lines that still match.
+  const failed = ui.copyFailed && !stale
     ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.copyFailed)} Select the lines above to copy them yourself.</span></p>`
     : "";
   const primary = stale
@@ -145,7 +150,7 @@ function renderChoice(
   if (!detail.has_audio) return note("Find the sound file before adding a passage.");
   if (turnNeedsSpeaker(turn)) return note("Check who is speaking first.");
   if (secondListenOpen) return note("Choose between the two listens first.");
-  if (ambiguous) return note("This passage has more than one quote. Select the words of one.");
+  if (ambiguous) return note("Select the words you mean first.");
   if (!highlight?.id || !locked) {
     return note("Replay the passage, then Lock it. Lock also locks this quote in the transcript.");
   }
