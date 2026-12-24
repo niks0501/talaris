@@ -2548,6 +2548,8 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       snapshot.settings = next;
       void api.saveSettings(next).catch(() => {});
     }
+    // Study cues always shows one passage, so a second click must not swap it.
+    if (ui.study && ui.selectedTurnIndex === idx) return;
     if (ui.selectedTurnIndex === idx) {
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;

@@ -144,7 +144,7 @@ test("replay, lock and label act on the selected or opened quote, never on a gue
   assert.deepEqual(acted({ first: 2, last: 3 }, null), ["q-2", 2, 3, false]);
   assert.deepEqual(acted(null, "q-2"), ["q-2", 2, 3, false]);
   assert.deepEqual(acted(null, null), [null, 0, 3, true]);
-  assert.deepEqual(acted({ first: 1, last: 2 }, null), [null, 1, 2, true]);
+  assert.deepEqual(acted({ first: 1, last: 2 }, null), [null, 1, 2, false]);
   // Words selected in another turn do not travel to this one.
   assert.deepEqual(acted({ first: 8, last: 9 }, "q-1"), ["q-1", 0, 1, false]);
 });
@@ -184,9 +184,19 @@ test("an opened quote gives way to a selection and is never swapped for another"
     return [p.highlight?.id ?? null, p.ambiguous];
   };
 
-  assert.deepEqual(acted({ first: 0, last: 3 }, "q-1"), [null, true]);
+  assert.deepEqual(acted({ first: 0, last: 3 }, "q-1"), [null, false]);
   two.highlights.shift();
   assert.deepEqual(acted(null, "q-1"), [null, true]);
+});
+
+test("a selection inside a quote, or matching two, never stands for either", () => {
+  const whole = detail(true);
+  const inside = passageFor(whole, turn, { selectedWordRange: { first: 2, last: 3 } });
+  assert.deepEqual([inside.highlight, inside.first, inside.last, inside.ambiguous], [null, 2, 3, false]);
+
+  whole.highlights.push({ ...whole.highlights[0]!, index: 1, id: "q-2" });
+  const twice = passageFor(whole, turn, { selectedWordRange: { first: 0, last: 3 } });
+  assert.deepEqual([twice.highlight, twice.ambiguous], [null, true]);
 });
 
 test("a quote that runs into the next turn is replayed whole", () => {
@@ -202,6 +212,17 @@ test("a quote that runs into the next turn is replayed whole", () => {
     startMs: 18_000,
     endMs: 24_000,
   });
+  const timed = {
+    ...split,
+    words: [
+      { index: 0, text: "Cold", start_ms: 18_200, end_ms: 18_600 },
+      { index: 3, text: "oxygen", start_ms: 23_100, end_ms: 23_700 },
+    ],
+  } as unknown as JobDetailDto;
+  assert.deepEqual(passageTimes(timed, split.turns[0]!, { first: 0, last: 3 }), {
+    startMs: 18_200,
+    endMs: 23_700,
+  });
 });
 
 test("lines that could not be compared are not offered for copying by hand", () => {
@@ -212,5 +233,5 @@ test("lines that could not be compared are not offered for copying by hand", () 
 
   const html = renderStudyPreview({ ...preview, unchecked: true }, same, detail(true), []);
   assert.match(html, /data-action="study-refresh"/);
-  assert.doesNotMatch(html, /data-action="study-copy"|copy them yourself/);
+  assert.doesNotMatch(html, /data-action="study-copy"|copy them yourself|0:18/);
 });

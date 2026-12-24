@@ -123,7 +123,12 @@ export function renderStudyPreview(
     <p class="rev-subtitle">${escapeHtml(jobDisplayName(detail))}</p>
     ${ready}
     ${staleNote}
-    <div class="plate study-preview"><pre class="study-lines" tabindex="0" aria-label="Lines that will be copied">${escapeHtml(ui.shown || "Nothing to copy.")}</pre></div>
+    ${
+      // Outdated lines could still name someone just hidden, and can be selected.
+      stale
+        ? ""
+        : `<div class="plate study-preview"><pre class="study-lines" tabindex="0" aria-label="Lines that will be copied">${escapeHtml(ui.shown || "Nothing to copy.")}</pre></div>`
+    }
     <p class="study-warning">${icon("triangle-alert")}<span>${times ? "Only times are copied, no words. Other apps can read the clipboard." : "Check for names before pasting. Other apps can read the clipboard."}</span></p>
     ${hideField}
     ${failed}
