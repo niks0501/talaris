@@ -29,6 +29,7 @@ use talaris_core::speaker::{
     Diarizer, SherpaOnnxDiarizer, apply_speaker_guess, has_guessed_speakers, speaker_samples,
     swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
 };
+use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::theme_export::{
     CLIP_PAD_MS, PROOF_PACK_FOLDER_NAME, SaveErrorKind, THEME_CSV_NAME, THEME_DOCX_NAME, WordsMode,
     build_theme_export_table, classify_save_error, next_copy_path, render_theme_csv,
@@ -2682,6 +2683,16 @@ pub fn build_theme_table(j_root: &Path) -> ThemeTableDto {
 pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     Ok(build_theme_table(&j_root))
+}
+
+#[tauri::command]
+pub fn get_chapter_note(state: State<'_, AppState>) -> Result<NoteCounts, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let interviews: Vec<InterviewData> = load_all_jobs_with_data(&j_root)
+        .into_iter()
+        .map(|(_, _, _, d)| d)
+        .collect();
+    Ok(chapter_note_counts(&interviews, &[]))
 }
 
 #[tauri::command]

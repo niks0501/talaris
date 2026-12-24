@@ -2,10 +2,13 @@
 // then open /components.html. It is not part of the app's build.
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
+import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
+
+const SAMPLE_NOTE = { transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1 };
 
 /** `make` gets the class that holds a state still and the attribute that disables. */
 function everyState(make: (cls: string, off: string) => string): string {
@@ -208,7 +211,7 @@ function page(theme: "light" | "dark"): string {
         <p class="km-why is-quote">${icon("quote")}<span>You are quoting this</span></p>
         <section class="rev-done is-ready" aria-label="Finished">${icon("circle-check")}
           <div><h2>All 3 quotes from this interview are ready</h2><p>You heard each one to the end. You corrected 2 words.</p><p>2 hard-to-hear spots left, about 20 seconds. They matter only if you quote them.</p>
-          <div class="rev-done-actions"><button class="btn btn-primary">Next interview</button><button class="btn">Check them too<kbd>Tab</kbd></button></div></div>
+          <div class="rev-done-actions"><button class="btn btn-primary">Next interview</button><button class="btn">Check them too<kbd>Tab</kbd></button><button class="btn btn-quiet">Note for Chapter 3</button></div></div>
         </section>
         <section class="rev-done" aria-label="Finished">${icon("quote")}<div><h2>Nothing left to check</h2><p>Quote a line with Q when you find one.</p></div></section>
         <span class="rev-lib-sub rev-lib-state">3 to check, about 1 min</span>
@@ -372,6 +375,32 @@ function page(theme: "light" | "dark"): string {
           <div class="glass menu rev-menu" style="position:relative;left:0;top:0;">
             <button>${icon("message-square-text")}<span>Save as Excel (.csv)</span></button>
             <button>${icon("audio-lines")}<span>Save defense proof pack</span></button>
+            <button>${icon("copy")}<span>Note for Chapter 3</span></button>
+          </div>
+        </div>
+        <div class="glass thick rev-side" style="position:relative;inset:auto;width:360px;max-width:100%;" aria-label="Note for Chapter 3">
+          <div class="rev-side-head">
+            <h2>Note for Chapter 3</h2>
+            <button class="round round-sm" aria-label="Close" title="Close">${icon("x")}</button>
+          </div>
+          <div class="rev-side-body">
+            <p class="rev-note-text">${chapterNoteText(SAMPLE_NOTE)}</p>
+            ${chapterNoteLeftOut(SAMPLE_NOTE).map((line) => `<p class="rev-note-line">${line}</p>`).join("")}
+            <p class="rev-note-line" role="alert">Copy failed. Select the note and press Ctrl+C.</p>
+            <p class="rev-note-line">Talaris counts these from what you did. Change the words to fit your paper.</p>
+          </div>
+          <div class="rev-side-footer">
+            <span>4 interviews</span>
+            <button class="btn btn-primary btn-sm">${icon("copy")}Copy</button>
+          </div>
+        </div>
+        <div class="glass thick rev-side" style="position:relative;inset:auto;width:360px;max-width:100%;" aria-label="Note for Chapter 3 with nothing to count">
+          <div class="rev-side-head">
+            <h2>Note for Chapter 3</h2>
+            <button class="round round-sm" aria-label="Close" title="Close">${icon("x")}</button>
+          </div>
+          <div class="rev-side-body">
+            <p class="rev-note-line">Nothing to count yet. Label and lock a quote to write the note.</p>
           </div>
         </div>
         <div class="glass thick rev-side" style="position:relative;inset:auto;width:360px;max-width:100%;" aria-label="Defense proof pack">

@@ -2438,6 +2438,25 @@ mark {
   color: var(--text-secondary);
 }
 
+/* Chapter 3 note: the words the student takes away, then what Talaris says about them. */
+.rev-note-text {
+  margin: 0;
+  padding: var(--space-md);
+  border-radius: var(--radius-plate);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-body);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.rev-note-line {
+  margin: var(--space-gap) 0 0;
+  padding: 0 var(--space-xs);
+  font: var(--type-detail);
+  color: var(--text);
+}
+
 .rev-ai-row {
   cursor: pointer;
   justify-content: flex-start;

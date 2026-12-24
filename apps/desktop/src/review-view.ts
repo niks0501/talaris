@@ -1,4 +1,5 @@
 import { formatClock } from "./api.ts";
+import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import {
   type Passage,
   activeQueue,
@@ -41,6 +42,7 @@ import {
   renderThemeTablePage,
 } from "./theme-table-view.ts";
 import type {
+  ChapterNoteCounts,
   AppSnapshotDto,
   ExportFormat,
   HighlightDto,
@@ -98,6 +100,7 @@ export interface ReviewUiState {
   showMarkedOnly: boolean;
   aiOpen: boolean;
   helpOpen?: boolean;
+  chapterNote?: { counts: ChapterNoteCounts; copyFailed: boolean } | null;
   whoOpen?: boolean;
   isPractice?: boolean;
   fixWordsEnabled?: boolean;
@@ -958,7 +961,12 @@ function renderFinishCard(
     spots.length && !ui.checkingSpots
       ? `<button class="btn" data-action="check-spots">Check ${spots.length === 1 ? "it" : "them"} too<kbd>Tab</kbd></button>`
       : "";
-  const actions = primary || spotsButton ? `<div class="rev-done-actions">${primary}${spotsButton}</div>` : "";
+  const noteButton =
+    quotes.length && !ui.isPractice
+      ? `<button class="btn btn-quiet" data-action="open-chapter-note">Note for Chapter 3</button>`
+      : "";
+  const buttons = primary + spotsButton + noteButton;
+  const actions = buttons ? `<div class="rev-done-actions">${buttons}</div>` : "";
 
   return `<section class="rev-done${quotes.length ? " is-ready" : ""}" aria-label="Finished">
     ${icon(quotes.length ? "circle-check" : "quote")}
@@ -1094,7 +1102,8 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
 
   if (ui.menu.type === "tt-save") {
     body = `<button role="menuitem" data-action="tt-save-csv">${icon("message-square-text")}<span>Save as Excel (.csv)</span></button>
-      <button role="menuitem" data-action="tt-open-proof-pack">${icon("audio-lines")}<span>Save defense proof pack</span></button>`;
+      <button role="menuitem" data-action="tt-open-proof-pack">${icon("audio-lines")}<span>Save defense proof pack</span></button>
+      <button role="menuitem" data-action="open-chapter-note">${icon("copy")}<span>Note for Chapter 3</span></button>`;
   } else if (ui.menu.type === "fmt") {
     const notesName = snapshot.settings.notes_folder
       ? snapshot.settings.notes_folder.split(/[\\/]/).pop() || snapshot.settings.notes_folder
@@ -1467,6 +1476,38 @@ function renderProofPackSheet(ui: ReviewUiState): string {
   </aside>`;
 }
 
+function renderChapterNoteSheet(ui: ReviewUiState): string {
+  const note = ui.chapterNote;
+  if (!note || ui.view === "list") return "";
+  const { counts } = note;
+  const text = chapterNoteText(counts);
+  const leftOut = chapterNoteLeftOut(counts)
+    .map((line) => `<p class="rev-note-line">${escapeHtml(line)}</p>`)
+    .join("");
+  const body = text
+    ? `<p class="rev-note-text">${escapeHtml(text)}</p>
+      ${leftOut}
+      ${note.copyFailed ? `<p class="rev-note-line" role="alert">Copy failed. Select the note and press Ctrl+C.</p>` : ""}
+      <p class="rev-note-line">Talaris counts these from what you did. Change the words to fit your paper.</p>`
+    : `<p class="rev-note-line">Nothing to count yet. Label and lock a quote to write the note.</p>${leftOut}`;
+  const footer = text
+    ? `<div class="rev-side-footer">
+      <span>${escapeHtml(pluralize(counts.interviews, "interview"))}</span>
+      <button class="btn btn-primary btn-sm" id="rev-note-copy" data-action="copy-chapter-note">${icon("copy")}Copy</button>
+    </div>`
+    : "";
+  return `<aside class="glass thick rev-side" aria-label="Note for Chapter 3">
+    <div class="rev-side-head">
+      <h2>Note for Chapter 3</h2>
+      <button class="round round-sm" id="rev-note-close" data-action="close-chapter-note" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">
+      ${body}
+    </div>
+    ${footer}
+  </aside>`;
+}
+
 export function renderReviewHtml(
   snapshot: AppSnapshotDto,
   ui: ReviewUiState,
@@ -1492,6 +1533,7 @@ export function renderReviewHtml(
     ${renderToast(ui)}
     ${renderMatchAside(snapshot, ui)}
     ${renderProofPackSheet(ui)}
+    ${renderChapterNoteSheet(ui)}
     ${renderAiSheet(ui)}
     ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}

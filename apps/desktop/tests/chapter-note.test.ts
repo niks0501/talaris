@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chapterNoteLeftOut, chapterNoteText } from "../src/chapter-note.ts";
+import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
+import type { AppSnapshotDto, ChapterNoteCounts, JobDetailDto } from "../src/types.ts";
+
+// The counts of TALA-40's prototype note: 24 quotes from 4 interviews, 6 corrected.
+const prototype: ChapterNoteCounts = {
+  transcribed: 4,
+  quotes: 24,
+  interviews: 4,
+  corrected: 6,
+  unclear: 0,
+  unlocked: 0,
+  outside_table: 0,
+};
+
+const opening =
+  "The interviews were turned into text on the researcher’s computer with Talaris, which uses the Whisper speech recognition model without an internet connection.";
+const unchecked = "The rest of the transcripts was not compared word by word with the recordings.";
+
+/** Intent: TALA-50, "a short methods note that says only what they did", as builder-spec part 3 words it. */
+test("the note reads as the spec's, with what was not compared", () => {
+  assert.equal(
+    chapterNoteText(prototype),
+    `${opening} The researcher replayed the recording of each of the 24 quotations used, from 4 interviews, and corrected the wording of 6. ${unchecked}`,
+  );
+});
+
+/** Intent: TALA-50, "zero and one read correctly". */
+test("zero and one read correctly", () => {
+  const single = { ...prototype, transcribed: 1, quotes: 1, interviews: 1, corrected: 0 };
+  assert.equal(
+    chapterNoteText(single),
+    "The interview was turned into text on the researcher’s computer with Talaris, which uses the Whisper speech recognition model without an internet connection. The researcher replayed the recording of the one quotation used, from one interview, and did not change its wording. The rest of the transcript was not compared word by word with the recording.",
+  );
+  assert.match(chapterNoteText({ ...single, corrected: 1, unclear: 1 })!, /and corrected its wording\. One word that could not be heard is marked \[unclear\]\./);
+  assert.match(chapterNoteText({ ...prototype, corrected: 0 })!, /and corrected the wording of none of them\./);
+  assert.match(chapterNoteText({ ...prototype, corrected: 1, unclear: 2 })!, /wording of one of them\. 2 words that could not be heard are marked \[unclear\]\./);
+  assert.equal(chapterNoteText({ ...prototype, quotes: 0, interviews: 0, corrected: 0 }), null);
+  assert.deepEqual(chapterNoteLeftOut(prototype), []);
+  assert.deepEqual(chapterNoteLeftOut({ ...prototype, unlocked: 1, outside_table: 1 }), [
+    "1 quote is not locked yet, so it is not counted.",
+    "1 locked quote is not in the theme table, so it is not counted. A quote needs a label, one speaker and a participant code.",
+  ]);
+  assert.deepEqual(chapterNoteLeftOut({ ...prototype, unlocked: 2, outside_table: 3 }), [
+    "2 quotes are not locked yet, so they are not counted.",
+    "3 locked quotes are not in the theme table, so they are not counted. A quote needs a label, one speaker and a participant code.",
+  ]);
+});
+
+/** Intent: TALA-50, "Never write verified, accurate or a percentage." */
+test("no count of anything makes the note claim accuracy", () => {
+  for (const quotes of [1, 2, 24]) {
+    for (const corrected of [0, 1, quotes]) {
+      const note = chapterNoteText({ ...prototype, quotes, corrected, unclear: corrected })!;
+      assert.doesNotMatch(note, /verif|accura|%|percent/i);
+    }
+  }
+});
+
+const snapshot = { settings: { tips_seen: [] }, jobs: [], queue: {}, recording: {} } as unknown as AppSnapshotDto;
+
+const detail = {
+  job_id: "int-1",
+  interview_id: "INT-1",
+  duration_ms: 134_000,
+  has_audio: true,
+  has_raw_transcript: true,
+  marks: [],
+  turns: [],
+  highlights: [{ index: 0, first: 0, last: 3, checked: true, text: "Hati-hati kaming tatlo sa gastos" }],
+  participant_codes: {},
+  speakers: [],
+  queue: [],
+} as unknown as JobDetailDto;
+
+const ui = (overrides: Partial<ReviewUiState>) =>
+  ({
+    view: "detail",
+    selectedJobId: "int-1",
+    detail,
+    selectedTurnIndex: null,
+    showMarkedOnly: false,
+    aiOpen: false,
+    selectedAiHighlights: new Set<number>(),
+    redactions: [],
+    menu: null,
+    toast: null,
+    errorMessage: null,
+    ...overrides,
+  }) as ReviewUiState;
+
+/** Intent: TALA-50, "Open it from the finish card and from the Theme table's save menu." */
+test("the finish card and the save menu both open the note", () => {
+  const open = /data-action="open-chapter-note"/;
+  assert.match(renderReviewHtml(snapshot, ui({})), open);
+  assert.doesNotMatch(renderReviewHtml(snapshot, ui({ detail: { ...detail, highlights: [] } })), open);
+  assert.doesNotMatch(renderReviewHtml(snapshot, ui({ isPractice: true })), open);
+  assert.match(renderReviewHtml(snapshot, ui({ view: "themes", menu: { type: "tt-save" } })), open);
+});
+
+/** Intent: TALA-50, "Quotes that are not locked are named and not counted", and nothing to copy with none counted. */
+test("the sheet offers Copy only when there is a note, and names what it left out", () => {
+  const copy = /data-action="copy-chapter-note"/;
+  const some = renderReviewHtml(snapshot, ui({ chapterNote: { counts: { ...prototype, unlocked: 2 }, copyFailed: false } }));
+  assert.match(some, copy);
+  assert.match(some, /2 quotes are not locked yet/);
+  const none = renderReviewHtml(
+    snapshot,
+    ui({ view: "themes", chapterNote: { counts: { ...prototype, quotes: 0, unlocked: 2 }, copyFailed: false } }),
+  );
+  assert.doesNotMatch(none, copy);
+  assert.match(none, /Nothing to count yet/);
+  assert.match(none, /2 quotes are not locked yet/);
+});

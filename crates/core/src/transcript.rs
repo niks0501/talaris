@@ -460,6 +460,7 @@ impl Review {
                 start_ms,
                 end_ms,
                 undone: false,
+                auto: false,
             });
         Ok(added)
     }
@@ -518,6 +519,9 @@ impl Review {
             let old_first = m.first;
             // Shift previously recorded applied match indices that sit after this replacement.
             self.apply_word_match(m.first, m.last, &m.entry)?;
+            if let Some(made) = self.applied_word_matches.last_mut() {
+                made.auto = true;
+            }
             for prev in self.applied_word_matches.iter_mut().rev().skip(1) {
                 if prev.first > old_first {
                     prev.first = (prev.first as isize + delta).max(0) as usize;
