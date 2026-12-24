@@ -3,10 +3,12 @@
 // what does not yet", usable in both themes, by keyboard, at 320 px, with less motion and without
 // scripts.
 import AxeBuilder from "@axe-core/playwright";
+import { readdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
 
-const everyPage = ["/", "/get/", "/privacy/", "/support/", "/no-such-page"];
+const docsPages = readdirSync("src/content/docs").map((file) => `/docs/${file.replace(/\.md$/, "")}/`);
+const everyPage = ["/", "/get/", "/privacy/", "/support/", "/no-such-page", ...docsPages];
 
 const scene = (page: Page, name: string) => page.locator(`[data-scene="${name}"]`);
 const tape = (page: Page) => page.getByRole("slider", { name: "Move through the practice interview" });
@@ -150,8 +152,10 @@ test("the recording picture marks a moment and lists it first, without using the
 test("the list says which claims were checked and which are not ready", async ({ page }) => {
   await page.goto("/");
   const rows = scene(page, "Proof").getByRole("listitem");
-  await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(5);
-  await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(5);
+  await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(7);
+  await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(3);
+  // The app now counts a quote as heard only when its sound has ended.
+  await expect(rows.filter({ hasText: "Waits for the sound to end" })).toContainText("Checked");
   await expect(rows.filter({ hasText: "key moments twice" })).toContainText("Not yet");
 });
 

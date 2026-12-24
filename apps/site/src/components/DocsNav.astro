@@ -1,0 +1,137 @@
+---
+import { docsInOrder } from "../docs";
+import { href, settings } from "../settings";
+import Icon from "./Icon.astro";
+
+interface Props {
+  open: string;
+}
+const { open } = Astro.props;
+const pages = await docsInOrder();
+const groups = [...new Set(pages.map((page) => page.data.group))];
+---
+
+<button type="button" class="btn toc-open needs-js" aria-expanded="false" aria-controls="toc"><Icon name="search" />Contents and search</button>
+<nav class="toc" id="toc" aria-label="Docs" data-base={settings.base}>
+  <div class="find needs-js">
+    <Icon name="search" />
+    <input type="search" aria-label="Search the docs" placeholder="Search the docs" autocomplete="off" aria-keyshortcuts="/" />
+    <kbd aria-hidden="true">/</kbd>
+  </div>
+  <p class="quiet" role="status" data-found></p>
+  <ul class="hits" hidden></ul>
+  <div data-list>
+    {
+      groups.map((group) => (
+        <>
+          <p class="group" id={`group-${group}`}>{group}</p>
+          <ul aria-labelledby={`group-${group}`}>
+            {pages
+              .filter((page) => page.data.group === group)
+              .map((page) => (
+                <li><a href={href(`docs/${page.id}/`)} aria-current={page.id === open ? "page" : undefined}>{page.data.title}</a></li>
+              ))}
+          </ul>
+        </>
+      ))
+    }
+  </div>
+</nav>
+
+<script>
+  import { $ } from "../lib/dom";
+
+  const toc = $(".toc");
+  const toggle = $<HTMLButtonElement>(".toc-open");
+  const input = $<HTMLInputElement>("input", toc);
+  const hits = $(".hits", toc);
+  const list = $("[data-list]", toc);
+  const found = $("[data-found]", toc);
+  const base = toc.dataset.base!;
+
+  const show = (open: boolean) => {
+    toc.classList.toggle("open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+  };
+  toggle.addEventListener("click", () => {
+    show(!toc.classList.contains("open"));
+    if (toc.classList.contains("open")) input.focus();
+  });
+
+  // The open page's line is kept in view in a list taller than the window.
+  const current = toc.querySelector<HTMLElement>("[aria-current]");
+  if (current) list.scrollTop = current.offsetTop - list.clientHeight / 2;
+
+  interface Found {
+    url: string;
+    excerpt: string;
+    meta: { title: string; group: string };
+  }
+  interface Pagefind {
+    options(options: { baseUrl: string }): Promise<void>;
+    search(words: string): Promise<{ results: { data(): Promise<Found> }[] }>;
+  }
+  let loading: Promise<Pagefind> | undefined;
+  // Built beside the pages after them, so it is asked for by address and only when first needed.
+  const pagefind = () =>
+    (loading ??= (import(/* @vite-ignore */ `${base}pagefind/pagefind.js`) as Promise<Pagefind>).then(async (loaded) => {
+      await loaded.options({ baseUrl: base });
+      return loaded;
+    }));
+
+  let latest = 0;
+  async function search() {
+    const words = input.value.trim();
+    const asked = ++latest;
+    if (!words) {
+      hits.hidden = true;
+      list.hidden = false;
+      found.textContent = "";
+      return;
+    }
+    let pages: Found[];
+    try {
+      const { results } = await (await pagefind()).search(words);
+      pages = await Promise.all(results.slice(0, 8).map((result) => result.data()));
+    } catch {
+      loading = undefined;
+      if (asked === latest) found.textContent = "Search did not load. The list of pages still works.";
+      return;
+    }
+    if (asked !== latest) return;
+    list.hidden = true;
+    hits.hidden = false;
+    hits.replaceChildren(
+      ...pages.map(({ url, excerpt, meta }) => {
+        const item = document.createElement("li");
+        const link = item.appendChild(document.createElement("a"));
+        link.href = url;
+        link.appendChild(document.createElement("b")).textContent = meta.title;
+        link.appendChild(document.createElement("small")).textContent = meta.group;
+        // Pagefind escapes the page's text and adds only its <mark>s.
+        link.appendChild(document.createElement("span")).innerHTML = excerpt;
+        return item;
+      }),
+    );
+    found.textContent = pages.length ? `${pages.length} ${pages.length === 1 ? "page" : "pages"} found` : "No page matches. Try one word, such as record or lock.";
+  }
+  input.addEventListener("input", () => void search());
+
+  addEventListener("keydown", (event) => {
+    const typing = (event.target as Element).closest("input, textarea");
+    if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      show(true);
+      input.focus();
+    } else if (event.key === "Escape") {
+      if (input.value) {
+        event.preventDefault();
+        input.value = "";
+        void search();
+      } else if (toc.classList.contains("open")) {
+        show(false);
+        toggle.focus();
+      }
+    }
+  });
+</script>

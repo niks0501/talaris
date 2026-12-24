@@ -459,7 +459,7 @@ The website is Talaris's first interview with a person. It uses the app's colour
 
 **Logo.** In the top bar of each page, and once at 120px in the last scene of the home page.
 
-**Docs.** A contents list on the left, a 600px reading column, and On this page on the right. The contents list is allowed here because a manual is looked up, not read. Search is the first control and answers to `/`.
+**Docs.** A contents list on the left, a 600px reading column, and On this page on the right. The contents list is allowed here because a manual is looked up, not read. Search is the first control and answers to `/`; it stays in place while the list under it scrolls, and marks the matched words with the highlight. Under 1060px On this page goes; under 860px the list waits behind a Contents and search button. A word the app shows is bold, a key is a keycap, and a part not yet available carries its own line under the heading. A live part sits on quiet fill with one line saying what it is.
 
 **Claims.** A page says only what the released app does. A part that is not in the released app says Not yet available, with the dashed circle and the warn colour, beside the words and never in a footnote. The home page's claims list marks each row Checked or Not yet in the same way.
 
@@ -467,7 +467,7 @@ The website is Talaris's first interview with a person. It uses the app's colour
 
 One filled button on each page: Get Talaris. On the Get Talaris page, where that would lead to itself, it is the page's own next step.
 
-**Website components.** Top bar (brand, a glass capsule of links, Get Talaris), voice tape (a slider under the listening glass), record demonstration, check demonstration, fieldwork tiles, theme demonstration, proof pack sheet, claims list, page player with one pin for each scene, the facts row, the warning, the message finder, and the not-found page. Each shows its resting state without scripts, and every demonstration says what is made up or only a picture.
+**Website components.** Top bar (brand, a glass capsule of links, Get Talaris), voice tape (a slider under the listening glass), record demonstration, check demonstration, fieldwork tiles, theme demonstration, proof pack sheet, claims list, page player with one pin for each scene, the facts row, the warning, the message finder, the docs contents list with search, the step tiles, the shortcut table that lights the pressed key, the reference table, Before and Next, and the not-found page. Each shows its resting state without scripts, and every demonstration says what is made up or only a picture.
 
 ## Do's and Don'ts
 
