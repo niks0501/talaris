@@ -1,0 +1,82 @@
+---
+import { render } from "astro:content";
+import DocsNav from "../../components/DocsNav.astro";
+import Icon from "../../components/Icon.astro";
+import KeysTable from "../../components/KeysTable.astro";
+import MessageFinder from "../../components/MessageFinder.astro";
+import RecordDemo from "../../components/RecordDemo.astro";
+import RuleDemo from "../../components/RuleDemo.astro";
+import ThemeDemo from "../../components/ThemeDemo.astro";
+import { docParts, docsInOrder, type Live } from "../../docs";
+import Page from "../../layouts/Page.astro";
+import { href, repository } from "../../settings";
+
+export async function getStaticPaths() {
+  const pages = await docsInOrder();
+  return pages.map((page, i) => ({ params: { slug: page.id }, props: { page, before: pages[i - 1], next: pages[i + 1] } }));
+}
+
+const { page, before, next } = Astro.props;
+const { title, group, lead } = page.data;
+const { headings } = await render(page);
+const parts = docParts(page.rendered!.html);
+const sections = headings.filter((heading) => heading.depth === 2);
+const demos = { rule: RuleDemo, record: RecordDemo, table: ThemeDemo };
+const tiles = [
+  ["mic", "Record", "record"],
+  ["message-square-text", "Text", "listening"],
+  ["lock", "Check", "check"],
+  ["table", "Themes", "theme-table"],
+  ["audio-lines", "Defend", "proof"],
+] as const;
+---
+
+<Page title={`${title} · Talaris docs`} description={lead} here="docs">
+  <div class="wash" aria-hidden="true"></div>
+  <div class="docs">
+    <DocsNav open={page.id} />
+    <article class="art" data-pagefind-body data-pagefind-meta={`group:${group}`}>
+      <p class="crumb" data-pagefind-ignore>Docs, {group}</p>
+      <h1>{title}</h1>
+      <p class="lead">{lead}</p>
+      {
+        parts.map((part, i) => {
+          if (i % 2 === 0) return <Fragment set:html={part} />;
+          const live = part as Live;
+          if (live === "path")
+            return (
+              <ul class="path">
+                {tiles.map(([glyph, name, slug]) => (
+                  <li><a href={href(`docs/${slug}/`)}><Icon name={glyph} />{name}</a></li>
+                ))}
+              </ul>
+            );
+          if (live === "keys") return <KeysTable />;
+          if (live === "find") return <MessageFinder all />;
+          const Demo = demos[live];
+          return (
+            <div class="live" data-pagefind-ignore>
+              <Demo />
+              <p class="cap">{live === "rule" ? "Try it with a line from the practice interview." : "Try it. This works the way the app does."}</p>
+            </div>
+          );
+        })
+      }
+      <nav class="next" aria-label="Before and next" data-pagefind-ignore>
+        {before && <a class="back" href={href(`docs/${before.id}/`)}><small>Before</small>{before.data.title}</a>}
+        {next && <a class="on" href={href(`docs/${next.id}/`)}><small>Next</small>{next.data.title}</a>}
+      </nav>
+    </article>
+    <aside class="aside">
+      {
+        sections.length > 0 && (
+          <nav aria-labelledby="on-this-page">
+            <p class="group" id="on-this-page">On this page</p>
+            <ul>{sections.map((s) => <li><a href={`#${s.slug}`}>{s.text}</a></li>)}</ul>
+          </nav>
+        )
+      }
+      <p class="quiet">See a mistake? <a class="link" href={`${repository}/edit/main/apps/site/src/content/docs/${page.id}.md`}>Suggest a fix</a></p>
+    </aside>
+  </div>
+</Page>

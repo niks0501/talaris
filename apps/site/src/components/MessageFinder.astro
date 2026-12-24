@@ -1,9 +1,15 @@
 ---
 import { messages } from "../messages";
 import Icon from "./Icon.astro";
+
+interface Props {
+  /** Show every message before anything is typed, as a reference page does. */
+  all?: boolean;
+}
+const { all = false } = Astro.props;
 ---
 
-<div class="finder">
+<div class="finder" data-all={all}>
   <div class="find needs-js">
     <Icon name="search" />
     <input type="search" aria-label="Words on your screen" placeholder="The words on your screen" autocomplete="off" />
@@ -28,12 +34,12 @@ import Icon from "./Icon.astro";
   const input = $<HTMLInputElement>("input", finder);
   const found = $("[role=status]", finder);
   const rows = $$(".msg", finder);
-  // Before anything is typed only the first few show, so asking a person stays in reach.
+  // Where help is asked for, only the first few show before typing, so asking a person stays in reach.
   const show = () => {
     const words = input.value.toLowerCase().trim();
     let count = 0;
     rows.forEach((row, i) => {
-      const hit = words ? row.textContent!.toLowerCase().includes(words) : i < 4;
+      const hit = words ? row.textContent!.toLowerCase().includes(words) : finder.dataset.all === "true" || i < 4;
       row.hidden = !hit;
       if (hit) count += 1;
     });

@@ -29,7 +29,7 @@ Designed for local speech recognition.
 - Records the microphone to 16 kHz mono WAV, saved to disk about once a second,
   and repairs an unfinished recording on the next start.
 - Keeps bookmarks made during an interview in `marks.json`.
-- Imports WAV, M4A, MP3, FLAC and OGG (Vorbis). Opus is not supported.
+- Imports WAV, M4A, AAC, MP4, MP3, FLAC, OGG, Opus and OGA.
 - Transcribes in five-minute chunks with a local `whisper-cli.exe`, and can
   pause, resume or cancel.
 - Lets you label speakers and move words between them; the recognizer's
@@ -37,10 +37,13 @@ Designed for local speech recognition.
 - Writes Word, Markdown, TXT, JSON, SRT and VTT files, coded quotes, and
   redacted excerpts to paste into an AI chat yourself.
 
-Recognition needs two files you provide: `whisper-cli.exe` from a
-[whisper.cpp release](https://github.com/ggml-org/whisper.cpp/releases) and a
-multilingual Tiny, Base, Small or Medium `ggml` model. Talaris checks a model's
-SHA-256 when it is imported.
+The offline installer brings the speech files with it: `whisper-cli.exe` and two
+models, one for Fast and one for More accurate. A build you make yourself has
+none of them until you run `scripts/prepare-bundled-speech.ps1`, which downloads
+and verifies them, or add your own in Settings. There is no public download yet.
+
+How to do each task in the app is written in the
+[docs pages](apps/site/src/content/docs), which the website shows with search.
 
 Redaction removes the words you list, email addresses and long numbers. It does
 not find names by itself, so read the preview before pasting it anywhere.
@@ -68,7 +71,9 @@ npm ci
 npm run dev
 ```
 
-`npm test` there builds the site and plays it in a browser (Edge on Windows).
+`npm test` there builds the site and its search index, then plays it in a browser
+(Edge on Windows). Search works in the built site (`npm run preview`), not in
+`npm run dev`.
 The sample voice is made by `apps/site/voice/make-voice.py`.
 
 ## Build
@@ -82,6 +87,9 @@ npm run build
 npx tauri build --no-bundle
 cd ../..
 ```
+
+To make the offline installer instead, run `scripts/prepare-bundled-speech.ps1`,
+then `npx tauri build --config src-tauri/tauri.conf.bundle.json` in `apps/desktop`.
 
 Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,
 which expects the Vite development server on port 1420). For tests:

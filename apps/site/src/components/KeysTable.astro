@@ -1,0 +1,41 @@
+---
+import { HELP_KEYS } from "../../../desktop/src/practice";
+
+// The first two are the app's defaults in settings.rs; the rest are its own Help list.
+const rows = [
+  { key: "Ctrl+Shift+Space", label: "Show or hide Talaris" },
+  { key: "Ctrl+Shift+M", label: "Mark a moment" },
+  ...HELP_KEYS,
+];
+---
+
+<ul class="keys">
+  {rows.map(({ key, label }) => <li data-key={key}><span class="app">{label}</span><kbd>{key}</kbd></li>)}
+</ul>
+<p class="sr" role="status" data-lit></p>
+
+<script>
+  import { $, $$ } from "../lib/dom";
+
+  const rows = $$(".keys li");
+  const said = $("[data-lit]");
+  // The key as the table writes it, or "" for a press the table cannot hold.
+  const name = (event: KeyboardEvent): string => {
+    const key = event.key === " " ? "Space" : event.key.length === 1 ? event.key.toUpperCase() : event.key;
+    if (event.altKey || event.metaKey) return "";
+    if (event.ctrlKey) return event.shiftKey ? `Ctrl+Shift+${key}` : "";
+    if (event.shiftKey) return key === "ArrowLeft" || key === "ArrowRight" ? "Shift+←→" : "";
+    return key;
+  };
+  addEventListener("keydown", (event) => {
+    if ((event.target as Element).closest("input, textarea")) return;
+    const pressed = name(event);
+    const row = rows.find((li) => li.dataset.key === pressed);
+    if (!row) return;
+    // Only the two global keys are held back: the browser has its own use for them, and Tab,
+    // Space and Enter must keep working on the page.
+    if (event.ctrlKey) event.preventDefault();
+    rows.forEach((li) => li.classList.toggle("hit", li === row));
+    said.textContent = `${pressed}: ${row.querySelector("span")!.textContent}`;
+  });
+</script>

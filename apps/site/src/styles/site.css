@@ -258,6 +258,88 @@ div.q { cursor: default; }
 .msg { padding: 14px 0; border-top: 1px solid var(--line); }
 .art .msg h3 { font: var(--type-question-strong); }
 
+/* ---------- Docs: contents, a reading column, On this page ---------- */
+.docs { display: grid; grid-template-columns: 224px minmax(0, 600px) 180px; justify-content: center; align-items: start; gap: 0 48px; padding: 100px 20px 40px; }
+.toc-open { display: none; }
+.toc { position: sticky; top: 84px; max-height: calc(100vh - 100px); display: flex; flex-direction: column; padding: 4px; }
+/* The search field stays put; only what is under it scrolls. */
+.toc [data-list], .toc .hits { position: relative; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.toc .find { flex: none; margin: 0 0 8px; }
+.toc .find input { padding-right: 36px; font: var(--type-body); }
+.toc .find kbd { position: absolute; right: 10px; top: 11px; }
+.toc .find input:not(:placeholder-shown) + kbd { display: none; }
+.toc [data-list] > .group:first-child { margin-top: 0; }
+.group { font: var(--type-detail-strong); color: var(--text-secondary); margin: 16px 0 2px 10px; }
+.toc li a { display: block; padding: 6px 10px; border-radius: var(--radius-field); text-decoration: none; }
+.toc a:hover { background: var(--fill); }
+.toc a[aria-current] { color: var(--selected); font-weight: 600; background: var(--fill); }
+.hits a small, .hits a span { display: block; font: var(--type-detail); color: var(--text-secondary); }
+.hits a b { font-weight: 600; }
+.hits li + li { border-top: 1px solid var(--line); }
+mark { background: var(--highlight); color: var(--text); border-radius: var(--radius-check); }
+kbd { display: inline-block; padding: 0 7px; border-radius: var(--radius-check); background: var(--fill); box-shadow: var(--shadow-hairline); font: var(--type-detail-strong); white-space: nowrap; }
+.art { min-width: 0; }
+.docs h1 { font: var(--type-display); letter-spacing: -0.025em; }
+.crumb { font: var(--type-detail-strong); color: var(--text-secondary); margin-bottom: 8px; }
+.art .lead { font: var(--type-answer); margin: 14px 0 24px; }
+.art a:not(.btn) { overflow-wrap: anywhere; }
+.art .st { margin-top: 12px; }
+.art table { width: 100%; margin: 16px 0; border-collapse: collapse; text-align: left; }
+.art th { font: var(--type-detail-strong); color: var(--text-secondary); text-align: left; }
+.art th, .art td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.art td { font: var(--type-body); overflow-wrap: anywhere; }
+.art td:first-child { font: var(--type-body-strong); overflow-wrap: normal; }
+.call p { margin: 0; }
+.call.warn .icon { color: var(--warn); }
+.path { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 8px 0 20px; }
+.path a { display: grid; justify-items: center; align-content: start; gap: 8px; height: 100%; padding: 16px 6px; border-radius: var(--radius-plate); background: var(--fill); text-decoration: none; font: var(--type-detail-strong); text-align: center; }
+.path a:hover { box-shadow: var(--shadow-hairline); }
+.live { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; margin: 20px 0; padding: 22px; border-radius: var(--radius-sheet); background: var(--fill); }
+.live > * { max-width: 100%; }
+.live [data-table], .live .line { width: 100%; margin: 0; }
+.live .line .words { font: var(--type-answer); }
+.live .line .code { padding: 6px 0 0; }
+.live .stage { min-height: 180px; }
+.live .tools { margin: 0; }
+.live .btn { --control: var(--canvas); }
+.live .bubble .btn { background: var(--control); }
+.art .live .cap { font: var(--type-detail); color: var(--text-secondary); text-align: center; }
+.keys { margin: 14px 0; }
+.art .keys li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 12px; border-radius: var(--radius-field); }
+.art .keys li + li { margin-top: 2px; }
+.keys .hit { background: var(--selected); color: var(--on-selected); }
+.keys .hit kbd { background: var(--canvas); color: var(--text); }
+.next { display: flex; justify-content: space-between; gap: 12px; margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); }
+.next a { text-decoration: none; font: var(--type-question-strong); padding: 6px 0; }
+.next small { display: block; font: var(--type-detail); color: var(--text-secondary); }
+.next .on { text-align: right; margin-left: auto; }
+.aside { position: sticky; top: 100px; }
+.aside .group { margin: 0 0 6px; }
+.aside li a { display: block; padding: 5px 0; text-decoration: none; }
+.aside li a:hover { text-decoration: underline; }
+.aside .quiet { margin-top: 20px; font: var(--type-detail); }
+@media (min-width: 721px) {
+  .live .theme { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .live .theme h3 { grid-column: 1 / -1; padding: 6px 0 0; }
+}
+/* Too narrow for a third column: On this page goes, and the way to suggest a fix stays under the page. */
+@media (max-width: 1060px) {
+  .docs { grid-template-columns: 208px minmax(0, 600px); gap: 0 32px; }
+  .aside { position: static; grid-column: 2; }
+  .aside nav { display: none; }
+}
+@media (max-width: 860px) {
+  .docs { grid-template-columns: minmax(0, 600px); padding-top: 76px; }
+  .aside { grid-column: 1; }
+  .toc { position: static; max-height: none; margin-bottom: 24px; }
+  .toc-open { display: inline-flex; justify-self: start; margin-bottom: 18px; }
+  .js .toc:not(.open) { display: none; }
+  /* Without scripts nothing can open the list, so it follows the page. */
+  html:not(.js) .toc { order: 1; margin-top: 32px; }
+  .path { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .docs h1 { font: var(--type-title); }
+}
+
 @media (max-width: 720px) {
   .top { inset: 10px 12px auto; grid-template-columns: auto 1fr auto; }
   .brand span { display: none; }
@@ -306,5 +388,6 @@ div.q { cursor: default; }
   .glass, .core { background: var(--canvas); backdrop-filter: none !important; }
 }
 @media (forced-colors: active) {
-  .glass, .btn, .plate, .round, .pin, .q, .tile, .core, .facts > div, .call, .find input { border: 1px solid; }
+  .glass, .btn, .plate, .round, .pin, .q, .tile, .core, .facts > div, .call, .find input, .live, .path a, kbd { border: 1px solid; }
+  .toc a[aria-current], .keys .hit { outline: 2px solid; }
 }

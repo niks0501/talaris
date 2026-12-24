@@ -10,7 +10,7 @@ interface Props {
   description: string;
   home?: boolean;
   /** The page the top bar marks as open. */
-  here?: "get" | "privacy" | "support";
+  here?: "docs" | "get" | "privacy" | "support";
 }
 const { title, description, home = false, here } = Astro.props;
 const page = (name: string) => (here === name ? "page" : undefined);
@@ -37,12 +37,12 @@ const page = (name: string) => (here === name ? "page" : undefined);
       </a>
       <nav class="nav glass" aria-label="Main">
         <a href={href("/")} aria-current={home ? "page" : undefined}>Overview</a>
-        <a href={href("docs/start/")}>Docs</a>
+        <a href={href("docs/start/")} aria-current={page("docs")}>Docs</a>
         <a href={href("privacy/")} aria-current={page("privacy")}>Privacy</a>
         <a href={href("support/")} aria-current={page("support")}>Support</a>
       </nav>
       {/* On the Get page the button would lead to itself; the page has its own filled one. */}
-      <a class:list={["btn", { main: home || here === "privacy" || here === "support", away: here === "get" }]} href={href("get/")}>Get<span>Talaris</span></a>
+      <a class:list={["btn", { main: home || here === "docs" || here === "privacy" || here === "support", away: here === "get" }]} href={href("get/")}>Get<span>Talaris</span></a>
     </header>
     <main id="main" tabindex="-1"><slot /></main>
     <footer class="foot">

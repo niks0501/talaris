@@ -8,9 +8,9 @@
   },
   "scripts": {
     "dev": "astro dev",
-    "build": "astro check && astro build",
+    "build": "astro check && astro build && pagefind --site dist",
     "preview": "astro preview",
-    "test": "astro check && astro build && playwright test"
+    "test": "npm run build && playwright test"
   },
   "dependencies": {
     "astro": "7.5.3"
@@ -20,6 +20,7 @@
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@types/node": "^24.19.5",
+    "pagefind": "1.6.0",
     "typescript": "5.9.3"
   }
 }

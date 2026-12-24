@@ -2,7 +2,10 @@
 // true privacy policy, a way to get help, and an honest download page", and help is asked for on
 // GitHub issues only, "where everyone can read them".
 import { readdirSync, readFileSync } from "node:fs";
+import { HELP_KEYS } from "../../desktop/src/practice";
 import { expect, test } from "./test";
+
+const docsPages = readdirSync("src/content/docs").map((file) => `/docs/${file.replace(/\.md$/, "")}/`);
 
 // What the app can put on screen: its code without comments, Rust tests or the component sampler.
 const appSource = ["../desktop/src", "../desktop/src-tauri/src"]
@@ -12,7 +15,11 @@ const appSource = ["../desktop/src", "../desktop/src-tauri/src"]
       .map((name) => readFileSync(`${folder}/${name}`, "utf8").split("#[cfg(test)]")[0]),
   )
   .join("\n")
-  .replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  .replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "")
+  // The app writes some of its quotes and arrows as escapes.
+  .replace(/\\u([0-9a-fA-F]{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16)));
+
+const inApp = (words: string) => new RegExp(`(?<![A-Za-z])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`).test(appSource);
 
 test("the Get page says Talaris is not released and offers nothing to download", async ({ page }) => {
   await page.goto("/get/");
@@ -66,14 +73,26 @@ test("typing the words on the screen finds their fix", async ({ page }) => {
 // Each word marked as the app's must still be in the app, or a person looks for nothing.
 test("every message and button these pages name is one the app shows", async ({ page }) => {
   const named: string[] = [];
-  for (const path of ["/get/", "/privacy/", "/support/"]) {
+  for (const path of ["/get/", "/privacy/", "/support/", ...docsPages]) {
     await page.goto(path);
     named.push(...(await page.locator(".app").allTextContents()));
   }
-  expect(named.length).toBeGreaterThan(20);
-  const gone = [...new Set(named)].filter((words) => {
-    const exact = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return !new RegExp(`(?<![A-Za-z])${exact}(?![A-Za-z])`).test(appSource);
-  });
-  expect(gone).toEqual([]);
+  expect(named.length).toBeGreaterThan(100);
+  expect([...new Set(named)].filter((words) => !inApp(words))).toEqual([]);
+});
+
+// The docs are to take their shortcuts "from the app's source", and fail when one is no longer there.
+test("every key the docs show is one the app takes", async ({ page }) => {
+  // The first two are the app's settings, the last its fix box.
+  const combos = ["Ctrl+Shift+Space", "Ctrl+Shift+M", "Ctrl+Space"];
+  expect(combos.filter((keys) => !inApp(keys))).toEqual([]);
+  // 1 and 2 choose between two listens; Ctrl and Alt name what a changed shortcut must include.
+  const known = new Set([...combos, ...HELP_KEYS.map(({ key }) => key), "Ctrl", "Alt", "1", "2"]);
+  const shown: string[] = [];
+  for (const path of docsPages) {
+    await page.goto(path);
+    shown.push(...(await page.locator("article kbd").allTextContents()));
+  }
+  expect(shown).toContain("Ctrl+Shift+Space");
+  expect([...new Set(shown)].filter((key) => !known.has(key))).toEqual([]);
 });

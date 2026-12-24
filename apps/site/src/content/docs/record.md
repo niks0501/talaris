@@ -1,0 +1,28 @@
+---
+title: "Record an interview"
+group: Interview
+order: 4
+lead: "One red button starts it. A small bar stays on top while you talk."
+---
+
+<!--live:record-->
+
+1. Press <kbd>Ctrl+Shift+Space</kbd>, then **Start recording**.
+2. Watch the level move while someone speaks.
+3. Press the red square to stop. Talaris saves the sound and starts on the text.
+
+To give the interview a name, open it in Review, choose **More**, then **Rename interview**.
+
+## Test the microphone first
+
+In **Settings**, choose **Check microphone**, then **Test**, and say a few words.
+
+## If the PC turns off
+
+Sound is saved about once a second. Open Talaris again. It says **An interview was interrupted**; choose **Recover it**.
+
+## If the microphone stops
+
+Talaris says so and keeps everything until then. **Record part 2** carries on as a second part, and **Change microphone** picks another one.
+
+> Always ask before you record. Your consent form should say that you record, and who may hear it.

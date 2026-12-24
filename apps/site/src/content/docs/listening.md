@@ -1,0 +1,23 @@
+---
+title: "Fast or More accurate"
+group: Text
+order: 8
+lead: "Both choices are on your PC. One is quicker, and one hears more."
+---
+
+| Choice | What it does |
+| --- | --- |
+| Fast | The text comes sooner. Good for a regular laptop and a first read |
+| More accurate | A slower, closer listen to the whole interview. Good for a night when the PC is plugged in |
+
+Talaris tries both on your PC and shows the time for a 1-hour interview beside each one. It marks one **Suggested for this PC**.
+
+Change it later in **Settings**, under **Listening**. If there is not enough free memory for More accurate, Talaris says so and uses Fast for that interview.
+
+## Languages
+
+Under **Language**, choose **Filipino**, **English** or **Taglish**, or let Talaris **Detect** it. Taglish stays Taglish: your participant’s words are never translated.
+
+## Working in the background
+
+Text is made while you do other things. **Quiet** leaves your PC free for other apps. **Fast** uses more of it. You can choose **Pause transcription** from the tray menu at any time.
