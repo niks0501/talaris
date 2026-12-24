@@ -104,12 +104,21 @@ fn open_second_listen(dir: &Path, decision: SecondListenDecision) {
         status: Default::default(),
         first_text: "Cold water holds oxygen".into(),
         second_text: Some("Cold water holds nitrogen".into()),
-        diffs: vec![WordDiff {
-            first_text: "oxygen".into(),
-            second_text: "nitrogen".into(),
-            same: false,
-            first_word_index: Some(7),
-        }],
+        diffs: [
+            ("Cold", "Cold"),
+            ("water", "water"),
+            ("holds", "holds"),
+            ("oxygen", "nitrogen"),
+        ]
+        .into_iter()
+        .zip(4..)
+        .map(|((first, second), index)| WordDiff {
+            first_text: first.into(),
+            second_text: second.into(),
+            same: first == second,
+            first_word_index: Some(index),
+        })
+        .collect(),
         outcome: Some(SecondListenOutcome::Diff),
         decision,
         heard_first: false,
@@ -271,12 +280,25 @@ fn a_replay_the_passage_changed_under_does_not_verify_it() {
 
 #[test]
 fn only_a_difference_still_open_inside_the_passage_holds_it_back() {
-    let (tmp, early, late) = lecture();
-    open_second_listen(tmp.path(), SecondListenDecision::None);
+    let (tmp, _, late) = lecture();
+    let dir = tmp.path();
+    // "Cold water", inside the stretch listened to twice but before its difference.
+    edit(dir, |r| {
+        r.mark_heard(4, 5).unwrap();
+        r.add_highlight(4, 5).unwrap();
+    });
+    play(dir, 4, 5);
+    let beside = Review::load(dir)
+        .unwrap()
+        .highlights
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    open_second_listen(dir, SecondListenDecision::None);
 
-    // The window reaches the other passage's words but differs in none of them.
-    include(tmp.path(), &early, CueKind::Revisit).unwrap();
-    assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
+    include(dir, &beside, CueKind::Revisit).unwrap();
+    assert!(include(dir, &late, CueKind::Revisit).is_err());
 }
 
 #[test]
