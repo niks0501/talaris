@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { passageInHand, resolveKeyMoments, turnNeedsSpeaker } from "./check-quotes.ts";
+import { resolveKeyMoments, studyTarget, turnNeedsSpeaker } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, jobDisplayName } from "./panel-view.ts";
 import type {
@@ -34,6 +34,11 @@ export interface StudyUiState {
     playMs: number;
   };
 }
+
+export const STUDY_REFUSAL = {
+  ambiguous: "Select the words you mean first. If two quotes have the same words, take one out in the transcript.",
+  covered: "These words cross a quote. Select the whole quote first.",
+};
 
 export const CUE_LABEL: Record<CueKind, string> = {
   revisit: "Revisit",
@@ -144,14 +149,8 @@ function renderChoice(
   secondListenOpen: boolean,
 ): string {
   if (study.error) return "";
-  const passage = passageInHand(detail, turn.index, ui.selectedWordRange)!;
-  const inTurn = (r: { first: number; last: number }) => r.first <= turn.last_word && r.last >= turn.first_word;
-  // A cue names one quote, so only a quote of exactly the passage in hand will do.
-  const exact = detail.highlights.filter((h) => h.first === passage.first && h.last === passage.last);
-  const opened = exact.find((h) => h.id === ui.highlightId);
-  const chosen = ui.selectedWordRange && inTurn(ui.selectedWordRange);
-  const ambiguous = !opened && (exact.length > 1 || (!chosen && detail.highlights.filter(inTurn).length > 1));
-  const highlight = opened ?? (ambiguous ? undefined : exact[0]);
+  const target = studyTarget(detail, turn.index, ui.highlightId, ui.selectedWordRange)!;
+  const highlight = target.quote;
   const locked = Boolean(highlight?.checked);
   const cue = study.cues.find((c) => c.highlight === highlight?.id);
   const note = (text: string) => `<p class="study-note">${escapeHtml(text)}</p>`;
@@ -159,10 +158,10 @@ function renderChoice(
   if (!detail.has_audio) return note("Find the sound file before adding a passage.");
   if (turnNeedsSpeaker(turn)) return note("Check who is speaking first.");
   if (secondListenOpen) return note("Choose between the two listens first.");
-  if (ambiguous) return note("Select the words you mean first.");
-  if (!highlight?.id || !locked) {
-    return note("Play the passage to the end, choose Sounds right, and quote it with Q.");
-  }
+  if (target.refusal) return note(STUDY_REFUSAL[target.refusal]);
+  if (!highlight) return note("Play the passage to the end, choose Sounds right, and quote it with Q.");
+  // Q would take this quote out, so it is not offered here.
+  if (!highlight.id || !locked) return note("Play the passage to the end, then choose Sounds right.");
   const choice = (kind: CueKind) =>
     `<button class="btn btn-sm study-kind" data-action="study-choose" data-highlight-id="${escapeHtml(highlight.id!)}" data-kind="${kind}" aria-pressed="${Boolean(cue?.current && cue.kind === kind)}">${cue?.current && cue.kind === kind ? icon("check") : ""}<span>${CUE_LABEL[kind]}</span></button>`;
   const changed = cue && !cue.current ? note("This passage changed. Play it to the end, then choose again.") : "";

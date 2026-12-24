@@ -16,6 +16,7 @@ import {
   inOrder,
   listenWaitText,
   openPairs,
+  studyTarget,
   passageInHand,
   queueTimeText,
   rowStateText,
@@ -333,6 +334,11 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       ? `<div class="glass rev-cap rev-queue"><button class="rev-cap-btn" data-action="next-passage"><span>${waiting.length} to check, ${queueTimeText(waiting, snapshot.passage_extra_ms)}</span><kbd>Tab</kbd></button></div>`
       : "";
 
+  const study =
+    ready && !ui.isPractice && !ui.study && !ui.whoOpen
+      ? `<div class="glass rev-cap"><button class="rev-cap-btn" data-action="open-study" aria-label="Study cues" title="Study cues">${icon("list")}<span>Study cues</span></button></div>`
+      : "";
+
   const save = ui.study ? "btn" : "btn btn-primary";
   const marksWaiting = Boolean(d?.has_audio && ui.studyData?.contexts.length && !ui.isPractice);
   const retry = ui.study || marksWaiting ? "btn" : "btn btn-primary";
@@ -356,12 +362,12 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
         ${showTranscribe ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
-  return `<div class="rev-bar${pill ? " has-count" : ""}">
+  return `<div class="rev-bar${pill || study ? " has-count" : ""}">
     <div class="glass rev-cap">
       <button class="rev-cap-btn" data-action="go-list" aria-label="Interviews" title="Interviews">${icon("chevron-left")}<span>Interviews</span></button>
     </div>
     <span class="grow"></span>
-    ${pill ? `${pill}<span class="grow"></span>` : ""}
+    ${pill || study ? `${pill}${study}<span class="grow"></span>` : ""}
     ${rightControls}
   </div>`;
 }
@@ -453,7 +459,8 @@ function renderTurnBubble(
   }
 
   const passage = passageInHand(detail, turn.index, ui.selectedWordRange)!;
-  const state = passageState(detail, passage);
+  const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
+  const state = target ? passageState(detail, passage, target.quote) : passageState(detail, passage);
   const playing = ui.playingTurn === turn.index;
   const fixWordsEnabled = ui.fixWordsEnabled ?? true;
   const button = (action: string, iconName: Parameters<typeof icon>[0], label: string, key: string, extra = "") =>
@@ -684,8 +691,7 @@ function isHidingNames(ui: ReviewUiState, turn: TurnDto, turnHighlights: Highlig
 }
 
 /** The six states of a passage, each with its own words, icon and colour. */
-function passageState(detail: JobDetailDto, passage: Passage) {
-  const quote = quoteCovering(detail, passage);
+function passageState(detail: JobDetailDto, passage: Passage, quote = quoteCovering(detail, passage)) {
   // A locked quote a second listen disagrees with asks for one more answer.
   const reopened = Boolean(quote?.checked) && openPairs(detail, passage).length > 0;
   const locked = Boolean(quote?.checked) && !reopened;
@@ -731,8 +737,9 @@ function renderMarginCard(
 ): string {
   const moment = keyMomentForTurn(detail, turn.index);
   const passage = passageInHand(detail, turn.index, isSelected ? ui.selectedWordRange : null)!;
-  const hl = quoteInHand(detail, passage);
-  const state = passageState(detail, passage);
+  const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
+  const hl = target ? target.quote : quoteInHand(detail, passage);
+  const state = target ? passageState(detail, passage, hl) : passageState(detail, passage);
   const slHtml = renderSecondListenCard(turn, detail, ui, passage, isSelected, Boolean(hl));
   if (!hl && !moment && !isSelected && !slHtml && !state.settled) return "";
 
@@ -949,9 +956,8 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   const turnHtml = (turn: TurnDto): string => renderTurn(turn, d, ui);
   if (ui.study && study) {
     const turn = d.turns.find((t) => t.index === ui.selectedTurnIndex) ?? d.turns[0] ?? null;
-    const second = turn ? secondListenWindowForTurn(d, turn.index) : null;
     return `${renderStudyList(ui.study, study, d, turn, turn ? turnHtml(turn) : "", {
-      secondListenOpen: Boolean(second && second.outcome !== "agree" && second.decision === "none"),
+      secondListenOpen: Boolean(turn && openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0),
       fixing: ui.fixTurnIndex != null,
       selectedWordRange: ui.selectedWordRange,
     })}`;
@@ -980,11 +986,6 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       : spots.length > 0
         ? `<p class="rev-spots">Then ${pluralize(spots.length, "hard-to-hear spot")}, if you have time</p>`
         : "";
-  const studyButton = ui.isPractice
-    ? ""
-    : `<button class="btn btn-sm btn-quiet study-open" data-action="open-study">${icon("list")}<span>Study cues</span></button>`;
-
-
   const turnsHtml =
     visibleTurns.length === 0
       ? `<div class="empty-state"><b>No passages match</b>${
@@ -1013,7 +1014,6 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
     ${missingAudioBanner}
     ${queueHtml}
-    ${studyButton}
     ${quoteTip}
     ${filterNote}
     ${turnsHtml}
@@ -1424,7 +1424,7 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       <p class="section-label">Keys while checking</p>
       <div class="plate plate-stack help-keys">${keysHtml}</div>
       <p class="section-label">Study cues</p>
-      <p class="study-note">Open an interview, choose Study cues, play a passage, choose Sounds right and quote it with Q, then add it as Revisit or Exam hint. Preview before you copy.</p>
+      <p class="study-note">Open an interview, choose Study cues, play a passage to the end and choose Sounds right. If it is not a quote yet, press Q. Then add it as Revisit or Exam hint. Preview before you copy.</p>
       <p class="section-label">Where things are</p>
       <div class="plate plate-stack">
         <div class="row">

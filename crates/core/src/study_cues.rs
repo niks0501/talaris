@@ -6,7 +6,7 @@
 //! back and a cue from another transcription is dropped. Everything lives in one
 //! folder that portable copies leave out.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
@@ -74,10 +74,18 @@ pub struct Cue {
 struct CuesFile {
     version: u32,
     cues: Vec<Cue>,
-    /// Each passage's revision when it was last added or replayed to the end.
-    /// Kept when a cue is removed, so removing and re-adding proves nothing.
+    /// What the student has played to its end, as it read and sounded then. An
+    /// ordinary lock records none of that, so only these let a passage be added.
     #[serde(default)]
-    verified: BTreeMap<String, String>,
+    played: Vec<Listened>,
+}
+
+/// One stretch of the sound and who and what was in it when it played.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listened {
+    start_ms: u64,
+    end_ms: u64,
+    identity: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -132,7 +140,7 @@ fn load(job_dir: &Path) -> Result<CuesFile> {
         return Ok(CuesFile {
             version: VERSION,
             cues: Vec::new(),
-            verified: BTreeMap::new(),
+            played: Vec::new(),
         });
     }
     let file: CuesFile = read_json(&path)?;
@@ -163,6 +171,7 @@ struct Passage {
     first: usize,
     last: usize,
     start_ms: u64,
+    end_ms: u64,
     checked: bool,
     /// Who spoke, or which of two listens is right, is still open.
     disputed: bool,
@@ -182,19 +191,23 @@ struct Source {
 
 impl Source {
     fn load(job_dir: &Path) -> Result<Self> {
+        let review = Review::load(job_dir)?;
+        let undecided = load_second_listen(job_dir)?
+            .map(|state| state.windows)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|w| {
+                w.decision == SecondListenDecision::None
+                    && w.outcome.is_some_and(|o| o != SecondListenOutcome::Agree)
+            })
+            // An edit moves words, so a difference is placed where it reads now.
+            .map(|w| w.against(&review))
+            .collect();
         Ok(Self {
             raw_hash: sha256_file(&job_dir.join(RAW_FILE))?,
-            review: Review::load(job_dir)?,
             manifest: Manifest::load(job_dir)?,
-            undecided: load_second_listen(job_dir)?
-                .map(|state| state.windows)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|w| {
-                    w.decision == SecondListenDecision::None
-                        && w.outcome.is_some_and(|o| o != SecondListenOutcome::Agree)
-                })
-                .collect(),
+            review,
+            undecided,
         })
     }
 
@@ -219,24 +232,101 @@ impl Source {
             add(code.map_or("", String::as_str));
         }
         add(&format!("{:?}", audio_stamp(job_dir)));
-        let mut revision = String::new();
-        for byte in hash.finalize() {
-            let _ = write!(revision, "{byte:02x}");
-        }
+        let revision = hex(hash);
         Some(Passage {
             first: highlight.first,
             last: highlight.last,
             start_ms: words.first()?.start_ms,
+            end_ms: words.last()?.end_ms,
             checked: highlight.checked,
             disputed: words.iter().any(|w| w.speaker.is_none())
-                || self
-                    .undecided
-                    .iter()
-                    .any(|w| w.first_word <= highlight.last && w.last_word >= highlight.first),
+                || self.undecided.iter().flat_map(|w| &w.diffs).any(|d| {
+                    !d.same
+                        && d.first_word_index
+                            .is_some_and(|i| (highlight.first..=highlight.last).contains(&i))
+                }),
             text: join(&words),
             revision,
         })
     }
+}
+
+fn hex(hash: Sha256) -> String {
+    let mut out = String::new();
+    for byte in hash.finalize() {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Words are found by their sound, so an edit elsewhere that renumbers them
+/// does not ask for another replay.
+fn listened(
+    job_dir: &Path,
+    raw_hash: &str,
+    review: &Review,
+    manifest: &Manifest,
+    start_ms: u64,
+    end_ms: u64,
+) -> Listened {
+    let mut hash = Sha256::new();
+    let mut add = |part: &str| {
+        hash.update(part.as_bytes());
+        hash.update([0]);
+    };
+    add(raw_hash);
+    add(&format!("{:?}", audio_stamp(job_dir)));
+    for word in review
+        .words
+        .iter()
+        .filter(|w| w.start_ms >= start_ms && w.end_ms <= end_ms)
+    {
+        let speaker = word.speaker.as_deref().unwrap_or("");
+        add(&word.text);
+        add(&format!("{}-{}", word.start_ms, word.end_ms));
+        add(speaker);
+        add(manifest
+            .participant_codes
+            .get(speaker)
+            .map_or("", String::as_str));
+    }
+    Listened {
+        start_ms,
+        end_ms,
+        identity: hex(hash),
+    }
+}
+
+/// What a replay of `first..=last` plays, taken before the sound is read. The
+/// same value once it has ended shows that nothing changed under it.
+pub fn listening(job_dir: &Path, review: &Review, first: usize, last: usize) -> Result<Listened> {
+    let words = review
+        .words
+        .get(first..=last)
+        .filter(|w| !w.is_empty())
+        .ok_or_else(|| Error::Invalid("that passage is not in the transcript".into()))?;
+    let start_ms = words.iter().map(|w| w.start_ms).min().unwrap_or_default();
+    let end_ms = words.iter().map(|w| w.end_ms).max().unwrap_or_default();
+    Ok(listened(
+        job_dir,
+        &sha256_file(&job_dir.join(RAW_FILE))?,
+        review,
+        &Manifest::load(job_dir)?,
+        start_ms,
+        end_ms,
+    ))
+}
+
+/// Keeps a replay that ran to its end.
+pub fn note_replay(job_dir: &Path, heard: Listened) -> Result<()> {
+    let mut file = load(job_dir)?;
+    if file.played.contains(&heard) {
+        return Ok(());
+    }
+    file.played
+        .retain(|p| (p.start_ms, p.end_ms) != (heard.start_ms, heard.end_ms));
+    file.played.push(heard);
+    save(job_dir, &file)
 }
 
 /// Cues whose passage still exists in this transcription, in audio order.
@@ -303,9 +393,8 @@ fn others(job_dir: &Path, highlight: &str) -> Result<Vec<Cue>> {
         .collect())
 }
 
-/// Adds a locked passage to the list, or changes its kind. A lock is taken as
-/// it stands the first time; once the words, speaker or sound have moved on from
-/// what was last added, only a finished replay makes it current again.
+/// Adds a locked passage to the list, or changes its kind. The passage must
+/// have been played to its end as it reads and sounds now.
 pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
     let total = samples_to_ms(
         wav_len(&job_dir.join(AUDIO_FILE))
@@ -325,12 +414,21 @@ pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
         ));
     }
     let mut file = load(job_dir)?;
-    let seen = file.verified.get(highlight);
-    if seen.is_some_and(|revision| *revision != passage.revision) {
+    let heard = file.played.iter().any(|p| {
+        p.start_ms <= passage.start_ms
+            && p.end_ms >= passage.end_ms
+            && listened(
+                job_dir,
+                &source.raw_hash,
+                &source.review,
+                &source.manifest,
+                p.start_ms,
+                p.end_ms,
+            ) == *p
+    });
+    if !heard {
         return Err(Error::Invalid("listen to this passage again first".into()));
     }
-    file.verified
-        .insert(highlight.to_string(), passage.revision.clone());
     file.cues = others(job_dir, highlight)?;
     file.cues.push(Cue {
         list: CueList::Study,
@@ -339,26 +437,6 @@ pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
         source: source.raw_hash,
         revision: passage.revision,
     });
-    save(job_dir, &file)
-}
-
-/// A replay of `first..=last` ran to its end, so every passage inside it that
-/// was once added is verified as it reads and sounds now. Its cue stays held
-/// until the student adds it again.
-pub fn note_replay(job_dir: &Path, first: usize, last: usize) -> Result<()> {
-    let mut file = load(job_dir)?;
-    if file.verified.is_empty() {
-        return Ok(());
-    }
-    let source = Source::load(job_dir)?;
-    for (highlight, revision) in &mut file.verified {
-        if let Some(passage) = source.passage(job_dir, highlight)
-            && first <= passage.first
-            && last >= passage.last
-        {
-            *revision = passage.revision;
-        }
-    }
     save(job_dir, &file)
 }
 

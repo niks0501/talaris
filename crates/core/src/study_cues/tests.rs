@@ -6,7 +6,7 @@ use super::*;
 use crate::audio::{VoiceNoteEntry, VoiceNoteSender, WAV_SPEC, save_voice_notes};
 use crate::marks::append_mark;
 use crate::second_listen::{
-    SecondListenDecision, SecondListenOutcome, SecondListenState, SecondListenWindow,
+    SecondListenDecision, SecondListenOutcome, SecondListenState, SecondListenWindow, WordDiff,
     save_second_listen,
 };
 use crate::transcript::Word;
@@ -32,7 +32,13 @@ fn word(text: &str, start_ms: u64) -> Word {
     }
 }
 
-/// A lecture with two locked passages: "Call 09171234567 about Maria" at 2 s
+/// A replay of `first..=last` that ran to its end with nothing changing under it.
+fn play(dir: &Path, first: usize, last: usize) {
+    let review = Review::load(dir).unwrap();
+    note_replay(dir, listening(dir, &review, first, last).unwrap()).unwrap();
+}
+
+/// A lecture with two locked, played passages: "Call 09171234567 about Maria" at 2 s
 /// with Maria hidden, and "Cold water holds oxygen" at 30 s.
 fn lecture() -> (tempfile::TempDir, String, String) {
     let tmp = tempfile::tempdir().unwrap();
@@ -65,6 +71,8 @@ fn lecture() -> (tempfile::TempDir, String, String) {
     let late = review.highlights[0].id.clone();
     let early = review.highlights[1].id.clone();
     review.save(dir).unwrap();
+    play(dir, 0, 3);
+    play(dir, 4, 7);
     (tmp, early, late)
 }
 
@@ -96,7 +104,12 @@ fn open_second_listen(dir: &Path, decision: SecondListenDecision) {
         status: Default::default(),
         first_text: "Cold water holds oxygen".into(),
         second_text: Some("Cold water holds nitrogen".into()),
-        diffs: Vec::new(),
+        diffs: vec![WordDiff {
+            first_text: "oxygen".into(),
+            second_text: "nitrogen".into(),
+            same: false,
+            first_word_index: Some(7),
+        }],
         outcome: Some(SecondListenOutcome::Diff),
         decision,
         heard_first: false,
@@ -140,6 +153,7 @@ fn a_list_behind_a_link_is_neither_read_nor_written() {
     let outside = tempfile::tempdir().unwrap();
     let theirs = outside.path().join(CUES_FILE);
     fs::write(&theirs, br#"{"version":1,"cues":[]}"#).unwrap();
+    fs::remove_dir_all(tmp.path().join(STUDY_DIR)).unwrap();
     let linked = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
         .arg(tmp.path().join(STUDY_DIR))
@@ -217,25 +231,52 @@ fn a_changed_passage_stays_listed_but_is_not_copied() {
 /// The student asked for a replay only when the passage cannot be verified as
 /// it now is.
 #[test]
-fn a_passage_changed_since_it_was_added_needs_a_finished_replay_to_be_added_again() {
+fn a_passage_is_added_only_after_it_was_played_as_it_now_is() {
     let (tmp, _, late) = lecture();
     let dir = tmp.path();
-    include(dir, &late, CueKind::Revisit).unwrap();
-    wav(dir, 41);
-    assert!(include(dir, &late, CueKind::Revisit).is_err());
+    let refused = || include(dir, &late, CueKind::Revisit).is_err();
 
+    // Locked before anything recorded what was heard.
+    fs::remove_file(dir.join(STUDY_DIR).join(CUES_FILE)).unwrap();
+    assert!(refused());
     // A replay that stops short of the passage proves nothing.
-    note_replay(dir, 4, 6).unwrap();
-    assert!(include(dir, &late, CueKind::Revisit).is_err());
-    note_replay(dir, 4, 7).unwrap();
-    assert!(!list(dir).unwrap()[0].current);
-    include(dir, &late, CueKind::Revisit).unwrap();
-    assert!(list(dir).unwrap()[0].current);
+    play(dir, 4, 6);
+    assert!(refused());
+    play(dir, 4, 7);
+    assert!(!refused());
 
-    wav(dir, 42);
+    // Replaced before the passage was ever added again.
+    wav(dir, 41);
+    assert!(refused());
     remove(dir, &late).unwrap();
-    assert!(include(dir, &late, CueKind::ExamHint).is_err());
-    assert!(list(dir).unwrap().is_empty());
+    assert!(refused());
+    play(dir, 4, 7);
+    assert!(!refused());
+}
+
+#[test]
+fn a_replay_the_passage_changed_under_does_not_verify_it() {
+    let (tmp, _, late) = lecture();
+    let dir = tmp.path();
+    let review = Review::load(dir).unwrap();
+    let before = listening(dir, &review, 4, 7).unwrap();
+
+    edit(dir, |r| {
+        r.assign_speaker(4, 7, Some("Participant 2")).unwrap()
+    });
+    note_replay(dir, before).unwrap();
+
+    assert!(include(dir, &late, CueKind::Revisit).is_err());
+}
+
+#[test]
+fn only_a_difference_still_open_inside_the_passage_holds_it_back() {
+    let (tmp, early, late) = lecture();
+    open_second_listen(tmp.path(), SecondListenDecision::None);
+
+    // The window reaches the other passage's words but differs in none of them.
+    include(tmp.path(), &early, CueKind::Revisit).unwrap();
+    assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
 }
 
 #[test]

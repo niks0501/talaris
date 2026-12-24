@@ -22,6 +22,7 @@ import {
   quoteCovering,
   showsWholeLines,
   quoteInHand,
+  studyTarget,
   unclearOver,
   replayWindowMs,
   resolveCheckQuoteKey,
@@ -41,7 +42,7 @@ import {
   renderReviewHtml,
   studyMasks,
 } from "./review-view";
-import type { StudyUiState } from "./study-view";
+import { STUDY_REFUSAL, type StudyUiState } from "./study-view";
 import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
 import {
   autoScrollDelta,
@@ -708,8 +709,24 @@ function currentPassage() {
 /** The quote labels, notes and removal act on: the one in the passage in hand. */
 function quoteOnTurn(turnIndex: number) {
   if (!ui.detail) return null;
+  const target = studyTargetOn(turnIndex);
+  if (target) return target.quote;
   const p = passageInHand(ui.detail, turnIndex, ui.selectedWordRange);
   return p ? quoteInHand(ui.detail, p) : null;
+}
+
+/** Nothing outside Study cues, where the ordinary choice of quote stands. */
+function studyTargetOn(turnIndex: number) {
+  if (!ui.study || !ui.detail) return null;
+  return studyTarget(ui.detail, turnIndex, ui.study.highlightId, ui.selectedWordRange);
+}
+
+/** Says why and returns true when Study cues must not act. `onQuote`: the tool adds, changes or removes one. */
+function studyRefuses(turnIndex: number, onQuote = false): boolean {
+  const refusal = studyTargetOn(turnIndex)?.refusal;
+  if (!refusal || (refusal === "covered" && !onQuote)) return false;
+  showHint(STUDY_REFUSAL[refusal]);
+  return true;
 }
 
 function currentItem(): QueueItemDto | null {
@@ -740,8 +757,9 @@ function askWhoIfWaiting(turnIndex: number, range: { first: number; last: number
 async function labelPassage(turnIndex: number, label: string): Promise<boolean> {
   const detail = ui.detail;
   const p = detail && passageInHand(detail, turnIndex, ui.selectedWordRange);
-  if (!detail || !p) return false;
-  let hl = quoteInHand(detail, p);
+  if (!detail || !p || studyRefuses(turnIndex, true)) return false;
+  const target = studyTargetOn(turnIndex);
+  let hl = target ? target.quote : quoteInHand(detail, p);
   const isNew = !hl;
   if (!hl) {
     ui.detail = await api.addHighlight(detail.job_id, p.first, p.last, false);
@@ -759,6 +777,8 @@ async function playPassage(): Promise<void> {
   const detail = ui.detail;
   const p = currentPassage();
   if (!detail?.has_audio || !p) return;
+  // Stopping a clip is always allowed.
+  if (ui.playingTurn == null && studyRefuses(p.turnIndex)) return;
   if (ui.playingTurn != null) {
     dropPassage();
     if (!ui.isPractice) await api.stopPlayback().catch(() => {});
@@ -881,9 +901,11 @@ async function soundsRight(): Promise<void> {
     showHint("Listen to the end first.");
     return;
   }
+  if (studyRefuses(p.turnIndex)) return;
   const item = currentItem();
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
-  const quote = quoteCovering(detail, p);
+  const target = studyTargetOn(p.turnIndex);
+  const quote = target ? target.quote : quoteCovering(detail, p);
   // Judging the passage locks every open quote inside it.
   const locks = detail.highlights.filter((h) => !h.checked && h.first >= p.first && h.last <= p.last);
   // A locked quote with a later difference is not done yet.
@@ -953,6 +975,8 @@ async function removeQuote(index: number, message: string): Promise<void> {
   const detail = ui.detail;
   const hl = detail?.highlights.find((h) => h.index === index);
   if (!detail || !hl) return;
+  // The opened quote is leaving, so it no longer names what the tools act on.
+  if (ui.study && hl.id === ui.study.highlightId) ui.study.highlightId = null;
   if (ui.isPractice) {
     ui.detail = withPracticeQueue({ ...detail, highlights: detail.highlights.filter((h) => h !== hl) });
     showToast({ message, iconName: "rotate-ccw" });
@@ -994,7 +1018,9 @@ async function quotePassage(): Promise<void> {
   const p = currentPassage();
   if (!detail || !p) return;
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
-  const existing = quoteCovering(detail, p);
+  if (studyRefuses(p.turnIndex, true)) return;
+  const target = studyTargetOn(p.turnIndex);
+  const existing = target ? target.quote : quoteCovering(detail, p);
   if (existing) {
     await removeQuote(existing.index, "Taken out of your quotes.");
     return;

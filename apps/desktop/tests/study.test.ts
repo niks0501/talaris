@@ -72,7 +72,9 @@ const options = { secondListenOpen: false, fixing: false };
 test("a cue kind is offered only once the passage is a locked quote", () => {
   const unlocked = renderStudyList(ui, study, detail(false), turn, "", options);
   assert.doesNotMatch(unlocked, /data-action="study-choose"/);
-  assert.match(unlocked, /choose Sounds right, and quote it with Q/);
+  // Q would take the quote out, so the prompt never asks for it here.
+  assert.match(unlocked, /then choose Sounds right\./);
+  assert.doesNotMatch(unlocked, /quote it with Q/);
 
   const locked = renderStudyList(ui, study, detail(true), turn, "", options);
   assert.match(locked, /data-kind="revisit"[^>]*>.*Revisit/);
@@ -152,6 +154,14 @@ test("a cue names the quote of the passage in hand, never a guess", () => {
   assert.match(renderStudyList(ui, study, two, turn, "", options), /Select the words you mean first/);
   // Words selected in another turn do not travel to this one.
   assert.deepEqual(offered(detail(true), { first: 8, last: 9 }), ["q-1"]);
+});
+
+test("words that cross a quote ask for the whole quote, and unquoted words ask for Q", () => {
+  const note = (from: JobDetailDto) =>
+    renderStudyList(ui, study, from, turn, "", { ...options, selectedWordRange: { first: 2, last: 3 } });
+
+  assert.match(note(detail(true)), /cross a quote/);
+  assert.match(note({ ...detail(true), highlights: [] }), /quote it with Q/);
 });
 
 test("a selection that is not exactly one quote adds nothing", () => {
