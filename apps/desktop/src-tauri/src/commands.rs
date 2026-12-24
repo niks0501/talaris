@@ -8,6 +8,7 @@ use serde::Serialize;
 use talaris_core::audio::{
     VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
 };
+use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::checking::{QueueKind, is_covered, passage_extra_ms};
 use talaris_core::engine::TranscriptionEngine;
 use talaris_core::export::{self, ExportFormat};
@@ -29,7 +30,6 @@ use talaris_core::speaker::{
     Diarizer, SherpaOnnxDiarizer, apply_speaker_guess, has_guessed_speakers, speaker_samples,
     swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
 };
-use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::theme_export::{
     CLIP_PAD_MS, PROOF_PACK_FOLDER_NAME, SaveErrorKind, THEME_CSV_NAME, THEME_DOCX_NAME, WordsMode,
     build_theme_export_table, classify_save_error, next_copy_path, render_theme_csv,
