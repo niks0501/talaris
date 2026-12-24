@@ -497,6 +497,12 @@ fn main() {
             // close button, so the title bar's Close stops it too.
             if window.label() == REVIEW_LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
                 commands::stop_playback(window.state::<AppState>());
+                let state = window.state::<AppState>();
+                state
+                    .removed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
             }
         })
         .setup(move |app| {

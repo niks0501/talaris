@@ -11,7 +11,6 @@ import {
   quoteCovering,
   quoteInHand,
   cantTellWords,
-  shownDiffs,
   openChoice,
   passageInHand,
   queueTimeText,
@@ -555,7 +554,10 @@ function renderSecondListenCard(
 
   const isWhole = win.outcome === "whole_line_diff";
   const picked = ui.secondListenSelection?.[win.id] ?? null;
-  const diffs = shownDiffs(detail, win, turn.index);
+  // A choice writes every difference of the window, so it names them all.
+  const diffs = win.diffs.filter((d) => !d.same);
+  // Choosing while the editor is open would be undone by its Save.
+  const editing = ui.fixTurnIndex != null;
   const firstLabel = isWhole
     ? win.first_text
     : (diffs.filter((d) => d.first_text).map((d) => d.first_text).join(" ") || win.first_text);
@@ -581,8 +583,8 @@ function renderSecondListenCard(
       <kbd>2</kbd>
     </button>
     <div class="sl-actions">
-      ${isWhole || cantTellWords(detail, win, turn.index).length === 0 ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}">Can\u2019t tell<kbd>3</kbd></button>`}
-      <button class="btn btn-sm" data-action="sl-choose" data-window-id="${win.id}" data-choice="${picked ?? ""}"${picked && heardPicked ? "" : " disabled"}>${icon("check")}<span>${picked === "second" ? "Use second listen" : picked === "first" ? "Keep first listen" : "Use choice"}</span></button>
+      ${isWhole || cantTellWords(detail, win, turn.index).length === 0 ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}"${editing ? " disabled" : ""}>Can\u2019t tell<kbd>3</kbd></button>`}
+      <button class="btn btn-sm" data-action="sl-choose" data-window-id="${win.id}" data-choice="${picked ?? ""}"${picked && heardPicked && !editing ? "" : " disabled"}>${icon("check")}<span>${picked === "second" ? "Use second listen" : picked === "first" ? "Keep first listen" : "Use choice"}</span></button>
     </div>
     <p class="sl-hint">${picked && heardPicked ? "You heard it. Confirm your choice, or hear the other one." : "Press one to hear it. You decide by ear."}</p>
   </div>`;
@@ -915,11 +917,10 @@ function renderFinishCard(
   spots: NonNullable<JobDetailDto["queue"]>,
 ): string {
   const quotes = d.highlights.filter((h) => h.checked);
-  const fixed = (d.fixes ?? [])
-    .filter((fx) => quotes.some((h) => fx.first <= h.last && fx.last >= h.first))
-    .flatMap((fx) => fx.now_text.split(/\s+/))
-    .filter((w) => w && !w.includes("[unclear]")).length;
-  const unclear = quotes.flatMap((h) => h.text.split(/\s+/)).filter((w) => w.includes("[unclear]")).length;
+  // Each word once, however many quotes or fixes reach it.
+  const quoted = (d.words ?? []).filter((w) => quotes.some((h) => w.index >= h.first && w.index <= h.last));
+  const unclear = quoted.filter((w) => w.text.includes("[unclear]")).length;
+  const fixed = quoted.filter((w) => w.fixed && !w.text.includes("[unclear]")).length;
 
   const heading =
     quotes.length === 0
@@ -1326,7 +1327,7 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   </aside>`;
 }
 
-/** Packs a saved quote's metadata when Undo runs so hidden words and labels are not dropped. */
+/** The quote's details as the restore command takes them; the app restores its own copy by ID. */
 export function highlightRestoreMeta(hl: HighlightDto) {
   return {
     id: hl.id,

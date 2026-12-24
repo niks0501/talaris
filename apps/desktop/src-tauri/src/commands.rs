@@ -24,6 +24,7 @@ use talaris_core::recording::{
     RecordingStatus, STATE_FILE, list_input_devices as core_list_input_devices, recover_job,
     test_input_device,
 };
+use talaris_core::second_listen::SecondListenWindowStatus;
 use talaris_core::speaker::{
     Diarizer, SherpaOnnxDiarizer, apply_speaker_guess, has_guessed_speakers, speaker_samples,
     swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
@@ -353,7 +354,7 @@ pub struct AppState {
     pub passage: Mutex<Option<PassagePlay>>,
     /// The passage last played to its end, to time the student's answer.
     pub heard_at: Mutex<Option<(String, usize, usize, Instant)>>,
-    pub removed: Mutex<Vec<RemovedQuote>>,
+    pub removed: Mutex<Option<RemovedQuote>>,
     pub desktop_glass: Mutex<Option<DesktopGlassController>>,
     pub last_error: Mutex<Option<String>>,
     pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
@@ -432,7 +433,7 @@ impl AppState {
             playback: Mutex::new(None),
             passage: Mutex::new(None),
             heard_at: Mutex::new(None),
-            removed: Mutex::new(Vec::new()),
+            removed: Mutex::new(None),
             desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup_error),
             bundled_check: Mutex::new(None),
@@ -1447,6 +1448,9 @@ fn build_job_detail_with_words(
     let mut applied_word_matches = Vec::new();
     let mut speakers_guessed = false;
     let mut samples_dto = BTreeMap::new();
+    let mut second_listen = talaris_core::second_listen::load_second_listen(&dir)
+        .ok()
+        .flatten();
 
     if has_raw_transcript {
         let review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -1543,6 +1547,11 @@ fn build_job_detail_with_words(
             });
         }
         speakers_guessed = has_guessed_speakers(&review);
+        for window in second_listen.iter_mut().flat_map(|s| &mut s.windows) {
+            if window.status == SecondListenWindowStatus::Done {
+                *window = window.against(&review);
+            }
+        }
         for (k, v) in speaker_samples(&review) {
             samples_dto.insert(
                 k,
@@ -1646,9 +1655,7 @@ fn build_job_detail_with_words(
         last_export_format: manifest.last_export_format,
         word_matches,
         applied_word_matches,
-        second_listen: talaris_core::second_listen::load_second_listen(&dir)
-            .ok()
-            .flatten(),
+        second_listen,
     })
 }
 
@@ -1670,8 +1677,8 @@ pub fn start_second_listen(
     use talaris_core::engine::{Control, Mode, TranscriptionEngine, WhisperCli, whisper_language};
     use talaris_core::models::{LARGE_V3_TURBO_Q5_0, installed_path};
     use talaris_core::second_listen::{
-        ListenProof, SecondListenWindowStatus, group_and_order_windows, load_second_listen,
-        next_pending_window, record_window_result, save_second_listen,
+        ListenProof, group_and_order_windows, load_second_listen, next_pending_window,
+        record_window_result, save_second_listen,
     };
 
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
@@ -2103,14 +2110,15 @@ pub fn move_words(
     job_detail(&state, &j_root, &job_id)
 }
 
-/// A new lock or check says the words match the sound, so it needs the sound
-/// file, however long ago the words were heard.
-fn require_sound(job_dir: &Path) -> Result<(), String> {
-    if job_dir.join(AUDIO_FILE).is_file() {
-        Ok(())
-    } else {
-        Err("The sound for this passage is missing.".into())
-    }
+/// A new lock or check says the words match the sound, so the file there now
+/// must still hold them, however long ago they were heard.
+fn require_sound(review: &Review, job_dir: &Path, first: usize, last: usize) -> Result<(), String> {
+    let total = wav_len(&job_dir.join(AUDIO_FILE))
+        .map_err(|_| "The sound for this passage is missing.".to_string())?;
+    review
+        .passage_window(first, last, samples_to_ms(total))
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// Quotes `first..=last`. Without the sound file the quote waits unlocked.
@@ -2126,7 +2134,7 @@ fn quote_passage(
         .map_err(|e| e.to_string())?;
     if lock {
         lock_quote(review, job_dir, index, true)?;
-    } else if require_sound(job_dir).is_err() {
+    } else if require_sound(review, job_dir, first, last).is_err() {
         review.highlights[index].checked = false;
     }
     Ok(())
@@ -2138,8 +2146,8 @@ fn lock_quote(
     index: usize,
     checked: bool,
 ) -> Result<(), String> {
-    if checked {
-        require_sound(job_dir)?;
+    if checked && let Some(quote) = review.highlights.get(index) {
+        require_sound(review, job_dir, quote.first, quote.last)?;
     }
     review
         .set_checked(index, checked)
@@ -2153,7 +2161,7 @@ fn check_and_lock(
     first: usize,
     last: usize,
 ) -> Result<(), String> {
-    require_sound(job_dir)?;
+    require_sound(review, job_dir, first, last)?;
     review.add_check(first, last).map_err(|e| e.to_string())?;
     let inside: Vec<usize> = review
         .highlights
@@ -2168,7 +2176,7 @@ fn check_and_lock(
     Ok(())
 }
 
-/// A quote taken out while the app has been open, kept so that Undo puts back
+/// The quote last taken out, kept so that its Undo puts back
 /// what was really there, lock included, and nothing a caller made up.
 pub struct RemovedQuote {
     job_id: String,
@@ -2176,12 +2184,7 @@ pub struct RemovedQuote {
     text: String,
 }
 
-fn remove_quote(
-    removed: &mut Vec<RemovedQuote>,
-    review: &mut Review,
-    job_id: &str,
-    index: usize,
-) -> Result<(), String> {
+fn remove_quote(review: &mut Review, job_id: &str, index: usize) -> Result<RemovedQuote, String> {
     let highlight = review.remove_highlight(index).map_err(|e| e.to_string())?;
     let text = talaris_core::transcript::join(
         review
@@ -2189,26 +2192,23 @@ fn remove_quote(
             .get(highlight.first..=highlight.last)
             .unwrap_or_default(),
     );
-    removed.push(RemovedQuote {
+    Ok(RemovedQuote {
         job_id: job_id.into(),
         highlight,
         text,
-    });
-    Ok(())
+    })
 }
 
 fn restore_quote(
-    removed: &mut Vec<RemovedQuote>,
+    removed: Option<&RemovedQuote>,
     review: &mut Review,
     job_id: &str,
     index: usize,
     id: &str,
 ) -> Result<(), String> {
-    let at = removed
-        .iter()
-        .rposition(|r| r.job_id == job_id && r.highlight.id == id)
+    let was = removed
+        .filter(|r| r.job_id == job_id && r.highlight.id == id)
         .ok_or_else(|| "that quote was not taken out here".to_string())?;
-    let was = &removed[at];
     let unchanged = review
         .words
         .get(was.highlight.first..=was.highlight.last)
@@ -2218,9 +2218,7 @@ fn restore_quote(
     }
     review
         .restore_highlight(index, was.highlight.clone())
-        .map_err(|e| e.to_string())?;
-    removed.remove(at);
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2311,13 +2309,9 @@ pub fn remove_highlight(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    remove_quote(
-        &mut state.removed.lock().unwrap_or_else(|e| e.into_inner()),
-        &mut review,
-        &job_id,
-        index,
-    )?;
+    let taken = remove_quote(&mut review, &job_id, index)?;
     review.save(&dir).map_err(|e| e.to_string())?;
+    *state.removed.lock().unwrap_or_else(|e| e.into_inner()) = Some(taken);
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
     job_detail(&state, &j_root, &job_id)
@@ -2335,14 +2329,12 @@ pub fn restore_highlight(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    restore_quote(
-        &mut state.removed.lock().unwrap_or_else(|e| e.into_inner()),
-        &mut review,
-        &job_id,
-        index,
-        &id,
-    )?;
+    let mut removed = state.removed.lock().unwrap_or_else(|e| e.into_inner());
+    restore_quote(removed.as_ref(), &mut review, &job_id, index, &id)?;
     review.save(&dir).map_err(|e| e.to_string())?;
+    // Spent only once the quote is back on disk, so a failed save can be tried again.
+    *removed = None;
+    drop(removed);
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
     job_detail(&state, &j_root, &job_id)
@@ -3377,6 +3369,11 @@ pub fn delete_job(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     storage::delete_job(&j_root, &job_id)?;
     state
+        .removed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_if(|r| r.job_id == job_id);
+    state
         .queue
         .detach_deleted(&job_id, j_root, notify_cb(app.clone()));
     state.emit_job_changed(&app, &job_id);
@@ -3637,6 +3634,7 @@ pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use talaris_core::audio::write_wav;
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.
     #[test]
@@ -3864,7 +3862,7 @@ mod tests {
         };
         review.mark_heard(0, 1).unwrap();
         if sound {
-            fs::write(dir.join(AUDIO_FILE), b"sound").unwrap();
+            write_wav(&dir.join(AUDIO_FILE), &vec![0; 16_000 * 4]).unwrap();
         }
         review
     }
@@ -3882,7 +3880,18 @@ mod tests {
         assert!(check_and_lock(&mut review, tmp.path(), 0, 1).is_err());
         assert!(quote_passage(&mut review, tmp.path(), 0, 0, true).is_err());
 
-        fs::write(tmp.path().join(AUDIO_FILE), b"sound").unwrap();
+        let wav = tmp.path().join(AUDIO_FILE);
+        for unfit in [None, Some(0)] {
+            match unfit {
+                // Not a sound file at all, then one that ends before the words.
+                None => fs::write(&wav, b"sound").unwrap(),
+                Some(samples) => write_wav(&wav, &vec![0; samples]).unwrap(),
+            }
+            assert!(lock_quote(&mut review, tmp.path(), 0, true).is_err());
+            assert!(check_and_lock(&mut review, tmp.path(), 0, 1).is_err());
+            assert!(quote_passage(&mut review, tmp.path(), 0, 0, true).is_err());
+        }
+        write_wav(&wav, &vec![0; 16_000 * 4]).unwrap();
         check_and_lock(&mut review, tmp.path(), 0, 1).unwrap();
         assert!(review.highlights[0].checked);
     }
@@ -3895,18 +3904,17 @@ mod tests {
         let mut review = heard_job(tmp.path(), true);
         quote_passage(&mut review, tmp.path(), 0, 1, true).unwrap();
         let id = review.highlights[0].id.clone();
-        let mut removed = Vec::new();
-
-        assert!(restore_quote(&mut removed, &mut review, "a", 0, "made-up").is_err());
-        remove_quote(&mut removed, &mut review, "a", 0).unwrap();
-        assert!(restore_quote(&mut removed, &mut review, "b", 0, &id).is_err());
+        assert!(restore_quote(None, &mut review, "a", 0, &id).is_err());
+        let taken = remove_quote(&mut review, "a", 0).unwrap();
+        assert!(restore_quote(Some(&taken), &mut review, "a", 0, "made-up").is_err());
+        assert!(restore_quote(Some(&taken), &mut review, "b", 0, &id).is_err());
 
         review.replace_words(0, 0, "Mura").unwrap();
-        assert!(restore_quote(&mut removed, &mut review, "a", 0, &id).is_err());
+        assert!(restore_quote(Some(&taken), &mut review, "a", 0, &id).is_err());
         review.undo_fix(0).unwrap();
 
-        restore_quote(&mut removed, &mut review, "a", 0, &id).unwrap();
+        restore_quote(Some(&taken), &mut review, "a", 0, &id).unwrap();
         assert!(review.highlights[0].checked);
-        assert!(restore_quote(&mut removed, &mut review, "a", 0, &id).is_err());
+        assert!(restore_quote(Some(&taken), &mut review, "a", 0, &id).is_err());
     }
 }

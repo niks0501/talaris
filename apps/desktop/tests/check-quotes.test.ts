@@ -6,6 +6,7 @@ import {
   clampSelectionToSameSpeaker,
   firstUnclearRangeInTurn,
   layoutPins,
+  passageInHand,
   nextInQueue,
   queueTimeText,
   replayWindowMs,
@@ -307,7 +308,10 @@ test("The margin card says where a passage stands", () => {
 // Intent: a finish card once no quote or mark is left, with one filled button.
 test("The finish card counts quotes and corrected words and offers the next interview", () => {
   const locked = { ...makeDetail().highlights[0], checked: true, heard: true };
+  // "tapos" was typed over "top".
+  const words = makeDetail().words!.map((w) => (w.index === 3 ? { ...w, text: "tapos", fixed: true } : w));
   const detail = makeDetail({
+    words,
     highlights: [locked],
     queue: [makeDetail().queue![1]],
     heard: [{ first: 2, last: 5 }],
@@ -329,6 +333,14 @@ test("The finish card counts quotes and corrected words and offers the next inte
   const kept = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, heard: [] } }));
   assert.match(kept, /The quote from this interview is ready/);
   assert.doesNotMatch(kept, /You heard/);
+
+  // Overlapping quotes count each word once; a fix outside them counts nowhere.
+  const marked = words.map((w) =>
+    w.index === 4 ? { ...w, text: "[unclear]" } : w.index === 6 ? { ...w, fixed: true } : w,
+  );
+  const both = [{ ...locked, first: 2, last: 4 }, { ...locked, index: 1, id: "q-2", first: 3, last: 5 }];
+  const counted = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, words: marked, highlights: both } }));
+  assert.match(counted, /You corrected 1 word\. 1 word stays as \[unclear\]\./);
 
   const nothing = renderReviewHtml(snapshot, makeUi({ detail: makeDetail({ highlights: [], queue: [] }) }));
   assert.match(nothing, /Nothing left to check/);
@@ -473,13 +485,11 @@ test("A second listen over two lines is answered line by line", () => {
   assert.deepEqual(cantTellWords(detail, window, 1), [3]);
   assert.deepEqual(cantTellWords(detail, window, 2), [7]);
 
-  // Line one told as [unclear]: line two still waits for its own answer.
-  const words = detail.words!.map((w) => (w.index === 3 ? { ...w, text: "[unclear]" } : w));
-  assert.equal(openChoice({ ...detail, words }, 1), null);
-  assert.equal(openChoice({ ...detail, words }, 2)?.id, 1);
-  // An [unclear] elsewhere answers nothing.
-  const other = detail.words!.map((w) => (w.index === 5 ? { ...w, text: "[unclear]" } : w));
-  assert.equal(openChoice({ ...detail, words: other }, 1)?.id, 1);
+  // Line one answered: line two still waits for its own answer.
+  const answered = { ...window, diffs: [{ ...window.diffs[0], same: true, answered: true }, ...window.diffs.slice(1)] };
+  const after = makeDetail({ second_listen: { windows: [answered] } as unknown as JobDetailDto["second_listen"] });
+  assert.equal(openChoice(after, 1), null);
+  assert.equal(openChoice(after, 2)?.id, 1);
 
   // Words only the second listen heard give Can't tell nothing to write over.
   const added = { ...window, diffs: [diff(null, "", "so")] };
@@ -511,9 +521,26 @@ test("Not words, spoken numbers and overlong names are not offered", () => {
   assert.equal(offer("couldn\u2019t"), null);
   assert.equal(offer("Wouldn't"), null);
   assert.equal(offer("kinse"), null);
+  assert.equal(offer("beinte"), null);
+  assert.equal(offer("ayoko"), null);
   assert.equal(offer("mil"), null);
   assert.equal(offer("a".repeat(61)), null);
   assert.equal(offer("a".repeat(60)), "a".repeat(60));
+});
+
+// Intent: reopening lands on the first waiting quote as spoken, however late it
+// was saved.
+test("Two open quotes on one line are taken in spoken order", () => {
+  const quote = makeDetail().highlights[0];
+  const detail = makeDetail({
+    highlights: [{ ...quote, first: 4, last: 5 }, { ...quote, index: 1, id: "q-2", first: 2, last: 3 }],
+    queue: [
+      { turn_index: 1, first: 2, last: 3, start_ms: 10_000, end_ms: 10_800, kind: "quote" },
+      { turn_index: 1, first: 4, last: 5, start_ms: 10_800, end_ms: 12_000, kind: "quote" },
+    ],
+  });
+  const held = passageInHand(detail, 1)!;
+  assert.deepEqual([held.first, held.last], [2, 3]);
 });
 
 // Intent: a pin's name says whether its passage is a locked quote or only checked.

@@ -94,14 +94,15 @@ impl Review {
     pub fn passage_window(&self, first: usize, last: usize, total_ms: u64) -> Result<Window> {
         let passage = self.passage(first, last)?;
         // The recognizer may time a last word a little past the file.
-        if passage.start_ms >= total_ms || passage.end_ms > total_ms + 1_000 {
+        let end_ms = passage.end_ms.min(total_ms);
+        if passage.start_ms >= end_ms || passage.end_ms > total_ms + 1_000 {
             return Err(Error::Invalid(
                 "The sound for this passage is missing.".into(),
             ));
         }
         Ok(Window {
             start_ms: passage.start_ms.saturating_sub(500),
-            end_ms: passage.end_ms.min(total_ms),
+            end_ms,
         })
     }
 

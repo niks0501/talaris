@@ -63,6 +63,9 @@ pub struct WordDiff {
     pub second_text: String,
     pub same: bool,
     pub first_word_index: Option<usize>,
+    /// A difference that a later edit settled, set only by `SecondListenWindow::against`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -109,6 +112,142 @@ pub struct SecondListenState {
     pub second_proof: Option<ListenProof>,
     #[serde(default)]
     pub windows: Vec<SecondListenWindow>,
+}
+
+impl SecondListenWindow {
+    /// The window as the transcript reads now, for showing and for choosing.
+    /// Edits move word indices, so the words are found by the window's sound.
+    /// A difference whose first reading is no longer there has been answered
+    /// by that edit, and is marked the same so no choice writes over it.
+    pub fn against(&self, review: &Review) -> Self {
+        let mut now = self.clone();
+        let heard: Vec<String> = self
+            .first_text
+            .split_whitespace()
+            .map(normalize_token)
+            .collect();
+        let region: Vec<usize> = (0..review.words.len())
+            .filter(|&i| {
+                let w = &review.words[i];
+                w.end_ms > self.start_ms && w.start_ms < self.end_ms
+            })
+            .collect();
+        let at = locate(&heard, &region, review, self.first_word);
+        let (Some(&from), Some(&to)) =
+            (at.iter().flatten().next(), at.iter().flatten().next_back())
+        else {
+            for diff in &mut now.diffs {
+                diff.answered = !diff.same;
+                diff.same = true;
+            }
+            return now;
+        };
+        let untouched = at.iter().all(Option::is_some) && to - from + 1 == heard.len();
+
+        let mut token = 0;
+        let mut after: Option<usize> = None;
+        let mut replaced: Vec<(usize, &str)> = Vec::new();
+        let mut inserted: Vec<(Option<usize>, &str)> = Vec::new();
+        for (diff, read) in now.diffs.iter_mut().zip(&self.diffs) {
+            if read.first_text.is_empty() {
+                // A word only the second listen heard is answered once it is there.
+                let next = review.words.get(after.map_or(from, |i| i + 1));
+                diff.answered = next.is_some_and(|w| {
+                    normalize_token(&w.text) == normalize_token(&read.second_text)
+                });
+                diff.same |= diff.answered;
+                if !diff.same {
+                    inserted.push((after, &read.second_text));
+                }
+                continue;
+            }
+            let found = at.get(token).copied().flatten();
+            token += 1;
+            // An edited word stands after the last one still found, which keeps
+            // its answer on the line it was given on.
+            diff.first_word_index = found.or(Some(after.map_or(from, |i| (i + 1).min(to))));
+            after = found.or(after);
+            match found {
+                Some(i) if !read.same => replaced.push((i, &read.second_text)),
+                Some(_) => {}
+                None => {
+                    diff.answered = !read.same;
+                    diff.same = true;
+                }
+            }
+        }
+
+        now.first_word = from;
+        now.last_word = to;
+        now.turn_indices = review
+            .turns()
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.first <= to && t.first + t.words.len() > from)
+            .map(|(i, _)| i)
+            .collect();
+        if !untouched {
+            let added = |anchor: Option<usize>| {
+                inserted
+                    .iter()
+                    .filter(move |(a, _)| *a == anchor)
+                    .map(|(_, text)| *text)
+            };
+            let mut merged: Vec<&str> = added(None).collect();
+            for (i, word) in review.words.iter().enumerate().take(to + 1).skip(from) {
+                match replaced.iter().find(|(at, _)| *at == i) {
+                    Some((_, text)) => merged.extend(text.split_whitespace()),
+                    None => merged.push(&word.text),
+                }
+                merged.extend(added(Some(i)));
+            }
+            now.first_text = crate::transcript::join(&review.words[from..=to]);
+            now.second_text = self.second_text.as_ref().map(|_| merged.join(" "));
+        }
+        now
+    }
+}
+
+/// Where each word of the first listen stands now: an unbroken run where one is
+/// left, else the longest matching sequence.
+fn locate(said: &[String], region: &[usize], review: &Review, near: usize) -> Vec<Option<usize>> {
+    let here: Vec<String> = region
+        .iter()
+        .map(|&i| normalize_token(&review.words[i].text))
+        .collect();
+    let (n, m) = (said.len(), here.len());
+    if n > 0 && n <= m {
+        let run = (0..=m - n)
+            .filter(|&s| here[s..s + n] == said[..])
+            .min_by_key(|&s| region[s].abs_diff(near));
+        if let Some(s) = run {
+            return region[s..s + n].iter().map(|&i| Some(i)).collect();
+        }
+    }
+    let mut common = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            common[i][j] = if said[i] == here[j] {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let mut at = vec![None; n];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if said[i] == here[j] {
+            at[i] = Some(region[j]);
+            i += 1;
+            j += 1;
+        } else if common[i + 1][j] >= common[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    at
 }
 
 /// Normalizes a token for comparison by lowercasing and stripping surrounding
@@ -306,6 +445,7 @@ pub fn compare_texts(
                     second_text: raw_b[j - 1].to_string(),
                     same,
                     first_word_index: Some(first_word_offset + i - 1),
+                    answered: false,
                 });
                 i -= 1;
                 j -= 1;
@@ -319,6 +459,7 @@ pub fn compare_texts(
                 second_text: String::new(),
                 same: false,
                 first_word_index: Some(first_word_offset + i - 1),
+                answered: false,
             });
             i -= 1;
         } else {
@@ -328,6 +469,7 @@ pub fn compare_texts(
                 second_text: raw_b[j - 1].to_string(),
                 same: false,
                 first_word_index: None,
+                answered: false,
             });
             j -= 1;
         }
@@ -384,7 +526,8 @@ pub fn next_pending_window(state: &SecondListenState) -> Option<usize> {
 /// Applies the student's choice for a window.
 /// - Requires that the chosen side was heard first (`heard_first` or `heard_second`).
 /// - Choosing `First` leaves the transcript untouched and keeps the first text.
-/// - Choosing `Second` uses `Review::replace_words`, keeps the first text in
+/// - Choosing `Second` writes it over the words still as first heard (see
+///   `SecondListenWindow::against`) through `Review::replace_words`, keeps the first text in
 ///   `Fix::was` (preserving word times on unchanged words), and clears `heard` on
 ///   any overlapping highlight so the student hears again before locking.
 pub fn apply_second_listen_choice(
@@ -415,17 +558,22 @@ pub fn apply_second_listen_choice(
                     "hear the second listen before choosing it".into(),
                 ));
             }
-            let second_text = win
+            let now = win.against(review);
+            let second_text = now
                 .second_text
                 .clone()
                 .ok_or_else(|| Error::Invalid("second listen text is not ready yet".into()))?;
             if second_text.trim().is_empty() {
                 return Err(Error::Invalid("second listen text is empty".into()));
             }
-            let added_fixes = review.replace_words(win.first_word, win.last_word, &second_text)?;
+            let added_fixes = if now.diffs.iter().all(|d| d.same) {
+                Vec::new()
+            } else {
+                review.replace_words(now.first_word, now.last_word, &second_text)?
+            };
             // Require hearing again before Lock on any overlapping quote.
             for hl in &mut review.highlights {
-                if hl.first <= win.last_word && hl.last >= win.first_word {
+                if hl.first <= now.last_word && hl.last >= now.first_word {
                     hl.heard = false;
                 }
             }
@@ -464,6 +612,65 @@ mod tests {
             speaker_unsure: false,
             p,
         }
+    }
+
+    /// Intent: a second listen's choice covers only what the student has not
+    /// answered, wherever edits have since moved its words.
+    #[test]
+    fn a_choice_follows_moved_words_and_keeps_earlier_answers() {
+        let text = ["Kasi", "sobrang", "mahal", "ng", "pamasahe", "doon"];
+        let mut review = Review {
+            words: text
+                .iter()
+                .zip(0..)
+                .map(|(t, i)| w(t, 2_000 + i * 500, 2_400 + i * 500, 0, None))
+                .collect(),
+            ..Review::default()
+        };
+        let mut window = SecondListenWindow {
+            id: 0,
+            start_ms: 1_000,
+            end_ms: 6_000,
+            turn_indices: vec![0],
+            has_live_mark: false,
+            min_score: None,
+            first_word: 0,
+            last_word: 5,
+            status: SecondListenWindowStatus::Done,
+            first_text: text.join(" "),
+            second_text: Some("Kasi sobrang mura ng pamasahe dito".into()),
+            diffs: Vec::new(),
+            outcome: None,
+            decision: SecondListenDecision::None,
+            heard_first: true,
+            heard_second: true,
+            error: None,
+        };
+        window.diffs = compare_texts(&window.first_text, "Kasi sobrang mura ng pamasahe dito", 0).1;
+
+        // A word typed in front moves every index; one disagreement is told.
+        review.replace_words(0, 0, "Ay Kasi").unwrap();
+        review.replace_words(3, 3, "[unclear]").unwrap();
+        let now = window.against(&review);
+        assert_eq!((now.first_word, now.last_word), (1, 6));
+        let waiting: Vec<_> = now
+            .diffs
+            .iter()
+            .filter(|d| !d.same)
+            .map(|d| (d.first_word_index, d.second_text.as_str()))
+            .collect();
+        assert_eq!(waiting, [(Some(6), "dito")]);
+
+        let mut state = SecondListenState {
+            windows: vec![window],
+            ..SecondListenState::default()
+        };
+        apply_second_listen_choice(&mut review, &mut state, 0, SecondListenDecision::Second)
+            .unwrap();
+        assert_eq!(
+            crate::transcript::join(&review.words),
+            "Ay Kasi sobrang [unclear] ng pamasahe dito"
+        );
     }
 
     /// Intent: TALA-28 part 4 grouping merges nearby key moments into windows

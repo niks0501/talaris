@@ -44,7 +44,6 @@ pub struct JobSummaryDto {
     /// Open quotes and marks: what finishing still needs.
     pub to_check: usize,
     pub to_check_sound_ms: u64,
-    /// Hard-to-hear spots, which finishing does not need.
     pub resume_word: Option<usize>,
     pub last_export_format: Option<ExportFormat>,
     pub queued: bool,

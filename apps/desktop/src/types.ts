@@ -114,7 +114,6 @@ export interface JobSummaryDto {
   /** Open quotes and marked moments, which the finish waits for. */
   to_check?: number;
   to_check_sound_ms?: number;
-  /** Hard-to-hear spots, which are offered but never required. */
   total_key_moments?: number;
   remaining_key_moments?: number;
   resume_word?: number | null;
@@ -396,6 +395,8 @@ export interface WordDiffDto {
   second_text: string;
   same: boolean;
   first_word_index: number | null;
+  /** A difference a later edit settled. */
+  answered?: boolean;
 }
 
 export interface SecondListenWindowDto {

@@ -399,8 +399,9 @@ export function passageInHand(
   const quotes = detail.highlights.filter(inTurn);
   const range =
     (selection && inTurn(selection) ? selection : null) ??
-    quotes.find((h) => !h.checked) ??
+    // The queue is in spoken order; saved quotes are in the order they were made.
     detail.queue?.find((q) => q.turn_index === turnIndex) ??
+    quotes.find((h) => !h.checked) ??
     quotes[0];
   return passageFor(detail, turn, range?.first ?? turn.first_word, range?.last ?? turn.last_word);
 }
@@ -467,11 +468,14 @@ export function cantTellWords(detail: JobDetailDto, win: ListenWindow, turnIndex
 
 /** A second listen still waiting for the student to pick a word. */
 export function openChoice(detail: JobDetailDto, turnIndex: number) {
-  const words = detail.words ?? [];
-  // Answered by Can't tell only when every difference shown here reads [unclear].
-  const cantBeTold = (win: ListenWindow) => {
-    const shown = shownDiffs(detail, win, turnIndex).filter((d) => d.first_word_index != null);
-    return shown.length > 0 && shown.every((d) => words[d.first_word_index!]?.text.includes("[unclear]"));
+  // A line whose own differences are all answered waits for nothing, though
+  // the same second listen may still wait on the next line.
+  const turn = detail.turns.find((t) => t.index === turnIndex);
+  const waits = (win: ListenWindow) => {
+    const differ = win.diffs.filter((d) => !d.same || d.answered);
+    const own = differ.filter((d) => inTurnWord(turn, d.first_word_index));
+    const here = own.length > 0 ? own : differ;
+    return here.length === 0 || here.some((d) => !d.same);
   };
   return (
     detail.second_listen?.windows.find(
@@ -481,7 +485,7 @@ export function openChoice(detail: JobDetailDto, turnIndex: number) {
         w.outcome !== "agree" &&
         w.decision === "none" &&
         w.turn_indices.includes(turnIndex) &&
-        !cantBeTold(w),
+        waits(w),
     ) ?? null
   );
 }
@@ -490,7 +494,7 @@ export function openChoice(detail: JobDetailDto, turnIndex: number) {
 // by ear each time, never a name to teach the recognizer.
 const NOT_WORDS = new Set([
   "not", "no", "never", "none", "cannot",
-  "hindi", "di", "'di", "wala", "walang", "huwag", "wag", "ayaw", "dili", "walay",
+  "hindi", "di", "'di", "wala", "walang", "huwag", "wag", "ayaw", "ayoko", "ayokong", "dili", "walay",
 ]);
 
 // A spelled-out number is a number too.
@@ -501,7 +505,7 @@ const NUMBER_WORDS = new Set(
     "isa dalawa tatlo apat lima anim pito walo siyam sampu labing-isa dalawampu tatlumpu apatnapu limampu animnapu pitumpu walumpu siyamnapu " +
     "daan libo milyon bente trenta kwarenta singkwenta sisenta sitenta otsenta nobenta " +
     "uno dos tres kwatro singko sais siyete otso nuwebe dies onse dose trese katorse kinse " +
-    "disisais disisiyete disiotso disinuwebe siyento mil milyones"
+    "disisais disisiyete disiotso disinuwebe siyento mil milyones beinte"
   ).split(" "),
 );
 const isNumber = (word: string) => /\p{N}/u.test(word) || word.toLowerCase().split("-").some((part) => NUMBER_WORDS.has(part));

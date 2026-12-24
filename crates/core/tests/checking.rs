@@ -216,6 +216,11 @@ fn a_passage_the_recording_does_not_reach_is_not_played() {
     // Only the half second before the words is on the recording.
     assert!(review.passage_window(first, last, starts).is_err());
     assert!(review.passage_window(first, last, ends - 1_001).is_err());
+
+    // The engine may give a word no length, which leaves nothing of it to hear.
+    let mut review = review;
+    review.words[first].end_ms = starts;
+    assert!(review.passage_window(first, first, ends).is_err());
 }
 
 /// Intent: a locked quote says who spoke, so quoting checked words nobody has

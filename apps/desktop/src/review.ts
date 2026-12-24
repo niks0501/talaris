@@ -898,6 +898,7 @@ async function soundsRight(): Promise<void> {
   if (locks.length > 0) showToast({ message: "Quote locked.", iconName: "lock" });
   // With no quote or mark left, stay: the finish card says so.
   if (!ui.checkingSpots && !(ui.detail.queue ?? []).some((q) => q.kind !== "spot")) {
+    ui.selectedWordRange = { first: p.first, last: p.last };
     // The card is at the top and the passage may be far down, so point to it.
     if (item && item.kind !== "spot") {
       showToast({
@@ -971,7 +972,7 @@ async function quotePassage(): Promise<void> {
         highlights: [
           ...detail.highlights,
           {
-            index: detail.highlights.length,
+            index: Math.max(-1, ...detail.highlights.map((h) => h.index)) + 1,
             first: p.first,
             last: p.last,
             checked: locked,
@@ -1057,7 +1058,8 @@ async function undoFixes(jobId: string, indexes: number[]): Promise<void> {
 
 /** 3: neither reading of a second listen can be told apart. */
 async function cantTell(turnIndex: number | null = ui.selectedTurnIndex): Promise<void> {
-  if (!ui.detail || turnIndex === null) return;
+  // Writing a reading now would close the editor over what is typed in it.
+  if (!ui.detail || turnIndex === null || ui.fixTurnIndex != null) return;
   const win = openChoice(ui.detail, turnIndex);
   if (!win || win.outcome !== "diff") return;
   if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
@@ -1121,6 +1123,7 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
       return;
     }
     ui.isPractice = false;
+    const opening = ui.view !== "detail" || ui.selectedJobId !== jobId;
     if (ui.selectedJobId !== jobId) {
       ui.selectedAiHighlights.clear();
       invalidateAiPreview("Choose checked quotes, then update the preview.");
@@ -1168,7 +1171,9 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     }
     // Opening with something waiting lands on it too, whichever way it was opened.
     const waiting = detail.queue?.find((q) => q.kind !== "spot");
-    if (!jumpToResume && waiting && ui.selectedTurnIndex === null) {
+    if (waiting && (opening || ui.selectedTurnIndex === null)) {
+      ui.showMarkedOnly = false;
+      ui.selectedWordRange = null;
       ui.selectedTurnIndex = waiting.turn_index;
       await refreshSuggestionsForTurn(waiting.turn_index);
     }
@@ -2423,9 +2428,19 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const prevSpeaker = turn.speaker;
     const jobId = ui.detail.job_id;
     ui.menu = null;
+    // A new speaker can join turns together, which renumbers them, so the
+    // words in hand are found again.
+    const held = passageInHand(ui.detail, turnIdx, ui.selectedWordRange)!;
+    const assign = async (name: string | null) => {
+      ui.detail = await api.assignSpeaker(jobId, turn.first_word, turn.last_word, name);
+      const now = ui.detail.turns.find((t) => held.first >= t.first_word && held.first <= t.last_word);
+      ui.selectedTurnIndex = now?.index ?? null;
+      ui.selectedWordRange = { first: held.first, last: held.last };
+      ui.askingWhoForTurn = null;
+    };
     try {
       invalidateAiPreview();
-      ui.detail = await api.assignSpeaker(jobId, turn.first_word, turn.last_word, speaker);
+      await assign(speaker);
       showToast(
         {
           message: `Speaker changed to ${speaker ?? "Unlabelled"}.`,
@@ -2435,7 +2450,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
         },
         async () => {
           invalidateAiPreview();
-          ui.detail = await api.assignSpeaker(jobId, turn.first_word, turn.last_word, prevSpeaker);
+          await assign(prevSpeaker);
           clearToast();
           render();
         },
