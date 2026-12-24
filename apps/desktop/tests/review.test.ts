@@ -539,3 +539,38 @@ test("Who is speaking screen shows guessed voices with Hear and Swap, and falls 
   assert.doesNotMatch(fallbackHtml, /Swap the voices/);
   assert.doesNotMatch(fallbackHtml, /error|failed/i);
 });
+
+// Intent: TALA-58, a person picks the words of a name in a quote to hide or show.
+test("Hide a name turns the quote's words into buttons, and only while it is on", () => {
+  const words = ["The", "water", "[name]", "knows"].map((text, i) => ({
+    index: 17 + i,
+    text,
+    start_ms: 9_000 + i * 500,
+    end_ms: 9_400 + i * 500,
+    speaker: "Participant 1",
+    p: 0.9,
+    hidden: text === "[name]",
+    unclear: false,
+    fixed: false,
+    swapped_by_talaris: false,
+  }));
+  const detail = sampleDetail({ words });
+  const render = (overrides: Partial<ReviewUiState>) =>
+    renderReviewHtml(
+      sampleSnapshot(),
+      baseUi({ view: "detail", selectedJobId: "int-market-02", detail, selectedTurnIndex: 1, ...overrides }),
+    );
+
+  const off = render({});
+  assert.match(off, /data-action="toggle-hiding" data-turn-index="1" aria-pressed="false"/);
+  assert.doesNotMatch(off, /toggle-hidden-word/);
+
+  const on = render({ hidingTurn: 1 });
+  assert.match(on, /data-action="toggle-hidden-word" data-word-index="18"[^>]*data-highlight-index="0" aria-pressed="false">water</);
+  assert.match(on, /data-word-index="19"[^>]*aria-pressed="true">\[name\]</);
+  assert.match(on, /Press a word to hide it in saved files and clips/);
+  // The words are buttons, so their line stops being one.
+  assert.match(on, /role="group" aria-label="Words to hide" data-turn-index="1"/);
+
+  assert.doesNotMatch(render({ hidingTurn: 1, isPractice: true }), /toggle-hiding/);
+});

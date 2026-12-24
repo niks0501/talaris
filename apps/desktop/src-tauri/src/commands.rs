@@ -2303,18 +2303,8 @@ pub fn toggle_hidden_word(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let hl = review
-        .highlights
-        .get(index)
-        .ok_or_else(|| "that quote is no longer in the transcript".to_string())?;
-    let mut hidden = hl.hidden.clone();
-    if let Some(pos) = hidden.iter().position(|&w| w == word_index) {
-        hidden.remove(pos);
-    } else {
-        hidden.push(word_index);
-    }
     review
-        .set_hidden(index, hidden)
+        .toggle_hidden(index, word_index)
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);

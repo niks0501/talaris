@@ -2535,6 +2535,10 @@ mark {
   align-items: center;
 }
 
+.rev-margin-actions .btn[aria-pressed="true"] {
+  background: var(--fill);
+}
+
 .rev-toast {
   position: absolute;
   left: 50%;
@@ -3036,6 +3040,27 @@ mark {
   background: color-mix(in srgb, var(--selected) 20%, transparent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+button.rev-word {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  outline: 1px solid var(--line);
+  outline-offset: 1px;
+}
+
+button.rev-word:hover {
+  outline-color: var(--selected);
+}
+
+button.rev-word:focus-visible {
+  outline: 2px solid var(--selected);
 }
 
 .rev-word.is-hidden {

@@ -891,6 +891,27 @@ impl Review {
         Ok(())
     }
 
+    /// Hides `word` under the quote at `highlight`, or shows it again. Showing
+    /// clears it from every quote, since any one of them would keep it masked.
+    pub fn toggle_hidden(&mut self, highlight: usize, word: usize) -> Result<()> {
+        if self.is_hidden(word) {
+            for quote in &mut self.highlights {
+                quote.hidden.retain(|&i| i != word);
+            }
+            return Ok(());
+        }
+        let quote = self
+            .highlights
+            .get(highlight)
+            .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+        if !(quote.first..=quote.last).contains(&word) {
+            return Err(Error::Invalid("that word is not in this quote".into()));
+        }
+        let mut hidden = quote.hidden.clone();
+        hidden.push(word);
+        self.set_hidden(highlight, hidden)
+    }
+
     pub fn set_last_word(&mut self, word_index: Option<usize>) -> Result<()> {
         if let Some(idx) = word_index
             && idx >= self.words.len()
@@ -949,7 +970,13 @@ impl Review {
             return Err(Error::Invalid("a line cannot be empty".into()));
         }
         let old_words = self.words[first..=last].to_vec();
-        let hunks = diff_hunks(&old_words, &new_texts);
+        // The editor shows a hidden name as `[name]`; left alone, it must match
+        // its word, not overwrite it.
+        let hunks = if new_texts.contains(&MASKED_NAME) {
+            diff_hunks(&self.masked_slice(first, last)?, &new_texts)
+        } else {
+            diff_hunks(&old_words, &new_texts)
+        };
         if hunks.is_empty() {
             return Ok(Vec::new());
         }
@@ -3152,6 +3179,34 @@ mod tests {
         assert_eq!(both.len(), 1);
         r3.undo_fix(both[0]).unwrap();
         assert_eq!(r3.words, orig_r3);
+    }
+
+    /// Intent: pressing a word hides it, pressing again shows it even when two
+    /// quotes held it, and saving the editor's `[name]` keeps the real word.
+    #[test]
+    fn a_hidden_word_toggles_and_survives_the_fix_editor() {
+        let mut review = jfk();
+        let wide = review.add_highlight(0, 4).unwrap();
+        assert!(review.toggle_hidden(wide, 9).is_err());
+        review.toggle_hidden(wide, 2).unwrap();
+        assert_eq!(review.masked_words()[2].text, "[name]");
+
+        review
+            .replace_words(0, 4, "And so, [name] fellow Americans,")
+            .unwrap();
+        assert_eq!(review.words[2].text, "my");
+        assert!(review.fixes.is_empty());
+        review
+            .replace_words(0, 4, "And so, [name] dear Americans,")
+            .unwrap();
+        assert_eq!(review.words[2].text, "my");
+        assert_eq!(review.words[3].text, "dear");
+        assert_eq!(review.masked_words()[2].text, "[name]");
+
+        let narrow = review.add_highlight(1, 2).unwrap();
+        review.set_hidden(narrow, vec![2]).unwrap();
+        review.toggle_hidden(wide, 2).unwrap();
+        assert_eq!(review.masked_words()[2].text, "my");
     }
 
     /// Intent: hidden word indexes are validated, masked_slice renders [name]

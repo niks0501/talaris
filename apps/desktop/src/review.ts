@@ -947,8 +947,10 @@ async function removeQuote(index: number, message: string): Promise<void> {
     invalidateAiPreview();
     ui.detail = await api.removeHighlight(jobId, index);
     syncAiSelection();
+    // Hidden names belong to their quote, so they would otherwise return silently.
+    const shownAgain = saved.hidden?.length ? " Its hidden names are no longer hidden." : "";
     showToast(
-      { message, iconName: "rotate-ccw", actionLabel: "Undo", actionId: "toast-undo" },
+      { message: message + shownAgain, iconName: "rotate-ccw", actionLabel: "Undo", actionId: "toast-undo" },
       async () => {
         invalidateAiPreview();
         ui.detail = await api.restoreHighlight(
@@ -2276,6 +2278,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const idx = Number(el.dataset.turnIndex);
     ui.menu = null;
     ui.hint = undefined;
+    ui.hidingTurn = null;
     landed = false;
     tabReleased = false;
     if (ui.playingTurn != null && ui.playingTurn !== idx) {
@@ -2323,6 +2326,28 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       ui.detail = await api.renameJob(ui.detail.job_id, nextName);
       snapshot = await api.getSnapshot();
       showToast({ message: `Renamed to ${nextName}.`, iconName: "circle-check" });
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
+  if (action === "toggle-hiding") {
+    const turnIdx = Number(el.dataset.turnIndex);
+    ui.hidingTurn = ui.hidingTurn === turnIdx ? null : turnIdx;
+    render();
+    root.querySelector<HTMLElement>('[data-action="toggle-hiding"]')?.focus();
+    return;
+  }
+
+  if (action === "toggle-hidden-word") {
+    if (!ui.detail) return;
+    const word = Number(el.dataset.wordIndex);
+    try {
+      invalidateAiPreview();
+      ui.detail = await api.toggleHiddenWord(ui.detail.job_id, Number(el.dataset.highlightIndex), word);
+      render();
+      root.querySelector<HTMLElement>(`[data-action="toggle-hidden-word"][data-word-index="${word}"]`)?.focus();
     } catch (e) {
       showError(String(e));
     }
@@ -2657,6 +2682,7 @@ root.addEventListener("mouseup", (ev) => {
   const focusWord = wordEl?.dataset.wordIndex !== undefined ? Number(wordEl.dataset.wordIndex) : null;
   const anchor = dragAnchorWord;
   dragAnchorWord = null;
+  if (wordEl?.dataset.action === "toggle-hidden-word") return;
   if (focusWord === null || focusWord === anchor) return;
   const clamped = clampSelectionToSameSpeaker(ui.detail, anchor, focusWord);
   if (clamped) {
@@ -2671,7 +2697,7 @@ root.addEventListener("mouseup", (ev) => {
 
 root.addEventListener("dblclick", (ev) => {
   const wordEl = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".rev-word");
-  if (!wordEl || !ui.detail || !ui.detail.has_audio || !(ui.fixWordsEnabled ?? true)) return;
+  if (!wordEl || wordEl.dataset.action === "toggle-hidden-word" || !ui.detail || !ui.detail.has_audio || !(ui.fixWordsEnabled ?? true)) return;
   const turnIdx = Number(wordEl.dataset.turnIndex);
   const wordIdx = Number(wordEl.dataset.wordIndex);
   if (!Number.isNaN(turnIdx) && !Number.isNaN(wordIdx)) {
@@ -3079,6 +3105,12 @@ document.addEventListener("keydown", (ev) => {
     if (ui.helpOpen) {
       ui.helpOpen = false;
       render();
+      return;
+    }
+    if (ui.hidingTurn != null && ui.hidingTurn === ui.selectedTurnIndex) {
+      ui.hidingTurn = null;
+      render();
+      root.querySelector<HTMLElement>('[data-action="toggle-hiding"]')?.focus();
       return;
     }
     if (ui.selectedTurnIndex !== null) {
