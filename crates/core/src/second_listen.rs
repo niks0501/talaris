@@ -76,6 +76,10 @@ pub struct SecondListenWindow {
     pub min_score: Option<f32>,
     pub first_word: usize,
     pub last_word: usize,
+    /// Where the words first read begin and end, inside the air around them.
+    /// Absent in a window saved before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_ms: Option<(u64, u64)>,
     #[serde(default)]
     pub status: SecondListenWindowStatus,
     pub first_text: String,
@@ -126,6 +130,26 @@ impl SecondListenWindow {
         self.reread(review, masked)
     }
 
+    /// The sound of the words first read, without the air, where other people's
+    /// words may stand.
+    fn read_span(&self, words: &[Word]) -> (u64, u64) {
+        self.read_ms.unwrap_or_else(|| {
+            // Words past the window show that its end is air; without any, it
+            // may be where the recording stopped, inside the last word's air.
+            let air = words.iter().any(|w| w.start_ms >= self.end_ms);
+            let from = match self.start_ms {
+                0 => 0,
+                start => start + WINDOW_AIR_MS,
+            };
+            let to = if air {
+                self.end_ms.saturating_sub(WINDOW_AIR_MS)
+            } else {
+                self.end_ms
+            };
+            (from, to)
+        })
+    }
+
     /// `show` is `review.words` as the readings may print them.
     fn reread(&self, review: &Review, show: &[Word]) -> Self {
         let mut now = self.clone();
@@ -134,14 +158,15 @@ impl SecondListenWindow {
             .split_whitespace()
             .map(normalize_token)
             .collect();
+        let (begins, ends) = self.read_span(&review.words);
         let region: Vec<usize> = (0..review.words.len())
             .filter(|&i| {
                 let w = &review.words[i];
-                w.start_ms >= first_sound(self.start_ms) && w.start_ms < self.end_ms
+                w.start_ms >= begins && w.end_ms <= ends
             })
             .collect();
-        let at = locate(&heard, &region, review, self.start_ms);
-        let (Some(&(from, _)), Some(&(to, _))) =
+        let at = locate(&heard, &region, review, begins);
+        let (Some(&(mut from, _)), Some(&(mut to, _))) =
             (at.iter().flatten().next(), at.iter().flatten().next_back())
         else {
             for diff in &mut now.diffs {
@@ -161,7 +186,8 @@ impl SecondListenWindow {
         };
         let mut token = 0;
         let mut after: Option<usize> = None;
-        let mut claimed: Vec<usize> = Vec::new();
+        // The last word typed for the additions that stand together here.
+        let mut typed_last: Option<usize> = None;
         let mut replaced: Vec<(usize, &str)> = Vec::new();
         let mut inserted: Vec<(Option<usize>, &str)> = Vec::new();
         for (diff, read) in now.diffs.iter_mut().zip(&self.diffs) {
@@ -179,10 +205,12 @@ impl SecondListenWindow {
                     (None, None) => Vec::new(),
                 };
                 let said = normalize_token(&read.second_text);
+                // Additions are answered in the order they were heard.
                 let answer = gap.into_iter().find(|&i| {
-                    !claimed.contains(&i) && normalize_token(&review.words[i].text) == said
+                    typed_last.is_none_or(|last| i > last)
+                        && normalize_token(&review.words[i].text) == said
                 });
-                claimed.extend(answer);
+                typed_last = answer.or(typed_last);
                 diff.same |= answer.is_some();
                 // It goes after the word it followed, or where that one can no
                 // longer be told, before the word it preceded.
@@ -196,10 +224,12 @@ impl SecondListenWindow {
                 // It is asked about on the line of the word beside it.
                 diff.first_word_index = follows.or(precedes).or(prev).or(Some(from));
                 if !diff.same {
-                    inserted.push((anchor, &read.second_text));
+                    // What is left goes after what was already typed of it.
+                    inserted.push((anchor.max(typed_last), &read.second_text));
                 }
                 continue;
             }
+            typed_last = None;
             let found = at.get(token).copied().flatten();
             token += 1;
             // A lost word stands after the last one still found, which keeps
@@ -215,6 +245,13 @@ impl SecondListenWindow {
             }
         }
 
+        // An addition may follow words typed past the last one read.
+        for &(anchor, _) in &inserted {
+            if let Some(i) = anchor {
+                from = from.min(i);
+                to = to.max(i);
+            }
+        }
         now.first_word = from;
         now.last_word = to;
         now.turn_indices = review
@@ -272,15 +309,6 @@ impl SecondListenWindow {
     }
 }
 
-/// Where the earliest word read can begin: the window opens a second before it.
-fn first_sound(start_ms: u64) -> u64 {
-    if start_ms == 0 {
-        0
-    } else {
-        start_ms + WINDOW_AIR_MS
-    }
-}
-
 /// Where each word of the first listen stands now, and whether it was typed
 /// over. `None` where it is gone or could stand in two places: a choice must
 /// never write over another word.
@@ -288,7 +316,7 @@ fn locate(
     said: &[String],
     region: &[usize],
     review: &Review,
-    start_ms: u64,
+    begins: u64,
 ) -> Vec<Option<(usize, bool)>> {
     // A word typed over is read as it was, so it keeps its place and a twin
     // beside it is not taken for it.
@@ -325,7 +353,7 @@ fn locate(
         let timed: Vec<usize> = runs
             .iter()
             .copied()
-            .filter(|&s| start_ms > 0 && review.words[region[s]].start_ms == first_sound(start_ms))
+            .filter(|&s| review.words[region[s]].start_ms == begins)
             .collect();
         if let ([s], _) | ([], [s]) = (&timed[..], &runs[..]) {
             return (*s..s + n).map(|j| Some(place(j))).collect();
@@ -470,8 +498,14 @@ pub fn group_and_order_windows(
                 .map(|w| w.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
+            let read = &review.words[d.first_word..=d.last_word];
+            let read_ms = read
+                .first()
+                .map(|w| w.start_ms)
+                .zip(read.iter().map(|w| w.end_ms).max());
             SecondListenWindow {
                 id,
+                read_ms,
                 start_ms: d.start_ms,
                 end_ms: d.end_ms,
                 turn_indices,
@@ -743,6 +777,7 @@ mod tests {
             min_score: None,
             first_word: 0,
             last_word: 5,
+            read_ms: Some((2_000, 4_900)),
             status: SecondListenWindowStatus::Done,
             first_text: text.join(" "),
             second_text: Some("Kasi sobrang mura ng pamasahe dito".into()),
@@ -799,6 +834,7 @@ mod tests {
             min_score: None,
             first_word: 0,
             last_word: said.len() - 1,
+            read_ms: review.words.last().map(|w| (2_000, w.end_ms)),
             status: SecondListenWindowStatus::Done,
             first_text: text.into(),
             second_text: Some(second.into()),
@@ -914,6 +950,38 @@ mod tests {
         assert_eq!(use_second(&mut review, &mut state), "and so yeah yes");
     }
 
+    /// Intent: a choice never writes over the next speaker's equal word, heard
+    /// only in the air after the window's own words.
+    #[test]
+    fn a_deleted_word_is_not_looked_for_in_the_air_after_it() {
+        for kept in [true, false] {
+            let (mut review, mut state) = second_heard("we said yes", "we said yeah");
+            review.words.push(w("yes", 3_600, 3_900, 1, None));
+            if !kept {
+                // A window saved before its span was kept.
+                state.windows[0].read_ms = None;
+                state.windows[0].end_ms = 4_400;
+                review.words.push(w("so", 5_000, 5_400, 1, None));
+            }
+            review.replace_words(0, 2, "we said").unwrap();
+            let said = use_second(&mut review, &mut state);
+            assert!(said.starts_with("we said yes"), "{said}");
+        }
+    }
+
+    /// Intent: what is left of a heard addition keeps its order beside what the
+    /// student has typed of it (DESIGN.md).
+    #[test]
+    fn a_partly_typed_addition_keeps_its_order() {
+        let (mut review, mut state) = second_heard("we drink tea", "we drink very hot tea");
+        review.replace_words(1, 1, "drink very").unwrap();
+        assert_eq!(use_second(&mut review, &mut state), "we drink very hot tea");
+
+        let (mut review, mut state) = second_heard("I like tea", "I like tea very much");
+        review.replace_words(2, 2, "tea very").unwrap();
+        assert_eq!(use_second(&mut review, &mut state), "I like tea very much");
+    }
+
     /// Intent: a name stays hidden once the second listen's reading is taken,
     /// and putting the first words back hides nothing else (DESIGN.md).
     #[test]
@@ -938,6 +1006,19 @@ mod tests {
         assert_eq!(review.first_words(&review.fixes[typed]), "[name]");
         let gone = review.replace_words(0, 2, "ask today").unwrap()[0];
         let first_words = review.first_words(&review.fixes[gone]);
+        assert!(!first_words.contains("Maria"), "{first_words}");
+
+        // Also once a later edit folds the deletion into one of equal length.
+        let (mut review, _) = second_heard("ask Maria today", "ask Maria today");
+        review.highlights.push(Highlight {
+            first: 0,
+            last: 2,
+            hidden: vec![1],
+            ..Highlight::default()
+        });
+        review.replace_words(0, 2, "ask today").unwrap();
+        let folded = review.replace_words(0, 0, "please call").unwrap()[0];
+        let first_words = review.first_words(&review.fixes[folded]);
         assert!(!first_words.contains("Maria"), "{first_words}");
     }
 
@@ -1091,6 +1172,7 @@ mod tests {
                 min_score: Some(0.3),
                 first_word: 0,
                 last_word: 3,
+                read_ms: None,
                 status: SecondListenWindowStatus::Pending,
                 first_text: "Minsan nakakapagod kasi orders".into(),
                 second_text: None,

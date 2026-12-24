@@ -660,7 +660,7 @@ impl Review {
         out
     }
 
-    fn is_hidden(&self, index: usize) -> bool {
+    pub(crate) fn is_hidden(&self, index: usize) -> bool {
         self.highlights.iter().any(|h| h.hidden.contains(&index))
     }
 
@@ -687,6 +687,16 @@ impl Review {
         if fix.was.is_empty() {
             return String::new();
         }
+        // A deletion folded into a later edit can leave the lengths equal, with
+        // the name no longer at any position of its own.
+        let deleted_name = fix.saved_highlights.iter().any(|s| !s.hidden.is_empty())
+            || fix
+                .removed_highlights
+                .iter()
+                .any(|(_, h)| !h.hidden.is_empty());
+        if deleted_name {
+            return MASKED_NAME.to_string();
+        }
         if fix.mode == FixMode::Replace && fix.was.len() == fix.last - fix.first + 1 {
             let words: Vec<&str> = fix
                 .was
@@ -702,12 +712,7 @@ impl Review {
                 .collect();
             return words.join(" ");
         }
-        let deleted_name = fix.saved_highlights.iter().any(|s| !s.hidden.is_empty())
-            || fix
-                .removed_highlights
-                .iter()
-                .any(|(_, h)| !h.hidden.is_empty());
-        if deleted_name || (fix.first..=fix.last).any(|i| self.is_hidden(i)) {
+        if (fix.first..=fix.last).any(|i| self.is_hidden(i)) {
             MASKED_NAME.to_string()
         } else {
             join(&fix.was)

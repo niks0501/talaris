@@ -165,15 +165,17 @@ pub fn build_theme_export_table(
                 .unwrap_or(&data.manifest.interview_id)
                 .to_string();
             let first_words = first_words_for_quote(&data.review, hl.first, hl.last);
-            let mut hidden_spans_ms = Vec::new();
-            for &word_idx in &hl.hidden {
-                if word_idx >= hl.first
-                    && word_idx <= hl.last
-                    && let Some(w) = data.review.words.get(word_idx)
-                {
-                    hidden_spans_ms.push((w.start_ms, w.end_ms));
-                }
-            }
+            // Every hidden word the clip holds, whichever quote carries its mask.
+            let from = q.start_ms.saturating_sub(CLIP_PAD_MS);
+            let to = q.end_ms.saturating_add(CLIP_PAD_MS);
+            let hidden_spans_ms: Vec<(u64, u64)> = data
+                .review
+                .words
+                .iter()
+                .enumerate()
+                .filter(|&(i, w)| data.review.is_hidden(i) && w.end_ms > from && w.start_ms < to)
+                .map(|(_, w)| (w.start_ms, w.end_ms))
+                .collect();
             let clip_ms = q
                 .end_ms
                 .saturating_add(CLIP_PAD_MS)
@@ -885,6 +887,43 @@ mod tests {
             lines[0]
                 .starts_with("Theme,People,Code,Interview,Start,End,Quote,First words,Note,Locked")
         );
+    }
+
+    /// Intent: a hidden name is silent in every proof clip that holds it
+    /// (DESIGN.md), not only in the clip of the quote that hid it.
+    #[test]
+    fn every_clip_holding_a_hidden_word_silences_it() {
+        let quote = |id: &str, first, last, hidden| Highlight {
+            id: id.into(),
+            first,
+            last,
+            checked: true,
+            labels: vec!["Cost".into()],
+            note: String::new(),
+            heard: true,
+            hidden,
+        };
+        let interview = make_interview(
+            "INT-1",
+            None,
+            "Ana",
+            "P01",
+            &[
+                ("ask", 2_000, 2_400),
+                ("Maria", 2_400, 2_800),
+                ("today", 2_800, 3_200),
+            ],
+            vec![quote("q-1", 0, 1, vec![1]), quote("q-2", 1, 2, Vec::new())],
+            Vec::new(),
+        );
+
+        let table = build_theme_export_table(&[interview], &[], WordsMode::Spoken);
+        let spans: Vec<_> = table.rows[0]
+            .quotes
+            .iter()
+            .map(|q| q.hidden_spans_ms.clone())
+            .collect();
+        assert_eq!(spans, [vec![(2_400, 2_800)], vec![(2_400, 2_800)]]);
     }
 
     /// Intent: formula guard prefixes =, +, -, and @.
