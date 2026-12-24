@@ -395,8 +395,6 @@ export interface WordDiffDto {
   second_text: string;
   same: boolean;
   first_word_index: number | null;
-  /** A difference a later edit settled. */
-  answered?: boolean;
 }
 
 export interface SecondListenWindowDto {

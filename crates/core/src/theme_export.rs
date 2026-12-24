@@ -18,7 +18,7 @@ use crate::error::{Error, IoContext, Result};
 use crate::export::{checked_passage, clock};
 use crate::fsutil::{publish, temp_sibling, write_atomic};
 use crate::themes::{InterviewData, build_themes};
-use crate::transcript::{Fix, FixMode, join};
+use crate::transcript::{FixMode, Review};
 
 /// UTF-8 byte order mark so Excel opens Tagalog letters, curly quotes, and en-dashes.
 pub const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -99,9 +99,9 @@ pub struct ThemeExportTable {
 }
 
 /// Returns the original engine words for any fix that overlaps `[hl_first, hl_last]`.
-fn first_words_for_quote(fixes: &[Fix], hl_first: usize, hl_last: usize) -> String {
+fn first_words_for_quote(review: &Review, hl_first: usize, hl_last: usize) -> String {
     let mut parts = Vec::new();
-    for fix in fixes {
+    for fix in &review.fixes {
         if fix.was.is_empty() {
             continue;
         }
@@ -112,7 +112,7 @@ fn first_words_for_quote(fixes: &[Fix], hl_first: usize, hl_last: usize) -> Stri
             }
         };
         if overlaps {
-            let text = join(&fix.was);
+            let text = review.first_words(fix);
             if !text.trim().is_empty() {
                 parts.push(text);
             }
@@ -164,7 +164,7 @@ pub fn build_theme_export_table(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(&data.manifest.interview_id)
                 .to_string();
-            let first_words = first_words_for_quote(&data.review.fixes, hl.first, hl.last);
+            let first_words = first_words_for_quote(&data.review, hl.first, hl.last);
             let mut hidden_spans_ms = Vec::new();
             for &word_idx in &hl.hidden {
                 if word_idx >= hl.first
@@ -751,7 +751,7 @@ pub fn next_copy_path(dest: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::manifest::Manifest;
-    use crate::transcript::{Highlight, Review, Word};
+    use crate::transcript::{Fix, Highlight, Word};
 
     fn make_interview(
         id: &str,

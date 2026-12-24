@@ -10,7 +10,7 @@ import {
   layoutPins,
   quoteCovering,
   quoteInHand,
-  cantTellWords,
+  canCantTell,
   openChoice,
   passageInHand,
   queueTimeText,
@@ -583,7 +583,7 @@ function renderSecondListenCard(
       <kbd>2</kbd>
     </button>
     <div class="sl-actions">
-      ${isWhole || cantTellWords(detail, win, turn.index).length === 0 ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}"${editing ? " disabled" : ""}>Can\u2019t tell<kbd>3</kbd></button>`}
+      ${!canCantTell(detail, win, turn.index) ? "" : `<button class="btn btn-sm btn-quiet" data-action="cant-tell" data-turn-index="${turn.index}"${editing ? " disabled" : ""}>Can\u2019t tell<kbd>3</kbd></button>`}
       <button class="btn btn-sm" data-action="sl-choose" data-window-id="${win.id}" data-choice="${picked ?? ""}"${picked && heardPicked && !editing ? "" : " disabled"}>${icon("check")}<span>${picked === "second" ? "Use second listen" : picked === "first" ? "Keep first listen" : "Use choice"}</span></button>
     </div>
     <p class="sl-hint">${picked && heardPicked ? "You heard it. Confirm your choice, or hear the other one." : "Press one to hear it. You decide by ear."}</p>

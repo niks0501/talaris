@@ -63,9 +63,6 @@ pub struct WordDiff {
     pub second_text: String,
     pub same: bool,
     pub first_word_index: Option<usize>,
-    /// A difference that a later edit settled, set only by `SecondListenWindow::against`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub answered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,9 +121,9 @@ impl SecondListenWindow {
     }
 
     /// `against` for the screen, where a hidden name reads as hidden in both
-    /// listens. Its text is never written back.
-    pub fn shown(&self, review: &Review) -> Self {
-        self.reread(review, &review.masked_words())
+    /// listens. `masked` is `Review::masked_words`. Its text is never written back.
+    pub fn shown(&self, review: &Review, masked: &[Word]) -> Self {
+        self.reread(review, masked)
     }
 
     /// `show` is `review.words` as the readings may print them.
@@ -140,15 +137,14 @@ impl SecondListenWindow {
         let region: Vec<usize> = (0..review.words.len())
             .filter(|&i| {
                 let w = &review.words[i];
-                w.end_ms > self.start_ms && w.start_ms < self.end_ms
+                w.start_ms >= first_sound(self.start_ms) && w.start_ms < self.end_ms
             })
             .collect();
-        let at = locate(&heard, &region, review, self.first_word);
-        let (Some(&from), Some(&to)) =
+        let at = locate(&heard, &region, review, self.start_ms);
+        let (Some(&(from, _)), Some(&(to, _))) =
             (at.iter().flatten().next(), at.iter().flatten().next_back())
         else {
             for diff in &mut now.diffs {
-                diff.answered = !diff.same;
                 diff.same = true;
             }
             let here: Vec<&str> = region.iter().map(|&i| show[i].text.as_str()).collect();
@@ -157,38 +153,65 @@ impl SecondListenWindow {
             return now;
         };
 
+        let typed = |i: usize| {
+            review
+                .fixes
+                .iter()
+                .any(|f| f.mode != FixMode::DeleteAt && (f.first..=f.last).contains(&i))
+        };
         let mut token = 0;
         let mut after: Option<usize> = None;
+        let mut claimed: Vec<usize> = Vec::new();
         let mut replaced: Vec<(usize, &str)> = Vec::new();
         let mut inserted: Vec<(Option<usize>, &str)> = Vec::new();
         for (diff, read) in now.diffs.iter_mut().zip(&self.diffs) {
             if read.first_text.is_empty() {
-                // A word only the second listen heard is answered once it is there.
-                let next = review.words.get(after.map_or(from, |i| i + 1));
-                diff.answered = next.is_some_and(|w| {
-                    normalize_token(&w.text) == normalize_token(&read.second_text)
+                let prev = at[..token].iter().rev().flatten().next().map(|p| p.0);
+                let next = at[token..].iter().flatten().next().map(|p| p.0);
+                // A word only the second listen heard is answered once it has
+                // been typed into the same gap.
+                let gap: Vec<usize> = match (prev, next) {
+                    (Some(p), Some(n)) => (p + 1..n).filter(|&i| typed(i)).collect(),
+                    (Some(p), None) => (p + 1..review.words.len())
+                        .take_while(|&i| typed(i))
+                        .collect(),
+                    (None, Some(n)) => (0..n).rev().take_while(|&i| typed(i)).collect(),
+                    (None, None) => Vec::new(),
+                };
+                let said = normalize_token(&read.second_text);
+                let answer = gap.into_iter().find(|&i| {
+                    !claimed.contains(&i) && normalize_token(&review.words[i].text) == said
                 });
-                diff.same |= diff.answered;
-                // It is asked about on the line of the word it follows.
-                diff.first_word_index = Some(after.unwrap_or(from));
+                claimed.extend(answer);
+                diff.same |= answer.is_some();
+                // It goes after the word it followed, or where that one can no
+                // longer be told, before the word it preceded.
+                let follows = token.checked_sub(1).and_then(|t| at[t]).map(|p| p.0);
+                let precedes = at.get(token).copied().flatten().map(|p| p.0);
+                let anchor = match (follows, precedes) {
+                    (Some(p), _) => Some(p),
+                    (None, Some(n)) => (n > from).then(|| n - 1),
+                    (None, None) => prev,
+                };
+                // It is asked about on the line of the word beside it.
+                diff.first_word_index = follows.or(precedes).or(prev).or(Some(from));
                 if !diff.same {
-                    inserted.push((after, &read.second_text));
+                    inserted.push((anchor, &read.second_text));
                 }
                 continue;
             }
             let found = at.get(token).copied().flatten();
             token += 1;
-            // An edited word stands after the last one still found, which keeps
+            // A lost word stands after the last one still found, which keeps
             // its answer on the line it was given on.
-            diff.first_word_index = found.or(Some(after.map_or(from, |i| (i + 1).min(to))));
-            after = found.or(after);
+            diff.first_word_index = found
+                .map(|p| p.0)
+                .or(Some(after.map_or(from, |i| (i + 1).min(to))));
+            after = found.map(|p| p.0).or(after);
             match found {
-                Some(i) if !read.same => replaced.push((i, &read.second_text)),
-                Some(_) => {}
-                None => {
-                    diff.answered = !read.same;
-                    diff.same = true;
-                }
+                Some((i, false)) if !read.same => replaced.push((i, &read.second_text)),
+                Some((_, false)) => {}
+                _ => diff.same = true,
             }
         }
 
@@ -220,19 +243,26 @@ impl SecondListenWindow {
                 }
             }
         }
-        let added = |anchor: Option<usize>| {
-            let masked = beside_hidden(anchor);
+        // A hidden word prints as one `[name]` for each token written over it, so
+        // the display copy lines up word for word with what a choice writes.
+        let print = |hide: bool, text: &'_ str| -> Vec<String> {
+            text.split_whitespace()
+                .map(|t| if hide { MASKED_NAME } else { t }.to_string())
+                .collect()
+        };
+        let added = |anchor: Option<usize>| -> Vec<String> {
+            let hide = beside_hidden(anchor);
             inserted
                 .iter()
-                .filter(move |(a, _)| *a == anchor)
-                .map(move |(_, text)| if masked { MASKED_NAME } else { *text })
+                .filter(|(a, _)| *a == anchor)
+                .flat_map(|(_, text)| print(hide, text))
+                .collect()
         };
-        let mut merged: Vec<&str> = added(None).collect();
+        let mut merged = added(None);
         for (i, word) in show.iter().enumerate().take(to + 1).skip(from) {
             match replaced.iter().find(|(at, _)| *at == i) {
-                Some((_, text)) if hidden(i) && !text.is_empty() => merged.push(&word.text),
-                Some((_, text)) => merged.extend(text.split_whitespace()),
-                None => merged.push(&word.text),
+                Some((_, text)) => merged.extend(print(hidden(i), text)),
+                None => merged.push(word.text.clone()),
             }
             merged.extend(added(Some(i)));
         }
@@ -242,9 +272,24 @@ impl SecondListenWindow {
     }
 }
 
-/// Where each word of the first listen stands now, or `None` where it was edited
-/// or could stand in two places: a choice must never write over another word.
-fn locate(said: &[String], region: &[usize], review: &Review, near: usize) -> Vec<Option<usize>> {
+/// Where the earliest word read can begin: the window opens a second before it.
+fn first_sound(start_ms: u64) -> u64 {
+    if start_ms == 0 {
+        0
+    } else {
+        start_ms + WINDOW_AIR_MS
+    }
+}
+
+/// Where each word of the first listen stands now, and whether it was typed
+/// over. `None` where it is gone or could stand in two places: a choice must
+/// never write over another word.
+fn locate(
+    said: &[String],
+    region: &[usize],
+    review: &Review,
+    start_ms: u64,
+) -> Vec<Option<(usize, bool)>> {
     // A word typed over is read as it was, so it keeps its place and a twin
     // beside it is not taken for it.
     let mut edited = vec![false; region.len()];
@@ -271,13 +316,19 @@ fn locate(said: &[String], region: &[usize], review: &Review, near: usize) -> Ve
         })
         .collect();
     let (n, m) = (said.len(), here.len());
-    let place = |j: usize| (!edited[j]).then_some(region[j]);
+    let place = |j: usize| (region[j], edited[j]);
     if n > 0 && n <= m {
-        let run = (0..=m - n)
+        let runs: Vec<usize> = (0..=m - n)
             .filter(|&s| here[s..s + n] == said[..])
-            .min_by_key(|&s| region[s].abs_diff(near));
-        if let Some(s) = run {
-            return (s..s + n).map(place).collect();
+            .collect();
+        // Of two equal runs only the one still at the window's own time is it.
+        let timed: Vec<usize> = runs
+            .iter()
+            .copied()
+            .filter(|&s| start_ms > 0 && review.words[region[s]].start_ms == first_sound(start_ms))
+            .collect();
+        if let ([s], _) | ([], [s]) = (&timed[..], &runs[..]) {
+            return (*s..s + n).map(|j| Some(place(j))).collect();
         }
     }
     let a: Vec<&str> = said.iter().map(String::as_str).collect();
@@ -292,7 +343,7 @@ fn locate(said: &[String], region: &[usize], review: &Review, near: usize) -> Ve
     let mut at = vec![None; n];
     for (i, j) in forward {
         if back.contains(&(n - 1 - i, m - 1 - j)) {
-            at[i] = place(j);
+            at[i] = Some(place(j));
         }
     }
     at
@@ -493,7 +544,6 @@ pub fn compare_texts(
                     second_text: raw_b[j - 1].to_string(),
                     same,
                     first_word_index: Some(first_word_offset + i - 1),
-                    answered: false,
                 });
                 i -= 1;
                 j -= 1;
@@ -507,7 +557,6 @@ pub fn compare_texts(
                 second_text: String::new(),
                 same: false,
                 first_word_index: Some(first_word_offset + i - 1),
-                answered: false,
             });
             i -= 1;
         } else {
@@ -517,7 +566,6 @@ pub fn compare_texts(
                 second_text: raw_b[j - 1].to_string(),
                 same: false,
                 first_word_index: None,
-                answered: false,
             });
             j -= 1;
         }
@@ -607,6 +655,7 @@ pub fn apply_second_listen_choice(
                 ));
             }
             let now = win.against(review);
+            let printed = win.shown(review, &review.masked_words()).second_text;
             let second_text = now
                 .second_text
                 .clone()
@@ -619,6 +668,16 @@ pub fn apply_second_listen_choice(
             } else {
                 review.replace_words(now.first_word, now.last_word, &second_text)?
             };
+            // What the card printed as hidden stays hidden once written.
+            for (k, token) in printed
+                .iter()
+                .flat_map(|t| t.split_whitespace())
+                .enumerate()
+            {
+                if token == MASKED_NAME {
+                    review.hide_beside(now.first_word + k);
+                }
+            }
             // Require hearing again before Lock on any overlapping quote.
             for hl in &mut review.highlights {
                 if hl.first <= now.last_word && hl.last >= now.first_word {
@@ -807,7 +866,7 @@ mod tests {
             hidden: vec![1],
             ..Highlight::default()
         });
-        let shown = state.windows[0].shown(&review);
+        let shown = state.windows[0].shown(&review, &review.masked_words());
         assert_eq!(shown.first_text, "ask [name] today");
         assert_eq!(
             shown.second_text.as_deref(),
@@ -818,6 +877,68 @@ mod tests {
             !readings.contains("Mari") && !readings.contains("Santos"),
             "{readings}"
         );
+    }
+
+    /// Intent: a choice adds a word in the gap it was heard in, and only words
+    /// typed into that gap answer it (DESIGN.md).
+    #[test]
+    fn an_added_word_keeps_its_own_gap() {
+        // The tea already read is not the second one the other listen heard.
+        let (mut review, mut state) = second_heard("I like tea", "I like tea tea");
+        assert!(
+            state.windows[0]
+                .against(&review)
+                .diffs
+                .iter()
+                .any(|d| !d.same)
+        );
+        assert_eq!(use_second(&mut review, &mut state), "I like tea tea");
+
+        let (mut review, mut state) = second_heard("we drink tea", "we drink hot tea");
+        review.replace_words(1, 1, "sip").unwrap();
+        assert_eq!(use_second(&mut review, &mut state), "we sip hot tea");
+
+        let (mut review, mut state) = second_heard("we drink tea", "we drink hot tea");
+        review.replace_words(1, 1, "sip up").unwrap();
+        assert_eq!(use_second(&mut review, &mut state), "we sip up hot tea");
+    }
+
+    /// Intent: a choice never writes over another speaker's equal word.
+    #[test]
+    fn a_twin_at_an_old_place_is_not_written_over() {
+        let (mut review, mut state) = second_heard("yes", "yeah");
+        review.words.push(w("yes", 2_600, 2_900, 1, None));
+        review.words.insert(0, w("so", 500, 900, 1, None));
+        // A word typed in front moves the first yes to where the second was.
+        review.replace_words(0, 0, "and so").unwrap();
+        assert_eq!(use_second(&mut review, &mut state), "and so yeah yes");
+    }
+
+    /// Intent: a name stays hidden once the second listen's reading is taken,
+    /// and putting the first words back hides nothing else (DESIGN.md).
+    #[test]
+    fn a_word_added_beside_a_name_is_written_hidden() {
+        let (mut review, mut state) = second_heard("ask Maria today", "ask Maria Santos today");
+        review.highlights.push(Highlight {
+            first: 0,
+            last: 2,
+            hidden: vec![1],
+            ..Highlight::default()
+        });
+        let fixes =
+            apply_second_listen_choice(&mut review, &mut state, 0, SecondListenDecision::Second)
+                .unwrap();
+        let masked = |review: &Review| crate::transcript::join(&review.masked_words());
+        assert_eq!(masked(&review), "ask [name] [name] today");
+        review.undo_fix(fixes[0]).unwrap();
+        assert_eq!(masked(&review), "ask [name] today");
+
+        // Nor do the first words kept for Undo say it, typed over or deleted.
+        let typed = review.replace_words(1, 1, "Marie").unwrap()[0];
+        assert_eq!(review.first_words(&review.fixes[typed]), "[name]");
+        let gone = review.replace_words(0, 2, "ask today").unwrap()[0];
+        let first_words = review.first_words(&review.fixes[gone]);
+        assert!(!first_words.contains("Maria"), "{first_words}");
     }
 
     /// Intent: TALA-28 part 4 grouping merges nearby key moments into windows

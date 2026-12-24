@@ -18,7 +18,8 @@ import {
   addedFixes,
   cantTellWords,
   openChoice,
-  rangeAfterEdit,
+  canCantTell,
+  heldAfterEdit,
   unclearOver,
 } from "../src/check-quotes.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
@@ -487,7 +488,7 @@ test("A second listen over two lines is answered line by line", () => {
   assert.deepEqual(cantTellWords(detail, window, 2), [7]);
 
   // Line one answered: line two still waits for its own answer.
-  const answered = { ...window, diffs: [{ ...window.diffs[0], same: true, answered: true }, ...window.diffs.slice(1)] };
+  const answered = { ...window, diffs: [{ ...window.diffs[0], same: true }, ...window.diffs.slice(1)] };
   const after = makeDetail({ second_listen: { windows: [answered] } as unknown as JobDetailDto["second_listen"] });
   assert.equal(openChoice(after, 1), null);
   assert.equal(openChoice(after, 2)?.id, 1);
@@ -499,21 +500,39 @@ test("A second listen over two lines is answered line by line", () => {
   assert.equal(openChoice(pending, 1)?.id, 1);
   assert.equal(openChoice(pending, 2), null);
   assert.deepEqual(cantTellWords(detail, added, 1), []);
+  // So 3 is neither offered nor named there, though it is where a word differs.
+  assert.equal(canCantTell(pending, added, 1), false);
+  assert.equal(canCantTell(detail, window, 1), true);
 });
 
 // Intent: after an edit moves the words, Q and Enter still act on the quote in
-// hand and never on its neighbours.
+// hand, on whatever line it now stands, and never on its neighbours.
 test("A quote in hand is found again after an edit moves it", () => {
   const quote = (id: string, first: number, last: number) =>
     ({ index: 0, id, first, last, checked: false }) as JobDetailDto["highlights"][number];
-  const before = makeDetail({ highlights: [quote("a", 4, 5)] });
-  const after = makeDetail({ highlights: [quote("new", 4, 4), quote("a", 5, 6)] });
+  const turns = (...spans: number[][]) =>
+    spans.map(([first_word, last_word], index) => ({ index, first_word, last_word })) as JobDetailDto["turns"];
+  const words = (...starts: number[]) =>
+    starts.map((start_ms, index) => ({ index, start_ms })) as NonNullable<JobDetailDto["words"]>;
+  // The first speaker's whole line, words 0 and 1, is then deleted.
+  const before = makeDetail({
+    highlights: [quote("a", 4, 5)],
+    turns: turns([0, 1], [2, 5], [6, 7]),
+    words: words(0, 1, 2, 3, 4, 5, 6, 7),
+    queue: [],
+  });
+  const after = makeDetail({
+    highlights: [quote("a", 2, 3)],
+    turns: turns([0, 3], [4, 5]),
+    words: words(2, 3, 4, 5, 6, 7),
+    queue: [],
+  });
 
-  assert.deepEqual(rangeAfterEdit(before, after, { first: 4, last: 5 }), { first: 5, last: 6 });
-  // Words that are no quote, and a quote the edit removed, are not kept.
-  assert.equal(rangeAfterEdit(before, after, { first: 2, last: 3 }), null);
-  assert.equal(rangeAfterEdit(before, makeDetail({ highlights: [] }), { first: 4, last: 5 }), null);
-  assert.equal(rangeAfterEdit(before, after, null), null);
+  assert.deepEqual(heldAfterEdit(before, after, 1, { first: 4, last: 5 }), { turnIndex: 0, range: { first: 2, last: 3 } });
+  // With nothing picked the line's quote is in hand all the same.
+  assert.deepEqual(heldAfterEdit(before, after, 1, null), { turnIndex: 0, range: { first: 2, last: 3 } });
+  // Words that are no quote are not kept, though their line is followed.
+  assert.deepEqual(heldAfterEdit(before, after, 2, { first: 6, last: 7 }), { turnIndex: 1, range: null });
 });
 
 // Intent: Can't tell writes [unclear] over the selected words and keeps the other edits.

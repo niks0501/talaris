@@ -13,9 +13,10 @@ import {
   isSettled,
   nextInQueue,
   addedFixes,
+  canCantTell,
   cantTellWords,
   openChoice,
-  rangeAfterEdit,
+  heldAfterEdit,
   passageInHand,
   quoteCovering,
   quoteInHand,
@@ -879,8 +880,10 @@ async function soundsRight(): Promise<void> {
     await playPassage();
     return;
   }
-  if (openChoice(detail, p.turnIndex)) {
-    showHint("Pick the word you heard first. Press 3 if you can\u2019t tell.");
+  const choice = openChoice(detail, p.turnIndex);
+  if (choice) {
+    const orThree = canCantTell(detail, choice, p.turnIndex) ? " Press 3 if you can\u2019t tell." : "";
+    showHint(`Pick the word you heard first.${orThree}`);
     return;
   }
   if (locks.length > 0 && turnNeedsSpeaker(turn)) {
@@ -1062,7 +1065,11 @@ async function markUnclear(turnIndex: number, words: number[]): Promise<void> {
 
 /** Takes a transcript whose words an edit may have moved. */
 function takeEdited(next: JobDetailDto): void {
-  if (ui.detail) ui.selectedWordRange = rangeAfterEdit(ui.detail, next, ui.selectedWordRange);
+  if (ui.detail && ui.selectedTurnIndex !== null) {
+    const held = heldAfterEdit(ui.detail, next, ui.selectedTurnIndex, ui.selectedWordRange);
+    ui.selectedTurnIndex = held.turnIndex;
+    ui.selectedWordRange = held.range;
+  }
   ui.detail = next;
 }
 
@@ -1078,11 +1085,9 @@ async function cantTell(turnIndex: number | null = ui.selectedTurnIndex): Promis
   // Writing a reading now would close the editor over what is typed in it.
   if (!ui.detail || turnIndex === null || ui.fixTurnIndex != null) return;
   const win = openChoice(ui.detail, turnIndex);
-  if (!win || win.outcome !== "diff") return;
+  if (!win || !canCantTell(ui.detail, win, turnIndex)) return;
   if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
-  const words = cantTellWords(ui.detail, win, turnIndex);
-  // A line whose only difference is an added word has nothing to write over.
-  if (words.length > 0) await markUnclear(turnIndex, words);
+  await markUnclear(turnIndex, cantTellWords(ui.detail, win, turnIndex));
 }
 
 function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {

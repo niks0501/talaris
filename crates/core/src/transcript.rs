@@ -660,6 +660,60 @@ impl Review {
         out
     }
 
+    fn is_hidden(&self, index: usize) -> bool {
+        self.highlights.iter().any(|h| h.hidden.contains(&index))
+    }
+
+    /// Hides `index` with the quote whose hidden name stands nearest: a word
+    /// added beside a name may be the rest of it.
+    pub(crate) fn hide_beside(&mut self, index: usize) {
+        if self.is_hidden(index) {
+            return;
+        }
+        let nearest = self
+            .highlights
+            .iter_mut()
+            .filter(|h| !h.hidden.is_empty())
+            .min_by_key(|h| h.hidden.iter().map(|&i| i.abs_diff(index)).min());
+        if let Some(quote) = nearest {
+            quote.hidden.push(index);
+            quote.hidden.sort_unstable();
+        }
+    }
+
+    /// The engine's words for `fix` as they may be shown or saved. Where the
+    /// edit touched a hidden name, what stood there stays hidden.
+    pub fn first_words(&self, fix: &Fix) -> String {
+        if fix.was.is_empty() {
+            return String::new();
+        }
+        if fix.mode == FixMode::Replace && fix.was.len() == fix.last - fix.first + 1 {
+            let words: Vec<&str> = fix
+                .was
+                .iter()
+                .zip(fix.first..)
+                .map(|(w, i)| {
+                    if self.is_hidden(i) {
+                        MASKED_NAME
+                    } else {
+                        &w.text
+                    }
+                })
+                .collect();
+            return words.join(" ");
+        }
+        let deleted_name = fix.saved_highlights.iter().any(|s| !s.hidden.is_empty())
+            || fix
+                .removed_highlights
+                .iter()
+                .any(|(_, h)| !h.hidden.is_empty());
+        if deleted_name || (fix.first..=fix.last).any(|i| self.is_hidden(i)) {
+            MASKED_NAME.to_string()
+        } else {
+            join(&fix.was)
+        }
+    }
+
     /// Returns a masked view of `first..=last` without changing stored words.
     pub fn masked_slice(&self, first: usize, last: usize) -> Result<Vec<Word>> {
         self.check_range(first, last)?;
@@ -726,7 +780,8 @@ impl Review {
         Some(u64::midpoint(end_ms, self.words[next].start_ms))
     }
 
-    /// Returns the highlight's index. It starts unchecked.
+    /// Returns the highlight's index. It starts unchecked, unless its words are
+    /// already heard and settled and their speaker is known.
     pub fn add_highlight(&mut self, first: usize, last: usize) -> Result<usize> {
         self.check_range(first, last)?;
         let id = self.alloc_highlight_id()?;

@@ -1535,8 +1535,8 @@ fn build_job_detail_with_words(
             });
         }
         for (index, fx) in review.fixes.iter().enumerate() {
-            let was_text = talaris_core::transcript::join(&fx.was);
-            let now_slice = review.words.get(fx.first..=fx.last).unwrap_or(&[]);
+            let was_text = review.first_words(fx);
+            let now_slice = masked_words.get(fx.first..=fx.last).unwrap_or(&[]);
             let now_text = talaris_core::transcript::join(now_slice);
             fixes_dto.push(FixDto {
                 index,
@@ -1549,7 +1549,7 @@ fn build_job_detail_with_words(
         speakers_guessed = has_guessed_speakers(&review);
         for window in second_listen.iter_mut().flat_map(|s| &mut s.windows) {
             if window.status == SecondListenWindowStatus::Done {
-                *window = window.shown(&review);
+                *window = window.shown(&review, &masked_words);
             }
         }
         for (k, v) in speaker_samples(&review) {

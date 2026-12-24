@@ -462,6 +462,11 @@ export function cantTellWords(detail: JobDetailDto, win: ListenWindow, turnIndex
   );
 }
 
+/** Whether 3 has anything to write over on this line. */
+export function canCantTell(detail: JobDetailDto, win: ListenWindow, turnIndex: number): boolean {
+  return win.outcome === "diff" && cantTellWords(detail, win, turnIndex).length > 0;
+}
+
 /** A second listen still waiting for the student to pick a word on this line. */
 export function openChoice(detail: JobDetailDto, turnIndex: number) {
   const turn = detail.turns.find((t) => t.index === turnIndex);
@@ -480,17 +485,26 @@ export function openChoice(detail: JobDetailDto, turnIndex: number) {
 }
 
 /**
- * The range in hand once an edit has moved the words: a quote is found again by
- * its id, and any other range is dropped rather than left on its neighbours.
+ * The passage in hand once an edit has moved the words. A quote is found again
+ * by its id and any other range is dropped rather than left on its neighbours;
+ * the line is the one its first word is on now.
  */
-export function rangeAfterEdit(
+export function heldAfterEdit(
   before: JobDetailDto,
   after: JobDetailDto,
-  held: RangeDto | null | undefined,
-): RangeDto | null {
+  turnIndex: number,
+  selection: RangeDto | null | undefined,
+): { turnIndex: number; range: RangeDto | null } {
+  const held = passageInHand(before, turnIndex, selection);
   const quote = held && before.highlights.find((h) => h.first === held.first && h.last === held.last);
   const now = quote?.id ? after.highlights.find((h) => h.id === quote.id) : undefined;
-  return now ? { first: now.first, last: now.last } : null;
+  const startMs = before.words?.find((w) => w.index === held?.first)?.start_ms;
+  const first = now?.first ?? after.words?.find((w) => w.start_ms === startMs)?.index;
+  const turn = after.turns.find((t) => first !== undefined && first >= t.first_word && first <= t.last_word);
+  return {
+    turnIndex: turn?.index ?? turnIndex,
+    range: now ? { first: now.first, last: now.last } : null,
+  };
 }
 
 // Words that turn a sentence round: hearing one differently is a mistake to fix
