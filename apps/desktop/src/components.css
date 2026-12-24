@@ -4357,6 +4357,10 @@ button.rev-word:focus-visible {
   margin: var(--space-sm) 0 var(--space-md);
 }
 
+.study-page .rev-state-card {
+  margin-bottom: var(--space-md);
+}
+
 .study-preview {
   padding: var(--space-md);
   margin-bottom: var(--space-sm);
