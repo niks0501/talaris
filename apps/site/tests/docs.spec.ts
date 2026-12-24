@@ -11,7 +11,7 @@ const contents: Record<string, [slug: string, title: string][]> = {
   Begin: [["start", "Start here"], ["install", "Install and first open"], ["practice", "Practice first"]],
   Interview: [["record", "Record an interview"], ["mark", "Mark a moment"], ["import", "Bring in audio files"], ["voice-notes", "Join voice notes"]],
   Text: [["listening", "Fast or More accurate"], ["my-words", "My words"], ["second-listen", "The second listen"], ["speakers", "Who is speaking"]],
-  Check: [["check", "Check a quote"], ["fix", "Fix a word or a speaker change"], ["labels", "Labels, notes and hidden names"]],
+  Check: [["check", "Check a quote"], ["fix", "Fix a word or a speaker change"], ["labels", "Labels, notes and names"]],
   Use: [["theme-table", "The theme table"], ["save", "Save as Word, Excel and more"], ["proof", "The defense proof pack"], ["ai-chat", "Prepare for an AI chat"]],
   Help: [["keys", "Keys and shortcuts"], ["files", "Files and storage"], ["trouble", "When something goes wrong"], ["licences", "Licences"]],
 };
