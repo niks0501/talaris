@@ -17,6 +17,7 @@ import type {
   ThemeMutationResultDto,
   ThemeSaveResultDto,
   ThemeTableDto,
+  ChapterNoteCounts,
   ThemeUndoEntryDto,
 } from "./types";
 
@@ -140,6 +141,7 @@ export const api = {
   suggestLabels: (quoteText: string, existing: string[]) =>
     invoke<string[]>("suggest_labels", { quoteText, existing }),
   getThemeTable: () => invoke<ThemeTableDto>("get_theme_table"),
+  getChapterNote: () => invoke<ChapterNoteCounts>("get_chapter_note"),
   moveThemeQuote: (
     jobId: string,
     highlightIndex: number,

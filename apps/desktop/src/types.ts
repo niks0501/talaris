@@ -349,6 +349,17 @@ export interface ThemeTableDto {
   total_clip_ms?: number;
 }
 
+/** Counted by the core over the quotes the theme table saves. */
+export interface ChapterNoteCounts {
+  transcribed: number;
+  quotes: number;
+  interviews: number;
+  corrected: number;
+  unclear: number;
+  unlocked: number;
+  outside_table: number;
+}
+
 export type SaveErrorKind = "file_open" | "disk_full" | "folder_gone" | "other";
 
 export interface ThemeSaveResultDto {

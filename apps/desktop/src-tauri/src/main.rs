@@ -454,6 +454,7 @@ fn main() {
             commands::undo_fix,
             commands::suggest_labels,
             commands::get_theme_table,
+            commands::get_chapter_note,
             commands::move_theme_quote,
             commands::combine_theme_rows,
             commands::rename_theme_row,

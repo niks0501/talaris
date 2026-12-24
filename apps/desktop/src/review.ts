@@ -2,6 +2,7 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
+import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
 import { bendGlass } from "./glass";
 import {
@@ -600,7 +601,8 @@ function render(): void {
   const hadFinishCard = Boolean(root.querySelector(".rev-done"));
   const prevScroll = root.querySelector<HTMLElement>(".rev-scroll")?.scrollTop ?? 0;
 
-  root.classList.toggle("has-side", Boolean(ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
+  const noteOpen = Boolean(ui.chapterNote) && ui.view !== "list";
+  root.classList.toggle("has-side", Boolean(noteOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.innerHTML = renderReviewHtml(snapshot, ui, { light: logoLight, dark: logoDark });
 
   const nextScroll = root.querySelector<HTMLElement>(".rev-scroll");
@@ -1289,6 +1291,44 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "open-chapter-note") {
+    ui.menu = null;
+    ui.aiOpen = false;
+    ui.helpOpen = false;
+    ui.matchAsideOpen = false;
+    if (ui.themeTable) ui.themeTable.proofPackOpen = false;
+    try {
+      ui.chapterNote = { counts: await api.getChapterNote(), copyFailed: false };
+    } catch (e) {
+      showError(String(e));
+      return;
+    }
+    render();
+    document.getElementById(ui.chapterNote.counts.quotes ? "rev-note-copy" : "rev-note-close")?.focus();
+    return;
+  }
+
+  if (action === "close-chapter-note") {
+    ui.chapterNote = null;
+    render();
+    return;
+  }
+
+  if (action === "copy-chapter-note") {
+    try {
+      // Counted again, so a quote locked or changed since the sheet opened is in it.
+      const counts = await api.getChapterNote();
+      const text = chapterNoteText(counts);
+      const res = text ? await api.copyPrivately(text) : null;
+      ui.chapterNote = { counts, copyFailed: res?.ok === false };
+      if (res?.ok) showToast({ message: "Copied the note.", iconName: "copy" });
+      else render();
+    } catch (e) {
+      showError(String(e));
+    }
+    return;
+  }
+
   if (action === "tt-menu-save") {
     toggleMenu({ type: "tt-save" }, el);
     return;
@@ -1322,6 +1362,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     ui.helpOpen = false;
     ui.matchAsideOpen = false;
     getThemeState().proofPackOpen = true;
+    ui.chapterNote = null;
     render();
     return;
   }
@@ -1605,6 +1646,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
   if (action === "toggle-help") {
     ui.menu = null;
+    ui.chapterNote = null;
     ui.helpOpen = !ui.helpOpen;
     if (ui.helpOpen) {
       ui.aiOpen = false;
@@ -1616,6 +1658,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
   if (action === "toggle-match-aside") {
     ui.menu = null;
+    ui.chapterNote = null;
     ui.matchAsideOpen = !ui.matchAsideOpen;
     if (ui.matchAsideOpen) {
       ui.aiOpen = false;
@@ -2482,6 +2525,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
   if (action === "toggle-ai") {
     ui.menu = null;
+    ui.chapterNote = null;
     ui.aiOpen = !ui.aiOpen;
     if (ui.aiOpen) {
       ui.matchAsideOpen = false;
@@ -2988,6 +3032,11 @@ document.addEventListener("keydown", (ev) => {
     }
     if (ui.themeTable?.proofPackOpen) {
       ui.themeTable.proofPackOpen = false;
+      render();
+      return;
+    }
+    if (ui.chapterNote) {
+      ui.chapterNote = null;
       render();
       return;
     }

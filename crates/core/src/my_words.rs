@@ -77,6 +77,10 @@ pub struct AppliedWordMatch {
     pub end_ms: u64,
     #[serde(default)]
     pub undone: bool,
+    /// Made by Talaris on its own, not accepted by the student. Records saved
+    /// before this flag read as accepted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 const TITLE_PREFIXES: &[&str] = &[

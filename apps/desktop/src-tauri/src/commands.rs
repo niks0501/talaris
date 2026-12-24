@@ -8,6 +8,7 @@ use serde::Serialize;
 use talaris_core::audio::{
     VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
 };
+use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::checking::{QueueKind, is_covered, passage_extra_ms};
 use talaris_core::engine::TranscriptionEngine;
 use talaris_core::export::{self, ExportFormat};
@@ -2682,6 +2683,16 @@ pub fn build_theme_table(j_root: &Path) -> ThemeTableDto {
 pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     Ok(build_theme_table(&j_root))
+}
+
+#[tauri::command]
+pub fn get_chapter_note(state: State<'_, AppState>) -> Result<NoteCounts, String> {
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let interviews: Vec<InterviewData> = load_all_jobs_with_data(&j_root)
+        .into_iter()
+        .map(|(_, _, _, d)| d)
+        .collect();
+    Ok(chapter_note_counts(&interviews, &[]))
 }
 
 #[tauri::command]
