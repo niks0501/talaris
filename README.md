@@ -29,6 +29,9 @@ Designed for local speech recognition.
 - Records the microphone to 16 kHz mono WAV, saved to disk about once a second,
   and repairs an unfinished recording on the next start.
 - Keeps bookmarks made during an interview in `marks.json`.
+- Study cues: replay from ten seconds before a mark, list locked passages as
+  Revisit or Exam hint, and copy a masked preview privately. The list stays on
+  this PC and is left out of portable copies.
 - Imports WAV, M4A, AAC, MP4, MP3, FLAC, OGG, Opus and OGA.
 - Transcribes in five-minute chunks with a local `whisper-cli.exe`, and can
   pause, resume or cancel.

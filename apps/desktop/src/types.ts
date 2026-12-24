@@ -264,6 +264,47 @@ export interface SpeakerCodeEntryDto {
   code: string;
 }
 
+export type CueKind = "revisit" | "exam_hint";
+
+export interface StudyCueDto {
+  highlight: string;
+  kind: CueKind;
+  /** False once the passage was unlocked or changed; it is then never copied. */
+  current: boolean;
+  first: number;
+  start_ms: number;
+}
+
+export interface MarkContextDto {
+  mark_ms: number;
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface StudyDto {
+  contexts: MarkContextDto[];
+  times_text: string;
+  cues: StudyCueDto[];
+  text: string;
+  error: string | null;
+}
+
+export interface StudyCopyDto {
+  ok: boolean;
+  changed: boolean;
+  message: string;
+  text: string;
+}
+
+/** A removed cue, handed back unchanged by Undo. */
+export interface StoredCueDto {
+  list: "study";
+  highlight: string;
+  kind: CueKind;
+  source: string;
+  revision: string;
+}
+
 export interface JobDetailDto {
   job_id: string;
   interview_id: string;

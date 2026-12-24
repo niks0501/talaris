@@ -1,0 +1,339 @@
+//! Study cues: links from a student's list to checked passages, and the mark
+//! times they can copy before the text exists.
+//!
+//! A cue stores no words. It names a highlight and two hashes, so a cue whose
+//! passage changed is held back and a cue from another transcription is dropped.
+//! Everything lives in one folder that portable copies leave out.
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::audio::{VOICE_NOTES_FILE, load_voice_notes, samples_to_ms, wav_len};
+use crate::error::{Error, IoContext, Result};
+use crate::export::{clock, redact};
+use crate::fsutil::{read_json, sha256_file, write_json};
+use crate::manifest::Manifest;
+use crate::marks::load_marks;
+use crate::recording::AUDIO_FILE;
+use crate::transcript::{RAW_FILE, Review, join};
+
+pub const STUDY_DIR: &str = "study";
+const CUES_FILE: &str = "cues.json";
+const VERSION: u32 = 1;
+const LEAD_MS: u64 = 10_000;
+const TAIL_MS: u64 = 5_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CueKind {
+    Revisit,
+    ExamHint,
+}
+
+impl CueKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Revisit => "Revisit",
+            Self::ExamHint => "Exam hint",
+        }
+    }
+}
+
+/// Which list a cue belongs to. A file naming a list this version does not know
+/// is refused whole rather than rewritten without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CueList {
+    Study,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cue {
+    pub list: CueList,
+    pub highlight: String,
+    pub kind: CueKind,
+    /// Hash of the engine transcript the highlight ID belongs to.
+    pub source: String,
+    /// Hash of the passage, its speaker, its hidden words and the sound file.
+    pub revision: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CuesFile {
+    version: u32,
+    cues: Vec<Cue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CueView {
+    pub highlight: String,
+    pub kind: CueKind,
+    /// False once the passage was unlocked or changed; it is then never copied.
+    pub current: bool,
+    pub first: usize,
+    pub start_ms: u64,
+}
+
+/// What to replay for one mark: from ten seconds before the tap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct MarkContext {
+    pub mark_ms: u64,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+fn load(job_dir: &Path) -> Result<Vec<Cue>> {
+    let path = job_dir.join(STUDY_DIR).join(CUES_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let file: CuesFile = read_json(&path)?;
+    let mut seen = HashSet::new();
+    if file.version != VERSION || !file.cues.iter().all(|c| seen.insert(&c.highlight)) {
+        return Err(Error::Invalid("the study cue list cannot be read".into()));
+    }
+    Ok(file.cues)
+}
+
+fn save(job_dir: &Path, cues: Vec<Cue>) -> Result<()> {
+    let dir = job_dir.join(STUDY_DIR);
+    fs::create_dir_all(&dir).at(&dir)?;
+    let file = CuesFile {
+        version: VERSION,
+        cues,
+    };
+    write_json(&dir.join(CUES_FILE), &file)
+}
+
+fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
+    let meta = fs::metadata(job_dir.join(AUDIO_FILE)).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some((meta.len(), modified.as_nanos()))
+}
+
+struct Passage {
+    first: usize,
+    start_ms: u64,
+    checked: bool,
+    /// Hidden words already read as the mask.
+    text: String,
+    revision: String,
+}
+
+/// The files one reading of the list is checked against.
+struct Source {
+    review: Review,
+    manifest: Manifest,
+    raw_hash: String,
+}
+
+impl Source {
+    fn load(job_dir: &Path) -> Result<Self> {
+        Ok(Self {
+            raw_hash: sha256_file(&job_dir.join(RAW_FILE))?,
+            review: Review::load(job_dir)?,
+            manifest: Manifest::load(job_dir)?,
+        })
+    }
+
+    fn passage(&self, job_dir: &Path, id: &str) -> Option<Passage> {
+        let (_, highlight) = self.review.highlight_by_id(id)?;
+        let words = self
+            .review
+            .masked_slice(highlight.first, highlight.last)
+            .ok()?;
+        let mut hash = Sha256::new();
+        let mut add = |part: &str| {
+            hash.update(part.as_bytes());
+            hash.update([0]);
+        };
+        add(&format!("{}-{}", highlight.first, highlight.last));
+        for word in &words {
+            let speaker = word.speaker.as_deref().unwrap_or("");
+            add(&word.text);
+            add(&format!("{}-{}", word.start_ms, word.end_ms));
+            add(speaker);
+            let code = self.manifest.participant_codes.get(speaker);
+            add(code.map_or("", String::as_str));
+        }
+        add(&format!("{:?}", audio_stamp(job_dir)));
+        let mut revision = String::new();
+        for byte in hash.finalize() {
+            let _ = write!(revision, "{byte:02x}");
+        }
+        Some(Passage {
+            first: highlight.first,
+            start_ms: words.first()?.start_ms,
+            checked: highlight.checked,
+            text: join(&words),
+            revision,
+        })
+    }
+}
+
+/// Cues whose passage still exists in this transcription, in audio order.
+fn resolve(job_dir: &Path) -> Result<Vec<(Cue, Passage)>> {
+    let cues = load(job_dir)?;
+    if cues.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source = Source::load(job_dir)?;
+    let mut out: Vec<(Cue, Passage)> = cues
+        .into_iter()
+        .filter(|cue| cue.source == source.raw_hash)
+        .filter_map(|cue| {
+            let passage = source.passage(job_dir, &cue.highlight)?;
+            Some((cue, passage))
+        })
+        .collect();
+    out.sort_by_key(|(_, p)| (p.start_ms, p.first));
+    Ok(out)
+}
+
+fn is_current(cue: &Cue, passage: &Passage) -> bool {
+    passage.checked && cue.revision == passage.revision
+}
+
+pub fn list(job_dir: &Path) -> Result<Vec<CueView>> {
+    Ok(resolve(job_dir)?
+        .into_iter()
+        .map(|(cue, p)| CueView {
+            current: is_current(&cue, &p),
+            highlight: cue.highlight,
+            kind: cue.kind,
+            first: p.first,
+            start_ms: p.start_ms,
+        })
+        .collect())
+}
+
+/// The lines a student copies: current cues only, hidden words masked, and the
+/// listed terms, email addresses and long numbers removed.
+pub fn text(job_dir: &Path, redactions: &[String]) -> Result<String> {
+    let lines: Vec<String> = resolve(job_dir)?
+        .into_iter()
+        .filter(|(cue, p)| is_current(cue, p))
+        .map(|(cue, p)| {
+            format!(
+                "\u{2022} {} \u{b7} {} \u{2014} {}",
+                clock(p.start_ms),
+                cue.kind.label(),
+                redact(&p.text, redactions)
+            )
+        })
+        .collect();
+    Ok(lines.join("\n"))
+}
+
+fn others(job_dir: &Path, highlight: &str) -> Result<Vec<Cue>> {
+    // Links that no longer resolve are forgotten at the next write, not on read,
+    // so taking a quote back and undoing it keeps its cue.
+    Ok(resolve(job_dir)?
+        .into_iter()
+        .map(|(cue, _)| cue)
+        .filter(|cue| cue.highlight != highlight)
+        .collect())
+}
+
+/// Adds a locked passage to the list, or changes its kind.
+pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
+    if audio_stamp(job_dir).is_none() {
+        return Err(Error::Invalid("the sound file is missing".into()));
+    }
+    let source = Source::load(job_dir)?;
+    let passage = source
+        .passage(job_dir, highlight)
+        .filter(|p| p.checked)
+        .ok_or_else(|| Error::Invalid("lock this passage first".into()))?;
+    let mut cues = others(job_dir, highlight)?;
+    cues.push(Cue {
+        list: CueList::Study,
+        highlight: highlight.to_string(),
+        kind,
+        source: source.raw_hash,
+        revision: passage.revision,
+    });
+    save(job_dir, cues)
+}
+
+/// Removes one cue and returns it, so Undo can put back exactly what was there.
+pub fn remove(job_dir: &Path, highlight: &str) -> Result<Option<Cue>> {
+    let removed = load(job_dir)?
+        .into_iter()
+        .find(|cue| cue.highlight == highlight);
+    if removed.is_some() {
+        save(job_dir, others(job_dir, highlight)?)?;
+    }
+    Ok(removed)
+}
+
+/// Undo of [`remove`]. The stored hashes come back unchanged, so a passage that
+/// changed meanwhile stays held back.
+pub fn restore(job_dir: &Path, cue: Cue) -> Result<()> {
+    let mut cues = others(job_dir, &cue.highlight)?;
+    cues.push(cue);
+    save(job_dir, cues)
+}
+
+/// One replay window per mark, kept inside the sound and inside the voice note
+/// that was playing at the tap. Without a sound file there is nothing to replay.
+pub fn mark_contexts(job_dir: &Path) -> Result<Vec<MarkContext>> {
+    let audio = job_dir.join(AUDIO_FILE);
+    if !audio.is_file() {
+        return Ok(Vec::new());
+    }
+    let total = samples_to_ms(wav_len(&audio)?);
+    let notes = if job_dir.join(VOICE_NOTES_FILE).is_file() {
+        load_voice_notes(job_dir)?.notes
+    } else {
+        Vec::new()
+    };
+    let mut taps: Vec<u64> = load_marks(job_dir)?
+        .iter()
+        .map(|mark| mark.offset_ms.min(total))
+        .collect();
+    taps.sort_unstable();
+    taps.dedup_by_key(|ms| *ms / 1000);
+    Ok(taps
+        .into_iter()
+        .map(|tap| {
+            let (from, to) = notes
+                .iter()
+                .rev()
+                .find(|note| note.start_ms <= tap)
+                .map_or((0, total), |note| {
+                    (note.start_ms, note.start_ms + note.duration_ms)
+                });
+            let end_ms = (tap + TAIL_MS).min(to).min(total);
+            MarkContext {
+                mark_ms: tap,
+                start_ms: tap.saturating_sub(LEAD_MS).max(from).min(end_ms),
+                end_ms,
+            }
+        })
+        .collect())
+}
+
+/// Times only: no title, no words.
+pub fn times_text(contexts: &[MarkContext]) -> String {
+    let lines: Vec<String> = contexts
+        .iter()
+        .map(|c| {
+            format!(
+                "\u{2022} {} \u{2014} Marked at {}",
+                clock(c.start_ms),
+                clock(c.mark_ms)
+            )
+        })
+        .collect();
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests;

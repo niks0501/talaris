@@ -4286,3 +4286,101 @@ button.rev-word:focus-visible {
   gap: var(--space-sm);
   align-items: center;
 }
+
+.sl-done-note {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+/* Study cues: a list and a copy preview inside the reading column. */
+.study-page {
+  padding-bottom: var(--space-xl);
+}
+
+.study-back {
+  margin-bottom: var(--space-sm);
+}
+
+.study-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 9px var(--space-md);
+}
+
+.study-row + .study-row {
+  border-top: 1px solid var(--line);
+}
+
+.study-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-detail-strong);
+}
+
+.study-meta.is-changed .icon,
+.study-warning .icon {
+  color: var(--warn);
+}
+
+.study-remove {
+  margin-left: auto;
+}
+
+.study-nav,
+.study-choice,
+.study-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md) 0;
+}
+
+.study-nav .grow {
+  padding-left: 0;
+}
+
+.study-actions {
+  justify-content: flex-end;
+}
+
+.study-kind[aria-pressed="true"] {
+  box-shadow: var(--shadow-unchecked);
+}
+
+.study-note {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  margin: var(--space-sm) 0 var(--space-md);
+}
+
+.study-preview {
+  padding: var(--space-md);
+  margin-bottom: var(--space-sm);
+}
+
+.study-lines {
+  margin: 0;
+  max-height: 46vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--type-body);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.study-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font: var(--type-detail);
+  margin: 0 0 var(--space-md);
+}
+
+.study-waiting {
+  margin-top: var(--space-lg);
+}

@@ -570,7 +570,12 @@ pub fn export_portable_job(
     if target.exists() {
         return Err(format!("{} already exists", target.display()));
     }
-    talaris_core::fsutil::copy_dir_no_links(&src, &target).map_err(|e| e.to_string())?;
+    talaris_core::fsutil::copy_dir_no_links_except(
+        &src,
+        &target,
+        Some(talaris_core::study_cues::STUDY_DIR),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(target)
 }
 
@@ -606,12 +611,19 @@ mod tests {
         let (job_id, dir, manifest) = create_job_dir(&root, None).unwrap();
         assert!(manifest.interview_id.starts_with("INT-"));
         append_mark(&dir, 1_500).unwrap();
+        // Intent: the approved plan keeps study cue links, and their temporary
+        // writes, out of portable copies.
+        let study = dir.join(talaris_core::study_cues::STUDY_DIR);
+        fs::create_dir_all(&study).unwrap();
+        fs::write(study.join("cues.json"), b"{}").unwrap();
+        fs::write(study.join(".cues.json123.partial"), b"{}").unwrap();
 
         let export_parent = tmp.path().join("portable");
         fs::create_dir_all(&export_parent).unwrap();
         let exported = export_portable_job(&root, &job_id, &export_parent).unwrap();
         assert!(exported.join(MANIFEST_FILE).is_file());
         assert!(exported.join("marks.json").is_file());
+        assert!(!exported.join(talaris_core::study_cues::STUDY_DIR).exists());
 
         assert!(resolve_job_dir(&root, "..").is_err());
         assert!(resolve_job_dir(&root, "C:evil").is_err());

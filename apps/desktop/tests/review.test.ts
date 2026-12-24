@@ -574,3 +574,31 @@ test("Hide a name turns the quote's words into buttons, and only while it is on"
 
   assert.doesNotMatch(render({ hidingTurn: 1, isPractice: true }), /toggle-hiding/);
 });
+
+/** Intent: the approved Study cues plan adds one quiet control beside the key
+ * moments and on the selected passage, keeps it out of Practice, and keeps one
+ * filled button while it is open. */
+test("Study cues opens from the transcript and takes the filled button", () => {
+  const ui = baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), selectedTurnIndex: 1 });
+  const html = renderReviewHtml(sampleSnapshot(), ui);
+  assert.equal(html.match(/data-action="open-study"/g)?.length, 2);
+  assert.match(html, /class="btn btn-primary" data-action="export-primary"/);
+
+  const practice = renderReviewHtml(sampleSnapshot(), { ...ui, isPractice: true });
+  assert.doesNotMatch(practice, /data-action="open-study"/);
+
+  const open = renderReviewHtml(sampleSnapshot(), {
+    ...ui,
+    studyData: { contexts: [], times_text: "", cues: [], text: "", error: null },
+    study: {
+      mode: "list",
+      shown: "",
+      copyFailed: null,
+      textReady: false,
+      highlightId: null,
+      back: { selectedTurnIndex: null, scrollTop: 0, playMs: 0 },
+    },
+  });
+  assert.match(open, /class="btn" data-action="export-primary"/);
+  assert.equal(open.match(/class="rev-turn[ "]/g)?.length, 1);
+});

@@ -1,0 +1,218 @@
+import { formatClock } from "./api.ts";
+import { highlightForTurn, resolveKeyMoments, turnNeedsSpeaker } from "./check-quotes.ts";
+import { icon } from "./icons.ts";
+import { escapeHtml, jobDisplayName } from "./panel-view.ts";
+import type {
+  CueKind,
+  HighlightDto,
+  JobDetailDto,
+  MarkContextDto,
+  StudyDto,
+  TurnDto,
+} from "./types.ts";
+
+export interface StudyUiState {
+  mode: "list" | "preview" | "times";
+  /** The lines the open preview shows, which are the only lines it may copy. */
+  shown: string;
+  copyFailed: string | null;
+  /** The transcript arrived while the times preview was open. */
+  textReady: boolean;
+  /** The cue's own quote, for a passage that holds more than one. */
+  highlightId: string | null;
+  /** Where Transcript and Escape put the reader again. */
+  back: { selectedTurnIndex: number | null; scrollTop: number; playMs: number };
+}
+
+export const CUE_LABEL: Record<CueKind, string> = {
+  revisit: "Revisit",
+  exam_hint: "Exam hint",
+};
+
+/** The passage a mark points at, by the same rule the key moments use. */
+export function turnForMark(detail: JobDetailDto, markMs: number): number | null {
+  const key = detail.key_moments?.find((m) => m.source === "marked" && m.time_ms === markMs);
+  if (key) return key.turn_index;
+  const [found] = resolveKeyMoments({
+    ...detail,
+    key_moments: undefined,
+    marks: [{ offset_ms: markMs, created_unix_ms: 0 }],
+  });
+  return found?.turn_index ?? null;
+}
+
+export function studyHighlight(
+  detail: JobDetailDto,
+  turn: TurnDto,
+  preferredId: string | null,
+): HighlightDto | null {
+  const preferred = detail.highlights.find(
+    (h) => h.id === preferredId && h.first <= turn.last_word && h.last >= turn.first_word,
+  );
+  return preferred ?? highlightForTurn(detail, turn);
+}
+
+function contextRows(contexts: MarkContextDto[], detail: JobDetailDto): string {
+  return contexts
+    .map((c) => {
+      const turn = turnForMark(detail, c.mark_ms);
+      return `<div class="study-row">
+        <button class="btn btn-sm" data-action="study-context" data-start-ms="${c.start_ms}" data-end-ms="${c.end_ms}"${turn === null ? "" : ` data-turn-index="${turn}"`}>${icon("play")}<span>From ${formatClock(c.start_ms)}</span></button>
+        <span class="study-meta">${icon("bookmark")}<span>Marked at ${formatClock(c.mark_ms)}</span></span>
+      </div>`;
+    })
+    .join("");
+}
+
+/** The mark times offered while the text is still being made. */
+export function renderWaitingMarks(study: StudyDto | null, detail: JobDetailDto): string {
+  if (!study || study.contexts.length === 0 || !detail.has_audio) return "";
+  return `<section class="study-waiting" aria-label="Your marks">
+    <div class="plate plate-stack">${contextRows(study.contexts, detail)}</div>
+    <div class="rev-wait-actions">
+      <button class="btn btn-primary" data-action="study-times">Preview times</button>
+    </div>
+  </section>`;
+}
+
+export function renderStudyPreview(
+  ui: StudyUiState,
+  study: StudyDto,
+  detail: JobDetailDto,
+  redactions: string[],
+): string {
+  const times = ui.mode === "times";
+  const current = times ? study.times_text : study.text;
+  const stale = current !== ui.shown;
+  const hidden = redactions
+    .map(
+      (term, index) =>
+        `<button class="tag" data-action="study-unhide" data-index="${index}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
+    )
+    .join("");
+  const hideField = times
+    ? ""
+    : `<p class="section-label">Hide a word or name</p>
+      <div class="plate plate-stack">
+        <div class="tags">${hidden}<input id="rev-study-redaction" type="text" placeholder="Add a name" aria-label="Hide a word or name" /></div>
+      </div>`;
+  const staleNote = stale
+    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.</span></p>`
+    : "";
+  const failed = ui.copyFailed
+    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.copyFailed)} Select the lines above to copy them yourself.</span></p>`
+    : "";
+  const primary = stale
+    ? `<button class="btn btn-primary" data-action="study-refresh">Refresh preview</button>`
+    : ui.shown
+      ? `<button class="btn btn-primary" data-action="study-copy">${icon("copy")}<span>${times ? "Copy times" : "Copy study cues"}</span></button>`
+      : "";
+  const ready = ui.textReady
+    ? `<div class="rev-state-card" role="status">
+        <p>The transcript is ready.</p>
+        <div class="rev-state-actions"><button class="btn" data-action="study-open-transcript">Open transcript</button></div>
+      </div>`
+    : "";
+
+  return `<div class="rev-page study-page">
+    <button class="btn btn-quiet btn-sm study-back" data-action="study-back">${icon("chevron-left")}<span>${times ? "Back" : "Study cues"}</span></button>
+    <h1 class="rev-display">${times ? "Your mark times" : "Preview study cues"}</h1>
+    <p class="rev-subtitle">${escapeHtml(jobDisplayName(detail))}</p>
+    ${ready}
+    ${staleNote}
+    <div class="plate study-preview"><pre class="study-lines" tabindex="0" aria-label="Lines that will be copied">${escapeHtml(ui.shown || "Nothing to copy.")}</pre></div>
+    <p class="study-warning">${icon("triangle-alert")}<span>${times ? "Only times are copied, no words. Other apps can read the clipboard." : "Check for names before pasting. Other apps can read the clipboard."}</span></p>
+    ${hideField}
+    ${failed}
+    <div class="study-actions">${primary}</div>
+  </div>`;
+}
+
+function renderChoice(
+  ui: StudyUiState,
+  study: StudyDto,
+  detail: JobDetailDto,
+  turn: TurnDto,
+  secondListenOpen: boolean,
+): string {
+  if (study.error) return "";
+  const highlight = studyHighlight(detail, turn, ui.highlightId);
+  const locked = Boolean(highlight?.checked);
+  const cue = study.cues.find((c) => c.highlight === highlight?.id);
+  const note = (text: string) => `<p class="study-note">${escapeHtml(text)}</p>`;
+
+  if (!detail.has_audio) return note("Find the sound file before adding a passage.");
+  if (turnNeedsSpeaker(turn) && !locked) return note("Check who is speaking first.");
+  if (secondListenOpen) return note("Choose between the two listens first.");
+  if (!highlight?.id || !locked) {
+    return note("Replay the passage, then Lock it. Lock also locks this quote in the transcript.");
+  }
+  const choice = (kind: CueKind) =>
+    `<button class="btn btn-sm study-kind" data-action="study-choose" data-highlight-id="${escapeHtml(highlight.id!)}" data-kind="${kind}" aria-pressed="${Boolean(cue?.current && cue.kind === kind)}">${cue?.current && cue.kind === kind ? icon("check") : ""}<span>${CUE_LABEL[kind]}</span></button>`;
+  const changed = cue && !cue.current ? note("This passage changed. Replay it, then choose again.") : "";
+  return `${changed}<div class="study-choice" role="group" aria-label="Add this passage as">
+    <span class="section-label">Add as</span>
+    ${choice("revisit")}
+    ${choice("exam_hint")}
+  </div>`;
+}
+
+export function renderStudyList(
+  ui: StudyUiState,
+  study: StudyDto,
+  detail: JobDetailDto,
+  turn: TurnDto | null,
+  turnHtml: string,
+  options: { secondListenOpen: boolean; fixing: boolean },
+): string {
+  const current = study.cues.filter((c) => c.current);
+  const rows = study.cues
+    .map((cue) => {
+      const time = formatClock(cue.start_ms);
+      const state = cue.current
+        ? `<span class="study-meta">${escapeHtml(CUE_LABEL[cue.kind])}</span>`
+        : `<span class="study-meta is-changed">${icon("triangle-alert")}<span>${escapeHtml(CUE_LABEL[cue.kind])}. Changed. Check it again</span></span>`;
+      return `<div class="study-row">
+        <button class="btn-link mono" data-action="study-open-cue" data-highlight-id="${escapeHtml(cue.highlight)}" data-first="${cue.first}" aria-label="Show passage at ${time}">${time}</button>
+        ${state}
+        <button class="btn btn-sm btn-quiet study-remove" data-action="study-remove" data-highlight-id="${escapeHtml(cue.highlight)}" aria-label="Remove the cue at ${time}">Remove</button>
+      </div>`;
+    })
+    .join("");
+  const list = study.error
+    ? `<div class="rev-state-card" role="alert">
+        <h2>The Study cues list cannot be read</h2>
+        <p>Your recording and transcript are not affected.</p>
+      </div>`
+    : rows
+      ? `<div class="plate plate-stack">${rows}</div>`
+      : `<p class="study-note">Nothing included yet. Replay a passage, Lock it, then choose Revisit or Exam hint.</p>`;
+  const marks = study.contexts.length
+    ? `<p class="section-label">Your marks</p>
+      <div class="plate plate-stack">${contextRows(study.contexts, detail)}</div>`
+    : `<p class="study-note">No marks here. Select any passage.</p>`;
+  const position = turn ? detail.turns.findIndex((t) => t.index === turn.index) : -1;
+  const passage = turn
+    ? `<div class="study-nav">
+        <span class="section-label grow">Passage</span>
+        <button class="btn btn-sm btn-quiet" data-action="study-step" data-step="-1"${position <= 0 ? " disabled" : ""}>Previous passage</button>
+        <button class="btn btn-sm btn-quiet" data-action="study-step" data-step="1"${position >= detail.turns.length - 1 ? " disabled" : ""}>Next passage</button>
+      </div>
+      ${turnHtml}
+      ${renderChoice(ui, study, detail, turn, options.secondListenOpen)}`
+    : `<p class="study-note">This transcript has no words yet.</p>`;
+  const preview =
+    current.length > 0 && !options.fixing
+      ? `<div class="study-actions"><button class="btn btn-primary" data-action="study-preview">Preview study cues</button></div>`
+      : "";
+
+  return `<div class="rev-page study-page">
+    <button class="btn btn-quiet btn-sm study-back" data-action="study-back">${icon("chevron-left")}<span>Transcript</span></button>
+    <h1 class="rev-display">Study cues</h1>
+    <p class="rev-subtitle" role="status">${current.length} included, ${escapeHtml(jobDisplayName(detail))}</p>
+    ${list}
+    ${marks}
+    ${passage}
+    ${preview}
+  </div>`;
+}

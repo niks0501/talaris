@@ -19,6 +19,10 @@ import type {
   ThemeTableDto,
   ChapterNoteCounts,
   ThemeUndoEntryDto,
+  CueKind,
+  StoredCueDto,
+  StudyCopyDto,
+  StudyDto,
 } from "./types";
 
 export const api = {
@@ -236,6 +240,16 @@ export const api = {
     invoke<string>("get_coded_quote", { jobId, highlightIndex }),
   previewPromptPack: (jobId: string, highlightIndices: number[], redactions: string[]) =>
     invoke<string>("preview_prompt_pack", { jobId, highlightIndices, redactions }),
+  getStudy: (jobId: string, redactions: string[]) =>
+    invoke<StudyDto>("get_study", { jobId, redactions }),
+  setStudyCue: (jobId: string, highlightId: string, kind: CueKind) =>
+    invoke<void>("set_study_cue", { jobId, highlightId, kind }),
+  removeStudyCue: (jobId: string, highlightId: string) =>
+    invoke<StoredCueDto | null>("remove_study_cue", { jobId, highlightId }),
+  restoreStudyCue: (jobId: string, cue: StoredCueDto) =>
+    invoke<void>("restore_study_cue", { jobId, cue }),
+  copyStudyText: (jobId: string, which: "times" | "cues", shown: string, redactions: string[]) =>
+    invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, redactions }),
   copyPrivately: (text: string) => invoke<CopyResultDto>("copy_privately", { text }),
 
   listModels: () => invoke<ModelInfoDto[]>("list_models"),

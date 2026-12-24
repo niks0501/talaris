@@ -25,6 +25,7 @@ import {
   unclearOver,
   replayWindowMs,
   resolveCheckQuoteKey,
+  resolveKeyMoments,
   resumeTurnIndex,
   turnNeedsSpeaker,
   turnWords,
@@ -39,6 +40,7 @@ import {
   highlightRestoreMeta,
   renderReviewHtml,
 } from "./review-view";
+import type { StudyUiState } from "./study-view";
 import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
 import {
   autoScrollDelta,
@@ -54,6 +56,7 @@ import {
 import type {
   JobDetailDto,
   AppSnapshotDto,
+  CueKind,
   ExportFormat,
   ThemeQuoteDto,
   ThemeUndoEntryDto,
@@ -1184,6 +1187,179 @@ function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
   }
 }
 
+let studySeq = 0;
+
+/** Reloads mark times and cues. A newer call or another interview wins. */
+async function refreshStudy(): Promise<void> {
+  const jobId = ui.detail?.job_id;
+  if (!jobId || ui.isPractice) return;
+  const seq = ++studySeq;
+  const data = await api.getStudy(jobId, ui.redactions);
+  if (seq !== studySeq || ui.detail?.job_id !== jobId) return;
+  ui.studyData = data;
+}
+
+function scrollReader(top: number): void {
+  const scrollEl = root.querySelector<HTMLElement>(".rev-scroll");
+  if (scrollEl) scrollEl.scrollTop = top;
+}
+
+function newStudyState(mode: StudyUiState["mode"]): StudyUiState {
+  return {
+    mode,
+    shown: "",
+    copyFailed: null,
+    textReady: false,
+    highlightId: null,
+    back: {
+      selectedTurnIndex: ui.selectedTurnIndex,
+      scrollTop: root.querySelector<HTMLElement>(".rev-scroll")?.scrollTop ?? 0,
+      playMs: ui.activePlayMs,
+    },
+  };
+}
+
+function focusStudyTurn(turnIndex: number, highlightId: string | null = null): void {
+  if (!ui.study) return;
+  ui.study.highlightId = highlightId;
+  ui.selectedTurnIndex = turnIndex;
+  ui.fixingBoundary = false;
+  ui.fixTurnIndex = null;
+}
+
+async function showStudyPreview(mode: "preview" | "times"): Promise<void> {
+  await refreshStudy();
+  if (!ui.studyData) return;
+  ui.study ??= newStudyState(mode);
+  ui.study.mode = mode;
+  ui.study.shown = mode === "times" ? ui.studyData.times_text : ui.studyData.text;
+  ui.study.copyFailed = null;
+  render();
+  scrollReader(0);
+}
+
+/** One step back: preview to list, list or times to where the reader was. */
+async function leaveStudy(): Promise<void> {
+  const study = ui.study;
+  if (!study || !ui.detail) return;
+  if (study.mode === "preview") {
+    study.mode = "list";
+    render();
+    return;
+  }
+  ui.study = null;
+  if (study.textReady) {
+    await selectJob(ui.detail.job_id);
+    return;
+  }
+  stopPlaybackTicker();
+  api.stopPlayback().catch(() => {});
+  ui.selectedTurnIndex = study.back.selectedTurnIndex;
+  ui.activePlayMs = study.back.playMs;
+  ui.fixTurnIndex = null;
+  ui.fixingBoundary = false;
+  render();
+  scrollReader(study.back.scrollTop);
+}
+
+async function hideStudyWord(term: string | null, removeIndex?: number): Promise<void> {
+  if (term && !ui.redactions.includes(term)) ui.redactions.push(term);
+  if (removeIndex !== undefined) ui.redactions.splice(removeIndex, 1);
+  invalidateAiPreview();
+  await showStudyPreview("preview");
+}
+
+async function handleStudyAction(action: string, el: HTMLElement): Promise<void> {
+  const detail = ui.detail;
+  if (!detail || ui.isPractice) return;
+  const jobId = detail.job_id;
+  const turnIndex = el.dataset.turnIndex === undefined ? null : Number(el.dataset.turnIndex);
+
+  if (action === "open-study") {
+    await refreshStudy();
+    if (!ui.studyData) return;
+    ui.study = newStudyState("list");
+    const first =
+      turnIndex ?? ui.selectedTurnIndex ?? resolveKeyMoments(detail)[0]?.turn_index ?? detail.turns[0]?.index;
+    if (first !== undefined) focusStudyTurn(first);
+    render();
+    scrollReader(0);
+  } else if (action === "study-back") {
+    await leaveStudy();
+  } else if (action === "study-context") {
+    if (turnIndex !== null && ui.study?.mode === "list") focusStudyTurn(turnIndex);
+    const startMs = Number(el.dataset.startMs);
+    const endMs = Number(el.dataset.endMs);
+    await api.playRange(jobId, startMs, endMs);
+    startPlaybackTicker(startMs, endMs - startMs);
+  } else if (action === "study-times") {
+    await showStudyPreview("times");
+  } else if (action === "study-preview") {
+    await showStudyPreview("preview");
+  } else if (action === "study-refresh") {
+    await showStudyPreview(ui.study?.mode === "times" ? "times" : "preview");
+  } else if (action === "study-copy" && ui.study) {
+    const study = ui.study;
+    const res = await api.copyStudyText(
+      jobId,
+      study.mode === "times" ? "times" : "cues",
+      study.shown,
+      ui.redactions,
+    );
+    study.copyFailed = !res.ok && !res.changed ? res.message : null;
+    if (res.changed) await refreshStudy();
+    if (res.ok) showToast({ message: "Copied privately. Paste it yourself.", iconName: "copy" });
+    else render();
+  } else if (action === "study-unhide") {
+    await hideStudyWord(null, Number(el.dataset.index));
+  } else if (action === "study-choose") {
+    await api.setStudyCue(jobId, el.dataset.highlightId!, el.dataset.kind as CueKind);
+    await refreshStudy();
+    render();
+  } else if (action === "study-remove") {
+    const removed = await api.removeStudyCue(jobId, el.dataset.highlightId!);
+    await refreshStudy();
+    if (!removed) {
+      render();
+      return;
+    }
+    showToast(
+      {
+        message: "Removed from Study cues.",
+        iconName: "rotate-ccw",
+        actionLabel: "Undo",
+        actionId: "toast-undo",
+      },
+      async () => {
+        await api.restoreStudyCue(jobId, removed);
+        clearToast();
+        await refreshStudy();
+        render();
+      },
+    );
+  } else if (action === "study-open-cue") {
+    const first = Number(el.dataset.first);
+    const turn = detail.turns.find((t) => t.first_word <= first && t.last_word >= first);
+    if (turn) {
+      focusStudyTurn(turn.index, el.dataset.highlightId ?? null);
+      render();
+      root
+        .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${turn.index}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  } else if (action === "study-step") {
+    const at = detail.turns.findIndex((t) => t.index === ui.selectedTurnIndex);
+    const next = detail.turns[Math.max(0, at) + Number(el.dataset.step)];
+    if (next) {
+      focusStudyTurn(next.index);
+      render();
+    }
+  } else if (action === "study-open-transcript") {
+    ui.study = null;
+    await selectJob(jobId);
+  }
+}
+
 async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
   try {
     ui.errorMessage = null;
@@ -1192,6 +1368,8 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     }
     stopPlaybackTicker();
     if (!ui.isPractice) api.stopPlayback().catch(() => {});
+    ui.study = null;
+    if (ui.selectedJobId !== jobId || jobId === PRACTICE_JOB_ID) ui.studyData = null;
     if (jobId === PRACTICE_JOB_ID) {
       ui.isPractice = true;
       ui.selectedJobId = PRACTICE_JOB_ID;
@@ -1252,6 +1430,8 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     ui.matchPlaying = false;
     ui.matchResults = [];
     syncAiSelection();
+    // Study cues failing to load must not keep the interview from opening.
+    await refreshStudy().catch(() => {});
     if (jumpToResume) {
       const targetTurn = resumeTurnIndex(detail);
       if (targetTurn !== null) {
@@ -1821,7 +2001,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "open-study" || action.startsWith("study-")) {
+    await handleStudyAction(action, el);
+    return;
+  }
+
   if (action === "go-list") {
+    ui.study = null;
     if (ui.detail && !ui.isPractice) {
       playPositions.set(ui.detail.job_id, ui.activePlayMs);
     }
@@ -3040,6 +3226,13 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
 
+  if (ev.key === "Enter" && target?.id === "rev-study-redaction") {
+    ev.preventDefault();
+    const val = (target as HTMLInputElement).value.trim();
+    if (val) hideStudyWord(val).catch((e) => showError(String(e)));
+    return;
+  }
+
   if (ev.key === "Enter" && target?.id === "rev-speaker-code-input") {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="save-speaker-code"]');
@@ -3113,6 +3306,10 @@ document.addEventListener("keydown", (ev) => {
       root.querySelector<HTMLElement>('[data-action="toggle-hiding"]')?.focus();
       return;
     }
+    if (ui.study) {
+      leaveStudy().catch((e) => showError(String(e)));
+      return;
+    }
     if (ui.selectedTurnIndex !== null) {
       if (ui.playingTurn != null) {
         dropPassage();
@@ -3160,7 +3357,9 @@ document.addEventListener("keydown", (ev) => {
     }
   }
 
-  if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !ui.menu && !ui.deleteDialogOpen && !ui.whoOpen) {
+  // The preview is not a passage, so the checking keys stay out of it.
+  const onPreview = Boolean(ui.study && ui.study.mode !== "list");
+  if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !onPreview && !ui.menu && !ui.deleteDialogOpen && !ui.whoOpen) {
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
     const activeTurnIdx = ui.selectedTurnIndex;
     const activeTurn = activeTurnIdx !== null ? ui.detail.turns.find((t) => t.index === activeTurnIdx) : undefined;
@@ -3283,6 +3482,12 @@ async function init(): Promise<void> {
         ui.aiOpen = false;
         stopPlaybackTicker();
       } else if (updated.has_raw_transcript && !ui.detail.has_raw_transcript) {
+        if (ui.study?.mode === "times") {
+          // The list being read stays put; the transcript is offered instead.
+          ui.study.textReady = true;
+          render();
+          return;
+        }
         selectJob(updated.job_id).catch(() => {});
         return;
       }
@@ -3291,6 +3496,10 @@ async function init(): Promise<void> {
   });
   await api.onJobChanged((jobId) => {
     refreshJob(jobId).catch((e) => showError(String(e)));
+    if (jobId !== ui.detail?.job_id) return;
+    refreshStudy()
+      .then(render)
+      .catch(() => {});
   });
   await api.onSelectJob((jobId) => {
     selectJob(jobId).catch(() => {});
