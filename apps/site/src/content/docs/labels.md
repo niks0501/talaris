@@ -23,4 +23,6 @@ Each place is hidden on its own, so hide the name in every line that says it. If
 
 > [!warn] Talaris does not find names by itself. Read every saved file and proof clip for names, places and jobs before you share it.
 
+To hide a name everywhere without pressing each place, [lock it in My words](../my-words/).
+
 For text you paste into an AI chat, you can [list words to hide](../ai-chat/).

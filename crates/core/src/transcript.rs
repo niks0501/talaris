@@ -10,6 +10,8 @@ use crate::engine::{Offsets, Segment, spread};
 use crate::error::{Error, Result};
 use crate::fsutil::{read_json, write_json};
 use crate::manifest::Chunk;
+use crate::my_words::MyWordEntry;
+use crate::names::HiddenNames;
 
 pub const RAW_FILE: &str = "raw_transcript.json";
 pub const REVIEWED_FILE: &str = "transcript.json";
@@ -334,6 +336,10 @@ pub struct Review {
     pub applied_word_matches: Vec<crate::my_words::AppliedWordMatch>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto_word_matches_ran: bool,
+    /// Set only on a copy loaded to be written out, so it is never saved and
+    /// pressing a word cannot show one of these names.
+    #[serde(skip)]
+    pub names: HiddenNames,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -381,6 +387,22 @@ impl Review {
         Self::fresh(job_dir)
     }
 
+    /// The review as it may be written out: the names My words marks hidden are
+    /// masked and silenced along with the words hidden by hand.
+    pub fn load_hiding(job_dir: &Path, my_words: &[MyWordEntry]) -> Result<Self> {
+        let mut review = Self::load(job_dir)?;
+        if my_words.iter().any(|entry| entry.hidden) {
+            let raw: Transcript = read_json(&job_dir.join(RAW_FILE))?;
+            review.names = HiddenNames::new(my_words, &review.words, &raw.words);
+        }
+        Ok(review)
+    }
+
+    /// `text` as it may be written out, for what was typed rather than heard.
+    pub(crate) fn mask_names(&self, text: &str) -> String {
+        self.names.mask(text)
+    }
+
     /// Initializes a clean review from `raw_transcript.json`, ignoring any
     /// prior `transcript.json` fixes or highlights (for confirmed retranscription).
     pub fn fresh(job_dir: &Path) -> Result<Self> {
@@ -397,6 +419,7 @@ impl Review {
             rejected_word_matches: Vec::new(),
             applied_word_matches: Vec::new(),
             auto_word_matches_ran: false,
+            names: HiddenNames::default(),
         })
     }
 
@@ -654,18 +677,25 @@ impl Review {
     /// Returns a cloned word list with every hidden word index rendered as `[name]`.
     pub fn masked_words(&self) -> Vec<Word> {
         let mut out = self.words.clone();
-        for hl in &self.highlights {
-            for &idx in &hl.hidden {
-                if let Some(word) = out.get_mut(idx) {
-                    word.text = MASKED_NAME.to_string();
-                }
+        for idx in self.hidden_indexes() {
+            if let Some(word) = out.get_mut(idx) {
+                word.text = MASKED_NAME.to_string();
             }
         }
         out
     }
 
+    fn hidden_indexes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.highlights
+            .iter()
+            .flat_map(|h| &h.hidden)
+            .chain(&self.names.words)
+            .copied()
+    }
+
     fn is_hidden(&self, index: usize) -> bool {
-        self.highlights.iter().any(|h| h.hidden.contains(&index))
+        self.names.words.contains(&index)
+            || self.highlights.iter().any(|h| h.hidden.contains(&index))
     }
 
     /// When every hidden word sounds in the recording, once each. A deleted one
@@ -691,6 +721,7 @@ impl Review {
                     .map(time),
             );
         }
+        times.extend(&self.names.times);
         times.sort_unstable();
         times.dedup();
         times
@@ -726,7 +757,9 @@ impl Review {
                 .removed_highlights
                 .iter()
                 .any(|(_, h)| !h.hidden.is_empty());
-        if deleted_name {
+        if deleted_name
+            || (fix.mode != FixMode::Replace && fix.was.iter().any(|w| self.names.heard(w)))
+        {
             return MASKED_NAME.to_string();
         }
         if fix.mode == FixMode::Replace && fix.was.len() == fix.last - fix.first + 1 {
@@ -735,7 +768,7 @@ impl Review {
                 .iter()
                 .zip(fix.first..)
                 .map(|(w, i)| {
-                    if self.is_hidden(i) {
+                    if self.is_hidden(i) || self.names.heard(w) {
                         MASKED_NAME
                     } else {
                         &w.text
@@ -744,7 +777,9 @@ impl Review {
                 .collect();
             return words.join(" ");
         }
-        if (fix.first..=fix.last).any(|i| self.is_hidden(i)) {
+        if (fix.first..=fix.last).any(|i| self.is_hidden(i))
+            || fix.was.iter().any(|w| self.names.heard(w))
+        {
             MASKED_NAME.to_string()
         } else {
             join(&fix.was)
@@ -755,11 +790,9 @@ impl Review {
     pub fn masked_slice(&self, first: usize, last: usize) -> Result<Vec<Word>> {
         self.check_range(first, last)?;
         let mut out = self.words[first..=last].to_vec();
-        for hl in &self.highlights {
-            for &idx in &hl.hidden {
-                if idx >= first && idx <= last {
-                    out[idx - first].text = MASKED_NAME.to_string();
-                }
+        for idx in self.hidden_indexes() {
+            if idx >= first && idx <= last {
+                out[idx - first].text = MASKED_NAME.to_string();
             }
         }
         Ok(out)

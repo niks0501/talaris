@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, IoContext, Result};
 use crate::fsutil::{parent_of, synced_folder_reason, write_atomic};
 use crate::manifest::{MANIFEST_FILE, Manifest};
+use crate::my_words::MyWordEntry;
 use crate::recording::STATE_FILE;
 use crate::transcript::{Highlight, RAW_FILE, Review, Word, join};
 
@@ -104,23 +105,31 @@ pub fn render(format: ExportFormat, review: &Review, manifest: &Manifest) -> Res
 }
 
 /// Writes one export to `dest` and remembers the format for next time.
-pub fn save(job_dir: &Path, format: ExportFormat, dest: &Path) -> Result<()> {
+pub fn save(
+    job_dir: &Path,
+    format: ExportFormat,
+    dest: &Path,
+    my_words: &[MyWordEntry],
+) -> Result<()> {
     if format == ExportFormat::Markdown {
         check_notes_folder(dest)?;
     }
     check_outside_jobs(dest)?;
     let manifest = Manifest::load(job_dir)?;
-    let bytes = render(format, &Review::load(job_dir)?, &manifest)?;
+    let bytes = render(format, &Review::load_hiding(job_dir, my_words)?, &manifest)?;
     write_atomic(dest, &bytes)?;
     Manifest::update(job_dir, |m| m.last_export_format = Some(format))?;
     Ok(())
 }
 
 /// Writes the checked highlights as Markdown into a local notes folder.
-pub fn save_highlights(job_dir: &Path, dest: &Path) -> Result<()> {
+pub fn save_highlights(job_dir: &Path, dest: &Path, my_words: &[MyWordEntry]) -> Result<()> {
     check_notes_folder(dest)?;
     check_outside_jobs(dest)?;
-    let text = highlights_markdown(&Review::load(job_dir)?, &Manifest::load(job_dir)?)?;
+    let text = highlights_markdown(
+        &Review::load_hiding(job_dir, my_words)?,
+        &Manifest::load(job_dir)?,
+    )?;
     write_atomic(dest, text.as_bytes())
 }
 

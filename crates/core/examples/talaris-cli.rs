@@ -186,9 +186,13 @@ fn main() -> CliResult {
                 .into_iter()
                 .find(|f| f.extension() == *format)
                 .ok_or(USAGE)?;
-            Ok(export::save(Path::new(job), format, Path::new(out))?)
+            Ok(export::save(Path::new(job), format, Path::new(out), &[])?)
         }
-        ["highlights", job, out] => Ok(export::save_highlights(Path::new(job), Path::new(out))?),
+        ["highlights", job, out] => Ok(export::save_highlights(
+            Path::new(job),
+            Path::new(out),
+            &[],
+        )?),
         _ => Err(USAGE.into()),
     }
 }
