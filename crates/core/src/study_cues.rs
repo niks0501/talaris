@@ -6,7 +6,7 @@
 //! back and a cue from another transcription is dropped. Everything lives in one
 //! folder that portable copies leave out.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
@@ -74,6 +74,10 @@ pub struct Cue {
 struct CuesFile {
     version: u32,
     cues: Vec<Cue>,
+    /// Each passage's revision when it was last added or replayed to the end.
+    /// Kept when a cue is removed, so removing and re-adding proves nothing.
+    #[serde(default)]
+    verified: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -121,32 +125,32 @@ fn present(path: &Path) -> Result<bool> {
     }
 }
 
-fn load(job_dir: &Path) -> Result<Vec<Cue>> {
+fn load(job_dir: &Path) -> Result<CuesFile> {
     let dir = job_dir.join(STUDY_DIR);
     let path = dir.join(CUES_FILE);
     if !present(&dir)? || !present(&path)? {
-        return Ok(Vec::new());
+        return Ok(CuesFile {
+            version: VERSION,
+            cues: Vec::new(),
+            verified: BTreeMap::new(),
+        });
     }
     let file: CuesFile = read_json(&path)?;
     let mut seen = HashSet::new();
     if file.version != VERSION || !file.cues.iter().all(|c| seen.insert(&c.highlight)) {
         return Err(Error::Invalid("the study cue list cannot be read".into()));
     }
-    Ok(file.cues)
+    Ok(file)
 }
 
-fn save(job_dir: &Path, cues: Vec<Cue>) -> Result<()> {
+fn save(job_dir: &Path, file: &CuesFile) -> Result<()> {
     let dir = job_dir.join(STUDY_DIR);
     let path = dir.join(CUES_FILE);
     if present(&dir)? {
         present(&path)?;
     }
     fs::create_dir_all(&dir).at(&dir)?;
-    let file = CuesFile {
-        version: VERSION,
-        cues,
-    };
-    write_json(&path, &file)
+    write_json(&path, file)
 }
 
 fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
@@ -157,6 +161,7 @@ fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
 
 struct Passage {
     first: usize,
+    last: usize,
     start_ms: u64,
     checked: bool,
     /// Who spoke, or which of two listens is right, is still open.
@@ -220,6 +225,7 @@ impl Source {
         }
         Some(Passage {
             first: highlight.first,
+            last: highlight.last,
             start_ms: words.first()?.start_ms,
             checked: highlight.checked,
             disputed: words.iter().any(|w| w.speaker.is_none())
@@ -235,7 +241,7 @@ impl Source {
 
 /// Cues whose passage still exists in this transcription, in audio order.
 fn resolve(job_dir: &Path) -> Result<Vec<(Cue, Passage)>> {
-    let cues = load(job_dir)?;
+    let cues = load(job_dir)?.cues;
     if cues.is_empty() {
         return Ok(Vec::new());
     }
@@ -297,39 +303,76 @@ fn others(job_dir: &Path, highlight: &str) -> Result<Vec<Cue>> {
         .collect())
 }
 
-/// Adds a locked passage to the list, or changes its kind.
+/// Adds a locked passage to the list, or changes its kind. A lock is taken as
+/// it stands the first time; once the words, speaker or sound have moved on from
+/// what was last added, only a finished replay makes it current again.
 pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
-    if audio_stamp(job_dir).is_none() {
-        return Err(Error::Invalid("the sound file is missing".into()));
-    }
+    let total = samples_to_ms(
+        wav_len(&job_dir.join(AUDIO_FILE))
+            .map_err(|_| Error::Invalid("the sound file is missing".into()))?,
+    );
     let source = Source::load(job_dir)?;
     let passage = source
         .passage(job_dir, highlight)
         .filter(|p| p.checked)
         .ok_or_else(|| Error::Invalid("lock this passage first".into()))?;
+    source
+        .review
+        .passage_window(passage.first, passage.last, total)?;
     if passage.disputed {
         return Err(Error::Invalid(
             "settle who spoke and which listen is right first".into(),
         ));
     }
-    let mut cues = others(job_dir, highlight)?;
-    cues.push(Cue {
+    let mut file = load(job_dir)?;
+    let seen = file.verified.get(highlight);
+    if seen.is_some_and(|revision| *revision != passage.revision) {
+        return Err(Error::Invalid("listen to this passage again first".into()));
+    }
+    file.verified
+        .insert(highlight.to_string(), passage.revision.clone());
+    file.cues = others(job_dir, highlight)?;
+    file.cues.push(Cue {
         list: CueList::Study,
         highlight: highlight.to_string(),
         kind,
         source: source.raw_hash,
         revision: passage.revision,
     });
-    save(job_dir, cues)
+    save(job_dir, &file)
+}
+
+/// A replay of `first..=last` ran to its end, so every passage inside it that
+/// was once added is verified as it reads and sounds now. Its cue stays held
+/// until the student adds it again.
+pub fn note_replay(job_dir: &Path, first: usize, last: usize) -> Result<()> {
+    let mut file = load(job_dir)?;
+    if file.verified.is_empty() {
+        return Ok(());
+    }
+    let source = Source::load(job_dir)?;
+    for (highlight, revision) in &mut file.verified {
+        if let Some(passage) = source.passage(job_dir, highlight)
+            && first <= passage.first
+            && last >= passage.last
+        {
+            *revision = passage.revision;
+        }
+    }
+    save(job_dir, &file)
 }
 
 /// Removes one cue and returns it, so Undo can put back exactly what was there.
 pub fn remove(job_dir: &Path, highlight: &str) -> Result<Option<Cue>> {
-    let removed = load(job_dir)?
-        .into_iter()
-        .find(|cue| cue.highlight == highlight);
+    let mut file = load(job_dir)?;
+    let removed = file
+        .cues
+        .iter()
+        .find(|cue| cue.highlight == highlight)
+        .cloned();
     if removed.is_some() {
-        save(job_dir, others(job_dir, highlight)?)?;
+        file.cues = others(job_dir, highlight)?;
+        save(job_dir, &file)?;
     }
     Ok(removed)
 }
@@ -337,9 +380,10 @@ pub fn remove(job_dir: &Path, highlight: &str) -> Result<Option<Cue>> {
 /// Undo of [`remove`]. The stored hashes come back unchanged, so a passage that
 /// changed meanwhile stays held back.
 pub fn restore(job_dir: &Path, cue: Cue) -> Result<()> {
-    let mut cues = others(job_dir, &cue.highlight)?;
-    cues.push(cue);
-    save(job_dir, cues)
+    let mut file = load(job_dir)?;
+    file.cues = others(job_dir, &cue.highlight)?;
+    file.cues.push(cue);
+    save(job_dir, &file)
 }
 
 /// One replay window per mark, kept inside the sound and inside the voice note

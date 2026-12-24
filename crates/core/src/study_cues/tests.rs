@@ -57,6 +57,7 @@ fn lecture() -> (tempfile::TempDir, String, String) {
     };
     // Added out of audio order so the list has to sort.
     for (first, last) in [(4, 7), (0, 3)] {
+        review.mark_heard(first, last).unwrap();
         let index = review.add_highlight(first, last).unwrap();
         review.set_checked(index, true).unwrap();
     }
@@ -101,6 +102,7 @@ fn open_second_listen(dir: &Path, decision: SecondListenDecision) {
         heard_first: false,
         heard_second: false,
         error: None,
+        read_ms: None,
     };
     let state = SecondListenState {
         windows: vec![window],
@@ -210,6 +212,30 @@ fn a_changed_passage_stays_listed_but_is_not_copied() {
         assert_eq!((cues.len(), cues[0].current), (1, false), "{name}");
         assert_eq!(text(tmp.path(), &[]).unwrap(), "", "{name}");
     }
+}
+
+/// The student asked for a replay only when the passage cannot be verified as
+/// it now is.
+#[test]
+fn a_passage_changed_since_it_was_added_needs_a_finished_replay_to_be_added_again() {
+    let (tmp, _, late) = lecture();
+    let dir = tmp.path();
+    include(dir, &late, CueKind::Revisit).unwrap();
+    wav(dir, 41);
+    assert!(include(dir, &late, CueKind::Revisit).is_err());
+
+    // A replay that stops short of the passage proves nothing.
+    note_replay(dir, 4, 6).unwrap();
+    assert!(include(dir, &late, CueKind::Revisit).is_err());
+    note_replay(dir, 4, 7).unwrap();
+    assert!(!list(dir).unwrap()[0].current);
+    include(dir, &late, CueKind::Revisit).unwrap();
+    assert!(list(dir).unwrap()[0].current);
+
+    wav(dir, 42);
+    remove(dir, &late).unwrap();
+    assert!(include(dir, &late, CueKind::ExamHint).is_err());
+    assert!(list(dir).unwrap().is_empty());
 }
 
 #[test]

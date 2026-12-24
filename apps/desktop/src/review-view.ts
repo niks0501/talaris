@@ -830,7 +830,7 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
   const isFixingWords = ui.fixTurnIndex === turn.index;
   const nextTurn = d.turns.find((t) => t.index === turn.index + 1);
   const turnHighlights = d.highlights.filter((h) => turnOverlapsHighlight(turn, h));
-  const primaryHl = isSelected ? passageFor(d, turn, ui).highlight : (turnHighlights[0] ?? null);
+  const primaryHl = turnHighlights[0] ?? null;
   const turnFixes = fixesForTurn(d, turn);
 
   const inHand = isSelected ? passageInHand(d, turn.index, ui.selectedWordRange) : null;
@@ -1424,7 +1424,7 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       <p class="section-label">Keys while checking</p>
       <div class="plate plate-stack help-keys">${keysHtml}</div>
       <p class="section-label">Study cues</p>
-      <p class="study-note">Open an interview, choose Study cues, replay a passage and Lock it, then add it as Revisit or Exam hint. Preview before you copy.</p>
+      <p class="study-note">Open an interview, choose Study cues, play a passage, choose Sounds right and quote it with Q, then add it as Revisit or Exam hint. Preview before you copy.</p>
       <p class="section-label">Where things are</p>
       <div class="plate plate-stack">
         <div class="row">

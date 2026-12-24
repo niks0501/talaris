@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { passageFor, resolveKeyMoments, turnNeedsSpeaker } from "./check-quotes.ts";
+import { passageInHand, resolveKeyMoments, turnNeedsSpeaker } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, jobDisplayName } from "./panel-view.ts";
 import type {
@@ -144,10 +144,14 @@ function renderChoice(
   secondListenOpen: boolean,
 ): string {
   if (study.error) return "";
-  const { highlight, ambiguous } = passageFor(detail, turn, {
-    selectedWordRange: ui.selectedWordRange,
-    study: ui,
-  });
+  const passage = passageInHand(detail, turn.index, ui.selectedWordRange)!;
+  const inTurn = (r: { first: number; last: number }) => r.first <= turn.last_word && r.last >= turn.first_word;
+  // A cue names one quote, so only a quote of exactly the passage in hand will do.
+  const exact = detail.highlights.filter((h) => h.first === passage.first && h.last === passage.last);
+  const opened = exact.find((h) => h.id === ui.highlightId);
+  const chosen = ui.selectedWordRange && inTurn(ui.selectedWordRange);
+  const ambiguous = !opened && (exact.length > 1 || (!chosen && detail.highlights.filter(inTurn).length > 1));
+  const highlight = opened ?? (ambiguous ? undefined : exact[0]);
   const locked = Boolean(highlight?.checked);
   const cue = study.cues.find((c) => c.highlight === highlight?.id);
   const note = (text: string) => `<p class="study-note">${escapeHtml(text)}</p>`;
@@ -157,11 +161,11 @@ function renderChoice(
   if (secondListenOpen) return note("Choose between the two listens first.");
   if (ambiguous) return note("Select the words you mean first.");
   if (!highlight?.id || !locked) {
-    return note("Replay the passage, then Lock it. Lock also locks this quote in the transcript.");
+    return note("Play the passage to the end, choose Sounds right, and quote it with Q.");
   }
   const choice = (kind: CueKind) =>
     `<button class="btn btn-sm study-kind" data-action="study-choose" data-highlight-id="${escapeHtml(highlight.id!)}" data-kind="${kind}" aria-pressed="${Boolean(cue?.current && cue.kind === kind)}">${cue?.current && cue.kind === kind ? icon("check") : ""}<span>${CUE_LABEL[kind]}</span></button>`;
-  const changed = cue && !cue.current ? note("This passage changed. Replay it, then choose again.") : "";
+  const changed = cue && !cue.current ? note("This passage changed. Play it to the end, then choose again.") : "";
   return `${changed}<div class="study-choice" role="group" aria-label="Add this passage as">
     <span class="section-label">Add as</span>
     ${choice("revisit")}
@@ -202,7 +206,7 @@ export function renderStudyList(
       </div>`
     : rows
       ? `<div class="plate plate-stack">${rows}</div>`
-      : `<p class="study-note">Nothing included yet. Replay a passage, Lock it, then choose Revisit or Exam hint.</p>`;
+      : `<p class="study-note">Nothing included yet. Check and quote a passage, then choose Revisit or Exam hint.</p>`;
   const marks = study.contexts.length
     ? `<p class="section-label">Your marks</p>
       <div class="plate plate-stack">${contextRows(study.contexts, detail)}</div>`

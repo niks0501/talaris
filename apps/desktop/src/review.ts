@@ -804,7 +804,7 @@ async function playPassage(): Promise<void> {
   } catch (e) {
     if (!current()) return;
     stopPlaybackTicker();
-    showError(String(e));
+    showError(ui.study ? STUDY_PLAY_FAILED : String(e));
   }
 }
 
@@ -925,6 +925,12 @@ async function soundsRight(): Promise<void> {
   ui.askingWhoForTurn = null;
   ui.hint = undefined;
   if (locks.length > 0) showToast({ message: "Quote locked.", iconName: "lock" });
+  // Study cues stays on the passage just judged, so it can be added.
+  if (ui.study) {
+    ui.selectedWordRange = { first: p.first, last: p.last };
+    render();
+    return;
+  }
   // With no quote or mark left, stay: the finish card says so.
   if (!ui.checkingSpots && !(ui.detail.queue ?? []).some((q) => q.kind !== "spot")) {
     ui.selectedWordRange = { first: p.first, last: p.last };
@@ -978,7 +984,7 @@ async function removeQuote(index: number, message: string): Promise<void> {
       },
     );
   } catch (e) {
-    showError(ui.study ? STUDY_PLAY_FAILED : String(e));
+    showError(String(e));
   }
 }
 
@@ -1248,10 +1254,17 @@ function newStudyState(mode: StudyUiState["mode"]): StudyUiState {
 
 function focusStudyTurn(turnIndex: number, highlightId: string | null = null): void {
   if (!ui.study) return;
+  if (ui.playingTurn != null) {
+    dropPassage();
+    api.stopPlayback().catch(() => {});
+  }
   ui.study.highlightId = highlightId;
   ui.study.highlightTurn = turnIndex;
-  // An opened quote replaces whatever words were selected before.
-  if (highlightId) ui.selectedWordRange = null;
+  // An opened quote's words are the passage in hand, so every tool acts on them.
+  const opened = ui.detail?.highlights.find((h) => h.id === highlightId);
+  if (opened) ui.selectedWordRange = { first: opened.first, last: opened.last };
+  else if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
+  ui.hint = undefined;
   ui.selectedTurnIndex = turnIndex;
   ui.fixingBoundary = false;
   ui.fixTurnIndex = null;
@@ -1284,8 +1297,9 @@ async function leaveStudy(): Promise<void> {
     await selectJob(ui.detail.job_id);
     return;
   }
-  stopPlaybackTicker();
+  dropPassage();
   api.stopPlayback().catch(() => {});
+  ui.hint = undefined;
   ui.selectedTurnIndex = study.back.selectedTurnIndex;
   ui.selectedWordRange = study.back.selectedWordRange;
   ui.showMarkedOnly = study.back.showMarkedOnly;
@@ -1321,8 +1335,10 @@ const STUDY_READ_FAILED = "Study cues could not be opened. Your recording and tr
 async function runStudyAction(action: string, el: HTMLElement): Promise<void> {
   try {
     await handleStudyAction(action, el);
-  } catch {
-    const message = STUDY_FAILED[action] ?? STUDY_READ_FAILED;
+  } catch (e) {
+    const message = String(e).includes("listen to this passage again")
+      ? "Play this passage to the end, then choose again."
+      : (STUDY_FAILED[action] ?? STUDY_READ_FAILED);
     if (action === "study-copy" && ui.study) {
       // Nothing was compared, so the lines are not offered for copying by hand.
       ui.study.unchecked = true;
@@ -1354,6 +1370,7 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
     if (turnIndex !== null && ui.study?.mode === "list") focusStudyTurn(turnIndex);
     const startMs = Number(el.dataset.startMs);
     const endMs = Number(el.dataset.endMs);
+    dropPassage();
     await api.playRange(jobId, startMs, endMs);
     startPlaybackTicker(startMs, endMs - startMs);
   } else if (action === "study-times") {

@@ -2,7 +2,6 @@
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { passageFor, passageTimes } from "../src/check-quotes.ts";
 import { renderStudyList, renderStudyPreview, renderWaitingMarks, type StudyUiState } from "../src/study-view.ts";
 import type { JobDetailDto, StudyDto, TurnDto } from "../src/types.ts";
 
@@ -70,10 +69,10 @@ const ui: StudyUiState = {
 
 const options = { secondListenOpen: false, fixing: false };
 
-test("a cue kind is offered only once the passage is locked", () => {
+test("a cue kind is offered only once the passage is a locked quote", () => {
   const unlocked = renderStudyList(ui, study, detail(false), turn, "", options);
   assert.doesNotMatch(unlocked, /data-action="study-choose"/);
-  assert.match(unlocked, /Lock also locks this quote in the transcript/);
+  assert.match(unlocked, /choose Sounds right, and quote it with Q/);
 
   const locked = renderStudyList(ui, study, detail(true), turn, "", options);
   assert.match(locked, /data-kind="revisit"[^>]*>.*Revisit/);
@@ -134,28 +133,35 @@ function twoQuotes(): JobDetailDto {
   };
 }
 
-test("replay, lock and label act on the selected or opened quote, never on a guess", () => {
-  const two = twoQuotes();
-  const acted = (range: { first: number; last: number } | null, highlightId: string | null) => {
-    const p = passageFor(two, turn, { selectedWordRange: range, study: { highlightId } });
-    return [p.highlight?.id ?? null, p.first, p.last, p.ambiguous];
-  };
+/** The cue kinds offered for the passage in hand, as the quotes they would add. */
+function offered(
+  from: JobDetailDto,
+  selectedWordRange: { first: number; last: number } | null,
+  highlightId: string | null = null,
+): string[] {
+  const html = renderStudyList({ ...ui, highlightId }, study, from, turn, "", { ...options, selectedWordRange });
+  return [...new Set([...html.matchAll(/data-highlight-id="([^"]*)" data-kind/g)].map((m) => m[1]!))];
+}
 
-  assert.deepEqual(acted({ first: 2, last: 3 }, null), ["q-2", 2, 3, false]);
-  assert.deepEqual(acted(null, "q-2"), ["q-2", 2, 3, false]);
-  assert.deepEqual(acted(null, null), [null, 0, 3, true]);
-  assert.deepEqual(acted({ first: 1, last: 2 }, null), [null, 1, 2, false]);
+test("a cue names the quote of the passage in hand, never a guess", () => {
+  const two = twoQuotes();
+
+  assert.deepEqual(offered(two, { first: 2, last: 3 }), ["q-2"]);
+  assert.deepEqual(offered(two, { first: 2, last: 3 }, "q-2"), ["q-2"]);
+  assert.deepEqual(offered(two, null), []);
+  assert.match(renderStudyList(ui, study, two, turn, "", options), /Select the words you mean first/);
   // Words selected in another turn do not travel to this one.
-  assert.deepEqual(acted({ first: 8, last: 9 }, "q-1"), ["q-1", 0, 1, false]);
+  assert.deepEqual(offered(detail(true), { first: 8, last: 9 }), ["q-1"]);
 });
 
-test("words selected apart from a quote are their own passage", () => {
-  const one = twoQuotes();
-  one.highlights.pop();
+test("a selection that is not exactly one quote adds nothing", () => {
+  const whole = detail(true);
+  assert.deepEqual(offered(whole, { first: 2, last: 3 }), []);
+  assert.deepEqual(offered(twoQuotes(), { first: 0, last: 3 }, "q-1"), []);
 
-  const p = passageFor(one, turn, { selectedWordRange: { first: 2, last: 3 }, study: { highlightId: null } });
-
-  assert.deepEqual([p.highlight, p.first, p.last, p.ambiguous], [null, 2, 3, false]);
+  whole.highlights.push({ ...whole.highlights[0]!, index: 1, id: "q-2" });
+  assert.deepEqual(offered(whole, { first: 0, last: 3 }), []);
+  assert.deepEqual(offered(whole, { first: 0, last: 3 }, "q-2"), ["q-2"]);
 });
 
 test("a mark past the end of the sound keeps its own time and says so", () => {
@@ -175,69 +181,6 @@ test("lines that read the same but come from another cue must be previewed again
 
   assert.match(html, /data-action="study-refresh"/);
   assert.doesNotMatch(html, /data-action="study-copy"/);
-});
-
-test("an opened quote gives way to a selection and is never swapped for another", () => {
-  const two = twoQuotes();
-  const acted = (range: { first: number; last: number } | null, highlightId: string) => {
-    const p = passageFor(two, turn, { selectedWordRange: range, study: { highlightId } });
-    return [p.highlight?.id ?? null, p.ambiguous];
-  };
-
-  assert.deepEqual(acted({ first: 0, last: 3 }, "q-1"), [null, false]);
-  two.highlights.shift();
-  assert.deepEqual(acted(null, "q-1"), [null, true]);
-});
-
-test("a selection inside a quote, or matching two, never stands for either", () => {
-  const whole = detail(true);
-  const study = { highlightId: null };
-  const inside = passageFor(whole, turn, { selectedWordRange: { first: 2, last: 3 }, study });
-  assert.deepEqual([inside.highlight, inside.first, inside.last, inside.ambiguous], [null, 2, 3, false]);
-
-  whole.highlights.push({ ...whole.highlights[0]!, index: 1, id: "q-2" });
-  const twice = passageFor(whole, turn, { selectedWordRange: { first: 0, last: 3 }, study });
-  assert.deepEqual([twice.highlight, twice.ambiguous], [null, true]);
-});
-
-// Approved plan: keep ordinary Review and its labels as they were.
-test("outside Study cues, words selected inside or beside a quote keep the turn's quote", () => {
-  const acted = (from: JobDetailDto, range: { first: number; last: number } | null) => {
-    const p = passageFor(from, turn, { selectedWordRange: range });
-    return [p.highlight?.id ?? null, p.first, p.last, p.ambiguous];
-  };
-  const whole = detail(true);
-  const id = whole.highlights[0]!.id;
-
-  assert.deepEqual(acted(whole, { first: 2, last: 3 }), [id, 0, 3, false]);
-  assert.deepEqual(acted(twoQuotes(), { first: 2, last: 3 }), ["q-1", 0, 1, false]);
-  assert.deepEqual(acted(twoQuotes(), null), ["q-1", 0, 1, false]);
-});
-
-test("a quote that runs into the next turn is replayed whole", () => {
-  const split: JobDetailDto = {
-    ...detail(true),
-    turns: [
-      { ...turn, last_word: 1, end_ms: 21_000, text: "Cold water" },
-      { ...turn, index: 1, first_word: 2, start_ms: 21_000, text: "holds oxygen" },
-    ],
-  };
-
-  assert.deepEqual(passageTimes(split, split.turns[0]!, { first: 0, last: 3 }), {
-    startMs: 18_000,
-    endMs: 24_000,
-  });
-  const timed = {
-    ...split,
-    words: [
-      { index: 0, text: "Cold", start_ms: 18_200, end_ms: 18_600 },
-      { index: 3, text: "oxygen", start_ms: 23_100, end_ms: 23_700 },
-    ],
-  } as unknown as JobDetailDto;
-  assert.deepEqual(passageTimes(timed, split.turns[0]!, { first: 0, last: 3 }), {
-    startMs: 18_200,
-    endMs: 23_700,
-  });
 });
 
 test("lines that could not be compared are not offered for copying by hand", () => {

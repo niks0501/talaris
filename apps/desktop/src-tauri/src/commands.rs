@@ -2868,6 +2868,8 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
             save_second_listen(&dir, &listen).map_err(|e| e.to_string())?;
         }
     }
+    // A study list that cannot be read must not lose a finished listen.
+    let _ = talaris_core::study_cues::note_replay(&dir, play.first, play.last);
     *state.heard_at.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((play.job_id.clone(), play.first, play.last, Instant::now()));
     state.emit_job_changed(app, &play.job_id);
