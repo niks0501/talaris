@@ -1,5 +1,5 @@
 ---
-title: "Labels, notes and hidden names"
+title: "Labels, notes and names"
 group: Check
 order: 14
 lead: "Say what a quote is about, and keep names out of what you share."
