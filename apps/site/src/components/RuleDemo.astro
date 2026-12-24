@@ -1,0 +1,105 @@
+---
+import { buttonsHtml, fresh, hintHtml, waveViewBox, wavePath, wordsHtml } from "../lib/rule";
+---
+
+<div class="line" data-rule>
+  <span class="code">P00</span>
+  <p class="words" data-words set:html={wordsHtml(fresh)} />
+  <div class="rw" aria-hidden="true">
+    <svg viewBox={waveViewBox} preserveAspectRatio="none"><path d={wavePath} /></svg>
+    <svg class="done" viewBox={waveViewBox} preserveAspectRatio="none"><path d={wavePath} /></svg>
+  </div>
+  <div class="bubble glass needs-js" data-buttons set:html={buttonsHtml(fresh)} />
+  <p class="hint" role="status" data-hint set:html={hintHtml(fresh)} />
+</div>
+
+<script>
+  import { $, bend, register, sleep, still, type Alive } from "../lib/dom";
+  import { NO_SOUND, edge, hush, lit, play } from "../lib/play";
+  import { buttonsHtml, fresh, hintHtml, lineWord, remaining, wordsHtml, type Rule } from "../lib/rule";
+  import { L0, L1 } from "../lib/voice";
+
+  const box = $("[data-rule]");
+  const words = $("[data-words]", box);
+  const buttons = $("[data-buttons]", box);
+  const hint = $("[data-hint]", box);
+  let rule: Rule = { ...fresh };
+
+  function draw(focus?: string) {
+    words.innerHTML = wordsHtml(rule);
+    buttons.innerHTML = buttonsHtml(rule);
+    const next = hintHtml(rule);
+    // Rewritten only when it changes, so a screen reader hears it once.
+    if (hint.dataset.step !== rule.step) hint.innerHTML = next;
+    hint.dataset.step = rule.step;
+    if (focus) {
+      const target = buttons.querySelector<HTMLElement>(`[data-x=${focus}]:not(:disabled)`) ?? buttons.querySelector<HTMLElement>("[data-x]:not(:disabled)");
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  const progress = (share: number) => ($(".rw .done", box).style.clipPath = `inset(0 ${share}% 0 0)`);
+
+  async function hear() {
+    const was = rule.step;
+    const result = await play(L0, L1, (ms, end) => {
+      const now = end ? -1 : lineWord(ms);
+      if (now !== rule.now) {
+        rule.now = now;
+        draw("hear");
+      }
+      progress(remaining(ms));
+    });
+    rule.now = -1;
+    // Only a line that was really played moves the lock along.
+    if (result.finished && result.heard) rule.step = was === "unheard" ? "choose" : was === "again" ? "open" : was;
+    draw(rule.step === "open" ? "lock" : rule.step === "choose" ? "five" : "hear");
+    if (result.finished && !result.heard) {
+      hint.textContent = NO_SOUND;
+      delete hint.dataset.step;
+    }
+  }
+
+  const choose = (pick: "fine" | "five") => {
+    rule = { ...rule, pick, step: "again" };
+    draw("hear");
+  };
+  function lock() {
+    rule.step = "locked";
+    edge("lock", still() ? 900 : 1500);
+    lit(1);
+    draw("over");
+  }
+  function over() {
+    rule = { ...fresh };
+    progress(100);
+    draw("hear");
+  }
+
+  const actions: Record<string, () => unknown> = { hear, fine: () => choose("fine"), five: () => choose("five"), lock, over };
+  buttons.addEventListener("click", (event) => {
+    const pressed = (event.target as Element).closest<HTMLElement>("[data-x]");
+    if (pressed) void actions[pressed.dataset.x!]();
+  });
+
+  draw();
+  bend(box, true);
+  register(box, {
+    demo: async (alive: Alive) => {
+      rule = { ...fresh };
+      draw();
+      await hear();
+      if (!alive()) return;
+      await sleep(1100);
+      if (!alive()) return;
+      choose("five");
+      await sleep(700);
+      if (!alive()) return;
+      await hear();
+      if (!alive()) return;
+      await sleep(700);
+      if (alive() && rule.step === "open") lock();
+    },
+    off: hush,
+  });
+</script>

@@ -34,3 +34,12 @@ apps/desktop/src-tauri/resources/
 
 # Public-domain speech used by the tests
 !crates/core/tests/fixtures/*
+
+# The website's sample clip, made by apps/site/voice/make-voice.py
+!apps/site/public/sample.*
+
+# The website
+apps/site/node_modules/
+apps/site/dist/
+apps/site/.astro/
+apps/site/test-results/

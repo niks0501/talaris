@@ -1,0 +1,57 @@
+---
+import Icon from "./Icon.astro";
+import { L0, bars, voice } from "../lib/voice";
+
+const five = Math.floor(L0 / voice.step);
+---
+
+<div class="paper" data-proof>
+  <h3>Defense proof pack</h3>
+  <div class="row">
+    <button type="button" class="round needs-js" aria-label="Play the clip P00 0-10 Time"><Icon name="play" /></button>
+    <div class="grow"><b>“It closes at <span class="fixed">five</span>.”</b><small>P00 0-10 Time.wav</small></div>
+  </div>
+  <svg class="mini" viewBox="0 0 170 16" preserveAspectRatio="none" aria-hidden="true"><path class="v1" d={bars(five, 34, 5, 8, 7)} /></svg>
+  <div class="row">
+    <span class="round" aria-hidden="true"><Icon name="lock" /></span>
+    <div class="grow"><b>“I ask [name] when the library closes.”</b><small>P02 3-08 Time.wav, silent at the name</small></div>
+  </div>
+  <svg class="mini" viewBox="0 0 170 16" preserveAspectRatio="none" aria-hidden="true"><path class="v1" d={bars(54, 34, 5, 8, 7, [6, 13])} /></svg>
+</div>
+
+<script>
+  import { icon } from "../../../desktop/src/icons";
+  import { $, register, sleep, type Alive } from "../lib/dom";
+  import { NO_SOUND, hush, play } from "../lib/play";
+  import { L0, L1 } from "../lib/voice";
+
+  const box = $("[data-proof]");
+  const button = $<HTMLButtonElement>("button", box);
+  const note = $(".grow small", box);
+  const name = note.textContent!;
+  let on = false;
+
+  const draw = () => {
+    button.innerHTML = icon(on ? "square" : "play");
+    button.setAttribute("aria-label", `${on ? "Stop" : "Play"} the clip P00 0-10 Time`);
+  };
+  async function go() {
+    if (on) return hush();
+    on = true;
+    note.textContent = name;
+    draw();
+    const result = await play(L0, L1, () => {});
+    on = false;
+    draw();
+    if (result.finished && !result.heard) note.textContent = NO_SOUND;
+  }
+
+  button.addEventListener("click", () => void go());
+  register(box, {
+    demo: async (alive: Alive) => {
+      await sleep(700);
+      if (alive()) await go();
+    },
+    off: hush,
+  });
+</script>

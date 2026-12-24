@@ -1,0 +1,17 @@
+---
+import Page from "../layouts/Page.astro";
+import { href } from "../settings";
+---
+
+<Page title="Page not found · Talaris" description="This page has moved, or it was never recorded.">
+  <div class="wash" aria-hidden="true"></div>
+  <div class="solo">
+    <h1>No sound here.</h1>
+    <p class="lead">This page has moved, or it was never recorded.</p>
+    <div class="flat" aria-hidden="true"></div>
+    <div class="acts">
+      <a class="btn main big" href={href("docs/start/")}>Open the docs</a>
+      <a class="link" href={href("/")}>Go to the home page</a>
+    </div>
+  </div>
+</Page>

@@ -57,6 +57,20 @@ npm run dev
 
 Then open `http://localhost:1420/components.html`.
 
+## Website
+
+`apps/site` is the product website, built with Astro as static files. It takes
+the app's `tokens.css`, icons and logo, so build it from inside this repository.
+
+```
+cd apps/site
+npm ci
+npm run dev
+```
+
+`npm test` there builds the site and plays it in a browser (Edge on Windows).
+The sample voice is made by `apps/site/voice/make-voice.py`.
+
 ## Build
 
 You need stable Rust on Windows with the MSVC build tools and Node.js 24+.

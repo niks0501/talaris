@@ -1,0 +1,6 @@
+---
+import { icon, type IconName } from "../../../desktop/src/icons";
+const { name } = Astro.props as { name: IconName };
+---
+
+<Fragment set:html={icon(name)} />

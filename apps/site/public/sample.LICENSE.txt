@@ -1,0 +1,17 @@
+sample.webm and sample.m4a: a made-up practice interview, read by two computer voices.
+Every person and word in it is invented.
+
+Made with Kokoro-82M v1.0 (voices af_heart and am_michael), an open-weight text-to-speech model
+published by hexgrad under the Apache License 2.0:
+  https://huggingface.co/hexgrad/Kokoro-82M
+  https://www.apache.org/licenses/LICENSE-2.0
+
+The model card says it was trained only on permissive or non-copyrighted audio, and names two
+CC BY data sets in that training data:
+  Koniwa "tnc", CC BY 3.0, https://github.com/koniwa/koniwa
+  SIWIS, CC BY 4.0, https://datashare.ed.ac.uk/handle/10283/2353
+
+The licence puts no condition on the sound the model makes. This note records where it came from.
+
+Run with kokoro-onnx (MIT). The word timings were checked with faster-whisper (MIT) and the
+small.en model. apps/site/voice/make-voice.py makes these files again.
