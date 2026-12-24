@@ -133,32 +133,62 @@ impl SecondListenWindow {
     /// The sound of the words first read, without the air, where other people's
     /// words may stand.
     fn read_span(&self, review: &Review, heard: &[String]) -> (u64, u64) {
-        self.read_ms.unwrap_or_else(|| {
-            let from = match self.start_ms {
-                0 => 0,
-                start => start + WINDOW_AIR_MS,
-            };
-            // The air after the last word can be any length, so its end is
-            // found by following the words read through the line as it stands
-            // and as its fixes keep it, deleted words included.
-            let mut line: Vec<&Word> = review
-                .words
+        self.read_ms
+            .or_else(|| self.saved_span(review, heard))
+            .unwrap_or_else(|| self.followed_span(review, heard))
+    }
+
+    /// Until a fix reaches them, a window's own indices still name its words.
+    fn saved_span(&self, review: &Review, heard: &[String]) -> Option<(u64, u64)> {
+        if review.fixes.iter().any(|f| f.first <= self.last_word) {
+            return None;
+        }
+        let words = review.words.get(self.first_word..=self.last_word)?;
+        let (first, last) = (words.first()?, words.last()?);
+        let same = words.iter().map(|w| normalize_token(&w.text));
+        (last.end_ms <= self.end_ms && same.eq(heard.iter().cloned()))
+            .then_some((first.start_ms, last.end_ms))
+    }
+
+    /// The air after the last word can be any length, so its end is found by
+    /// following the words read through the line as it stands and as its fixes
+    /// keep it, deleted words included.
+    fn followed_span(&self, review: &Review, heard: &[String]) -> (u64, u64) {
+        let from = match self.start_ms {
+            0 => 0,
+            start => start + WINDOW_AIR_MS,
+        };
+        let mut line: Vec<&Word> = review
+            .words
+            .iter()
+            .chain(review.fixes.iter().flat_map(|f| &f.was))
+            .filter(|w| w.start_ms >= from && w.end_ms <= self.end_ms)
+            .collect();
+        line.sort_by_key(|w| w.start_ms);
+        // A window opening with the recording has no known air before its first
+        // word, so two places that word could begin leave nothing to choose by.
+        if self.start_ms == 0 {
+            let mut starts = line
                 .iter()
-                .chain(review.fixes.iter().flat_map(|f| &f.was))
-                .filter(|w| w.start_ms >= from && w.end_ms <= self.end_ms)
-                .collect();
-            line.sort_by_key(|w| w.start_ms);
-            let mut rest = line.into_iter();
-            let mut to = from;
-            for token in heard {
-                let mut ahead = rest.clone();
-                if let Some(w) = ahead.find(|w| normalize_token(&w.text) == *token) {
-                    to = w.end_ms;
-                    rest = ahead;
-                }
+                .filter(|w| {
+                    w.start_ms <= WINDOW_AIR_MS && heard.first() == Some(&normalize_token(&w.text))
+                })
+                .map(|w| w.start_ms);
+            if let Some(first) = starts.next()
+                && starts.any(|other| other != first)
+            {
+                return (0, 0);
             }
-            (from, to)
-        })
+        }
+        let mut rest = line.as_slice();
+        let mut to = from;
+        for token in heard {
+            if let Some(at) = rest.iter().position(|w| normalize_token(&w.text) == *token) {
+                to = rest[at].end_ms;
+                rest = &rest[at + 1..];
+            }
+        }
+        (from, to)
     }
 
     /// `show` is `review.words` as the readings may print them.
@@ -732,11 +762,11 @@ pub fn apply_second_listen_choice(
                 .second_text
                 .clone()
                 .ok_or_else(|| Error::Invalid("second listen text is not ready yet".into()))?;
-            if second_text.trim().is_empty() {
-                return Err(Error::Invalid("second listen text is empty".into()));
-            }
+            // With nothing left to choose there may be no words found to write.
             let added_fixes = if now.diffs.iter().all(|d| d.same) {
                 Vec::new()
+            } else if second_text.trim().is_empty() {
+                return Err(Error::Invalid("second listen text is empty".into()));
             } else {
                 review.replace_words(now.first_word, now.last_word, &second_text)?
             };
@@ -1005,6 +1035,27 @@ mod tests {
             let said = use_second(&mut review, &mut state);
             assert!(said.starts_with("we said yes"), "{said}");
         }
+    }
+
+    /// Intent: an older window that opens with the recording keeps to the passage
+    /// marked, though another speaker said the same word just before it.
+    #[test]
+    fn an_older_window_at_the_start_keeps_to_the_marked_word() {
+        let opening = |fixed: bool| {
+            let (mut review, mut state) = second_heard("yes", "yeah");
+            review.words = vec![w("yes", 100, 300, 0, None), w("yes", 550, 900, 1, None)];
+            let window = &mut state.windows[0];
+            (window.start_ms, window.end_ms) = (0, 1_900);
+            (window.first_word, window.last_word) = (1, 1);
+            window.read_ms = None;
+            if fixed {
+                // Its indices can no longer be trusted, and the two are alike.
+                review.replace_words(0, 0, "oh yes").unwrap();
+            }
+            use_second(&mut review, &mut state)
+        };
+        assert_eq!(opening(false), "yes yeah");
+        assert_eq!(opening(true), "oh yes yes");
     }
 
     /// Intent: what is left of a heard addition keeps its order beside what the
