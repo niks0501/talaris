@@ -2,14 +2,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::Serialize;
 use talaris_core::audio::{
     VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
 };
+use talaris_core::checking::{QueueKind, passage_extra_ms};
 use talaris_core::engine::TranscriptionEngine;
 use talaris_core::export::{self, ExportFormat};
-use talaris_core::fsutil::read_json;
+use talaris_core::fsutil::{read_json, write_json};
 use talaris_core::manifest::Manifest;
 use talaris_core::marks::{
     DEFAULT_UNCLEAR_THRESHOLD, KeyMomentSource, Mark, ResumeTarget, append_mark, is_inaudible_word,
@@ -68,6 +70,8 @@ pub struct RecordingStatusDto {
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSnapshotDto {
     pub settings: Settings,
+    /// What each waiting passage costs on top of its sound on this PC.
+    pub passage_extra_ms: u64,
     pub recording: RecordingStatusDto,
     pub queue: QueueSnapshotDto,
     pub recovery: Vec<RecoveryItemDto>,
@@ -145,6 +149,38 @@ pub struct KeyMomentDto {
     pub time_ms: u64,
     pub source: &'static str,
     pub locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RangeDto {
+    pub first: usize,
+    pub last: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QueueDto {
+    pub turn_index: usize,
+    pub first: usize,
+    pub last: usize,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub kind: QueueKind,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PassageResultDto {
+    /// False when the clip was stopped or replaced before its end.
+    pub completed: bool,
+    pub detail: Option<JobDetailDto>,
+}
+
+/// A passage now playing, kept so only the player can call it heard.
+pub struct PassagePlay {
+    playback_id: u64,
+    job_id: String,
+    first: usize,
+    last: usize,
+    text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,6 +298,9 @@ pub struct JobDetailDto {
     pub marks: Vec<Mark>,
     pub words: Vec<WordDto>,
     pub key_moments: Vec<KeyMomentDto>,
+    pub queue: Vec<QueueDto>,
+    pub checks: Vec<RangeDto>,
+    pub heard: Vec<RangeDto>,
     pub fixes: Vec<FixDto>,
     pub last_word: Option<usize>,
     pub resume_word: Option<usize>,
@@ -311,6 +350,9 @@ pub struct AppState {
     pub queue: TranscriptionQueue,
     pub active_exports: Arc<Mutex<HashSet<String>>>,
     pub playback: Mutex<Option<Playback>>,
+    pub passage: Mutex<Option<PassagePlay>>,
+    /// The passage last played to its end, to time the student's answer.
+    pub heard_at: Mutex<Option<(String, usize, usize, Instant)>>,
     pub desktop_glass: Mutex<Option<DesktopGlassController>>,
     pub last_error: Mutex<Option<String>>,
     pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
@@ -387,6 +429,8 @@ impl AppState {
             queue: TranscriptionQueue::new(initial_mode),
             active_exports: Arc::new(Mutex::new(HashSet::new())),
             playback: Mutex::new(None),
+            passage: Mutex::new(None),
+            heard_at: Mutex::new(None),
             desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup_error),
             bundled_check: Mutex::new(None),
@@ -549,6 +593,7 @@ impl AppState {
             .load(std::sync::atomic::Ordering::SeqCst);
         AppSnapshotDto {
             settings,
+            passage_extra_ms: passage_extra_ms(&check_times(&self.app_root)),
             recording,
             queue,
             recovery,
@@ -1383,6 +1428,9 @@ fn build_job_detail_with_words(
     let mut highlights = Vec::new();
     let mut words_dto = Vec::new();
     let mut key_moments_dto = Vec::new();
+    let mut queue_dto = Vec::new();
+    let mut checks_dto = Vec::new();
+    let mut heard_dto = Vec::new();
     let mut fixes_dto = Vec::new();
     let mut last_word = None;
     let mut resume_word = None;
@@ -1442,11 +1490,26 @@ fn build_job_detail_with_words(
             ResumeTarget::KeyMoment(m) => m.first_word,
             ResumeTarget::LastRead(idx) => idx,
         });
-        for m in moments {
-            let locked = review
-                .highlights
+        let turn_spans = talaris_core::transcript::turns(&review.words);
+        for q in review.check_queue(&moments) {
+            let turn_index = turn_spans
                 .iter()
-                .any(|hl| hl.checked && hl.first <= m.first_word && hl.last >= m.last_word);
+                .position(|t| q.first < t.first + t.words.len())
+                .unwrap_or(0);
+            queue_dto.push(QueueDto {
+                turn_index,
+                first: q.first,
+                last: q.last,
+                start_ms: q.start_ms,
+                end_ms: q.end_ms,
+                kind: q.kind,
+            });
+        }
+        let range = |(first, last)| RangeDto { first, last };
+        checks_dto = review.checked_ranges().into_iter().map(range).collect();
+        heard_dto = review.heard_ranges().into_iter().map(range).collect();
+        for m in moments {
+            let locked = review.is_settled(m.first_word, m.last_word);
             key_moments_dto.push(KeyMomentDto {
                 turn_index: m.turn_index,
                 first_word: m.first_word,
@@ -1559,6 +1622,9 @@ fn build_job_detail_with_words(
         marks,
         words: words_dto,
         key_moments: key_moments_dto,
+        queue: queue_dto,
+        checks: checks_dto,
+        heard: heard_dto,
         fixes: fixes_dto,
         last_word,
         resume_word,
@@ -2050,6 +2116,7 @@ pub fn add_highlight(
     }
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 
@@ -2070,6 +2137,7 @@ pub fn set_highlight_checked(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 
@@ -2125,6 +2193,7 @@ pub fn remove_highlight(
     review.remove_highlight(index).map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 
@@ -2165,6 +2234,7 @@ pub fn restore_highlight(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 
@@ -2206,24 +2276,6 @@ fn known_labels_from(interviews: &[InterviewData]) -> Vec<String> {
         }
     }
     out
-}
-
-#[tauri::command]
-pub fn set_highlight_heard(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    job_id: String,
-    index: usize,
-    heard: bool,
-) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review.set_heard(index, heard).map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    build_job_detail(&j_root, &job_id)
 }
 
 #[tauri::command]
@@ -2330,6 +2382,7 @@ pub fn replace_words(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 
@@ -2347,6 +2400,7 @@ pub fn undo_fix(
     review.undo_fix(fix_index).map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
     build_job_detail(&j_root, &job_id)
 }
 
@@ -2737,6 +2791,180 @@ pub fn play_range(
     let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(())
+}
+
+const CHECK_TIMES_FILE: &str = "check_times.json";
+/// A longer pause is the student away from the desk, not time the check takes.
+const LONGEST_TIMED_CHECK_MS: u64 = 60_000;
+
+pub fn check_times(app_root: &Path) -> Vec<u64> {
+    read_json(&app_root.join(CHECK_TIMES_FILE)).unwrap_or_default()
+}
+
+/// Plays `first..=last` from half a second early. The words count as heard only
+/// if `await_passage` sees this same sound reach its end.
+#[tauri::command]
+pub fn play_passage(
+    state: State<'_, AppState>,
+    job_id: String,
+    first: usize,
+    last: usize,
+) -> Result<u64, String> {
+    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
+    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let words = review
+        .words
+        .get(first..=last)
+        .filter(|w| !w.is_empty())
+        .ok_or_else(|| "that passage is not in the transcript".to_string())?;
+    let wav = dir.join(AUDIO_FILE);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let end_ms = words[words.len() - 1].end_ms;
+    // The recognizer may time a last word a little past the file.
+    if end_ms > total_ms + 1_000 {
+        return Err("The sound for this passage is missing.".into());
+    }
+    let window = playback::Window {
+        start_ms: words[0].start_ms.saturating_sub(500).min(total_ms),
+        end_ms: end_ms.min(total_ms),
+    };
+    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let id = player.id();
+    *state.passage.lock().unwrap_or_else(|e| e.into_inner()) = Some(PassagePlay {
+        playback_id: id,
+        job_id,
+        first,
+        last,
+        text: talaris_core::transcript::join(words),
+    });
+    *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
+    Ok(id)
+}
+
+#[tauri::command]
+pub async fn await_passage(app: AppHandle, id: u64) -> Result<PassageResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || finish_passage(&app, id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> {
+    let state = app.state::<AppState>();
+    let stopped = PassageResultDto {
+        completed: false,
+        detail: None,
+    };
+    loop {
+        match state
+            .playback
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(p) if p.id() == id && p.is_done() => break,
+            Some(p) if p.id() == id => {}
+            _ => return Ok(stopped),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    let Some(play) = state
+        .passage
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_if(|p| p.playback_id == id)
+    else {
+        return Ok(stopped);
+    };
+    let _guard = state.try_reserve_job_op(&play.job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &play.job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let unchanged = review
+        .words
+        .get(play.first..=play.last)
+        .is_some_and(|w| talaris_core::transcript::join(w) == play.text);
+    if !unchanged {
+        return Ok(stopped);
+    }
+    review
+        .mark_heard(play.first, play.last)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    *state.heard_at.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((play.job_id.clone(), play.first, play.last, Instant::now()));
+    state.emit_job_changed(app, &play.job_id);
+    Ok(PassageResultDto {
+        completed: true,
+        detail: Some(build_job_detail(&j_root, &play.job_id)?),
+    })
+}
+
+#[tauri::command]
+pub fn mark_unclear(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    first: usize,
+    last: usize,
+    words: Vec<usize>,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review
+        .mark_unclear(first, last, &words)
+        .map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(|e| e.to_string())?;
+    state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
+    build_job_detail(&j_root, &job_id)
+}
+
+/// "Sounds right": checks the passage and locks any quote inside it.
+#[tauri::command]
+pub fn check_passage(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    first: usize,
+    last: usize,
+) -> Result<JobDetailDto, String> {
+    let _guard = state.try_reserve_job_op(&job_id, false)?;
+    let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    let dir = resolve_job_dir(&j_root, &job_id)?;
+    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    review.add_check(first, last).map_err(|e| e.to_string())?;
+    let inside: Vec<usize> = review
+        .highlights
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.checked && h.first >= first && h.last <= last)
+        .map(|(i, _)| i)
+        .collect();
+    for index in inside {
+        review.set_checked(index, true).map_err(|e| e.to_string())?;
+    }
+    review.save(&dir).map_err(|e| e.to_string())?;
+
+    let heard = state
+        .heard_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_if(|(job, a, b, _)| *job == job_id && *a == first && *b == last);
+    if let Some((.., at)) = heard {
+        let mut times = check_times(&state.app_root);
+        times.push((at.elapsed().as_millis() as u64).min(LONGEST_TIMED_CHECK_MS));
+        let from = times.len().saturating_sub(50);
+        // Losing a timing only keeps the estimate on its old value.
+        let _ = write_json(
+            &state.app_root.join(CHECK_TIMES_FILE),
+            &times[from..].to_vec(),
+        );
+    }
+    state.emit_job_changed(&app, &job_id);
+    state.emit_state(&app);
+    build_job_detail(&j_root, &job_id)
 }
 
 #[tauri::command]

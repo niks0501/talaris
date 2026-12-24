@@ -6,6 +6,7 @@ import type {
   ExportFormat,
   InputDeviceInfoDto,
   JobDetailDto,
+  PassageResultDto,
   MicTestResultDto,
   ModelInfoDto,
   QueueMode,
@@ -118,8 +119,6 @@ export const api = {
     }),
   renameJob: (jobId: string, name: string) =>
     invoke<JobDetailDto>("rename_job", { jobId, name }),
-  setHighlightHeard: (jobId: string, index: number, heard: boolean) =>
-    invoke<JobDetailDto>("set_highlight_heard", { jobId, index, heard }),
   setHighlightNote: (jobId: string, index: number, note: string) =>
     invoke<JobDetailDto>("set_highlight_note", { jobId, index, note }),
   moveQuoteLabel: (jobId: string, index: number, from: string | null, to: string | null) =>
@@ -193,6 +192,13 @@ export const api = {
     }),
   openSavedFolder: (folderPath: string) =>
     invoke<void>("open_saved_folder", { folderPath }),
+  playPassage: (jobId: string, first: number, last: number) =>
+    invoke<number>("play_passage", { jobId, first, last }),
+  awaitPassage: (id: number) => invoke<PassageResultDto>("await_passage", { id }),
+  checkPassage: (jobId: string, first: number, last: number) =>
+    invoke<JobDetailDto>("check_passage", { jobId, first, last }),
+  markUnclear: (jobId: string, first: number, last: number, words: number[]) =>
+    invoke<JobDetailDto>("mark_unclear", { jobId, first, last, words }),
   playRange: (jobId: string, startMs: number, endMs: number) =>
     invoke<void>("play_range", { jobId, startMs, endMs }),
   replaceJobAudio: (jobId: string, srcPath: string) =>

@@ -3,14 +3,17 @@ import { test } from "node:test";
 import {
   REPLAY_PRE_ROLL_MS,
   activeWordIndexAtMs,
-  checkQuotesRemainingText,
   clampSelectionToSameSpeaker,
   firstUnclearRangeInTurn,
   layoutPins,
-  nextUnlockedKeyMoment,
+  nextInQueue,
+  queueTimeText,
   replayWindowMs,
   resolveCheckQuoteKey,
   resumeTurnIndex,
+  rowStateText,
+  timeLeftText,
+  wordToRemember,
 } from "../src/check-quotes.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
@@ -134,6 +137,10 @@ function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
     participant_codes: { Interviewer: "INT", "Participant 1": "P01" },
     speakers: ["Interviewer", "Participant 1"],
     last_export_format: "docx",
+    queue: [
+      { turn_index: 1, first: 2, last: 5, start_ms: 10_000, end_ms: 12_000, kind: "quote" },
+      { turn_index: 2, first: 6, last: 7, start_ms: 12_500, end_ms: 13_800, kind: "spot" },
+    ],
     ...overrides,
   };
 }
@@ -156,7 +163,6 @@ function makeUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     fixWordsEnabled: true,
     fixTurnIndex: null,
     selectedWordRange: null,
-    heardTurns: new Set<number>(),
     suggestedLabels: ["Cost", "Waiting"],
     askingWhoForTurn: null,
     audioLengthWarning: null,
@@ -202,13 +208,16 @@ test("Keyboard dispatcher covers the entire quote checking path without a mouse"
     inInput: false,
     isFixInput: false,
     fixWordsEnabled: true,
-    hasNextKeyMoment: true,
+    hasNext: true,
     isLocked: false,
     hasAudio: true,
   };
-  assert.deepEqual(resolveCheckQuoteKey("Tab", base), { type: "next_key_moment" });
+  assert.deepEqual(resolveCheckQuoteKey("Tab", base), { type: "next" });
   assert.deepEqual(resolveCheckQuoteKey(" ", base), { type: "replay" });
-  assert.deepEqual(resolveCheckQuoteKey("Enter", base), { type: "lock_or_play" });
+  assert.deepEqual(resolveCheckQuoteKey("Enter", base), { type: "sounds_right" });
+  assert.deepEqual(resolveCheckQuoteKey("q", base), { type: "quote" });
+  assert.deepEqual(resolveCheckQuoteKey("3", base), { type: "cant_tell" });
+  assert.deepEqual(resolveCheckQuoteKey("q", { ...base, inInput: true }), { type: "none" });
   assert.deepEqual(resolveCheckQuoteKey("f", base), { type: "fix" });
   assert.deepEqual(resolveCheckQuoteKey("f", { ...base, fixWordsEnabled: false }), { type: "none" });
   assert.deepEqual(resolveCheckQuoteKey("l", base), { type: "label" });
@@ -221,7 +230,7 @@ test("Keyboard dispatcher covers the entire quote checking path without a mouse"
   assert.deepEqual(resolveCheckQuoteKey("Escape", base), { type: "escape" });
   assert.deepEqual(resolveCheckQuoteKey(" ", { ...base, inInput: true, isFixInput: true, ctrlOrMeta: true }), { type: "replay" });
   assert.deepEqual(resolveCheckQuoteKey("f", { ...base, hasAudio: false }), { type: "none" });
-  assert.deepEqual(resolveCheckQuoteKey("Tab", { ...base, hasNextKeyMoment: false }), { type: "none" });
+  assert.deepEqual(resolveCheckQuoteKey("Tab", { ...base, hasNext: false }), { type: "none" });
 });
 
 test("Close player pins step apart while keeping each pin's true time", () => {
@@ -238,7 +247,6 @@ test("Active word tracking, unclear pre-selection, resume turn, and same-speaker
   const detail = makeDetail();
   assert.equal(activeWordIndexAtMs(detail, 10_500), 3);
   assert.equal(resumeTurnIndex(detail), 1);
-  assert.equal(nextUnlockedKeyMoment(detail, 1, false)?.turn_index, 2);
 
   const unclear = firstUnclearRangeInTurn(detail, detail.turns[1]);
   assert.deepEqual(unclear, { first: 3, last: 4, charStart: 6, charEnd: 12 });
@@ -247,36 +255,23 @@ test("Active word tracking, unclear pre-selection, resume turn, and same-speaker
   assert.equal(clampSelectionToSameSpeaker(detail, 1, 3), null);
 });
 
+// Intent: TALA-48 — the passage in hand offers the two keys, and the top bar counts only quotes and marks.
 test("Check quotes view renders pill, bubble, margin card, fix diff, pins, and states", () => {
   const html = renderReviewHtml(makeSnapshot(), makeUi());
-  assert.match(html, /Key moment 1 of 2/);
+  assert.match(html, /<span>1 to check, about 10 seconds<\/span><kbd>Tab<\/kbd>/);
+  assert.match(html, /Then 1 hard-to-hear spot, if you have time/);
   assert.match(html, /You marked this/);
-  assert.match(html, /<span>Replay<\/span>/);
-  assert.match(html, /<span>Lock<\/span>/);
-  assert.match(html, /<span>Label<\/span>/);
-  assert.match(html, /<span>Fix<\/span>/);
+  assert.match(html, /<span>Play<\/span><kbd>Space<\/kbd>/);
+  assert.match(html, /<span>Sounds right<\/span><kbd>Enter<\/kbd>/);
+  assert.match(html, /aria-pressed="true"><svg[^\n]*?<span>Quoted<\/span><kbd>Q<\/kbd>/);
+  assert.match(html, /<span>Fix<\/span><kbd>F<\/kbd>/);
+  assert.match(html, /Quote, listen to lock/);
   assert.match(html, /Talaris heard “top us”\. You typed “tapos”\./);
   assert.match(html, /Put back/);
   assert.match(html, /Time lost/);
   assert.match(html, /\+ Cost/);
   assert.match(html, /rev-pin is-marked/);
   assert.match(html, /rev-pin is-unclear/);
-
-  const noMoments = renderReviewHtml(makeSnapshot(), makeUi({ detail: makeDetail({ key_moments: [], marks: [] }) }));
-  assert.match(noMoments, /No key moments in this interview/);
-
-  const allChecked = renderReviewHtml(
-    makeSnapshot(),
-    makeUi({
-      detail: makeDetail({
-        key_moments: [
-          { turn_index: 1, first_word: 2, last_word: 5, time_ms: 12_000, source: "marked", locked: true },
-        ],
-      }),
-    }),
-  );
-  assert.match(allChecked, /All key moments locked/);
-  assert.match(allChecked, /rev-pin is-locked/);
 
   const missingSound = renderReviewHtml(
     makeSnapshot(),
@@ -285,18 +280,116 @@ test("Check quotes view renders pill, bubble, margin card, fix diff, pins, and s
   assert.match(missingSound, /Sound file missing/);
   assert.match(missingSound, /Find sound file/);
   assert.match(missingSound, /data-action="open-fix-words"[^>]*disabled/);
+  assert.doesNotMatch(missingSound, /data-action="sounds-right"/);
 });
 
-test("Interviews list shows key moments left and Continue opens exact resume moment", () => {
-  assert.equal(checkQuotesRemainingText(2, 2), "2 key moments left");
-  assert.equal(checkQuotesRemainingText(2, 1), "1 key moment left");
-  assert.equal(checkQuotesRemainingText(2, 0), "All checked");
-  assert.equal(checkQuotesRemainingText(0, 0), "No key moments");
+// Intent: TALA-48 — each of the six passage states says its own words.
+test("The margin card says where a passage stands", () => {
+  const card = (detail: Partial<JobDetailDto>) =>
+    renderReviewHtml(makeSnapshot(), makeUi({ detail: makeDetail(detail) })).match(
+      /<div class="rev-card-head"><span class="rev-card-lock[^"]*">.*?<span>([^<]*)<\/span>/,
+    )?.[1];
+  const quote = makeDetail().highlights[0];
+  assert.equal(card({ highlights: [] }), "Not heard yet");
+  assert.equal(card({ highlights: [], heard: [{ first: 2, last: 5 }] }), "Heard. Do the words match?");
+  assert.equal(card({ highlights: [], checks: [{ first: 2, last: 5 }] }), "Checked, not a quote");
+  assert.equal(card({ highlights: [quote] }), "Quote, listen to lock");
+  assert.equal(card({ highlights: [{ ...quote, heard: true }] }), "Quote, not locked yet");
+  assert.equal(card({ highlights: [{ ...quote, heard: true, checked: true }] }), "Quote, locked");
+});
 
-  const listHtml = renderReviewHtml(makeSnapshot(), makeUi({ view: "list" }));
-  assert.match(listHtml, /2 key moments left/);
-  assert.match(listHtml, /data-action="continue-job"/);
-  assert.match(listHtml, /Continue/);
+// Intent: TALA-48 — a finish card once no quote or mark is left, with one filled button.
+test("The finish card counts quotes and corrected words and offers the next interview", () => {
+  const locked = { ...makeDetail().highlights[0], checked: true, heard: true };
+  const detail = makeDetail({ highlights: [locked], queue: [makeDetail().queue![1]] });
+  const snapshot = makeSnapshot();
+  const waiting = { ...snapshot.jobs[0], job_id: "job-2", to_check: 2 };
+  const done = renderReviewHtml(
+    makeSnapshot({ jobs: [snapshot.jobs[0], waiting] }),
+    makeUi({ detail }),
+  );
+  assert.match(done, /The quote from this interview is ready/);
+  assert.match(done, /You heard it to the end\. You corrected 1 word\./);
+  assert.match(done, /1 hard-to-hear spot left, about 10 seconds\. It matters only if you quote it\./);
+  assert.match(done, /data-action="continue-job" data-job-id="job-2">Next interview/);
+  assert.match(done, /Check it too<kbd>Tab<\/kbd>/);
+  assert.doesNotMatch(done, /to check, about/);
+
+  const nothing = renderReviewHtml(snapshot, makeUi({ detail: makeDetail({ highlights: [], queue: [] }) }));
+  assert.match(nothing, /Nothing left to check/);
+  assert.match(nothing, /Quote a line with Q when you find one\./);
+  assert.doesNotMatch(nothing.match(/<section class="rev-done[\s\S]*?<\/section>/)![0], /btn-primary/);
+});
+
+// Intent: TALA-48 — Interviews rows say what is left, with minutes, or what is ready.
+test("Interviews rows say what is left and Continue stays while something is", () => {
+  const job = makeSnapshot().jobs[0];
+  assert.deepEqual(rowStateText({ ...job, to_check: 3, to_check_sound_ms: 45_000 }), {
+    text: "3 to check, about 1 min",
+    ready: false,
+  });
+  assert.deepEqual(rowStateText({ ...job, to_check: 0, checked_highlight_count: 9 }), {
+    text: "9 quotes ready",
+    ready: true,
+  });
+  assert.deepEqual(rowStateText({ ...job, to_check: 0, checked_highlight_count: 0 }), {
+    text: "No quotes yet",
+    ready: false,
+  });
+
+  const open = renderReviewHtml(
+    makeSnapshot({ jobs: [{ ...job, to_check: 2, to_check_sound_ms: 8_000 }] }),
+    makeUi({ view: "list" }),
+  );
+  assert.match(open, /2 to check, about 20 seconds/);
+  assert.match(open, /data-action="continue-job"/);
+  const ready = renderReviewHtml(
+    makeSnapshot({ jobs: [{ ...job, to_check: 0, checked_highlight_count: 1 }] }),
+    makeUi({ view: "list" }),
+  );
+  assert.match(ready, /1 quote ready/);
+  assert.doesNotMatch(ready, /data-action="continue-job"/);
+});
+
+// Intent: TALA-48 — time is the sound plus five seconds a passage, to ten seconds, then whole minutes.
+test("Time left is always an estimate, in tens of seconds or whole minutes", () => {
+  assert.equal(timeLeftText(17_000, 2), "about 30 seconds");
+  assert.equal(timeLeftText(100_000, 4), "about 2 min");
+  assert.equal(timeLeftText(17_000, 2, 20_000), "about 1 min");
+  assert.equal(queueTimeText(makeDetail().queue!), "about 10 seconds");
+});
+
+// Intent: TALA-48 — Tab goes to the next passage, and a settled one hands on to the one after it.
+test("The queue hands on in quote, mark, spot order and wraps", () => {
+  const item = (first: number, kind: "quote" | "marked" | "spot") => ({
+    turn_index: first,
+    first,
+    last: first + 1,
+    start_ms: 0,
+    end_ms: 1_000,
+    kind,
+  });
+  const queue = [item(10, "quote"), item(2, "marked"), item(6, "spot")];
+  assert.equal(nextInQueue(queue, null)?.first, 10);
+  assert.equal(nextInQueue(queue, queue[0])?.first, 2);
+  assert.equal(nextInQueue(queue, queue[2])?.first, 10);
+  assert.equal(nextInQueue(queue.slice(1), queue[0])?.first, 2);
+  assert.equal(nextInQueue([], queue[0]), null);
+});
+
+// Intent: TALA-48 — offer a fixed name to My words, never a number or a "not" word.
+test("Only a new name or term of up to three words is offered to My words", () => {
+  const offer = (before: string, after: string, listed: string[] = [], max = 60) =>
+    wordToRemember(before, after, listed.map((text) => ({ text })), max);
+  assert.equal(offer("We asked Lorna first.", "We asked Ate Lorna first."), "Ate");
+  assert.equal(offer("Sa barang guy hall.", "Sa barangay hall."), "barangay");
+  assert.equal(offer("It was fine.", "It was not."), null);
+  assert.equal(offer("We paid fifty.", "We paid 500."), null);
+  assert.equal(offer("We paid fifty.", "We paid fifteen."), null);
+  assert.equal(offer("Mga dalawa.", "Mga twenty-five."), null);
+  assert.equal(offer("Sa barang guy hall.", "Sa barangay hall.", ["Barangay"]), null);
+  assert.equal(offer("Sa barang guy hall.", "Sa barangay hall.", ["Lorna"], 1), null);
+  assert.equal(offer("a b c d e", "v w x y z"), null);
 });
 
 test("Who is in this interview screen and Who said this prompt render cleanly", () => {

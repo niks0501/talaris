@@ -209,6 +209,8 @@ pub fn show_review_window(app: &AppHandle, job_id: Option<String>) -> Result<(),
 
 pub fn destroy_review_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
+        // A clip cut off by closing was not heard.
+        commands::stop_playback(app.state::<AppState>());
         let _ = window.destroy();
     }
 }
@@ -443,7 +445,6 @@ fn main() {
             commands::set_highlight_checked,
             commands::remove_highlight,
             commands::restore_highlight,
-            commands::set_highlight_heard,
             commands::set_highlight_note,
             commands::move_quote_label,
             commands::toggle_hidden_word,
@@ -464,6 +465,10 @@ fn main() {
             commands::export_defense_proof_pack,
             commands::open_saved_folder,
             commands::play_range,
+            commands::play_passage,
+            commands::await_passage,
+            commands::check_passage,
+            commands::mark_unclear,
             commands::replace_job_audio,
             commands::save_who_in_interview,
             commands::swap_voices,

@@ -1,7 +1,10 @@
 import type {
   HighlightDto,
   JobDetailDto,
+  JobSummaryDto,
   KeyMomentDto,
+  QueueItemDto,
+  RangeDto,
   TurnDto,
   WordDto,
 } from "./types.ts";
@@ -75,21 +78,6 @@ export function replayWindowMs(
   };
 }
 
-/** Finds the next unlocked key moment strictly after `currentTurnIndex`, wrapping only when `wrap` is true. */
-export function nextUnlockedKeyMoment(
-  detail: JobDetailDto,
-  currentTurnIndex: number | null,
-  wrap = false,
-): KeyMomentDto | null {
-  const moments = resolveKeyMoments(detail);
-  const unlocked = moments.filter((m) => !m.locked);
-  if (unlocked.length === 0) return null;
-  if (currentTurnIndex === null) return unlocked[0];
-  const after = unlocked.find((m) => m.turn_index > currentTurnIndex);
-  if (after) return after;
-  return wrap ? unlocked[0] : null;
-}
-
 /** Finds the key moment covering a given turn, if any. */
 export function keyMomentForTurn(detail: JobDetailDto, turnIndex: number): KeyMomentDto | null {
   return resolveKeyMoments(detail).find((m) => m.turn_index === turnIndex) ?? null;
@@ -107,8 +95,10 @@ export function highlightForTurn(detail: JobDetailDto, turn: TurnDto): Highlight
   );
 }
 
-/** Returns the exact resume turn index from `resume_word` or first unlocked key moment. */
+/** Where reopening lands: the first thing waiting, else where reading stopped. */
 export function resumeTurnIndex(detail: JobDetailDto): number | null {
+  const waiting = detail.queue?.find((q) => q.kind !== "spot");
+  if (waiting) return waiting.turn_index;
   const moments = resolveKeyMoments(detail);
   const firstUnlocked = moments.find((m) => !m.locked);
   if (firstUnlocked) return firstUnlocked.turn_index;
@@ -261,21 +251,12 @@ export function clampSelectionToSameSpeaker(
   return { first, last };
 }
 
-/** Subtitle for a row in the Interviews list, showing key moments left when ready. */
-export function checkQuotesRemainingText(
-  totalKeyMoments: number | undefined,
-  remainingKeyMoments: number | undefined,
-): string | null {
-  if (totalKeyMoments === undefined || remainingKeyMoments === undefined) return null;
-  if (totalKeyMoments === 0) return "No key moments";
-  if (remainingKeyMoments === 0) return "All checked";
-  return `${remainingKeyMoments} key moment${remainingKeyMoments === 1 ? "" : "s"} left`;
-}
-
 export type QuoteCheckKeyAction =
   | { type: "replay" }
-  | { type: "lock_or_play" }
-  | { type: "next_key_moment" }
+  | { type: "sounds_right" }
+  | { type: "next" }
+  | { type: "quote" }
+  | { type: "cant_tell" }
   | { type: "fix" }
   | { type: "label" }
   | { type: "note" }
@@ -297,7 +278,7 @@ export function resolveCheckQuoteKey(
     inInput: boolean;
     isFixInput: boolean;
     fixWordsEnabled: boolean;
-    hasNextKeyMoment: boolean;
+    hasNext: boolean;
     isLocked: boolean;
     hasAudio: boolean;
   },
@@ -320,10 +301,16 @@ export function resolveCheckQuoteKey(
     return opts.hasAudio ? { type: "replay" } : { type: "none" };
   }
   if (key === "Enter") {
-    return opts.hasAudio ? { type: "lock_or_play" } : { type: "none" };
+    return opts.hasAudio ? { type: "sounds_right" } : { type: "none" };
   }
   if (key === "Tab" && !opts.shiftKey) {
-    return opts.hasNextKeyMoment ? { type: "next_key_moment" } : { type: "none" };
+    return opts.hasNext ? { type: "next" } : { type: "none" };
+  }
+  if (lower === "q" && !opts.ctrlOrMeta) {
+    return { type: "quote" };
+  }
+  if (key === "3" && !opts.ctrlOrMeta) {
+    return { type: "cant_tell" };
   }
   if (lower === "f" && !opts.ctrlOrMeta) {
     return opts.fixWordsEnabled && opts.hasAudio ? { type: "fix" } : { type: "none" };
@@ -341,4 +328,198 @@ export function resolveCheckQuoteKey(
     return { type: "move_turn", delta: key === "ArrowDown" ? 1 : -1 };
   }
   return { type: "none" };
+}
+
+/** A passage is the stretch of words one Space plays and one Enter judges. */
+export interface Passage {
+  turnIndex: number;
+  first: number;
+  last: number;
+  start_ms: number;
+  end_ms: number;
+}
+
+const covers = (outer: RangeDto, first: number, last: number) =>
+  outer.first <= first && outer.last >= last;
+
+/** A locked quote or a check covers it: nothing is left to ask. */
+export function isSettled(detail: JobDetailDto, first: number, last: number): boolean {
+  return (
+    detail.highlights.some((h) => h.checked && covers(h, first, last)) ||
+    (detail.checks ?? []).some((r) => covers(r, first, last))
+  );
+}
+
+export function isHeard(detail: JobDetailDto, first: number, last: number): boolean {
+  return (
+    detail.highlights.some((h) => h.heard && covers(h, first, last)) ||
+    (detail.heard ?? []).some((r) => covers(r, first, last))
+  );
+}
+
+export function passageFor(detail: JobDetailDto, turn: TurnDto, first: number, last: number): Passage {
+  const words = turnWords(detail, turn);
+  return {
+    turnIndex: turn.index,
+    first,
+    last,
+    start_ms: words.find((w) => w.index === first)?.start_ms ?? turn.start_ms,
+    end_ms: words.find((w) => w.index === last)?.end_ms ?? turn.end_ms,
+  };
+}
+
+/**
+ * The passage in hand on a turn: the words the student selected, else an open
+ * quote, else what the queue asks for, else their quote, else the whole turn.
+ */
+export function passageInHand(
+  detail: JobDetailDto,
+  turnIndex: number,
+  selection?: RangeDto | null,
+): Passage | null {
+  const turn = detail.turns.find((t) => t.index === turnIndex);
+  if (!turn) return null;
+  const inTurn = (r: RangeDto) => r.first <= turn.last_word && r.last >= turn.first_word;
+  const quotes = detail.highlights.filter(inTurn);
+  const range =
+    (selection && inTurn(selection) ? selection : null) ??
+    quotes.find((h) => !h.checked) ??
+    detail.queue?.find((q) => q.turn_index === turnIndex) ??
+    quotes[0];
+  return passageFor(detail, turn, range?.first ?? turn.first_word, range?.last ?? turn.last_word);
+}
+
+/** The queue the student is working through: spots only once they ask for them. */
+export function activeQueue(detail: JobDetailDto, extras: boolean): QueueItemDto[] {
+  const queue = detail.queue ?? [];
+  const needed = queue.filter((q) => q.kind !== "spot");
+  return extras || needed.length === 0 ? queue : needed;
+}
+
+const KIND_ORDER = { quote: 0, marked: 1, spot: 2 } as const;
+
+/**
+ * The item Tab goes to from `current`. An item that has just left the queue
+ * hands on to the one that stood after it.
+ */
+export function nextInQueue(
+  queue: QueueItemDto[],
+  current: { kind: QueueItemDto["kind"]; first: number; last: number } | null,
+): QueueItemDto | null {
+  if (queue.length === 0) return null;
+  if (!current) return queue[0];
+  const at = queue.findIndex((q) => q.first === current.first && q.last === current.last);
+  if (at >= 0) return queue[(at + 1) % queue.length];
+  const after = queue.find(
+    (q) => (KIND_ORDER[q.kind] - KIND_ORDER[current.kind] || q.first - current.first) > 0,
+  );
+  return after ?? queue[0];
+}
+
+/** "about 30 seconds", "about 2 min": always an estimate, never a promise. */
+export function timeLeftText(soundMs: number, passages: number, extraMs = 5_000): string {
+  const ms = soundMs + passages * extraMs;
+  const seconds = Math.max(10, Math.round(ms / 10_000) * 10);
+  return seconds < 60 ? `about ${seconds} seconds` : `about ${Math.round(ms / 60_000) || 1} min`;
+}
+
+export function queueTimeText(queue: QueueItemDto[], extraMs?: number): string {
+  const sound = queue.reduce((sum, q) => sum + Math.max(0, q.end_ms - q.start_ms), 0);
+  return timeLeftText(sound, queue.length, extraMs);
+}
+
+/** A second listen still waiting for the student to pick a word. */
+export function openChoice(detail: JobDetailDto, turnIndex: number) {
+  const words = detail.words ?? [];
+  return (
+    detail.second_listen?.windows.find(
+      (w) =>
+        w.status === "done" &&
+        w.outcome &&
+        w.outcome !== "agree" &&
+        w.decision === "none" &&
+        w.turn_indices.includes(turnIndex) &&
+        !words.slice(w.first_word, w.last_word + 1).some((word) => word.text.includes("[unclear]")),
+    ) ?? null
+  );
+}
+
+// Words that turn a sentence round: hearing one differently is a mistake to fix
+// by ear each time, never a name to teach the recognizer.
+const NOT_WORDS = new Set([
+  "not", "no", "never", "none", "don't", "didn't", "doesn't", "can't", "won't", "isn't", "wasn't",
+  "hindi", "di", "'di", "wala", "walang", "huwag", "wag", "ayaw", "dili", "walay",
+]);
+
+// A spelled-out number is a number too.
+const NUMBER_WORDS = new Set(
+  (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen " +
+    "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million half " +
+    "isa dalawa tatlo apat lima anim pito walo siyam sampu labing-isa dalawampu tatlumpu apatnapu limampu animnapu pitumpu walumpu siyamnapu " +
+    "daan libo milyon bente trenta kwarenta singkwenta sisenta sitenta otsenta nobenta"
+  ).split(" "),
+);
+const isNumber = (word: string) => /\p{N}/u.test(word) || word.toLowerCase().split("-").some((part) => NUMBER_WORDS.has(part));
+
+const bare = (word: string) => word.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, "");
+
+/** The one to three words a fix introduced that are worth adding to My words. */
+export function wordToRemember(
+  before: string,
+  after: string,
+  myWords: { text: string }[],
+  max: number,
+): string | null {
+  const split = (s: string) => s.split(/\s+/).filter(Boolean);
+  const was = split(before);
+  const now = split(after);
+  let start = 0;
+  while (start < was.length && was[start] === now[start]) start += 1;
+  let end = 0;
+  while (end < now.length - start && end < was.length - start && was[was.length - 1 - end] === now[now.length - 1 - end]) {
+    end += 1;
+  }
+  const changed = now.slice(start, now.length - end).map(bare).filter(Boolean);
+  if (changed.length === 0 || changed.length > 3 || myWords.length >= max) return null;
+  if (changed.some((w) => isNumber(w) || NOT_WORDS.has(w.toLowerCase()) || /unclear/i.test(w))) return null;
+  const entry = changed.join(" ");
+  const old = new Set(was.map((w) => bare(w).toLowerCase()));
+  if (changed.every((w) => old.has(w.toLowerCase()))) return null;
+  return myWords.some((w) => w.text.toLowerCase() === entry.toLowerCase()) ? null : entry;
+}
+
+/** What the Interviews page says under an interview that has its text. */
+export function rowStateText(job: JobSummaryDto, extraMs?: number): { text: string; ready: boolean } {
+  const open = job.to_check ?? 0;
+  if (open > 0) {
+    return { text: `${open} to check, ${timeLeftText(job.to_check_sound_ms ?? 0, open, extraMs)}`, ready: false };
+  }
+  const quotes = job.checked_highlight_count;
+  if (quotes === 0) return { text: "No quotes yet", ready: false };
+  return { text: `${quotes} quote${quotes === 1 ? "" : "s"} ready`, ready: true };
+}
+
+/**
+ * The practice interview has no core behind it, so its queue is worked out
+ * here from the same three facts the core keeps: quotes, marks and checks.
+ */
+export function withPracticeQueue(detail: JobDetailDto): JobDetailDto {
+  const at = (first: number, last: number, turnIndex: number, kind: QueueItemDto["kind"]) => {
+    const turn = detail.turns.find((t) => t.index === turnIndex)!;
+    const p = passageFor(detail, turn, first, last);
+    return { turn_index: turnIndex, first, last, start_ms: p.start_ms, end_ms: p.end_ms, kind };
+  };
+  const quotes = detail.highlights
+    .filter((h) => !h.checked)
+    .map((h) => at(h.first, h.last, detail.turns.find((t) => h.first >= t.first_word && h.first <= t.last_word)!.index, "quote"));
+  const moments = resolveKeyMoments(detail).filter(
+    (m) =>
+      !isSettled(detail, m.first_word, m.last_word) &&
+      !quotes.some((q) => covers(q, m.first_word, m.last_word)),
+  );
+  return {
+    ...detail,
+    queue: [...quotes, ...moments.map((m) => at(m.first_word, m.last_word, m.turn_index, "marked"))],
+  };
 }

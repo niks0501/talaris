@@ -3,12 +3,14 @@ import type { JobDetailDto, SettingsDto } from "./types.ts";
 export const PRACTICE_JOB_ID = "__talaris_practice__";
 
 export const HELP_KEYS: { key: string; label: string }[] = [
-  { key: "Tab", label: "Next key moment" },
-  { key: "Space", label: "Hear the quote" },
-  { key: "Enter", label: "Lock it" },
+  { key: "Tab", label: "Next one to check, and play it" },
+  { key: "Space", label: "Play or stop" },
+  { key: "Enter", label: "Sounds right" },
+  { key: "Q", label: "Quote it" },
+  { key: "3", label: "Can\u2019t tell the word" },
   { key: "Shift+\u2190\u2192", label: "Shorter or longer quote" },
   { key: "F", label: "Fix a misheard word" },
-  { key: "L", label: "Label without locking" },
+  { key: "L", label: "Add a label" },
   { key: "N", label: "Write a note" },
 ];
 

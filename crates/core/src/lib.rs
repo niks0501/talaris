@@ -4,6 +4,7 @@
 //! a local `whisper-cli` process and every output is a file or a string.
 
 pub mod audio;
+pub mod checking;
 pub mod engine;
 pub mod error;
 pub mod export;
