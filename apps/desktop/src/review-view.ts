@@ -45,6 +45,7 @@ import type {
   ChapterNoteCounts,
   AppSnapshotDto,
   ExportFormat,
+  FixDto,
   HighlightDto,
   JobDetailDto,
   JobSummaryDto,
@@ -866,7 +867,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
               .map(
                 (fx) => `<div class="rev-fix-diff">
                   ${icon("rotate-ccw")}
-                  <span>Talaris heard \u201c${escapeHtml(fx.was_text)}\u201d. You typed \u201c${escapeHtml(fx.now_text)}\u201d.</span>
+                  <span>${fixLine(fx)}</span>
                   <button class="btn btn-sm btn-quiet" data-action="undo-fix" data-fix-index="${fx.index}">Put back</button>
                 </div>`,
               )
@@ -911,6 +912,14 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     ${filterNote}
     ${turnsHtml}
   </div>`;
+}
+
+function fixLine(fx: FixDto): string {
+  const was = `\u201c${escapeHtml(fx.was_text)}\u201d`;
+  const now = `\u201c${escapeHtml(fx.now_text)}\u201d`;
+  return fx.by_talaris
+    ? `Talaris heard ${was} and changed it to ${now} from My words.`
+    : `Talaris heard ${was}. You typed ${now}.`;
 }
 
 function renderFinishCard(

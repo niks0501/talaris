@@ -194,6 +194,8 @@ pub struct FixDto {
     pub last: usize,
     pub was_text: String,
     pub now_text: String,
+    /// Talaris made this change from My words on its own.
+    pub by_talaris: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1549,6 +1551,7 @@ fn build_job_detail_with_words(
                 last: fx.last,
                 was_text,
                 now_text,
+                by_talaris: talaris_core::chapter_note::fix_is_talaris_swap(&review, &swapped, fx),
             });
         }
         speakers_guessed = has_guessed_speakers(&review);
@@ -3698,6 +3701,15 @@ mod tests {
         review.save(&job_dir).unwrap();
 
         let detail = build_job_detail(tmp.path(), "job-swap").unwrap();
+        let lines: Vec<_> = detail
+            .fixes
+            .iter()
+            .map(|f| (f.was_text.as_str(), f.now_text.as_str(), f.by_talaris))
+            .collect();
+        assert_eq!(
+            lines,
+            [("ji kash", "GCash", true), ("kami", "kaming", false)]
+        );
         let marks: Vec<_> = detail
             .words
             .iter()

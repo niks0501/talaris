@@ -232,6 +232,7 @@ function page(theme: "light" | "dark"): string {
         `<p class="answer"><span class="rev-word is-now">Water</span> <span class="rev-word is-unclear">top us</span> <span class="rev-word is-fixed">tapos</span> <span class="rev-word is-sel">went up</span> <span class="rev-word is-hidden">[name]</span></p>` +
         `<div class="rev-fix-actions"><button class="btn btn-primary btn-sm">Save</button><button class="btn btn-sm">Cancel</button><button class="btn btn-sm btn-quiet">Can’t tell</button></div>` +
         `<div class="rev-fix-diff">${icon("rotate-ccw")}<span>Talaris heard “top us”. You typed “tapos”.</span><button class="btn btn-sm btn-quiet">Put back</button></div>` +
+        `<div class="rev-fix-diff">${icon("rotate-ccw")}<span>Talaris heard “ji kash” and changed it to “GCash” from My words.</span><button class="btn btn-sm btn-quiet">Put back</button></div>` +
         `<div class="rev-card is-cur">
           <div class="rev-card-head"><span class="rev-card-lock is-locked">${icon("lock")}<span>Quote, locked</span></span></div>
           <span class="rev-card-lock">${icon("play")}<span>Not heard yet</span></span>

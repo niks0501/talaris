@@ -114,7 +114,7 @@ function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
       { turn_index: 2, first_word: 6, last_word: 7, time_ms: 12_600, source: "unclear", locked: false },
     ],
     fixes: [
-      { index: 0, first: 3, last: 4, was_text: "top us", now_text: "tapos" },
+      { index: 0, first: 3, last: 4, was_text: "top us", now_text: "tapos", by_talaris: false },
     ],
     last_word: 2,
     resume_word: 2,
@@ -260,6 +260,21 @@ test("Active word tracking, unclear pre-selection, resume turn, and same-speaker
 
   assert.deepEqual(clampSelectionToSameSpeaker(detail, 2, 5), { first: 2, last: 5 });
   assert.equal(clampSelectionToSameSpeaker(detail, 1, 3), null);
+});
+
+// Intent: TALA-60, a swap Talaris made from My words is not called the student's typing.
+test("The line under a passage says Talaris made its own word swap", () => {
+  const detail = makeDetail({
+    fixes: [
+      { index: 0, first: 3, last: 4, was_text: "ji kash", now_text: "GCash", by_talaris: true },
+      { index: 1, first: 5, last: 5, was_text: "ours", now_text: "hours.", by_talaris: false },
+    ],
+  });
+  const html = renderReviewHtml(makeSnapshot(), makeUi({ detail }));
+  assert.match(html, /Talaris heard “ji kash” and changed it to “GCash” from My words\./);
+  assert.doesNotMatch(html, /You typed “GCash”/);
+  assert.match(html, /Talaris heard “ours”\. You typed “hours\.”\./);
+  assert.equal(html.match(/data-action="undo-fix"/g)?.length, 2);
 });
 
 // Intent: the passage in hand offers the two keys, and the top bar counts only quotes and marks.
@@ -550,7 +565,7 @@ test("Can't tell marks the selected words of an edited line", () => {
 
 // Intent: Undo takes back what this edit did and no earlier fix.
 test("Undo covers only the fixes an edit added", () => {
-  const fix = (index: number, was_text: string, now_text: string) => ({ index, first: index, last: index, was_text, now_text });
+  const fix = (index: number, was_text: string, now_text: string) => ({ index, first: index, last: index, was_text, now_text, by_talaris: false });
   const old = fix(0, "top us", "tapos");
   assert.deepEqual(addedFixes([old], [old, fix(1, "Yes", "Yeah"), fix(2, "really.", "rarely.")]), [2, 1]);
   assert.deepEqual(addedFixes([old], [old]), []);
