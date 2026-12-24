@@ -482,6 +482,11 @@ function showError(msg: string | null): void {
   render();
 }
 
+// The top banner sits above a scrolled reader, out of sight of the control just pressed.
+function showStudyError(message: string): void {
+  showToast({ message, isError: true }, undefined, 10_000);
+}
+
 function stopPlaybackTicker(): void {
   if (playTimer !== null) {
     window.clearInterval(playTimer);
@@ -823,14 +828,15 @@ async function playPassage(): Promise<void> {
     else if (stillOurs) ui.hint = "Stopped early, so it does not count as heard.";
     render();
     if (result.study_unsaved) {
-      showError(
+      showStudyError(
         "Study cues could not save this replay. Check that the interview folder can be read and written, then play it again.",
       );
     }
   } catch (e) {
     if (!current()) return;
     stopPlaybackTicker();
-    showError(ui.study ? STUDY_PLAY_FAILED : String(e));
+    if (ui.study) showStudyError(STUDY_PLAY_FAILED);
+    else showError(String(e));
   }
 }
 
@@ -1387,7 +1393,7 @@ async function runStudyAction(action: string, el: HTMLElement): Promise<void> {
       ui.study.unchecked = true;
       render();
     } else {
-      showError(message);
+      showStudyError(message);
     }
   }
 }
@@ -1462,7 +1468,7 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
           await refreshStudy();
           render();
         } catch {
-          showError("The cue was not put back. Try again.");
+          showStudyError("The cue was not put back. Try again.");
         }
       },
     );
