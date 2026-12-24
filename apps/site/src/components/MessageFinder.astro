@@ -1,0 +1,44 @@
+---
+import { messages } from "../messages";
+import Icon from "./Icon.astro";
+---
+
+<div class="finder">
+  <div class="find needs-js">
+    <Icon name="search" />
+    <input type="search" aria-label="Words on your screen" placeholder="The words on your screen" autocomplete="off" />
+  </div>
+  <div>
+    {
+      messages.map((message) => (
+        <div class="msg">
+          <h3 class="app">{message.title}</h3>
+          <p set:html={message.fix} />
+        </div>
+      ))
+    }
+  </div>
+  <p class="quiet needs-js" role="status"></p>
+</div>
+
+<script>
+  import { $, $$ } from "../lib/dom";
+
+  const finder = $(".finder");
+  const input = $<HTMLInputElement>("input", finder);
+  const found = $("[role=status]", finder);
+  const rows = $$(".msg", finder);
+  // Before anything is typed only the first few show, so asking a person stays in reach.
+  const show = () => {
+    const words = input.value.toLowerCase().trim();
+    let count = 0;
+    rows.forEach((row, i) => {
+      const hit = words ? row.textContent!.toLowerCase().includes(words) : i < 4;
+      row.hidden = !hit;
+      if (hit) count += 1;
+    });
+    found.textContent = !words ? "" : count ? `${count} found` : "No message matches. Try one word, such as sound or file.";
+  };
+  input.addEventListener("input", show);
+  show();
+</script>

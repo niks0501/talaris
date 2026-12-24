@@ -126,7 +126,7 @@ const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
     <picture><source srcset={logoDark} media="(prefers-color-scheme: dark)" /><img class="mk" src={logoLight} alt="" width="120" height="90" loading="lazy" /></picture>
     <h2 id="h8">Ready when your next interview is.</h2>
     <p class="acts">
-      <a class="btn big" href={href("get/")}>{settings.released ? "Get Talaris" : "See when you can get it"}</a>
+      <a class="btn big" href={href("get/")}>{settings.storeUrl ? "Get Talaris" : "See when you can get it"}</a>
       <a class="link" href={href("docs/start/")}>Start with the docs</a>
     </p>
   </section>

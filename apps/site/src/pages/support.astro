@@ -1,0 +1,29 @@
+---
+import Icon from "../components/Icon.astro";
+import MessageFinder from "../components/MessageFinder.astro";
+import Page from "../layouts/Page.astro";
+import { href, repository } from "../settings";
+---
+
+<Page title="Support · Talaris" description="Find the message on your screen, or ask on GitHub." here="support">
+  <div class="wash" aria-hidden="true"></div>
+  <div class="solo art">
+    <h1>Support</h1>
+    <p class="lead">Start with the words on your screen. Most problems have a short fix.</p>
+    <MessageFinder />
+    <h2>Ask a person</h2>
+    <p><a class="link" href={`${repository}/issues`}>Open an issue on GitHub</a></p>
+    <p>Everyone can read what you write there, and you need a GitHub account.</p>
+    <div class="call">
+      <Icon name="triangle-alert" />
+      <p><b>Never send a recording, a transcript or a participant’s name.</b> We do not need them to help you. If you add a picture of your screen, check that it shows none of them.</p>
+    </div>
+    <h2>What helps us help you</h2>
+    <ul class="bullets">
+      <li>The exact words Talaris showed.</li>
+      <li>What you pressed just before.</li>
+      <li>Your Talaris version, shown in Windows under Installed apps, and that you use Windows 11.</li>
+    </ul>
+    <p><a class="link" href={href("docs/start/")}>Browse all the docs</a></p>
+  </div>
+</Page>

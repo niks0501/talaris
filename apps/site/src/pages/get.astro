@@ -1,0 +1,45 @@
+---
+import Icon from "../components/Icon.astro";
+import Page from "../layouts/Page.astro";
+import { href, repository, settings } from "../settings";
+---
+
+<Page title="Get Talaris · Talaris" description="Where to get Talaris, and what your PC needs." here="get">
+  <div class="wash" aria-hidden="true"></div>
+  <div class="solo art">
+    <h1>Get Talaris</h1>
+    {
+      settings.storeUrl ? (
+        <div class="state">
+          <p>Open source, with the speech files included. Nothing else is downloaded later.</p>
+          <p class="acts">
+            <a class="btn main big" href={settings.storeUrl}>Get it from Microsoft Store</a>
+            <a class="link" href={repository}>See the source</a>
+          </p>
+        </div>
+      ) : (
+        <div class="state">
+          <p class="st warn"><Icon name="circle-dashed" /><span>Not released yet</span></p>
+          <p>There is no public download yet. Talaris is being prepared for the Microsoft Store, and this page will link to it on the day it opens.</p>
+          <p class="acts">
+            <a class="btn main big" href={href("docs/start/")}>Read the docs</a>
+            <a class="link" href={repository}>See the source</a>
+          </p>
+        </div>
+      )
+    }
+    <h2>What your PC needs</h2>
+    <div class="facts">
+      <div><Icon name="app-window" /><b>Windows 11</b><p>64-bit</p></div>
+      <div><Icon name="folder" /><b>About 1.1 GB</b><p>Mostly the two speech files</p></div>
+      <div><Icon name="mic" /><b>A microphone</b><p>Only for recording. Audio files work without one</p></div>
+    </div>
+    <h2>Your first ten minutes</h2>
+    <ol>
+      <li>Install it, then let Talaris hear you for four seconds.</li>
+      <li>Choose <b class="app">Fast</b> or <b class="app">More accurate</b>. You can change it later.</li>
+      <li>Do the two-minute practice interview.</li>
+    </ol>
+    <p><a class="link" href={href("docs/install/")}>See each step</a></p>
+  </div>
+</Page>
