@@ -172,6 +172,28 @@ function render(): void {
       root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
     restore?.focus({ preventScroll: true });
   }
+  loadListenRows();
+}
+
+let listenRowsAsked: string | null = null;
+
+/** The interview sheet's listen rows need the interview itself, not only its summary. */
+function loadListenRows(): void {
+  const jobId = ui.selectedJobId;
+  if (ui.sub.at(-1) !== "item" || !jobId || ui.selectedDetail?.job_id === jobId || listenRowsAsked === jobId) return;
+  if (!snapshot?.jobs.find((j) => j.job_id === jobId)?.has_raw_transcript) return;
+  listenRowsAsked = jobId;
+  // A read that failed is not asked again: every render would repeat it.
+  void loadSelectedDetail(jobId).then(
+    () => {
+      listenRowsAsked = null;
+      render();
+    },
+    (e) => {
+      ui.problemMessage = String(e);
+      render();
+    },
+  );
 }
 
 function applyRecordingTelemetry(rec: RecordingStatusDto): void {
@@ -1030,6 +1052,11 @@ async function init(): Promise<void> {
 
   await api.onJobChanged((jobId) => {
     if (ui.selectedJobId === jobId) {
+      // The rows stay as they are until the new reading of them arrives.
+      if (ui.sub.at(-1) === "item") {
+        void loadSelectedDetail(jobId).then(() => render());
+        return;
+      }
       ui.selectedDetail = null;
       if (ui.sub.includes("ai")) {
         invalidateAiPreview("Interview changed in Review. Updating preview...");

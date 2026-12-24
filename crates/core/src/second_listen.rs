@@ -1133,6 +1133,9 @@ impl SecondListenState {
                 };
                 let before = review.words.len();
                 let fixes = apply_second_listen_choice(review, &mut one, window_id, choice)?;
+                for &i in &fixes {
+                    review.fixes[i].picked = true;
+                }
                 let last = (last + review.words.len()).saturating_sub(before);
                 review.mark_heard(first, last)?;
                 Ok(fixes)
@@ -2105,5 +2108,24 @@ mod tests {
             "Kasi sobrang mahal ng pamasahe dito"
         );
         assert!(queued(&state, &review).is_empty());
+    }
+
+    /// Intent: a reading the student picked is not their typing, until they
+    /// type over it.
+    #[test]
+    fn a_picked_reading_is_kept_apart_from_typing() {
+        let (mut review, mut state) = second_heard(
+            "Kasi sobrang mahal ng pamasahe doon",
+            "Kasi sobrang mura ng pamasahe doon",
+        );
+        review.mark_heard(0, 5).unwrap();
+        assert!(state.mark_heard(&review, 0, 5));
+        state
+            .choose(&mut review, 0, &[2], SecondListenDecision::Second, (0, 5))
+            .unwrap();
+        assert!(review.fixes[0].picked);
+
+        review.replace_words(2, 2, "libre").unwrap();
+        assert!(!review.fixes[0].picked);
     }
 }

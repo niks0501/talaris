@@ -1,4 +1,5 @@
 import { formatBytes, formatClock } from "./api.ts";
+import { listenRow } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { myWordsSummaryText, parseMyWordsText } from "./my-words.ts";
 import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
@@ -682,6 +683,21 @@ function renderListPage(snapshot: AppSnapshotDto): string {
   return `${renderSheetHead("Interviews")}<div class="plate plate-stack">${rows}</div>`;
 }
 
+const LISTEN_ICONS = {
+  done: ["circle-check", "row-icon-ok"],
+  listening: ["audio-lines", ""],
+  waiting: ["pause", "row-icon-warn"],
+} as const;
+
+export function renderListenRows(detail: JobDetailDto | null): string {
+  const row = (state: keyof typeof LISTEN_ICONS, text: string) => {
+    const [name, tone] = LISTEN_ICONS[state];
+    return `<div class="row"><span class="${tone}">${icon(name)}</span><div class="grow"><span class="row-title">${escapeHtml(text)}</span></div></div>`;
+  };
+  const second = detail ? listenRow(detail) : null;
+  return `<div class="plate plate-stack listen-rows">${row("done", "Text is ready")}${second ? row(second.state, second.text) : ""}</div>`;
+}
+
 function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const job = snapshot.jobs.find((j) => j.job_id === ui.selectedJobId);
   if (!job) return renderListPage(snapshot);
@@ -704,6 +720,7 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
             ? `<div class="plate plate-stack">${renderActiveQueueRow(snapshot)}</div>`
             : ""
     }
+    ${ready ? renderListenRows(ui.selectedDetail?.job_id === job.job_id ? ui.selectedDetail : null) : ""}
     <div class="plate plate-stack">
       <button class="row" data-action="open-review" data-job-id="${escapeHtml(job.job_id)}">
         ${icon("app-window")}
