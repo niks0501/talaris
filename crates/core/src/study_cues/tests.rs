@@ -1,9 +1,14 @@
-//! Intent for every test here: the approved Study cues plan, "Implementation
-//! contract and existing features to protect".
+//! Intent for every test here: a student's study list copies only checked
+//! passages as they read now, keeps every mark, and leaves the rest of the
+//! interview as it was.
 
 use super::*;
 use crate::audio::{VoiceNoteEntry, VoiceNoteSender, WAV_SPEC, save_voice_notes};
 use crate::marks::append_mark;
+use crate::second_listen::{
+    SecondListenDecision, SecondListenOutcome, SecondListenState, SecondListenWindow,
+    save_second_listen,
+};
 use crate::transcript::Word;
 
 fn wav(dir: &Path, seconds: u32) {
@@ -66,6 +71,85 @@ fn edit(dir: &Path, change: impl FnOnce(&mut Review)) {
     let mut review = Review::load(dir).unwrap();
     change(&mut review);
     review.save(dir).unwrap();
+}
+
+fn list(dir: &Path) -> Result<Vec<CueView>> {
+    Ok(read(dir, &[])?.cues)
+}
+
+fn text(dir: &Path, redactions: &[String]) -> Result<String> {
+    Ok(read(dir, redactions)?.text)
+}
+
+/// The second listen heard "oxygen" differently and nobody has chosen.
+fn open_second_listen(dir: &Path, decision: SecondListenDecision) {
+    let window = SecondListenWindow {
+        id: 0,
+        start_ms: 29_000,
+        end_ms: 33_000,
+        turn_indices: vec![0],
+        has_live_mark: false,
+        min_score: None,
+        first_word: 4,
+        last_word: 7,
+        status: Default::default(),
+        first_text: "Cold water holds oxygen".into(),
+        second_text: Some("Cold water holds nitrogen".into()),
+        diffs: Vec::new(),
+        outcome: Some(SecondListenOutcome::Diff),
+        decision,
+        heard_first: false,
+        heard_second: false,
+        error: None,
+    };
+    let state = SecondListenState {
+        windows: vec![window],
+        ..SecondListenState::default()
+    };
+    save_second_listen(dir, &state).unwrap();
+}
+
+#[test]
+fn a_passage_with_two_listens_to_choose_between_is_neither_added_nor_copied() {
+    let (tmp, _, late) = lecture();
+    open_second_listen(tmp.path(), SecondListenDecision::None);
+    assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
+
+    open_second_listen(tmp.path(), SecondListenDecision::First);
+    include(tmp.path(), &late, CueKind::Revisit).unwrap();
+    open_second_listen(tmp.path(), SecondListenDecision::None);
+
+    assert_eq!(text(tmp.path(), &[]).unwrap(), "");
+    assert!(!list(tmp.path()).unwrap()[0].current);
+}
+
+#[test]
+fn a_passage_nobody_is_named_for_cannot_be_added() {
+    let (tmp, _, late) = lecture();
+    edit(tmp.path(), |r| r.assign_speaker(4, 7, None).unwrap());
+
+    assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_list_behind_a_link_is_neither_read_nor_written() {
+    let (tmp, _, late) = lecture();
+    let outside = tempfile::tempdir().unwrap();
+    let theirs = outside.path().join(CUES_FILE);
+    fs::write(&theirs, br#"{"version":1,"cues":[]}"#).unwrap();
+    let linked = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(tmp.path().join(STUDY_DIR))
+        .arg(outside.path())
+        .status()
+        .unwrap()
+        .success();
+    assert!(linked, "expected junction creation to succeed");
+
+    assert!(list(tmp.path()).is_err());
+    assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
+    assert_eq!(fs::read(&theirs).unwrap(), br#"{"version":1,"cues":[]}"#);
 }
 
 #[test]
@@ -183,6 +267,8 @@ fn mark_contexts_start_ten_seconds_back_inside_the_sound() {
         append_mark(tmp.path(), tap).unwrap();
     }
 
+    append_mark(tmp.path(), 75_000).unwrap();
+
     let contexts = mark_contexts(tmp.path()).unwrap();
 
     let windows: Vec<(u64, u64, u64)> = contexts
@@ -194,9 +280,13 @@ fn mark_contexts_start_ten_seconds_back_inside_the_sound() {
         [
             (3_000, 0, 8_000),
             (30_000, 20_000, 35_000),
-            (59_000, 49_000, 60_000)
+            (30_400, 20_400, 35_400),
+            (59_000, 49_000, 60_000),
+            (75_000, 60_000, 60_000)
         ]
     );
+    let past: Vec<bool> = contexts.iter().map(|c| c.past_sound).collect();
+    assert_eq!(past, [false, false, false, false, true]);
     assert_eq!(
         times_text(&contexts[..2]),
         "\u{2022} 0:00 \u{2014} Marked at 0:03\n\u{2022} 0:20 \u{2014} Marked at 0:30"

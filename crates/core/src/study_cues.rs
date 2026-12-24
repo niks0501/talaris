@@ -1,13 +1,15 @@
 //! Study cues: links from a student's list to checked passages, and the mark
 //! times they can copy before the text exists.
 //!
-//! A cue stores no words. It names a highlight and two hashes, so a cue whose
-//! passage changed is held back and a cue from another transcription is dropped.
-//! Everything lives in one folder that portable copies leave out.
+//! A cue stores no words. It names a highlight, the transcription it came from
+//! and the passage as it was checked, so a cue whose passage changed is held
+//! back and a cue from another transcription is dropped. Everything lives in one
+//! folder that portable copies leave out.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -17,10 +19,13 @@ use sha2::{Digest, Sha256};
 use crate::audio::{VOICE_NOTES_FILE, load_voice_notes, samples_to_ms, wav_len};
 use crate::error::{Error, IoContext, Result};
 use crate::export::{clock, redact};
-use crate::fsutil::{read_json, sha256_file, write_json};
+use crate::fsutil::{is_link_or_reparse, read_json, sha256_file, write_json};
 use crate::manifest::Manifest;
 use crate::marks::load_marks;
 use crate::recording::AUDIO_FILE;
+use crate::second_listen::{
+    SecondListenDecision, SecondListenOutcome, SecondListenWindow, load_second_listen,
+};
 use crate::transcript::{RAW_FILE, Review, join};
 
 pub const STUDY_DIR: &str = "study";
@@ -60,7 +65,8 @@ pub struct Cue {
     pub kind: CueKind,
     /// Hash of the engine transcript the highlight ID belongs to.
     pub source: String,
-    /// Hash of the passage, its speaker, its hidden words and the sound file.
+    /// Hash of the passage, its speaker, its hidden words and the sound file's
+    /// size and modification time.
     pub revision: String,
 }
 
@@ -83,14 +89,42 @@ pub struct CueView {
 /// What to replay for one mark: from ten seconds before the tap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MarkContext {
+    /// The tap as it was made, even where the sound stops before it.
     pub mark_ms: u64,
     pub start_ms: u64,
     pub end_ms: u64,
+    pub past_sound: bool,
+}
+
+/// One reading of the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub cues: Vec<CueView>,
+    /// The lines a student copies: current cues only, hidden words masked, and
+    /// the listed terms, email addresses and long numbers removed.
+    pub text: String,
+    /// Which cues, at which revision, those lines came from. Two passages can
+    /// read the same, so the lines alone do not identify a preview.
+    pub stamp: String,
+}
+
+/// Whether a file or folder of the list is there. A link could read or write
+/// outside the interview, so it is refused.
+fn present(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).at(path),
+        Ok(_) if is_link_or_reparse(path)? => {
+            Err(Error::Invalid("the study cue list cannot be read".into()))
+        }
+        Ok(_) => Ok(true),
+    }
 }
 
 fn load(job_dir: &Path) -> Result<Vec<Cue>> {
-    let path = job_dir.join(STUDY_DIR).join(CUES_FILE);
-    if !path.exists() {
+    let dir = job_dir.join(STUDY_DIR);
+    let path = dir.join(CUES_FILE);
+    if !present(&dir)? || !present(&path)? {
         return Ok(Vec::new());
     }
     let file: CuesFile = read_json(&path)?;
@@ -103,12 +137,16 @@ fn load(job_dir: &Path) -> Result<Vec<Cue>> {
 
 fn save(job_dir: &Path, cues: Vec<Cue>) -> Result<()> {
     let dir = job_dir.join(STUDY_DIR);
+    let path = dir.join(CUES_FILE);
+    if present(&dir)? {
+        present(&path)?;
+    }
     fs::create_dir_all(&dir).at(&dir)?;
     let file = CuesFile {
         version: VERSION,
         cues,
     };
-    write_json(&dir.join(CUES_FILE), &file)
+    write_json(&path, &file)
 }
 
 fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
@@ -121,6 +159,8 @@ struct Passage {
     first: usize,
     start_ms: u64,
     checked: bool,
+    /// Who spoke, or which of two listens is right, is still open.
+    disputed: bool,
     /// Hidden words already read as the mask.
     text: String,
     revision: String,
@@ -131,6 +171,8 @@ struct Source {
     review: Review,
     manifest: Manifest,
     raw_hash: String,
+    /// Second-listen windows that differ and have no choice yet.
+    undecided: Vec<SecondListenWindow>,
 }
 
 impl Source {
@@ -139,6 +181,15 @@ impl Source {
             raw_hash: sha256_file(&job_dir.join(RAW_FILE))?,
             review: Review::load(job_dir)?,
             manifest: Manifest::load(job_dir)?,
+            undecided: load_second_listen(job_dir)?
+                .map(|state| state.windows)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|w| {
+                    w.decision == SecondListenDecision::None
+                        && w.outcome.is_some_and(|o| o != SecondListenOutcome::Agree)
+                })
+                .collect(),
         })
     }
 
@@ -171,6 +222,11 @@ impl Source {
             first: highlight.first,
             start_ms: words.first()?.start_ms,
             checked: highlight.checked,
+            disputed: words.iter().any(|w| w.speaker.is_none())
+                || self
+                    .undecided
+                    .iter()
+                    .any(|w| w.first_word <= highlight.last && w.last_word >= highlight.first),
             text: join(&words),
             revision,
         })
@@ -197,38 +253,38 @@ fn resolve(job_dir: &Path) -> Result<Vec<(Cue, Passage)>> {
 }
 
 fn is_current(cue: &Cue, passage: &Passage) -> bool {
-    passage.checked && cue.revision == passage.revision
+    passage.checked && !passage.disputed && cue.revision == passage.revision
 }
 
-pub fn list(job_dir: &Path) -> Result<Vec<CueView>> {
-    Ok(resolve(job_dir)?
-        .into_iter()
-        .map(|(cue, p)| CueView {
-            current: is_current(&cue, &p),
-            highlight: cue.highlight,
-            kind: cue.kind,
-            first: p.first,
-            start_ms: p.start_ms,
-        })
-        .collect())
-}
-
-/// The lines a student copies: current cues only, hidden words masked, and the
-/// listed terms, email addresses and long numbers removed.
-pub fn text(job_dir: &Path, redactions: &[String]) -> Result<String> {
-    let lines: Vec<String> = resolve(job_dir)?
-        .into_iter()
-        .filter(|(cue, p)| is_current(cue, p))
-        .map(|(cue, p)| {
-            format!(
+/// Rows, lines and stamp from one resolution, so they cannot disagree.
+pub fn read(job_dir: &Path, redactions: &[String]) -> Result<Listing> {
+    let mut out = Listing::default();
+    let mut lines = Vec::new();
+    for (cue, p) in resolve(job_dir)? {
+        let current = is_current(&cue, &p);
+        if current {
+            lines.push(format!(
                 "\u{2022} {} \u{b7} {} \u{2014} {}",
                 clock(p.start_ms),
                 cue.kind.label(),
                 redact(&p.text, redactions)
-            )
-        })
-        .collect();
-    Ok(lines.join("\n"))
+            ));
+            let _ = write!(
+                out.stamp,
+                "{}:{}:{:?};",
+                cue.highlight, cue.revision, cue.kind
+            );
+        }
+        out.cues.push(CueView {
+            current,
+            highlight: cue.highlight,
+            kind: cue.kind,
+            first: p.first,
+            start_ms: p.start_ms,
+        });
+    }
+    out.text = lines.join("\n");
+    Ok(out)
 }
 
 fn others(job_dir: &Path, highlight: &str) -> Result<Vec<Cue>> {
@@ -251,6 +307,11 @@ pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
         .passage(job_dir, highlight)
         .filter(|p| p.checked)
         .ok_or_else(|| Error::Invalid("lock this passage first".into()))?;
+    if passage.disputed {
+        return Err(Error::Invalid(
+            "settle who spoke and which listen is right first".into(),
+        ));
+    }
     let mut cues = others(job_dir, highlight)?;
     cues.push(Cue {
         list: CueList::Study,
@@ -296,10 +357,10 @@ pub fn mark_contexts(job_dir: &Path) -> Result<Vec<MarkContext>> {
     };
     let mut taps: Vec<u64> = load_marks(job_dir)?
         .iter()
-        .map(|mark| mark.offset_ms.min(total))
+        .map(|mark| mark.offset_ms)
         .collect();
     taps.sort_unstable();
-    taps.dedup_by_key(|ms| *ms / 1000);
+    taps.dedup();
     Ok(taps
         .into_iter()
         .map(|tap| {
@@ -315,9 +376,19 @@ pub fn mark_contexts(job_dir: &Path) -> Result<Vec<MarkContext>> {
                 mark_ms: tap,
                 start_ms: tap.saturating_sub(LEAD_MS).max(from).min(end_ms),
                 end_ms,
+                past_sound: tap > total,
             }
         })
         .collect())
+}
+
+/// The exact taps and windows a times preview was made from; its lines only
+/// show whole seconds.
+pub fn times_stamp(contexts: &[MarkContext]) -> String {
+    contexts
+        .iter()
+        .map(|c| format!("{}-{}-{};", c.mark_ms, c.start_ms, c.end_ms))
+        .collect()
 }
 
 /// Times only: no title, no words.

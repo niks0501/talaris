@@ -248,8 +248,8 @@ export const api = {
     invoke<StoredCueDto | null>("remove_study_cue", { jobId, highlightId }),
   restoreStudyCue: (jobId: string, cue: StoredCueDto) =>
     invoke<void>("restore_study_cue", { jobId, cue }),
-  copyStudyText: (jobId: string, which: "times" | "cues", shown: string, redactions: string[]) =>
-    invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, redactions }),
+  copyStudyText: (jobId: string, which: "times" | "cues", shown: string, stamp: string, redactions: string[]) =>
+    invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
   copyPrivately: (text: string) => invoke<CopyResultDto>("copy_privately", { text }),
 
   listModels: () => invoke<ModelInfoDto[]>("list_models"),

@@ -279,13 +279,16 @@ export interface MarkContextDto {
   mark_ms: number;
   start_ms: number;
   end_ms: number;
+  past_sound?: boolean;
 }
 
 export interface StudyDto {
   contexts: MarkContextDto[];
   times_text: string;
+  times_stamp?: string;
   cues: StudyCueDto[];
   text: string;
+  stamp?: string;
   error: string | null;
 }
 

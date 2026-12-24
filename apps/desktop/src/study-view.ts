@@ -1,10 +1,9 @@
 import { formatClock } from "./api.ts";
-import { highlightForTurn, resolveKeyMoments, turnNeedsSpeaker } from "./check-quotes.ts";
+import { passageFor, resolveKeyMoments, turnNeedsSpeaker } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, jobDisplayName } from "./panel-view.ts";
 import type {
   CueKind,
-  HighlightDto,
   JobDetailDto,
   MarkContextDto,
   StudyDto,
@@ -15,13 +14,21 @@ export interface StudyUiState {
   mode: "list" | "preview" | "times";
   /** The lines the open preview shows, which are the only lines it may copy. */
   shown: string;
+  /** What those lines were made from. */
+  stamp: string;
   copyFailed: string | null;
   /** The transcript arrived while the times preview was open. */
   textReady: boolean;
   /** The cue's own quote, for a passage that holds more than one. */
   highlightId: string | null;
   /** Where Transcript and Escape put the reader again. */
-  back: { selectedTurnIndex: number | null; scrollTop: number; playMs: number };
+  back: {
+    selectedTurnIndex: number | null;
+    selectedWordRange: { first: number; last: number } | null;
+    showMarkedOnly: boolean;
+    scrollTop: number;
+    playMs: number;
+  };
 }
 
 export const CUE_LABEL: Record<CueKind, string> = {
@@ -41,24 +48,15 @@ export function turnForMark(detail: JobDetailDto, markMs: number): number | null
   return found?.turn_index ?? null;
 }
 
-export function studyHighlight(
-  detail: JobDetailDto,
-  turn: TurnDto,
-  preferredId: string | null,
-): HighlightDto | null {
-  const preferred = detail.highlights.find(
-    (h) => h.id === preferredId && h.first <= turn.last_word && h.last >= turn.first_word,
-  );
-  return preferred ?? highlightForTurn(detail, turn);
-}
-
 function contextRows(contexts: MarkContextDto[], detail: JobDetailDto): string {
   return contexts
     .map((c) => {
       const turn = turnForMark(detail, c.mark_ms);
+      const silent = c.end_ms <= c.start_ms;
+      const past = c.past_sound ? ". The sound stops before this mark" : "";
       return `<div class="study-row">
-        <button class="btn btn-sm" data-action="study-context" data-start-ms="${c.start_ms}" data-end-ms="${c.end_ms}"${turn === null ? "" : ` data-turn-index="${turn}"`}>${icon("play")}<span>From ${formatClock(c.start_ms)}</span></button>
-        <span class="study-meta">${icon("bookmark")}<span>Marked at ${formatClock(c.mark_ms)}</span></span>
+        <button class="btn btn-sm" data-action="study-context" data-start-ms="${c.start_ms}" data-end-ms="${c.end_ms}"${turn === null ? "" : ` data-turn-index="${turn}"`}${silent ? " disabled" : ""}>${icon("play")}<span>From ${formatClock(c.start_ms)}</span></button>
+        <span class="study-meta">${icon("bookmark")}<span>Marked at ${formatClock(c.mark_ms)}${past}</span></span>
       </div>`;
     })
     .join("");
@@ -83,7 +81,7 @@ export function renderStudyPreview(
 ): string {
   const times = ui.mode === "times";
   const current = times ? study.times_text : study.text;
-  const stale = current !== ui.shown;
+  const stale = current !== ui.shown || ((times ? study.times_stamp : study.stamp) ?? "") !== ui.stamp;
   const hidden = redactions
     .map(
       (term, index) =>
@@ -129,21 +127,25 @@ export function renderStudyPreview(
 }
 
 function renderChoice(
-  ui: StudyUiState,
+  ui: StudyUiState & { selectedWordRange: { first: number; last: number } | null },
   study: StudyDto,
   detail: JobDetailDto,
   turn: TurnDto,
   secondListenOpen: boolean,
 ): string {
   if (study.error) return "";
-  const highlight = studyHighlight(detail, turn, ui.highlightId);
+  const { highlight, ambiguous } = passageFor(detail, turn, {
+    selectedWordRange: ui.selectedWordRange,
+    study: ui,
+  });
   const locked = Boolean(highlight?.checked);
   const cue = study.cues.find((c) => c.highlight === highlight?.id);
   const note = (text: string) => `<p class="study-note">${escapeHtml(text)}</p>`;
 
   if (!detail.has_audio) return note("Find the sound file before adding a passage.");
-  if (turnNeedsSpeaker(turn) && !locked) return note("Check who is speaking first.");
+  if (turnNeedsSpeaker(turn)) return note("Check who is speaking first.");
   if (secondListenOpen) return note("Choose between the two listens first.");
+  if (ambiguous) return note("This passage has more than one quote. Select the words of one.");
   if (!highlight?.id || !locked) {
     return note("Replay the passage, then Lock it. Lock also locks this quote in the transcript.");
   }
@@ -163,7 +165,11 @@ export function renderStudyList(
   detail: JobDetailDto,
   turn: TurnDto | null,
   turnHtml: string,
-  options: { secondListenOpen: boolean; fixing: boolean },
+  options: {
+    secondListenOpen: boolean;
+    fixing: boolean;
+    selectedWordRange?: { first: number; last: number } | null;
+  },
 ): string {
   const current = study.cues.filter((c) => c.current);
   const rows = study.cues
@@ -199,7 +205,13 @@ export function renderStudyList(
         <button class="btn btn-sm btn-quiet" data-action="study-step" data-step="1"${position >= detail.turns.length - 1 ? " disabled" : ""}>Next passage</button>
       </div>
       ${turnHtml}
-      ${renderChoice(ui, study, detail, turn, options.secondListenOpen)}`
+      ${renderChoice(
+        { ...ui, selectedWordRange: options.selectedWordRange ?? null },
+        study,
+        detail,
+        turn,
+        options.secondListenOpen,
+      )}`
     : `<p class="study-note">This transcript has no words yet.</p>`;
   const preview =
     current.length > 0 && !options.fixing

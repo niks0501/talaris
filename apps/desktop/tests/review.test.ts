@@ -593,12 +593,76 @@ test("Study cues opens from the transcript and takes the filled button", () => {
     study: {
       mode: "list",
       shown: "",
+      stamp: "",
       copyFailed: null,
       textReady: false,
       highlightId: null,
-      back: { selectedTurnIndex: null, scrollTop: 0, playMs: 0 },
+      back: {
+        selectedTurnIndex: null,
+        selectedWordRange: null,
+        showMarkedOnly: false,
+        scrollTop: 0,
+        playMs: 0,
+      },
     },
   });
   assert.match(open, /class="btn" data-action="export-primary"/);
   assert.equal(open.match(/class="rev-turn[ "]/g)?.length, 1);
+});
+
+/** Intent: one filled action at a time. A retry never competes with the times
+ * preview, and is gone once the text is there. */
+test("a paused interview with marks keeps the retry quiet beside Preview times", () => {
+  const detail = sampleDetail({ has_raw_transcript: false, turns: [], highlights: [] });
+  const ui = baseUi({
+    view: "detail",
+    selectedJobId: detail.job_id,
+    detail,
+    studyData: {
+      contexts: [{ mark_ms: 30_000, start_ms: 20_000, end_ms: 35_000 }],
+      times_text: "",
+      cues: [],
+      text: "",
+      error: null,
+    },
+  });
+  const snapshot = sampleSnapshot();
+  const paused = snapshot.jobs.map((j) => ({ ...j, has_raw_transcript: false, paused: true, transcribing: false, queued: false }));
+
+  const waiting = renderReviewHtml({ ...snapshot, jobs: paused }, ui);
+  assert.match(waiting, /class="btn rev-single-primary" data-action="transcribe-job"/);
+
+  const arrived = paused.map((j) => ({ ...j, has_raw_transcript: true }));
+  assert.doesNotMatch(renderReviewHtml({ ...snapshot, jobs: arrived }, ui), /data-action="transcribe-job"/);
+});
+
+/** Intent: a word hidden for one interview copy must not change what AI
+ * excerpts hide, so the preview offers to unhide only its own words. */
+test("the Study cues preview lists only the words hidden for that interview", () => {
+  const detail = sampleDetail();
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({
+      view: "detail",
+      selectedJobId: detail.job_id,
+      detail,
+      studyHidden: new Map([
+        [detail.job_id, ["Barangay Uno"]],
+        ["another-interview", ["Mang Ben"]],
+      ]),
+      studyData: { contexts: [], times_text: "", cues: [], text: "", error: null },
+      study: {
+        mode: "preview",
+        shown: "",
+        stamp: "",
+        copyFailed: null,
+        textReady: false,
+        highlightId: null,
+        back: { selectedTurnIndex: null, selectedWordRange: null, showMarkedOnly: false, scrollTop: 0, playMs: 0 },
+      },
+    }),
+  );
+
+  assert.match(html, /aria-label="Stop hiding Barangay Uno"/);
+  assert.doesNotMatch(html, /Stop hiding (Aling Rosa|Mang Ben)/);
 });

@@ -51,17 +51,18 @@ function studyStates(): string {
     error: null,
   };
   const ui: StudyUiState = {
-    mode: "list", shown: study.text, copyFailed: null, textReady: false, highlightId: null,
-    back: { selectedTurnIndex: null, scrollTop: 0, playMs: 0 },
+    mode: "list", shown: study.text, stamp: "", copyFailed: null, textReady: false, highlightId: null,
+    back: { selectedTurnIndex: null, selectedWordRange: null, showMarkedOnly: false, scrollTop: 0, playMs: 0 },
   };
   const options = { secondListenOpen: false, fixing: false };
   const passage = `<p class="rev-text answer">${turn.text}</p>`;
   return [
     renderStudyList(ui, study, detail, turn, passage, options),
     renderStudyList(ui, { ...study, contexts: [], cues: [], error: "unreadable" }, detail, turn, passage, options),
-    renderStudyPreview({ ...ui, mode: "preview", copyFailed: "Windows refused to place the text on the clipboard." }, study, detail, ["Maria"]),
+    renderStudyPreview({ ...ui, mode: "preview", copyFailed: "Copy did not work." }, study, detail, ["Maria"]),
     renderStudyPreview({ ...ui, mode: "times", shown: "older", textReady: true }, study, detail, []),
     renderWaitingMarks(study, detail),
+    renderWaitingMarks({ ...study, contexts: [{ mark_ms: 1_122_000, start_ms: 900_000, end_ms: 900_000, past_sound: true }] }, detail),
   ].join("");
 }
 

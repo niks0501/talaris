@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use serde::Serialize;
-use talaris_core::study_cues::{self, Cue, CueKind, CueView, MarkContext};
-use tauri::{AppHandle, State};
+use talaris_core::study_cues::{self, Cue, CueKind, CueView, Listing, MarkContext};
+use tauri::State;
 
 use crate::clipboard::{self, CopyResultDto};
 use crate::commands::AppState;
@@ -14,9 +14,12 @@ use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 pub struct StudyDto {
     pub contexts: Vec<MarkContext>,
     pub times_text: String,
+    pub times_stamp: String,
     pub cues: Vec<CueView>,
     /// Exactly the lines the copy button would copy now.
     pub text: String,
+    /// Identifies the cues behind `text`; a copy names the one it showed.
+    pub stamp: String,
     /// Set when the saved cue list cannot be read. Times and replay still work.
     pub error: Option<String>,
 }
@@ -39,38 +42,44 @@ pub enum CopyWhich {
 
 fn read_study(dir: &Path, redactions: &[String]) -> Result<StudyDto, String> {
     let contexts = study_cues::mark_contexts(dir).map_err(|e| e.to_string())?;
-    let times_text = study_cues::times_text(&contexts);
-    let read = study_cues::list(dir)
-        .and_then(|cues| Ok((cues, study_cues::text(dir, redactions)?)))
-        .map_err(|e| e.to_string());
-    let (cues, text, error) = match read {
-        Ok((cues, text)) => (cues, text, None),
-        Err(e) => (Vec::new(), String::new(), Some(e)),
+    let (listing, error) = match study_cues::read(dir, redactions) {
+        Ok(listing) => (listing, None),
+        Err(e) => (Listing::default(), Some(e.to_string())),
     };
     Ok(StudyDto {
+        times_text: study_cues::times_text(&contexts),
+        times_stamp: study_cues::times_stamp(&contexts),
         contexts,
-        times_text,
-        cues,
-        text,
+        cues: listing.cues,
+        text: listing.text,
+        stamp: listing.stamp,
         error,
     })
 }
 
-/// Rebuilds the text and copies it only if it is still what the reader was shown.
+/// Rebuilds the text and copies it only if it, and what it was made from, are
+/// still what the reader was shown.
 fn copy_checked(
     dir: &Path,
     which: CopyWhich,
-    shown: &str,
+    (shown, stamp): (&str, &str),
     redactions: &[String],
     copy: impl FnOnce(&str) -> CopyResultDto,
 ) -> Result<StudyCopyDto, String> {
-    let now = match which {
+    let (now, now_stamp) = match which {
         CopyWhich::Times => {
-            study_cues::times_text(&study_cues::mark_contexts(dir).map_err(|e| e.to_string())?)
+            let contexts = study_cues::mark_contexts(dir).map_err(|e| e.to_string())?;
+            (
+                study_cues::times_text(&contexts),
+                study_cues::times_stamp(&contexts),
+            )
         }
-        CopyWhich::Cues => study_cues::text(dir, redactions).map_err(|e| e.to_string())?,
+        CopyWhich::Cues => {
+            let listing = study_cues::read(dir, redactions).map_err(|e| e.to_string())?;
+            (listing.text, listing.stamp)
+        }
     };
-    if now.is_empty() || now != shown {
+    if now.is_empty() || now != shown || now_stamp != stamp {
         return Ok(StudyCopyDto {
             ok: false,
             changed: true,
@@ -87,7 +96,8 @@ fn copy_checked(
     })
 }
 
-/// Runs `work` on the interview folder while no other operation can change it.
+/// Runs `work` while no other job operation holds the interview. Background
+/// speaker writes are not excluded, so a copy rebuilds its text from disk.
 fn with_job<T>(
     state: &AppState,
     job_id: &str,
@@ -110,7 +120,6 @@ pub fn get_study(
 
 #[tauri::command]
 pub fn set_study_cue(
-    app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     highlight_id: String,
@@ -118,37 +127,29 @@ pub fn set_study_cue(
 ) -> Result<(), String> {
     with_job(&state, &job_id, |dir| {
         study_cues::include(dir, &highlight_id, kind).map_err(|e| e.to_string())
-    })?;
-    state.emit_job_changed(&app, &job_id);
-    Ok(())
+    })
 }
 
 #[tauri::command]
 pub fn remove_study_cue(
-    app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     highlight_id: String,
 ) -> Result<Option<Cue>, String> {
-    let cue = with_job(&state, &job_id, |dir| {
+    with_job(&state, &job_id, |dir| {
         study_cues::remove(dir, &highlight_id).map_err(|e| e.to_string())
-    })?;
-    state.emit_job_changed(&app, &job_id);
-    Ok(cue)
+    })
 }
 
 #[tauri::command]
 pub fn restore_study_cue(
-    app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     cue: Cue,
 ) -> Result<(), String> {
     with_job(&state, &job_id, |dir| {
         study_cues::restore(dir, cue).map_err(|e| e.to_string())
-    })?;
-    state.emit_job_changed(&app, &job_id);
-    Ok(())
+    })
 }
 
 #[tauri::command]
@@ -157,10 +158,17 @@ pub fn copy_study_text(
     job_id: String,
     which: CopyWhich,
     shown: String,
+    stamp: String,
     redactions: Vec<String>,
 ) -> Result<StudyCopyDto, String> {
     with_job(&state, &job_id, |dir| {
-        copy_checked(dir, which, &shown, &redactions, clipboard::copy_privately)
+        copy_checked(
+            dir,
+            which,
+            (&shown, &stamp),
+            &redactions,
+            clipboard::copy_privately,
+        )
     })
 }
 
@@ -169,9 +177,8 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// Intent: the approved plan revalidates the previewed lines against the
-    /// saved interview immediately before copying, and copies nothing if they
-    /// differ. Never touches the live clipboard.
+    /// Intent: nothing is copied unless the interview still gives the lines the
+    /// reader previewed, from the same taps. Never touches the live clipboard.
     #[test]
     fn copy_refuses_a_preview_that_no_longer_matches() {
         let tmp = tempfile::tempdir().unwrap();
@@ -179,7 +186,8 @@ mod tests {
         let second = vec![0i16; 16_000];
         talaris_core::audio::write_wav(&dir.join("audio.wav"), &second.repeat(60)).unwrap();
         talaris_core::marks::append_mark(dir, 30_000).unwrap();
-        let shown = read_study(dir, &[]).unwrap().times_text;
+        let preview = read_study(dir, &[]).unwrap();
+        let (shown, stamp) = (preview.times_text, preview.times_stamp);
         assert_eq!(shown, "\u{2022} 0:20 \u{2014} Marked at 0:30");
         let written = RefCell::new(Vec::new());
         let writer = |text: &str| {
@@ -191,12 +199,19 @@ mod tests {
             }
         };
 
-        let first = copy_checked(dir, CopyWhich::Times, &shown, &[], writer).unwrap();
+        let previewed = (shown.as_str(), stamp.as_str());
+        let first = copy_checked(dir, CopyWhich::Times, previewed, &[], writer).unwrap();
+        // Another tap in the same second reads the same.
+        std::fs::remove_file(dir.join(talaris_core::marks::MARKS_FILE)).unwrap();
+        talaris_core::marks::append_mark(dir, 30_400).unwrap();
+        assert_eq!(read_study(dir, &[]).unwrap().times_text, shown);
+        let second = copy_checked(dir, CopyWhich::Times, previewed, &[], writer).unwrap();
         talaris_core::marks::append_mark(dir, 45_000).unwrap();
-        let second = copy_checked(dir, CopyWhich::Times, &shown, &[], writer).unwrap();
+        let third = copy_checked(dir, CopyWhich::Times, previewed, &[], writer).unwrap();
 
         assert!(first.ok && !first.changed);
         assert!(!second.ok && second.changed);
+        assert!(!third.ok && third.changed);
         assert_eq!(written.into_inner(), [shown]);
     }
 }

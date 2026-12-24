@@ -150,6 +150,8 @@ export interface ReviewUiState {
   matchResults?: { entry: string; text: string; accepted: boolean }[];
   /** Mark times and cues of the open interview. */
   studyData?: StudyDto | null;
+  /** Words hidden from Study cues, per interview. AI excerpts keep their own. */
+  studyHidden?: Map<string, string[]>;
   study?: StudyUiState | null;
 }
 
@@ -308,6 +310,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     d &&
       d.has_audio &&
       !d.has_raw_transcript &&
+      !summary?.has_raw_transcript &&
       (isFailed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording")),
   );
 
@@ -331,6 +334,8 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       : "";
 
   const save = ui.study ? "btn" : "btn btn-primary";
+  const marksWaiting = Boolean(d?.has_audio && ui.studyData?.contexts.length && !ui.isPractice);
+  const retry = ui.study || marksWaiting ? "btn" : "btn btn-primary";
   const rightControls = ready
     ? `<div class="glass rev-cap">
         ${detailTableBtn}
@@ -348,7 +353,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
           ${helpButton}
           <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
         </div>
-        ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
+        ${showTranscribe ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
   return `<div class="rev-bar${pill ? " has-count" : ""}">
@@ -359,6 +364,10 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     ${pill ? `${pill}<span class="grow"></span>` : ""}
     ${rightControls}
   </div>`;
+}
+
+export function studyMasks(ui: ReviewUiState, jobId: string): string[] {
+  return ui.studyHidden?.get(jobId) ?? [];
 }
 
 function renderListPage(snapshot: AppSnapshotDto): string {
@@ -821,7 +830,7 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
   const isFixingWords = ui.fixTurnIndex === turn.index;
   const nextTurn = d.turns.find((t) => t.index === turn.index + 1);
   const turnHighlights = d.highlights.filter((h) => turnOverlapsHighlight(turn, h));
-  const primaryHl = turnHighlights[0] ?? null;
+  const primaryHl = isSelected ? passageFor(d, turn, ui).highlight : (turnHighlights[0] ?? null);
   const turnFixes = fixesForTurn(d, turn);
 
   const inHand = isSelected ? passageInHand(d, turn.index, ui.selectedWordRange) : null;
@@ -880,7 +889,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
   const study = ui.studyData;
   if (ui.study && study && ui.study.mode !== "list") {
-    return renderStudyPreview(ui.study, study, d, ui.redactions);
+    return renderStudyPreview(ui.study, study, d, studyMasks(ui, d.job_id));
   }
 
   // Screen 7: Still transcribing / failed / no transcript yet
@@ -944,6 +953,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     return `${renderStudyList(ui.study, study, d, turn, turn ? turnHtml(turn) : "", {
       secondListenOpen: Boolean(second && second.outcome !== "agree" && second.decision === "none"),
       fixing: ui.fixTurnIndex != null,
+      selectedWordRange: ui.selectedWordRange,
     })}`;
   }
 

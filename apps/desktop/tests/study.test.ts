@@ -1,6 +1,8 @@
-// Intent for every test here: the approved Study cues plan.
+// Intent for every test here: a student adds and copies only the passage they
+// checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { passageFor } from "../src/check-quotes.ts";
 import { renderStudyList, renderStudyPreview, renderWaitingMarks, type StudyUiState } from "../src/study-view.ts";
 import type { JobDetailDto, StudyDto, TurnDto } from "../src/types.ts";
 
@@ -53,10 +55,17 @@ const study: StudyDto = {
 const ui: StudyUiState = {
   mode: "list",
   shown: "",
+  stamp: "",
   copyFailed: null,
   textReady: false,
   highlightId: null,
-  back: { selectedTurnIndex: null, scrollTop: 0, playMs: 0 },
+  back: {
+    selectedTurnIndex: null,
+    selectedWordRange: null,
+    showMarkedOnly: false,
+    scrollTop: 0,
+    playMs: 0,
+  },
 };
 
 const options = { secondListenOpen: false, fixing: false };
@@ -110,4 +119,60 @@ test("waiting for text, each mark replays from ten seconds earlier", () => {
   assert.match(html, /Marked at 18:42/);
   assert.match(html, /Preview times/);
   assert.equal(renderWaitingMarks({ ...study, contexts: [] }, detail(false)), "");
+});
+
+/** "Cold water" and "holds oxygen" quoted apart inside one turn. */
+function twoQuotes(): JobDetailDto {
+  const base = detail(true);
+  const [quote] = base.highlights;
+  return {
+    ...base,
+    highlights: [
+      { ...quote!, id: "q-1", first: 0, last: 1 },
+      { ...quote!, index: 1, id: "q-2", first: 2, last: 3 },
+    ],
+  };
+}
+
+test("replay, lock and label act on the selected or opened quote, never on a guess", () => {
+  const two = twoQuotes();
+  const acted = (range: { first: number; last: number } | null, highlightId: string | null) => {
+    const p = passageFor(two, turn, { selectedWordRange: range, study: { highlightId } });
+    return [p.highlight?.id ?? null, p.first, p.last, p.ambiguous];
+  };
+
+  assert.deepEqual(acted({ first: 2, last: 3 }, null), ["q-2", 2, 3, false]);
+  assert.deepEqual(acted(null, "q-2"), ["q-2", 2, 3, false]);
+  assert.deepEqual(acted(null, null), [null, 0, 3, true]);
+  assert.deepEqual(acted({ first: 1, last: 2 }, null), [null, 1, 2, true]);
+  // Words selected in another turn do not travel to this one.
+  assert.deepEqual(acted({ first: 8, last: 9 }, "q-1"), ["q-1", 0, 1, false]);
+});
+
+test("words selected apart from a quote are their own passage", () => {
+  const one = twoQuotes();
+  one.highlights.pop();
+
+  const p = passageFor(one, turn, { selectedWordRange: { first: 2, last: 3 } });
+
+  assert.deepEqual([p.highlight, p.first, p.last, p.ambiguous], [null, 2, 3, false]);
+});
+
+test("a mark past the end of the sound keeps its own time and says so", () => {
+  const html = renderWaitingMarks(
+    { ...study, contexts: [{ mark_ms: 1_122_000, start_ms: 900_000, end_ms: 900_000, past_sound: true }] },
+    detail(false),
+  );
+
+  assert.match(html, /Marked at 18:42\. The sound stops before this mark/);
+  assert.match(html, /data-action="study-context"[^>]*disabled/);
+});
+
+test("lines that read the same but come from another cue must be previewed again", () => {
+  const preview: StudyUiState = { ...ui, mode: "preview", shown: "\u2022 0:18 \u00b7 Revisit", stamp: "q-1" };
+
+  const html = renderStudyPreview(preview, { ...study, text: preview.shown, stamp: "q-2" }, detail(true), []);
+
+  assert.match(html, /data-action="study-refresh"/);
+  assert.doesNotMatch(html, /data-action="study-copy"/);
 });
