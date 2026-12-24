@@ -167,6 +167,30 @@ fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
     Some((meta.len(), modified.as_nanos()))
 }
 
+/// Feeds the samples of `start_ms..end_ms` into `hash`: another recording can
+/// keep the size and modification time. An unreadable stretch adds nothing, so
+/// it matches no record of what was played.
+fn add_sound(hash: &mut Sha256, job_dir: &Path, start_ms: u64, end_ms: u64) {
+    let Ok(mut reader) = hound::WavReader::open(job_dir.join(AUDIO_FILE)) else {
+        return;
+    };
+    let spec = reader.spec();
+    let at = |ms: u64| ms * u64::from(spec.sample_rate) / 1000;
+    let Ok(start) = u32::try_from(at(start_ms)) else {
+        return;
+    };
+    if reader.seek(start).is_err() {
+        return;
+    }
+    let count = at(end_ms.saturating_sub(start_ms)) * u64::from(spec.channels);
+    for sample in reader.samples::<i16>().take(count as usize) {
+        let Ok(sample) = sample else {
+            return;
+        };
+        hash.update(sample.to_le_bytes());
+    }
+}
+
 struct Passage {
     first: usize,
     last: usize,
@@ -232,6 +256,12 @@ impl Source {
             add(code.map_or("", String::as_str));
         }
         add(&format!("{:?}", audio_stamp(job_dir)));
+        add_sound(
+            &mut hash,
+            job_dir,
+            words.first()?.start_ms,
+            words.last()?.end_ms,
+        );
         let revision = hex(hash);
         Some(Passage {
             first: highlight.first,
@@ -290,6 +320,7 @@ fn listened(
             .get(speaker)
             .map_or("", String::as_str));
     }
+    add_sound(&mut hash, job_dir, start_ms, end_ms);
     Listened {
         start_ms,
         end_ms,

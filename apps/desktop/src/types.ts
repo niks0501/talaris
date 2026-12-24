@@ -199,6 +199,7 @@ export interface QueueItemDto {
 export interface PassageResultDto {
   completed: boolean;
   detail: JobDetailDto | null;
+  study_unsaved: boolean;
 }
 
 export interface HighlightDto {

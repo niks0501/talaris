@@ -452,6 +452,19 @@ export function studyTarget(
   return { passage, quote: exact[0] ?? null, refusal: covered ? "covered" : null };
 }
 
+/**
+ * What Sounds right may do on Study cues' passage. "done": nothing is left to
+ * judge, and moving on would point Q at another quote. "other-quote": judging
+ * locks every open quote inside, and only the target may change.
+ */
+export function studyJudgement(detail: JobDetailDto, { passage, quote }: StudyTarget): "judge" | "done" | "other-quote" {
+  if (quote ? quote.checked : isSettled(detail, passage.first, passage.last)) return "done";
+  const another = detail.highlights.some(
+    (h) => !h.checked && h.first >= passage.first && h.last <= passage.last && h !== quote,
+  );
+  return another ? "other-quote" : "judge";
+}
+
 /** The queue the student is working through: spots only once they ask for them. */
 export function activeQueue(detail: JobDetailDto, extras: boolean): QueueItemDto[] {
   const queue = detail.queue ?? [];

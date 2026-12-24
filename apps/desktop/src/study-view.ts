@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { resolveKeyMoments, studyTarget, turnNeedsSpeaker } from "./check-quotes.ts";
+import { isSettled, resolveKeyMoments, studyTarget, turnNeedsSpeaker } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, jobDisplayName } from "./panel-view.ts";
 import type {
@@ -159,7 +159,14 @@ function renderChoice(
   if (turnNeedsSpeaker(turn)) return note("Check who is speaking first.");
   if (secondListenOpen) return note("Choose between the two listens first.");
   if (target.refusal) return note(STUDY_REFUSAL[target.refusal]);
-  if (!highlight) return note("Play the passage to the end, choose Sounds right, and quote it with Q.");
+  if (!highlight) {
+    const settled = isSettled(detail, target.passage.first, target.passage.last);
+    return note(
+      settled
+        ? "This passage is already checked. Press Q to quote it."
+        : "Play the passage to the end, choose Sounds right, and quote it with Q.",
+    );
+  }
   // Q would take this quote out, so it is not offered here.
   if (!highlight.id || !locked) return note("Play the passage to the end, then choose Sounds right.");
   const choice = (kind: CueKind) =>

@@ -177,6 +177,8 @@ pub struct PassageResultDto {
     /// False when the clip was stopped or replaced before its end.
     pub completed: bool,
     pub detail: Option<JobDetailDto>,
+    /// The listen counts, but Study cues could not keep its record of it.
+    pub study_unsaved: bool,
 }
 
 /// A passage now playing, kept so only the player can call it heard.
@@ -2826,6 +2828,7 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     let stopped = PassageResultDto {
         completed: false,
         detail: None,
+        study_unsaved: false,
     };
     loop {
         match state
@@ -2872,19 +2875,22 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
             save_second_listen(&dir, &listen).map_err(|e| e.to_string())?;
         }
     }
-    // A study list that cannot be read must not lose a finished listen.
-    if let Some(heard) = play.listened
-        && talaris_core::study_cues::listening(&dir, &review, play.first, play.last)
-            .is_ok_and(|now| now == heard)
-    {
-        let _ = talaris_core::study_cues::note_replay(&dir, heard);
-    }
+    // Only an unchanged passage earns Study cues' record, and failing to keep it
+    // must not lose the listen.
+    let study_unsaved = play
+        .listened
+        .filter(|heard| {
+            talaris_core::study_cues::listening(&dir, &review, play.first, play.last)
+                .is_ok_and(|now| now == *heard)
+        })
+        .is_some_and(|heard| talaris_core::study_cues::note_replay(&dir, heard).is_err());
     *state.heard_at.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((play.job_id.clone(), play.first, play.last, Instant::now()));
     state.emit_job_changed(app, &play.job_id);
     Ok(PassageResultDto {
         completed: true,
         detail: Some(job_detail(&state, &j_root, &play.job_id)?),
+        study_unsaved,
     })
 }
 

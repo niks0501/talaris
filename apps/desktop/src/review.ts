@@ -23,6 +23,7 @@ import {
   showsWholeLines,
   quoteInHand,
   studyTarget,
+  studyJudgement,
   unclearOver,
   replayWindowMs,
   resolveCheckQuoteKey,
@@ -821,6 +822,11 @@ async function playPassage(): Promise<void> {
     if (result.completed && result.detail) ui.detail = result.detail;
     else if (stillOurs) ui.hint = "Stopped early, so it does not count as heard.";
     render();
+    if (result.study_unsaved) {
+      showError(
+        "Study cues could not save this replay. Check that the interview folder can be written, then play it again.",
+      );
+    }
   } catch (e) {
     if (!current()) return;
     stopPlaybackTicker();
@@ -910,12 +916,21 @@ async function soundsRight(): Promise<void> {
   const locks = detail.highlights.filter((h) => !h.checked && h.first >= p.first && h.last <= p.last);
   // A locked quote with a later difference is not done yet.
   const pairs = openPairs(detail, p);
-  if (pairs.length === 0 && (quote ? quote.checked : isSettled(detail, p.first, p.last))) {
+  const may = target ? studyJudgement(detail, target) : null;
+  if (may === "done" && pairs.length === 0) {
+    showHint(quote ? "Already locked." : "Already checked. Press Q to quote it.");
+    return;
+  }
+  if (!target && pairs.length === 0 && (quote ? quote.checked : isSettled(detail, p.first, p.last))) {
     await goNext(item);
     return;
   }
   if (!isHeard(detail, p.first, p.last)) {
     await playPassage();
+    return;
+  }
+  if (may === "other-quote") {
+    showHint("This would also lock another quote. Take the extra one out in the transcript first.");
     return;
   }
   if (pairs.length > 0) {

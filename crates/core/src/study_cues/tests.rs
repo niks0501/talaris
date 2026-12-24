@@ -150,7 +150,12 @@ fn a_passage_with_two_listens_to_choose_between_is_neither_added_nor_copied() {
 #[test]
 fn a_passage_nobody_is_named_for_cannot_be_added() {
     let (tmp, _, late) = lecture();
-    edit(tmp.path(), |r| r.assign_speaker(4, 7, None).unwrap());
+    edit(tmp.path(), |r| {
+        r.assign_speaker(4, 7, None).unwrap();
+        r.set_checked(0, true).unwrap();
+    });
+    // Played as it now is, so only the missing speaker can refuse it.
+    play(tmp.path(), 4, 7);
 
     assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
 }
@@ -298,6 +303,26 @@ fn only_a_difference_still_open_inside_the_passage_holds_it_back() {
     open_second_listen(dir, SecondListenDecision::None);
 
     include(dir, &beside, CueKind::Revisit).unwrap();
+    assert!(include(dir, &late, CueKind::Revisit).is_err());
+}
+
+#[test]
+fn another_recording_of_the_same_size_and_time_is_not_the_one_heard() {
+    let (tmp, _, late) = lecture();
+    let dir = tmp.path();
+    include(dir, &late, CueKind::Revisit).unwrap();
+    let audio = dir.join(AUDIO_FILE);
+    let modified = fs::metadata(&audio).unwrap().modified().unwrap();
+
+    let mut writer = hound::WavWriter::create(&audio, WAV_SPEC).unwrap();
+    for _ in 0..16_000 * 40 {
+        writer.write_sample(900i16).unwrap();
+    }
+    writer.finalize().unwrap();
+    let file = fs::File::options().write(true).open(&audio).unwrap();
+    file.set_modified(modified).unwrap();
+
+    assert!(!list(dir).unwrap()[0].current);
     assert!(include(dir, &late, CueKind::Revisit).is_err());
 }
 

@@ -2,6 +2,7 @@
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { openChoice, studyJudgement, studyTarget } from "../src/check-quotes.ts";
 import { renderStudyList, renderStudyPreview, renderWaitingMarks, type StudyUiState } from "../src/study-view.ts";
 import type { JobDetailDto, StudyDto, TurnDto } from "../src/types.ts";
 
@@ -162,6 +163,54 @@ test("words that cross a quote ask for the whole quote, and unquoted words ask f
 
   assert.match(note(detail(true)), /cross a quote/);
   assert.match(note({ ...detail(true), highlights: [] }), /quote it with Q/);
+});
+
+test("Sounds right in Study cues locks only its own quote", () => {
+  const two = twoQuotes();
+  two.highlights = two.highlights.map((h) => ({ ...h, checked: false }));
+  const judged = (from: JobDetailDto, range: { first: number; last: number } | null, id: string | null = null) =>
+    studyJudgement(from, studyTarget(from, 0, id, range)!);
+
+  assert.equal(judged(two, { first: 0, last: 1 }), "judge");
+  assert.equal(judged(two, { first: 0, last: 3 }), "other-quote");
+  const twins = { ...two, highlights: two.highlights.map((h) => ({ ...h, first: 0, last: 3 })) };
+  assert.equal(judged(twins, null, "q-2"), "other-quote");
+});
+
+// Another open quote waits in the queue, which Q must not reach from here.
+test("a checked passage with no quote stays, and asks for Q", () => {
+  const settled = {
+    ...detail(false),
+    highlights: [{ ...detail(false).highlights[0]!, first: 0, last: 1 }],
+    checks: [{ first: 2, last: 3 }],
+    queue: [{ kind: "quote", turn_index: 0, first: 0, last: 1 }],
+  } as unknown as JobDetailDto;
+  const range = { first: 2, last: 3 };
+
+  assert.equal(studyJudgement(settled, studyTarget(settled, 0, null, range)!), "done");
+  const html = renderStudyList(ui, study, settled, turn, "", { ...options, selectedWordRange: range });
+  assert.match(html, /already checked\. Press Q to quote it/);
+});
+
+test("a second listen waits only on the words of the passage in hand", () => {
+  const listened = {
+    ...detail(true),
+    second_listen: {
+      windows: [
+        {
+          status: "done",
+          outcome: "diff",
+          decision: "none",
+          turn_indices: [0],
+          diffs: [{ same: false, first_word_index: 3 }],
+        },
+      ],
+    },
+  } as unknown as JobDetailDto;
+
+  assert.equal(openChoice(listened, 0, { first: 0, last: 1 }), null);
+  assert.notEqual(openChoice(listened, 0, { first: 2, last: 3 }), null);
+  assert.notEqual(openChoice(listened, 0), null);
 });
 
 test("a selection that is not exactly one quote adds nothing", () => {
