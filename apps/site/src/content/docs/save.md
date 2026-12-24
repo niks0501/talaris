@@ -27,6 +27,10 @@ lead: "Take the table, the quotes or the whole interview with you."
 
 ## A methods note for Chapter 3
 
-<!--soon-->
+A short note that says what you did to check your quotes, counted by Talaris from every interview.
 
-A short note you can copy that says what you did to check your quotes.
+1. Choose **Note for Chapter 3**, on the finished interview or under **Other ways to save** above the theme table.
+2. Read it. Quotes it does not count are listed under the note.
+3. Choose **Copy**, then change the words to fit your paper.
+
+> [!warn] The note is not a claim that the whole transcript is right. It says the rest was not compared word by word with the recordings.

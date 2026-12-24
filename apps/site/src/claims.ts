@@ -20,5 +20,5 @@ export const claims: Claim[] = [
   { text: "Listens to your key moments twice", state: "not-yet", docs: "second-listen", evidence: "api.startSecondListen has no caller" },
   { text: "Guesses who is speaking", state: "not-yet", docs: "speakers", evidence: "the helper and its models are not in the installer" },
   { text: "Follows class lectures and group meetings", state: "not-yet", docs: null, evidence: "not built" },
-  { text: "Writes a methods note for Chapter 3", state: "not-yet", docs: null, evidence: "not built" },
+  { text: "Writes a methods note for Chapter 3", state: "checked", docs: "save", evidence: "chapterNoteText in apps/desktop/src/chapter-note.ts and its tests" },
 ];
