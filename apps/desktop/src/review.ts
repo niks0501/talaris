@@ -72,6 +72,7 @@ const root: HTMLElement = rootEl;
 
 let snapshot: AppSnapshotDto | null = null;
 let toastTimer: number | null = null;
+let toastUntil = 0;
 let playTimer: number | null = null;
 let previewSeq = 0;
 let undoAction: (() => Promise<void>) | null = null;
@@ -466,13 +467,15 @@ function clearToast(): void {
   undoAction = null;
 }
 
-function showToast(toast: ReviewToast, undo?: () => Promise<void>, ms = 5000): void {
+function showToast(toast: ReviewToast, undo?: () => Promise<void>, ms = 5000, onEnd?: () => void): void {
   clearToast();
   ui.toast = toast;
   undoAction = undo ?? null;
+  toastUntil = Date.now() + ms;
   toastTimer = window.setTimeout(() => {
     clearToast();
-    render();
+    if (onEnd) onEnd();
+    else render();
   }, ms);
   render();
 }
@@ -483,8 +486,16 @@ function showError(msg: string | null): void {
 }
 
 // The top banner sits above a scrolled reader, out of sight of the control just pressed.
-function showStudyError(message: string): void {
-  showToast({ message, isError: true }, undefined, 10_000);
+// A pending Undo outlives the failure that replaces its toast; `after` is what
+// still holds once it has run out.
+function showStudyError(message: string, after = message): void {
+  const undo = undoAction;
+  const left = ui.toast?.actionId === "toast-undo" ? toastUntil - Date.now() : 0;
+  if (!undo || left <= 0) {
+    showToast({ message: after, isError: true }, undefined, 10_000);
+    return;
+  }
+  showToast({ message, isError: true, actionLabel: "Undo", actionId: "toast-undo" }, undo, left, () => showStudyError(after));
 }
 
 function stopPlaybackTicker(): void {
@@ -1265,10 +1276,14 @@ async function refreshStudy(): Promise<boolean> {
 }
 
 /** Reads the list after a saved change. A failed read is not a failed save. */
-async function readBackStudy(): Promise<void> {
-  await refreshStudy().catch(() => {
-    if (ui.studyData) ui.studyData.stale = true;
-  });
+async function readBackStudy(): Promise<boolean> {
+  // An unreadable cue file answers with an error and no cues rather than rejecting.
+  const read = await refreshStudy().then(
+    () => !ui.studyData?.error,
+    () => false,
+  );
+  if (!read && ui.studyData) ui.studyData.stale = true;
+  return read;
 }
 
 /** Hidden words changed: no copy until the preview is built with them. */
@@ -1461,36 +1476,20 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
       render();
       return;
     }
-    const undoUntil = Date.now() + 5000;
-    const offerUndo = (failed: boolean): void => {
-      const left = undoUntil - Date.now();
-      if (left <= 0) {
-        showStudyError("The cue was not put back. Add it again from its passage.");
-        return;
-      }
-      showToast(
-        {
-          message: failed ? "The cue was not put back. Try again." : "Removed from Study cues.",
-          isError: failed,
-          iconName: failed ? undefined : "rotate-ccw",
-          actionLabel: "Undo",
-          actionId: "toast-undo",
-        },
-        async () => {
-          try {
-            await api.restoreStudyCue(jobId, removed);
-          } catch {
-            offerUndo(true);
-            return;
-          }
-          clearToast();
-          await readBackStudy();
-          render();
-        },
-        left,
-      );
-    };
-    offerUndo(false);
+    showToast(
+      { message: "Removed from Study cues.", iconName: "rotate-ccw", actionLabel: "Undo", actionId: "toast-undo" },
+      async () => {
+        try {
+          await api.restoreStudyCue(jobId, removed);
+        } catch {
+          showStudyError("The cue was not put back. Try again.", "The cue was not put back. Add it again from its passage.");
+          return;
+        }
+        clearToast();
+        await readBackStudy();
+        render();
+      },
+    );
     root.querySelector<HTMLElement>('[data-action="toast-undo"]')?.focus({ preventScroll: true });
   } else if (action === "study-open-cue") {
     const first = Number(el.dataset.first);
@@ -1503,8 +1502,8 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
         ?.scrollIntoView({ block: "nearest" });
     }
   } else if (action === "study-reload") {
-    await refreshStudy();
-    render();
+    if (await readBackStudy()) render();
+    else showStudyError(STUDY_READ_FAILED);
   } else if (action === "study-step") {
     const at = detail.turns.findIndex((t) => t.index === ui.selectedTurnIndex);
     const next = detail.turns[Math.max(0, at) + Number(el.dataset.step)];

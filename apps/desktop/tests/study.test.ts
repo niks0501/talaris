@@ -322,8 +322,25 @@ test("a passage Study cues cannot act on claims no state of its own", () => {
 });
 
 test("a list that could not be read back offers a refresh, not old membership", () => {
-  const html = renderStudyList(ui, { ...study, stale: true }, detail(true), turn, "", options);
+  const listed: StudyDto = {
+    ...study,
+    cues: [{ highlight: "q-1", kind: "revisit", current: true, first: 0, start_ms: 18_000 }],
+    text: "\u2022 0:18 \u00b7 Revisit",
+  };
+  const html = renderStudyList(ui, { ...listed, stale: true }, detail(true), turn, "", options);
   assert.match(html, /The list needs refreshing/);
   assert.match(html, /data-action="study-reload"/);
   assert.doesNotMatch(html, /data-action="study-(open-cue|remove|choose|preview)"|included/);
+
+  // An open preview shows the same lines the unread list held.
+  const preview: StudyUiState = { ...ui, mode: "preview", shown: listed.text };
+  const unread = renderStudyPreview(preview, { ...listed, stale: true }, detail(true), []);
+  assert.match(unread, /need checking again/);
+  assert.match(unread, /data-action="study-refresh"/);
+  assert.doesNotMatch(unread, /data-action="study-copy"|class="study-lines"/);
+
+  // A damaged cue file answers with an error and no lines.
+  const damaged = renderStudyPreview({ ...ui, mode: "preview" }, { ...study, error: "unreadable" }, detail(true), []);
+  assert.match(damaged, /data-action="study-refresh"/);
+  assert.doesNotMatch(damaged, /Nothing to copy/);
 });

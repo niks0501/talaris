@@ -96,7 +96,9 @@ export function renderStudyPreview(
 ): string {
   const times = ui.mode === "times";
   const current = times ? study.times_text : study.text;
-  const stale = Boolean(ui.unchecked) || current !== ui.shown || ((times ? study.times_stamp : study.stamp) ?? "") !== ui.stamp;
+  // Lines that could not be read again cannot be compared with what is shown.
+  const unread = Boolean(ui.unchecked || study.stale || (!times && study.error));
+  const stale = unread || current !== ui.shown || ((times ? study.times_stamp : study.stamp) ?? "") !== ui.stamp;
   const hidden = redactions
     .map(
       (term, index) =>
@@ -110,7 +112,7 @@ export function renderStudyPreview(
         <div class="tags">${hidden}<input id="rev-study-redaction" type="text" placeholder="Add a name" aria-label="Hide a word or name" /></div>
       </div>`;
   const staleNote = stale
-    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${ui.unchecked ? "These lines need checking again. Refresh the preview before you copy." : `${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.`}</span></p>`
+    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${unread ? "These lines need checking again. Refresh the preview before you copy." : `${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.`}</span></p>`
     : "";
   // Copying by hand is safe only for lines that still match.
   const failed = ui.copyFailed && !stale
