@@ -39,7 +39,8 @@ test("every page opens from search, reached with the / key and the keyboard alon
     await page.goto(slug === "start" ? "/docs/licences/" : "/docs/start/");
     await page.keyboard.press("/");
     await expect(searchBox(page)).toBeFocused();
-    await page.keyboard.type(name);
+    // One input, so one search: typed letter by letter, a later list replaces the result just focused.
+    await page.keyboard.insertText(name);
     const hit = toc(page).getByRole("link").filter({ has: page.locator("b", { hasText: new RegExp(`^${name}$`) }) });
     await hit.focus();
     await page.keyboard.press("Enter");
