@@ -1482,14 +1482,14 @@ function renderChapterNoteSheet(ui: ReviewUiState): string {
   const { counts } = note;
   const text = chapterNoteText(counts);
   const leftOut = chapterNoteLeftOut(counts)
-    .map((line) => `<p class="rev-note-line">${escapeHtml(line)}</p>`)
+    .map((line) => `<p class="rev-ch3-line">${escapeHtml(line)}</p>`)
     .join("");
   const body = text
-    ? `<p class="rev-note-text">${escapeHtml(text)}</p>
+    ? `<p class="rev-ch3-text">${escapeHtml(text)}</p>
       ${leftOut}
-      ${note.copyFailed ? `<p class="rev-note-line" role="alert">Copy failed. Select the note and press Ctrl+C.</p>` : ""}
-      <p class="rev-note-line">Talaris counts these from what you did. Change the words to fit your paper.</p>`
-    : `<p class="rev-note-line">Nothing to count yet. Label and lock a quote to write the note.</p>${leftOut}`;
+      ${note.copyFailed ? `<p class="rev-ch3-line" role="alert">Copy failed. Select the note and press Ctrl+C.</p>` : ""}
+      <p class="rev-ch3-line">Talaris counts these from what you did. Change the words to fit your paper.</p>`
+    : `<p class="rev-ch3-line">Nothing to count yet. Label and lock a quote to write the note.</p>${leftOut}`;
   const footer = text
     ? `<div class="rev-side-footer">
       <span>${escapeHtml(pluralize(counts.interviews, "interview"))}</span>

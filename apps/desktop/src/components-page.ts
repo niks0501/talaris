@@ -384,10 +384,10 @@ function page(theme: "light" | "dark"): string {
             <button class="round round-sm" aria-label="Close" title="Close">${icon("x")}</button>
           </div>
           <div class="rev-side-body">
-            <p class="rev-note-text">${chapterNoteText(SAMPLE_NOTE)}</p>
-            ${chapterNoteLeftOut(SAMPLE_NOTE).map((line) => `<p class="rev-note-line">${line}</p>`).join("")}
-            <p class="rev-note-line" role="alert">Copy failed. Select the note and press Ctrl+C.</p>
-            <p class="rev-note-line">Talaris counts these from what you did. Change the words to fit your paper.</p>
+            <p class="rev-ch3-text">${chapterNoteText(SAMPLE_NOTE)}</p>
+            ${chapterNoteLeftOut(SAMPLE_NOTE).map((line) => `<p class="rev-ch3-line">${line}</p>`).join("")}
+            <p class="rev-ch3-line" role="alert">Copy failed. Select the note and press Ctrl+C.</p>
+            <p class="rev-ch3-line">Talaris counts these from what you did. Change the words to fit your paper.</p>
           </div>
           <div class="rev-side-footer">
             <span>4 interviews</span>
@@ -400,7 +400,7 @@ function page(theme: "light" | "dark"): string {
             <button class="round round-sm" aria-label="Close" title="Close">${icon("x")}</button>
           </div>
           <div class="rev-side-body">
-            <p class="rev-note-line">Nothing to count yet. Label and lock a quote to write the note.</p>
+            <p class="rev-ch3-line">Nothing to count yet. Label and lock a quote to write the note.</p>
           </div>
         </div>
         <div class="glass thick rev-side" style="position:relative;inset:auto;width:360px;max-width:100%;" aria-label="Defense proof pack">

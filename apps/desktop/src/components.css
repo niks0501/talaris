@@ -2439,18 +2439,19 @@ mark {
 }
 
 /* Chapter 3 note: the words the student takes away, then what Talaris says about them. */
-.rev-note-text {
+.rev-ch3-text {
   margin: 0;
   padding: var(--space-md);
   border-radius: var(--radius-plate);
   background: var(--plate);
   box-shadow: var(--shadow-hairline);
   font: var(--type-body);
+  color: var(--text);
   user-select: text;
   -webkit-user-select: text;
 }
 
-.rev-note-line {
+.rev-ch3-line {
   margin: var(--space-gap) 0 0;
   padding: 0 var(--space-xs);
   font: var(--type-detail);
@@ -2945,6 +2946,7 @@ mark {
 .rev-done-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-sm);
   margin-top: var(--space-md);
 }
