@@ -1448,8 +1448,12 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
     await refreshStudy();
     render();
   } else if (action === "study-remove") {
-    const removed = await api.removeStudyCue(jobId, el.dataset.highlightId!);
-    await refreshStudy();
+    const gone = el.dataset.highlightId!;
+    const removed = await api.removeStudyCue(jobId, gone);
+    // The cue has left the file, so a list that cannot be read back is no failed removal.
+    await refreshStudy().catch(() => {
+      if (ui.studyData) ui.studyData.cues = ui.studyData.cues.filter((c) => c.highlight !== gone);
+    });
     if (!removed) {
       render();
       return;
@@ -1465,7 +1469,8 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
         try {
           await api.restoreStudyCue(jobId, removed);
           clearToast();
-          await refreshStudy();
+          // The cue is back in the file; the list catches up at its next reading.
+          await refreshStudy().catch(() => {});
           render();
         } catch {
           showStudyError("The cue was not put back. Try again.");
