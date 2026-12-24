@@ -126,7 +126,7 @@ pub struct Fix {
     pub saved_pending: Vec<PendingMoment>,
 }
 
-/// A key moment span persisted across word edits and reloads until locked.
+/// A key moment span persisted across word edits and reloads until a lock or a check covers it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingMoment {
     pub first: usize,
@@ -322,6 +322,12 @@ pub struct Review {
     pub last_word: Option<usize>,
     #[serde(default)]
     pub pending_moments: Vec<PendingMoment>,
+    /// Passages whose replay ran to its end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard: Vec<crate::checking::Passage>,
+    /// Passages confirmed against the sound. Themes and exports read quotes, never these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<crate::checking::Passage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejected_word_matches: Vec<crate::my_words::RejectedWordMatch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -386,6 +392,8 @@ impl Review {
             next_highlight_id: 1,
             last_word: None,
             pending_moments: Vec::new(),
+            heard: Vec::new(),
+            checks: Vec::new(),
             rejected_word_matches: Vec::new(),
             applied_word_matches: Vec::new(),
             auto_word_matches_ran: false,
@@ -652,6 +660,93 @@ impl Review {
         out
     }
 
+    fn is_hidden(&self, index: usize) -> bool {
+        self.highlights.iter().any(|h| h.hidden.contains(&index))
+    }
+
+    /// When every hidden word sounds in the recording, once each. A deleted one
+    /// is still heard there, and is found among the words its fix kept.
+    pub(crate) fn hidden_times(&self) -> Vec<(u64, u64)> {
+        let time = |w: &Word| (w.start_ms, w.end_ms);
+        let mut times: Vec<(u64, u64)> = self
+            .highlights
+            .iter()
+            .flat_map(|h| &h.hidden)
+            .filter_map(|&i| self.words.get(i))
+            .map(time)
+            .collect();
+        for fix in &self.fixes {
+            // A snapshot counts words as they stood before its fix.
+            times.extend(
+                fix.saved_highlights
+                    .iter()
+                    .map(|s| &s.hidden)
+                    .chain(fix.removed_highlights.iter().map(|(_, h)| &h.hidden))
+                    .flatten()
+                    .filter_map(|&i| fix.was.get(i.checked_sub(fix.first)?))
+                    .map(time),
+            );
+        }
+        times.sort_unstable();
+        times.dedup();
+        times
+    }
+
+    /// Hides `index` with the quote whose hidden name stands nearest: a word
+    /// added beside a name may be the rest of it.
+    pub(crate) fn hide_beside(&mut self, index: usize) {
+        if self.is_hidden(index) {
+            return;
+        }
+        let nearest = self
+            .highlights
+            .iter_mut()
+            .filter(|h| !h.hidden.is_empty())
+            .min_by_key(|h| h.hidden.iter().map(|&i| i.abs_diff(index)).min());
+        if let Some(quote) = nearest {
+            quote.hidden.push(index);
+            quote.hidden.sort_unstable();
+        }
+    }
+
+    /// The engine's words for `fix` as they may be shown or saved. Where the
+    /// edit touched a hidden name, what stood there stays hidden.
+    pub fn first_words(&self, fix: &Fix) -> String {
+        if fix.was.is_empty() {
+            return String::new();
+        }
+        // A deletion folded into a later edit can leave the lengths equal, with
+        // the name no longer at any position of its own.
+        let deleted_name = fix.saved_highlights.iter().any(|s| !s.hidden.is_empty())
+            || fix
+                .removed_highlights
+                .iter()
+                .any(|(_, h)| !h.hidden.is_empty());
+        if deleted_name {
+            return MASKED_NAME.to_string();
+        }
+        if fix.mode == FixMode::Replace && fix.was.len() == fix.last - fix.first + 1 {
+            let words: Vec<&str> = fix
+                .was
+                .iter()
+                .zip(fix.first..)
+                .map(|(w, i)| {
+                    if self.is_hidden(i) {
+                        MASKED_NAME
+                    } else {
+                        &w.text
+                    }
+                })
+                .collect();
+            return words.join(" ");
+        }
+        if (fix.first..=fix.last).any(|i| self.is_hidden(i)) {
+            MASKED_NAME.to_string()
+        } else {
+            join(&fix.was)
+        }
+    }
+
     /// Returns a masked view of `first..=last` without changing stored words.
     pub fn masked_slice(&self, first: usize, last: usize) -> Result<Vec<Word>> {
         self.check_range(first, last)?;
@@ -718,37 +813,55 @@ impl Review {
         Some(u64::midpoint(end_ms, self.words[next].start_ms))
     }
 
-    /// Returns the highlight's index. It starts unchecked.
+    /// Returns the highlight's index. It starts unchecked, unless its words are
+    /// already heard and settled and their speaker is known.
     pub fn add_highlight(&mut self, first: usize, last: usize) -> Result<usize> {
         self.check_range(first, last)?;
         let id = self.alloc_highlight_id()?;
+        // Quoting a passage already confirmed needs no second answer.
+        let heard = self.is_heard(first, last);
+        // A locked quote says who spoke, so an unnamed one waits to be asked.
+        let spoken = self.words[first..=last].iter().all(|w| w.speaker.is_some());
+        let checked = heard && spoken && self.is_settled(first, last);
         self.highlights.push(Highlight {
             id,
             first,
             last,
-            checked: false,
+            checked,
             labels: Vec::new(),
             note: String::new(),
-            heard: false,
+            heard,
             hidden: Vec::new(),
         });
         Ok(self.highlights.len() - 1)
     }
 
+    /// Locking needs a replay that reached the end. Unlocking also takes back the
+    /// check, or the passage would stay settled with its quote open.
     pub fn set_checked(&mut self, highlight: usize, checked: bool) -> Result<()> {
-        self.highlights
-            .get_mut(highlight)
-            .ok_or_else(|| Error::Invalid("no such highlight".into()))?
-            .checked = checked;
+        let (first, last) = self
+            .highlights
+            .get(highlight)
+            .map(|h| (h.first, h.last))
+            .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+        if checked && !self.is_heard(first, last) {
+            return Err(Error::Invalid("Listen to the end first".into()));
+        }
+        if !checked {
+            self.remove_checks(first, last);
+        }
+        self.highlights[highlight].checked = checked;
         Ok(())
     }
 
-    pub fn set_heard(&mut self, highlight: usize, heard: bool) -> Result<()> {
-        self.highlights
-            .get_mut(highlight)
-            .ok_or_else(|| Error::Invalid("no such highlight".into()))?
-            .heard = heard;
-        Ok(())
+    /// Records a finished replay of one quote's words.
+    pub fn set_heard(&mut self, highlight: usize) -> Result<()> {
+        let (first, last) = self
+            .highlights
+            .get(highlight)
+            .map(|h| (h.first, h.last))
+            .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
+        self.mark_heard(first, last)
     }
 
     pub fn set_note(&mut self, highlight: usize, note: &str) -> Result<()> {
@@ -2003,7 +2116,7 @@ fn diff_hunks(old: &[Word], new: &[&str]) -> Vec<Hunk> {
 }
 
 /// Linear-space Hirschberg LCS returning matched `(old_idx, new_idx)` pairs.
-fn hirschberg_lcs(
+pub(crate) fn hirschberg_lcs(
     a: &[&str],
     b: &[&str],
     a_off: usize,
@@ -2209,6 +2322,7 @@ mod tests {
     fn a_highlight_can_be_removed_and_restored() {
         let mut review = jfk();
         let idx = review.add_highlight(0, 3).unwrap();
+        review.set_heard(idx).unwrap();
         review.set_checked(idx, true).unwrap();
         let removed = review.remove_highlight(idx).unwrap();
         assert!(review.highlights.is_empty());
@@ -2327,11 +2441,13 @@ mod tests {
         review.assign_speaker(2, 5, Some("2")).unwrap();
         let orig_my = review.words[2].clone();
         let hl = review.add_highlight(2, 4).unwrap();
+        review.set_heard(hl).unwrap();
         review.set_checked(hl, true).unwrap();
-        review.set_heard(hl, true).unwrap();
+        review.set_heard(hl).unwrap();
 
         // Prepend to speaker 2's line (starting at index 2); adjacent speaker-1 quote stays locked.
         let s1_hl = review.add_highlight(0, 1).unwrap();
+        review.set_heard(s1_hl).unwrap();
         review.set_checked(s1_hl, true).unwrap();
         let ins = review
             .replace_words(2, 5, "Well my fellow Americans, ask")
@@ -2379,6 +2495,7 @@ mod tests {
     fn deletion_and_undo_preserve_anchor_and_quote_state() {
         let mut review = jfk();
         let anchor_hl = review.add_highlight(0, 0).unwrap();
+        review.set_heard(anchor_hl).unwrap();
         review.set_checked(anchor_hl, true).unwrap();
         let victim_hl = review.add_highlight(1, 1).unwrap();
         review.highlights[victim_hl].labels.push("Cost".into());
@@ -2932,6 +3049,7 @@ mod tests {
             (1, 2)
         );
         let qb = pend.add_highlight(1, 1).unwrap();
+        pend.set_heard(qb).unwrap();
         pend.set_checked(qb, true).unwrap();
         let pmoments =
             crate::marks::key_moments(&pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);

@@ -31,7 +31,7 @@ const USAGE: &str = "talaris-cli <command>
   speaker <job> <first> <last> <label>   label words
   move <job> <turn> next|previous <n>    move words across a turn
   turns <job>                            list the reviewed turns
-  highlight <job> <first> <last>         add a checked highlight
+  highlight <job> <first> <last>         play the words, then add them checked
   quote <job> <highlight>                print a coded quote
   prompt <job> <highlight> [redact...]   print an AI-chat prompt pack
   export <job> docx|md|txt|json|srt|vtt <out>
@@ -135,12 +135,20 @@ fn main() -> CliResult {
             }
             Ok(())
         }),
-        ["highlight", job, first, last] => edit(job, |review| {
-            let index = review.add_highlight(first.parse()?, last.parse()?)?;
-            review.set_checked(index, true)?;
-            println!("highlight {index}");
-            Ok(())
-        }),
+        ["highlight", job, first, last] => {
+            let wav = Path::new(job).join(AUDIO_FILE);
+            edit(job, |review| {
+                let (first, last) = (first.parse()?, last.parse()?);
+                let total_ms = samples_to_ms(wav_len(&wav)?);
+                let window = review.passage_window(first, last, total_ms)?;
+                playback::play(&wav, window)?.wait();
+                review.mark_heard(first, last)?;
+                let index = review.add_highlight(first, last)?;
+                review.set_checked(index, true)?;
+                println!("highlight {index}");
+                Ok(())
+            })
+        }
         ["turns", job] => {
             let review = Review::load(Path::new(job))?;
             for (index, turn) in review.turns().iter().enumerate() {

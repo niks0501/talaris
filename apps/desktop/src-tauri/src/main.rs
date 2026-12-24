@@ -443,7 +443,6 @@ fn main() {
             commands::set_highlight_checked,
             commands::remove_highlight,
             commands::restore_highlight,
-            commands::set_highlight_heard,
             commands::set_highlight_note,
             commands::move_quote_label,
             commands::toggle_hidden_word,
@@ -464,6 +463,10 @@ fn main() {
             commands::export_defense_proof_pack,
             commands::open_saved_folder,
             commands::play_range,
+            commands::play_passage,
+            commands::await_passage,
+            commands::check_passage,
+            commands::mark_unclear,
             commands::replace_job_audio,
             commands::save_who_in_interview,
             commands::swap_voices,
@@ -489,6 +492,19 @@ fn main() {
             commands::open_notes_folder,
             commands::open_windows_sound_settings,
         ])
+        .on_window_event(|window, event| {
+            // A clip cut off by closing was not heard. Here rather than at one
+            // close button, so the title bar's Close stops it too.
+            if window.label() == REVIEW_LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::stop_playback(window.state::<AppState>());
+                let state = window.state::<AppState>();
+                state
+                    .removed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+            }
+        })
         .setup(move |app| {
             if let Some(state) = app.try_state::<AppState>() {
                 commands::install_completion_notifier(app.handle().clone(), &state);

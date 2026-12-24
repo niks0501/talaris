@@ -111,6 +111,9 @@ export interface JobSummaryDto {
   highlight_count: number;
   checked_highlight_count: number;
   has_locked_labelled_quote?: boolean;
+  /** Open quotes and marked moments, which the finish waits for. */
+  to_check?: number;
+  to_check_sound_ms?: number;
   total_key_moments?: number;
   remaining_key_moments?: number;
   resume_word?: number | null;
@@ -134,6 +137,8 @@ export interface RecordingStatusDto {
 
 export interface AppSnapshotDto {
   settings: SettingsDto;
+  /** What each waiting passage costs on top of its sound on this PC. */
+  passage_extra_ms?: number;
   recording: RecordingStatusDto;
   queue: QueueSnapshotDto;
   recovery: RecoveryItemDto[];
@@ -174,6 +179,26 @@ export interface TurnDto {
   boundary_ms_after: number | null;
   speaker_unsure?: boolean;
   speaker_guessed?: boolean;
+}
+
+export interface RangeDto {
+  first: number;
+  last: number;
+}
+
+/** One passage waiting to be heard and judged, in the order it is asked for. */
+export interface QueueItemDto {
+  turn_index: number;
+  first: number;
+  last: number;
+  start_ms: number;
+  end_ms: number;
+  kind: "quote" | "marked" | "spot";
+}
+
+export interface PassageResultDto {
+  completed: boolean;
+  detail: JobDetailDto | null;
 }
 
 export interface HighlightDto {
@@ -243,6 +268,9 @@ export interface JobDetailDto {
   marks: MarkDto[];
   words?: WordDto[];
   key_moments?: KeyMomentDto[];
+  queue?: QueueItemDto[];
+  checks?: RangeDto[];
+  heard?: RangeDto[];
   fixes?: FixDto[];
   last_word?: number | null;
   resume_word?: number | null;

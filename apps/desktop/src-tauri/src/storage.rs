@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use talaris_core::audio::{samples_to_ms, wav_len};
+use talaris_core::checking::{QueueItem, QueueKind, is_covered};
 use talaris_core::export::ExportFormat;
 use talaris_core::fsutil::{read_json, synced_folder_reason};
 use talaris_core::manifest::{MANIFEST_FILE, Manifest};
@@ -40,6 +41,9 @@ pub struct JobSummaryDto {
     pub has_locked_labelled_quote: bool,
     pub total_key_moments: usize,
     pub remaining_key_moments: usize,
+    /// Open quotes and marks: what finishing still needs.
+    pub to_check: usize,
+    pub to_check_sound_ms: u64,
     pub resume_word: Option<usize>,
     pub last_export_format: Option<ExportFormat>,
     pub queued: bool,
@@ -454,17 +458,15 @@ pub fn list_jobs(
             total_key_moments,
             remaining_key_moments,
             resume_word,
+            queue,
         ) = if has_raw_transcript {
-            Review::load(&dir).map_or((0, 0, false, 0, 0, None), |r| {
+            Review::load(&dir).map_or((0, 0, false, 0, 0, None, Vec::new()), |r| {
                 let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
                 let total = moments.len();
+                let settled = r.settled_ranges();
                 let remaining = moments
                     .iter()
-                    .filter(|m| {
-                        !r.highlights
-                            .iter()
-                            .any(|h| h.checked && h.first <= m.first_word && h.last >= m.last_word)
-                    })
+                    .filter(|m| !is_covered(&settled, m.first_word, m.last_word))
                     .count();
                 let resume = resume_point(&r, &moments, r.last_word).map(|t| match t {
                     ResumeTarget::KeyMoment(m) => m.first_word,
@@ -481,11 +483,14 @@ pub fn list_jobs(
                     total,
                     remaining,
                     resume,
+                    r.check_queue(&moments),
                 )
             })
         } else {
-            (0, 0, false, 0, 0, None)
+            (0, 0, false, 0, 0, None, Vec::new())
         };
+        // Hard-to-hear spots are extra, so a row does not count them.
+        let needed: Vec<&QueueItem> = queue.iter().filter(|q| q.kind != QueueKind::Spot).collect();
         let (chunks_done, chunks_total) = manifest.transcription.as_ref().map_or((0, 0), |t| {
             (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
         });
@@ -522,6 +527,8 @@ pub fn list_jobs(
                 has_locked_labelled_quote,
                 total_key_moments,
                 remaining_key_moments,
+                to_check: needed.len(),
+                to_check_sound_ms: needed.iter().map(|q| q.end_ms - q.start_ms).sum(),
                 resume_word,
                 last_export_format: manifest.last_export_format,
                 chunks_done,

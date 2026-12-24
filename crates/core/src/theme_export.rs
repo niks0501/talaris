@@ -18,7 +18,7 @@ use crate::error::{Error, IoContext, Result};
 use crate::export::{checked_passage, clock};
 use crate::fsutil::{publish, temp_sibling, write_atomic};
 use crate::themes::{InterviewData, build_themes};
-use crate::transcript::{Fix, FixMode, join};
+use crate::transcript::{FixMode, Review};
 
 /// UTF-8 byte order mark so Excel opens Tagalog letters, curly quotes, and en-dashes.
 pub const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -99,9 +99,9 @@ pub struct ThemeExportTable {
 }
 
 /// Returns the original engine words for any fix that overlaps `[hl_first, hl_last]`.
-fn first_words_for_quote(fixes: &[Fix], hl_first: usize, hl_last: usize) -> String {
+fn first_words_for_quote(review: &Review, hl_first: usize, hl_last: usize) -> String {
     let mut parts = Vec::new();
-    for fix in fixes {
+    for fix in &review.fixes {
         if fix.was.is_empty() {
             continue;
         }
@@ -112,7 +112,7 @@ fn first_words_for_quote(fixes: &[Fix], hl_first: usize, hl_last: usize) -> Stri
             }
         };
         if overlaps {
-            let text = join(&fix.was);
+            let text = review.first_words(fix);
             if !text.trim().is_empty() {
                 parts.push(text);
             }
@@ -134,6 +134,7 @@ pub fn build_theme_export_table(
         .map(|d| (d.manifest.interview_id.as_str(), d))
         .collect();
 
+    let mut hidden_times: BTreeMap<&str, Vec<(u64, u64)>> = BTreeMap::new();
     let mut people_set = BTreeSet::new();
     let mut interviews_seen = BTreeSet::new();
     let mut unique_quotes = BTreeSet::new();
@@ -164,16 +165,17 @@ pub fn build_theme_export_table(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(&data.manifest.interview_id)
                 .to_string();
-            let first_words = first_words_for_quote(&data.review.fixes, hl.first, hl.last);
-            let mut hidden_spans_ms = Vec::new();
-            for &word_idx in &hl.hidden {
-                if word_idx >= hl.first
-                    && word_idx <= hl.last
-                    && let Some(w) = data.review.words.get(word_idx)
-                {
-                    hidden_spans_ms.push((w.start_ms, w.end_ms));
-                }
-            }
+            let first_words = first_words_for_quote(&data.review, hl.first, hl.last);
+            // Every hidden word the clip holds, whichever quote carries its mask.
+            let from = q.start_ms.saturating_sub(CLIP_PAD_MS);
+            let to = q.end_ms.saturating_add(CLIP_PAD_MS);
+            let hidden_spans_ms: Vec<(u64, u64)> = hidden_times
+                .entry(data.manifest.interview_id.as_str())
+                .or_insert_with(|| data.review.hidden_times())
+                .iter()
+                .copied()
+                .filter(|&(start, end)| end > from && start < to)
+                .collect();
             let clip_ms = q
                 .end_ms
                 .saturating_add(CLIP_PAD_MS)
@@ -751,7 +753,7 @@ pub fn next_copy_path(dest: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::manifest::Manifest;
-    use crate::transcript::{Highlight, Review, Word};
+    use crate::transcript::{Fix, Highlight, Word};
 
     fn make_interview(
         id: &str,
@@ -885,6 +887,56 @@ mod tests {
             lines[0]
                 .starts_with("Theme,People,Code,Interview,Start,End,Quote,First words,Note,Locked")
         );
+    }
+
+    /// Intent: a hidden name is silent in every proof clip that holds it
+    /// (DESIGN.md), not only in the clip of the quote that hid it.
+    #[test]
+    fn every_clip_holding_a_hidden_word_silences_it() {
+        let quote = |id: &str, first, last, hidden| Highlight {
+            id: id.into(),
+            first,
+            last,
+            checked: true,
+            labels: vec!["Cost".into()],
+            note: String::new(),
+            heard: true,
+            hidden,
+        };
+        let interview = make_interview(
+            "INT-1",
+            None,
+            "Ana",
+            "P01",
+            &[
+                ("ask", 2_000, 2_400),
+                ("Maria", 2_400, 2_800),
+                ("today", 2_800, 3_200),
+            ],
+            vec![quote("q-1", 0, 1, vec![1]), quote("q-2", 1, 2, Vec::new())],
+            Vec::new(),
+        );
+
+        let spans = |interview: &InterviewData| -> Vec<Vec<(u64, u64)>> {
+            let table =
+                build_theme_export_table(std::slice::from_ref(interview), &[], WordsMode::Spoken);
+            table.rows[0]
+                .quotes
+                .iter()
+                .map(|q| q.hidden_spans_ms.clone())
+                .collect()
+        };
+        let silenced = [vec![(2_400, 2_800)], vec![(2_400, 2_800)]];
+        assert_eq!(spans(&interview), silenced);
+
+        // Its text deleted, the name is still in the recording.
+        let mut deleted = interview;
+        deleted.review.replace_words(0, 2, "ask today").unwrap();
+        for quote in &mut deleted.review.highlights {
+            quote.checked = true;
+            quote.heard = true;
+        }
+        assert_eq!(spans(&deleted), silenced);
     }
 
     /// Intent: formula guard prefixes =, +, -, and @.

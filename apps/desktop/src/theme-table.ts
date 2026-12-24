@@ -60,22 +60,14 @@ export function canOpenThemeTable(
   return snapshot.jobs.some((job) => Boolean(job.has_locked_labelled_quote));
 }
 
-/** The Theme table button is filled only when no key moment is left. */
+/** The Theme table button is filled only when no open quote or mark is left anywhere. */
 export function shouldFillThemeTableButton(
   snapshot: AppSnapshotDto,
   detail?: JobDetailDto | null,
 ): boolean {
   if (!canOpenThemeTable(snapshot, detail)) return false;
-  if (detail) {
-    const summary = snapshot.jobs.find((j) => j.job_id === detail.job_id);
-    if (summary && summary.has_raw_transcript) {
-      return (summary.remaining_key_moments ?? 0) === 0;
-    }
-    return false;
-  }
   const ready = snapshot.jobs.filter((j) => j.has_raw_transcript);
-  if (ready.length === 0) return false;
-  return ready.every((j) => (j.remaining_key_moments ?? 0) === 0);
+  return ready.length > 0 && ready.every((j) => (j.to_check ?? 0) === 0);
 }
 
 /** Compares two theme keys using the backend's case/space/symbol-insensitive rule. */

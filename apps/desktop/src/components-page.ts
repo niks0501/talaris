@@ -124,6 +124,7 @@ function page(theme: "light" | "dark"): string {
       <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
         <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>
       <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote removed</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
+      <div class="glass toast">${icon("rotate-ccw")}<span class="grow">Words saved. Listen again before locking.</span><button class="btn btn-sm">Add “Ate Lorna” to My words</button><button class="btn btn-sm btn-quiet">Undo</button></div>
       <div class="glass thick modal-card"><h2>Delete “Interview 01”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
         <div class="modal-actions"><button class="btn btn-primary">Cancel</button><button class="btn btn-danger-ghost">Delete</button></div></div>`,
     ),
@@ -193,22 +194,48 @@ function page(theme: "light" | "dark"): string {
     group(
       "Check quotes",
       onPage(
-        `<div class="km-bar">
-          <button class="km-pill">Key moment 1 of 4 <kbd>Tab</kbd></button>
-          <span class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></span>
-          <span class="km-why is-unclear">${icon("audio-lines")}<span>Talaris found this hard to hear</span></span>
-          <span class="km-done">${icon("circle-check")}<span>All key moments locked</span></span>
-        </div>` +
+        `<div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
+        <div style="position:relative;width:560px;height:46px"><div class="rev-bar has-count" style="inset:0">
+          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="Interviews">${icon("chevron-left")}<span>Interviews</span></button></div>
+          <span class="grow"></span>
+          <div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
+          <span class="grow"></span>
+          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="AI chat">${icon("message-square-text")}<span>AI chat</span></button></div>
+        </div></div>
+        <p class="rev-spots">Then 2 hard-to-hear spots, if you have time</p>
+        <p class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></p>
+        <p class="km-why is-unclear">${icon("audio-lines")}<span>Talaris found this hard to hear</span></p>
+        <p class="km-why is-quote">${icon("quote")}<span>You are quoting this</span></p>
+        <section class="rev-done is-ready" aria-label="Finished">${icon("circle-check")}
+          <div><h2>All 3 quotes from this interview are ready</h2><p>You heard each one to the end. You corrected 2 words.</p><p>2 hard-to-hear spots left, about 20 seconds. They matter only if you quote them.</p>
+          <div class="rev-done-actions"><button class="btn btn-primary">Next interview</button><button class="btn">Check them too<kbd>Tab</kbd></button></div></div>
+        </section>
+        <section class="rev-done" aria-label="Finished">${icon("quote")}<div><h2>Nothing left to check</h2><p>Quote a line with Q when you find one.</p></div></section>
+        <span class="rev-lib-sub rev-lib-state">3 to check, about 1 min</span>
+        <span class="rev-lib-sub rev-lib-state">${icon("circle-check")}<span>9 quotes ready</span></span>` +
         `<div class="glass bubble rev-bubble" role="group" aria-label="This passage">
-          <button>${icon("play")}<span>Replay</span></button>
-          <button>${icon("check")}<span>Lock</span></button>
-          <button>${icon("quote")}<span>Label</span></button>
-          <button><span>Fix</span></button>
-        </div>` +
+          <button>${icon("play")}<span>Play</span><kbd>Space</kbd></button>
+          <button>${icon("check")}<span>Sounds right</span><kbd>Enter</kbd></button>
+          <button aria-pressed="false">${icon("quote")}<span>Quote</span><kbd>Q</kbd></button>
+          <button>${icon("pencil")}<span>Fix</span><kbd>F</kbd></button>
+        </div>
+        <div class="glass bubble rev-bubble" role="group" aria-label="This passage, checked and quoted">
+          <button>${icon("pause")}<span>Stop</span><kbd>Space</kbd></button>
+          <button>${icon("lock")}<span>Locked</span><kbd>Enter</kbd></button>
+          <button aria-pressed="true">${icon("quote")}<span>Quoted</span><kbd>Q</kbd></button>
+          <button disabled>${icon("pencil")}<span>Fix</span><kbd>F</kbd></button>
+        </div>
+        <p class="rev-hint" role="status">Listen to the end first.</p>` +
         `<p class="answer"><span class="rev-word is-now">Water</span> <span class="rev-word is-unclear">top us</span> <span class="rev-word is-fixed">tapos</span> <span class="rev-word is-sel">went up</span> <span class="rev-word is-hidden">[name]</span></p>` +
+        `<div class="rev-fix-actions"><button class="btn btn-primary btn-sm">Save</button><button class="btn btn-sm">Cancel</button><button class="btn btn-sm btn-quiet">Can’t tell</button></div>` +
         `<div class="rev-fix-diff">${icon("rotate-ccw")}<span>Talaris heard “top us”. You typed “tapos”.</span><button class="btn btn-sm btn-quiet">Put back</button></div>` +
         `<div class="rev-card is-cur">
-          <div class="rev-card-head"><span class="rev-card-lock is-locked">${icon("circle-check")}<span>Locked</span></span></div>
+          <div class="rev-card-head"><span class="rev-card-lock is-locked">${icon("lock")}<span>Quote, locked</span></span></div>
+          <span class="rev-card-lock">${icon("play")}<span>Not heard yet</span></span>
+          <span class="rev-card-lock is-heard">${icon("check")}<span>Heard. Do the words match?</span></span>
+          <span class="rev-card-lock is-locked">${icon("circle-check")}<span>Checked, not a quote</span></span>
+          <span class="rev-card-lock is-waiting">${icon("quote")}<span>Quote, listen to lock</span></span>
+          <span class="rev-card-lock is-quoted">${icon("quote")}<span>Quote, not locked yet</span></span>
           <p class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></p>
           <div class="rev-card-chips">
             <button class="rev-chip is-on">Cost ${icon("x")}</button>
@@ -238,7 +265,7 @@ function page(theme: "light" | "dark"): string {
           <div class="sl-card-head">${icon("audio-lines")}<span>Two listens, two words</span></div>
           <button class="sl-opt" aria-pressed="false">${icon("play")}<span class="sl-opt-body"><b>nakakapagod</b><small>First listen</small></span><kbd>1</kbd></button>
           <button class="sl-opt" aria-pressed="true">${icon("pause")}<span class="sl-opt-body"><b>nakaka-guilty</b><small>Second listen</small></span><kbd>2</kbd></button>
-          <div class="sl-actions"><button class="btn btn-sm">${icon("check")}<span>Lock</span></button></div>
+          <div class="sl-actions"><button class="btn btn-sm btn-quiet">Can’t tell<kbd>3</kbd></button><button class="btn btn-sm" disabled>${icon("check")}<span>Sounds right</span></button></div>
           <p class="sl-hint">Press one to hear it. You decide by ear.</p>
         </div>` +
         `<div class="sl-card">

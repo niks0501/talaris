@@ -1928,6 +1928,7 @@ mark {
 }
 
 .rev-page {
+  container-type: inline-size;
   position: relative;
   width: min(860px, 100% - 64px);
   margin: 0 auto;
@@ -1977,6 +1978,21 @@ mark {
 
 .rev-bar > * {
   pointer-events: auto;
+}
+
+/* The count and the save button keep their words; the rest give way to them. */
+.rev-bar.has-count {
+  container-type: inline-size;
+}
+
+@container (max-width: 1000px) {
+  .has-count .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .has-count .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
 }
 
 .rev-cap {
@@ -2156,6 +2172,20 @@ mark {
   color: var(--text-secondary);
 }
 
+.rev-lib-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rev-lib-state .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ok);
+}
+
 .rev-turn {
   display: grid;
   grid-template-columns: minmax(0, 600px) minmax(0, 1fr);
@@ -2235,6 +2265,18 @@ mark {
 .rev-bubble button:disabled {
   opacity: 0.42;
   cursor: default;
+}
+
+/* The names stay readable to a screen reader when a narrow page hides them. */
+@container (max-width: 620px) {
+  .rev-bubble button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .rev-margin {
@@ -2829,29 +2871,63 @@ mark {
 }
 
 /* Check quotes */
-.km-bar {
+.rev-queue kbd,
+.rev-done kbd {
+  margin-left: var(--space-xs);
+}
+
+.rev-queue .rev-cap-btn {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rev-spots,
+.rev-hint {
+  margin: 0 0 var(--space-lg);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.rev-hint {
+  margin: var(--space-sm) 0 0;
+}
+
+.rev-done {
+  --surface: var(--glass-notice);
+  display: flex;
+  gap: var(--space-md);
+  margin: 0 0 var(--space-lg);
+  padding: var(--space-lg);
+  border-radius: var(--radius-plate);
+  background: var(--glass);
+  box-shadow: var(--shadow-hairline);
+}
+
+.rev-done > .icon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.rev-done.is-ready > .icon {
+  color: var(--ok);
+}
+
+.rev-done h2 {
+  margin: 0;
+  font: var(--type-body-strong);
+}
+
+.rev-done p {
+  margin: var(--space-xs) 0 0;
+  font: var(--type-body);
+  color: var(--text-secondary);
+}
+
+.rev-done-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-sm);
-  margin: 0 0 var(--space-lg);
-}
-
-.km-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  min-height: 32px;
-  padding: 0 var(--space-md);
-  border-radius: var(--radius-full);
-  background: var(--fill);
-  color: var(--text);
-  font: var(--type-detail-strong);
-  white-space: nowrap;
-}
-
-.km-pill kbd {
-  margin-left: var(--space-xs);
+  margin-top: var(--space-md);
 }
 
 .km-why {
@@ -2876,21 +2952,8 @@ mark {
   color: var(--warn);
 }
 
-.km-why.is-locked .icon {
-  color: var(--ok);
-}
-
-.km-done {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font: var(--type-detail-strong);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.km-done .icon {
-  color: var(--ok);
+.km-why.is-quote .icon {
+  color: var(--text-secondary);
 }
 
 .rev-lib-row-wrap {
@@ -3042,6 +3105,18 @@ mark {
 
 .rev-card-lock.is-locked .icon {
   color: var(--ok);
+}
+
+.rev-card-lock:not([class*="is-"]) .icon {
+  color: var(--text-secondary);
+}
+
+.rev-card-lock.is-heard .icon {
+  color: var(--selected);
+}
+
+.rev-card-lock.is-waiting .icon {
+  color: var(--warn);
 }
 
 .rev-card-chips {

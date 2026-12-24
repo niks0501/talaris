@@ -3,14 +3,24 @@ import { test } from "node:test";
 import {
   REPLAY_PRE_ROLL_MS,
   activeWordIndexAtMs,
-  checkQuotesRemainingText,
   clampSelectionToSameSpeaker,
   firstUnclearRangeInTurn,
   layoutPins,
-  nextUnlockedKeyMoment,
+  passageInHand,
+  nextInQueue,
+  queueTimeText,
   replayWindowMs,
   resolveCheckQuoteKey,
   resumeTurnIndex,
+  rowStateText,
+  timeLeftText,
+  wordToRemember,
+  addedFixes,
+  cantTellWords,
+  openChoice,
+  canCantTell,
+  heldAfterEdit,
+  unclearOver,
 } from "../src/check-quotes.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
@@ -134,6 +144,10 @@ function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
     participant_codes: { Interviewer: "INT", "Participant 1": "P01" },
     speakers: ["Interviewer", "Participant 1"],
     last_export_format: "docx",
+    queue: [
+      { turn_index: 1, first: 2, last: 5, start_ms: 10_000, end_ms: 12_000, kind: "quote" },
+      { turn_index: 2, first: 6, last: 7, start_ms: 12_500, end_ms: 13_800, kind: "spot" },
+    ],
     ...overrides,
   };
 }
@@ -156,7 +170,6 @@ function makeUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     fixWordsEnabled: true,
     fixTurnIndex: null,
     selectedWordRange: null,
-    heardTurns: new Set<number>(),
     suggestedLabels: ["Cost", "Waiting"],
     askingWhoForTurn: null,
     audioLengthWarning: null,
@@ -202,13 +215,16 @@ test("Keyboard dispatcher covers the entire quote checking path without a mouse"
     inInput: false,
     isFixInput: false,
     fixWordsEnabled: true,
-    hasNextKeyMoment: true,
+    hasNext: true,
     isLocked: false,
     hasAudio: true,
   };
-  assert.deepEqual(resolveCheckQuoteKey("Tab", base), { type: "next_key_moment" });
+  assert.deepEqual(resolveCheckQuoteKey("Tab", base), { type: "next" });
   assert.deepEqual(resolveCheckQuoteKey(" ", base), { type: "replay" });
-  assert.deepEqual(resolveCheckQuoteKey("Enter", base), { type: "lock_or_play" });
+  assert.deepEqual(resolveCheckQuoteKey("Enter", base), { type: "sounds_right" });
+  assert.deepEqual(resolveCheckQuoteKey("q", base), { type: "quote" });
+  assert.deepEqual(resolveCheckQuoteKey("3", base), { type: "cant_tell" });
+  assert.deepEqual(resolveCheckQuoteKey("q", { ...base, inInput: true }), { type: "none" });
   assert.deepEqual(resolveCheckQuoteKey("f", base), { type: "fix" });
   assert.deepEqual(resolveCheckQuoteKey("f", { ...base, fixWordsEnabled: false }), { type: "none" });
   assert.deepEqual(resolveCheckQuoteKey("l", base), { type: "label" });
@@ -221,7 +237,7 @@ test("Keyboard dispatcher covers the entire quote checking path without a mouse"
   assert.deepEqual(resolveCheckQuoteKey("Escape", base), { type: "escape" });
   assert.deepEqual(resolveCheckQuoteKey(" ", { ...base, inInput: true, isFixInput: true, ctrlOrMeta: true }), { type: "replay" });
   assert.deepEqual(resolveCheckQuoteKey("f", { ...base, hasAudio: false }), { type: "none" });
-  assert.deepEqual(resolveCheckQuoteKey("Tab", { ...base, hasNextKeyMoment: false }), { type: "none" });
+  assert.deepEqual(resolveCheckQuoteKey("Tab", { ...base, hasNext: false }), { type: "none" });
 });
 
 test("Close player pins step apart while keeping each pin's true time", () => {
@@ -238,7 +254,6 @@ test("Active word tracking, unclear pre-selection, resume turn, and same-speaker
   const detail = makeDetail();
   assert.equal(activeWordIndexAtMs(detail, 10_500), 3);
   assert.equal(resumeTurnIndex(detail), 1);
-  assert.equal(nextUnlockedKeyMoment(detail, 1, false)?.turn_index, 2);
 
   const unclear = firstUnclearRangeInTurn(detail, detail.turns[1]);
   assert.deepEqual(unclear, { first: 3, last: 4, charStart: 6, charEnd: 12 });
@@ -247,36 +262,23 @@ test("Active word tracking, unclear pre-selection, resume turn, and same-speaker
   assert.equal(clampSelectionToSameSpeaker(detail, 1, 3), null);
 });
 
+// Intent: the passage in hand offers the two keys, and the top bar counts only quotes and marks.
 test("Check quotes view renders pill, bubble, margin card, fix diff, pins, and states", () => {
   const html = renderReviewHtml(makeSnapshot(), makeUi());
-  assert.match(html, /Key moment 1 of 2/);
+  assert.match(html, /<span>1 to check, about 10 seconds<\/span><kbd>Tab<\/kbd>/);
+  assert.match(html, /Then 1 hard-to-hear spot, if you have time/);
   assert.match(html, /You marked this/);
-  assert.match(html, /<span>Replay<\/span>/);
-  assert.match(html, /<span>Lock<\/span>/);
-  assert.match(html, /<span>Label<\/span>/);
-  assert.match(html, /<span>Fix<\/span>/);
+  assert.match(html, /<span>Play<\/span><kbd>Space<\/kbd>/);
+  assert.match(html, /<span>Sounds right<\/span><kbd>Enter<\/kbd>/);
+  assert.match(html, /aria-pressed="true"><svg[^\n]*?<span>Quoted<\/span><kbd>Q<\/kbd>/);
+  assert.match(html, /<span>Fix<\/span><kbd>F<\/kbd>/);
+  assert.match(html, /Quote, listen to lock/);
   assert.match(html, /Talaris heard “top us”\. You typed “tapos”\./);
   assert.match(html, /Put back/);
   assert.match(html, /Time lost/);
   assert.match(html, /\+ Cost/);
   assert.match(html, /rev-pin is-marked/);
   assert.match(html, /rev-pin is-unclear/);
-
-  const noMoments = renderReviewHtml(makeSnapshot(), makeUi({ detail: makeDetail({ key_moments: [], marks: [] }) }));
-  assert.match(noMoments, /No key moments in this interview/);
-
-  const allChecked = renderReviewHtml(
-    makeSnapshot(),
-    makeUi({
-      detail: makeDetail({
-        key_moments: [
-          { turn_index: 1, first_word: 2, last_word: 5, time_ms: 12_000, source: "marked", locked: true },
-        ],
-      }),
-    }),
-  );
-  assert.match(allChecked, /All key moments locked/);
-  assert.match(allChecked, /rev-pin is-locked/);
 
   const missingSound = renderReviewHtml(
     makeSnapshot(),
@@ -285,18 +287,138 @@ test("Check quotes view renders pill, bubble, margin card, fix diff, pins, and s
   assert.match(missingSound, /Sound file missing/);
   assert.match(missingSound, /Find sound file/);
   assert.match(missingSound, /data-action="open-fix-words"[^>]*disabled/);
+  assert.doesNotMatch(missingSound, /data-action="sounds-right"/);
 });
 
-test("Interviews list shows key moments left and Continue opens exact resume moment", () => {
-  assert.equal(checkQuotesRemainingText(2, 2), "2 key moments left");
-  assert.equal(checkQuotesRemainingText(2, 1), "1 key moment left");
-  assert.equal(checkQuotesRemainingText(2, 0), "All checked");
-  assert.equal(checkQuotesRemainingText(0, 0), "No key moments");
+// Intent: each of the six passage states says its own words.
+test("The margin card says where a passage stands", () => {
+  const card = (detail: Partial<JobDetailDto>) =>
+    renderReviewHtml(makeSnapshot(), makeUi({ detail: makeDetail(detail) })).match(
+      /<div class="rev-card-head"><span class="rev-card-lock[^"]*">.*?<span>([^<]*)<\/span>/,
+    )?.[1];
+  const quote = makeDetail().highlights[0];
+  assert.equal(card({ highlights: [] }), "Not heard yet");
+  assert.equal(card({ highlights: [], heard: [{ first: 2, last: 5 }] }), "Heard. Do the words match?");
+  assert.equal(card({ highlights: [], checks: [{ first: 2, last: 5 }] }), "Checked, not a quote");
+  assert.equal(card({ highlights: [quote] }), "Quote, listen to lock");
+  // A quote flagged as heard by the previous release was never proven to play.
+  assert.equal(card({ highlights: [{ ...quote, heard: true }] }), "Quote, listen to lock");
+  assert.equal(card({ highlights: [quote], heard: [{ first: 2, last: 5 }] }), "Quote, not locked yet");
+  assert.equal(card({ highlights: [{ ...quote, checked: true }] }), "Quote, locked");
+});
 
-  const listHtml = renderReviewHtml(makeSnapshot(), makeUi({ view: "list" }));
-  assert.match(listHtml, /2 key moments left/);
-  assert.match(listHtml, /data-action="continue-job"/);
-  assert.match(listHtml, /Continue/);
+// Intent: a finish card once no quote or mark is left, with one filled button.
+test("The finish card counts quotes and corrected words and offers the next interview", () => {
+  const locked = { ...makeDetail().highlights[0], checked: true, heard: true };
+  // "tapos" was typed over "top".
+  const words = makeDetail().words!.map((w) => (w.index === 3 ? { ...w, text: "tapos", fixed: true } : w));
+  const detail = makeDetail({
+    words,
+    highlights: [locked],
+    queue: [makeDetail().queue![1]],
+    heard: [{ first: 2, last: 5 }],
+  });
+  const snapshot = makeSnapshot();
+  const waiting = { ...snapshot.jobs[0], job_id: "job-2", to_check: 2 };
+  const done = renderReviewHtml(
+    makeSnapshot({ jobs: [snapshot.jobs[0], waiting] }),
+    makeUi({ detail }),
+  );
+  assert.match(done, /The quote from this interview is ready/);
+  assert.match(done, /You heard it to the end\. You corrected 1 word\./);
+  assert.match(done, /1 hard-to-hear spot left, about 10 seconds\. It matters only if you quote it\./);
+  assert.match(done, /data-action="continue-job" data-job-id="job-2">Next interview/);
+  assert.match(done, /Check it too<kbd>Tab<\/kbd>/);
+  assert.doesNotMatch(done, /to check, about/);
+
+  // A lock kept from the previous release is ready, but nothing says it was played.
+  const kept = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, heard: [] } }));
+  assert.match(kept, /The quote from this interview is ready/);
+  assert.doesNotMatch(kept, /You heard/);
+
+  // Overlapping quotes count each word once; a fix outside them counts nowhere.
+  const marked = words.map((w) =>
+    w.index === 4 ? { ...w, text: "[unclear]" } : w.index === 6 ? { ...w, fixed: true } : w,
+  );
+  const both = [{ ...locked, first: 2, last: 4 }, { ...locked, index: 1, id: "q-2", first: 3, last: 5 }];
+  const counted = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, words: marked, highlights: both } }));
+  assert.match(counted, /You corrected 1 word\. 1 word stays as \[unclear\]\./);
+
+  const nothing = renderReviewHtml(snapshot, makeUi({ detail: makeDetail({ highlights: [], queue: [] }) }));
+  assert.match(nothing, /Nothing left to check/);
+  assert.match(nothing, /Quote a line with Q when you find one\./);
+  assert.doesNotMatch(nothing.match(/<section class="rev-done[\s\S]*?<\/section>/)![0], /btn-primary/);
+});
+
+// Intent: Interviews rows say what is left, with minutes, or what is ready.
+test("Interviews rows say what is left and Continue stays while something is", () => {
+  const job = makeSnapshot().jobs[0];
+  assert.deepEqual(rowStateText({ ...job, to_check: 3, to_check_sound_ms: 45_000 }), {
+    text: "3 to check, about 1 min",
+    ready: false,
+  });
+  assert.deepEqual(rowStateText({ ...job, to_check: 0, checked_highlight_count: 9 }), {
+    text: "9 quotes ready",
+    ready: true,
+  });
+  assert.deepEqual(rowStateText({ ...job, to_check: 0, checked_highlight_count: 0 }), {
+    text: "No quotes yet",
+    ready: false,
+  });
+
+  const open = renderReviewHtml(
+    makeSnapshot({ jobs: [{ ...job, to_check: 2, to_check_sound_ms: 8_000 }] }),
+    makeUi({ view: "list" }),
+  );
+  assert.match(open, /2 to check, about 20 seconds/);
+  assert.match(open, /data-action="continue-job"/);
+  const ready = renderReviewHtml(
+    makeSnapshot({ jobs: [{ ...job, to_check: 0, checked_highlight_count: 1 }] }),
+    makeUi({ view: "list" }),
+  );
+  assert.match(ready, /1 quote ready/);
+  assert.doesNotMatch(ready, /data-action="continue-job"/);
+});
+
+// Intent: time is the sound plus five seconds a passage, to ten seconds, then whole minutes.
+test("Time left is always an estimate, in tens of seconds or whole minutes", () => {
+  assert.equal(timeLeftText(17_000, 2), "about 30 seconds");
+  assert.equal(timeLeftText(100_000, 4), "about 2 min");
+  assert.equal(timeLeftText(17_000, 2, 20_000), "about 1 min");
+  assert.equal(queueTimeText(makeDetail().queue!), "about 10 seconds");
+});
+
+// Intent: Tab goes to the next passage, and a settled one hands on to the one after it.
+test("The queue hands on in quote, mark, spot order and wraps", () => {
+  const item = (first: number, kind: "quote" | "marked" | "spot") => ({
+    turn_index: first,
+    first,
+    last: first + 1,
+    start_ms: 0,
+    end_ms: 1_000,
+    kind,
+  });
+  const queue = [item(10, "quote"), item(2, "marked"), item(6, "spot")];
+  assert.equal(nextInQueue(queue, null)?.first, 10);
+  assert.equal(nextInQueue(queue, queue[0])?.first, 2);
+  assert.equal(nextInQueue(queue, queue[2])?.first, 10);
+  assert.equal(nextInQueue(queue.slice(1), queue[0])?.first, 2);
+  assert.equal(nextInQueue([], queue[0]), null);
+});
+
+// Intent: offer a fixed name to My words, never a number or a "not" word.
+test("Only a new name or term of up to three words is offered to My words", () => {
+  const offer = (before: string, after: string, listed: string[] = [], max = 60) =>
+    wordToRemember(before, after, listed.map((text) => ({ text })), max);
+  assert.equal(offer("We asked Lorna first.", "We asked Ate Lorna first."), "Ate");
+  assert.equal(offer("Sa barang guy hall.", "Sa barangay hall."), "barangay");
+  assert.equal(offer("It was fine.", "It was not."), null);
+  assert.equal(offer("We paid fifty.", "We paid 500."), null);
+  assert.equal(offer("We paid fifty.", "We paid fifteen."), null);
+  assert.equal(offer("Mga dalawa.", "Mga twenty-five."), null);
+  assert.equal(offer("Sa barang guy hall.", "Sa barangay hall.", ["Barangay"]), null);
+  assert.equal(offer("Sa barang guy hall.", "Sa barangay hall.", ["Lorna"], 1), null);
+  assert.equal(offer("a b c d e", "v w x y z"), null);
 });
 
 test("Who is in this interview screen and Who said this prompt render cleanly", () => {
@@ -309,4 +431,164 @@ test("Who is in this interview screen and Who said this prompt render cleanly", 
     makeUi({ selectedTurnIndex: 2, askingWhoForTurn: 2 }),
   );
   assert.match(askHtml, /Who said this\?/);
+});
+
+// Intent: a short locked quote does not speak for the longer passage around it,
+// and the words in hand decide which of two quotes a note goes to.
+test("The passage in hand, not the first quote in the turn, decides what the card says", () => {
+  const first = { ...makeDetail().highlights[0], first: 2, last: 2, checked: true, note: "about" };
+  const second = { ...first, index: 1, id: "q-2", first: 5, last: 5, checked: false, note: "hours" };
+  const whole = { turn_index: 1, first: 2, last: 5, start_ms: 10_000, end_ms: 12_000, kind: "marked" as const };
+
+  const marked = renderReviewHtml(
+    makeSnapshot(),
+    makeUi({ detail: makeDetail({ highlights: [first], queue: [whole] }) }),
+  );
+  assert.match(marked, /<span>Sounds right<\/span><kbd>Enter<\/kbd>/);
+  assert.match(marked, /aria-pressed="false"><svg[^\n]*?<span>Quote<\/span><kbd>Q<\/kbd>/);
+
+  const picked = renderReviewHtml(
+    makeSnapshot(),
+    makeUi({ detail: makeDetail({ highlights: [first, second] }), selectedWordRange: { first: 5, last: 5 } }),
+  );
+  assert.match(picked, /data-note-highlight="1" type="text" value="hours"/);
+  assert.match(picked, /data-action="remove-highlight" data-highlight-index="1"/);
+  assert.doesNotMatch(picked, /data-action="remove-highlight" data-highlight-index="0"/);
+});
+
+// Intent: Can't tell answers the difference on the line it is pressed on, and
+// an unrelated difference keeps Enter waiting.
+test("A second listen over two lines is answered line by line", () => {
+  const diff = (first_word_index: number | null, first_text: string, second_text: string) => ({
+    first_word_index,
+    first_text,
+    second_text,
+    same: false,
+  });
+  const window = {
+    id: 1,
+    start_ms: 10_000,
+    end_ms: 13_800,
+    turn_indices: [1, 2],
+    has_live_mark: false,
+    first_word: 2,
+    last_word: 7,
+    status: "done" as const,
+    first_text: "About top us hours. Yes really.",
+    second_text: "About tapos hours. Yes rarely.",
+    outcome: "diff" as const,
+    diffs: [diff(3, "top", "tapos"), diff(7, "really.", "rarely."), diff(null, "", "so")],
+    decision: "none" as const,
+    heard_first: false,
+    heard_second: false,
+  };
+  const detail = makeDetail({ second_listen: { windows: [window] } as unknown as JobDetailDto["second_listen"] });
+
+  assert.deepEqual(cantTellWords(detail, window, 1), [3]);
+  assert.deepEqual(cantTellWords(detail, window, 2), [7]);
+
+  // Line one answered: line two still waits for its own answer.
+  const answered = { ...window, diffs: [{ ...window.diffs[0], same: true }, ...window.diffs.slice(1)] };
+  const after = makeDetail({ second_listen: { windows: [answered] } as unknown as JobDetailDto["second_listen"] });
+  assert.equal(openChoice(after, 1), null);
+  assert.equal(openChoice(after, 2)?.id, 1);
+
+  // A word only the second listen heard is asked about on the line it follows,
+  // and keeps that line waiting once its other difference is answered.
+  const added = { ...window, diffs: [answered.diffs[0], diff(3, "", "so")] };
+  const pending = makeDetail({ second_listen: { windows: [added] } as unknown as JobDetailDto["second_listen"] });
+  assert.equal(openChoice(pending, 1)?.id, 1);
+  assert.equal(openChoice(pending, 2), null);
+  assert.deepEqual(cantTellWords(detail, added, 1), []);
+  // So 3 is neither offered nor named there, though it is where a word differs.
+  assert.equal(canCantTell(pending, added, 1), false);
+  assert.equal(canCantTell(detail, window, 1), true);
+});
+
+// Intent: after an edit moves the words, Q and Enter still act on the quote in
+// hand, on whatever line it now stands, and never on its neighbours.
+test("A quote in hand is found again after an edit moves it", () => {
+  const quote = (id: string, first: number, last: number) =>
+    ({ index: 0, id, first, last, checked: false }) as JobDetailDto["highlights"][number];
+  const turns = (...spans: number[][]) =>
+    spans.map(([first_word, last_word], index) => ({ index, first_word, last_word })) as JobDetailDto["turns"];
+  const words = (...starts: number[]) =>
+    starts.map((start_ms, index) => ({ index, start_ms })) as NonNullable<JobDetailDto["words"]>;
+  // The first speaker's whole line, words 0 and 1, is then deleted.
+  const before = makeDetail({
+    highlights: [quote("a", 4, 5)],
+    turns: turns([0, 1], [2, 5], [6, 7]),
+    words: words(0, 1, 2, 3, 4, 5, 6, 7),
+    queue: [],
+  });
+  const after = makeDetail({
+    highlights: [quote("a", 2, 3)],
+    turns: turns([0, 3], [4, 5]),
+    words: words(2, 3, 4, 5, 6, 7),
+    queue: [],
+  });
+
+  assert.deepEqual(heldAfterEdit(before, after, 1, { first: 4, last: 5 }), { turnIndex: 0, range: { first: 2, last: 3 } });
+  // With nothing picked the line's quote is in hand all the same.
+  assert.deepEqual(heldAfterEdit(before, after, 1, null), { turnIndex: 0, range: { first: 2, last: 3 } });
+  // Words that are no quote are not kept, though their line is followed.
+  assert.deepEqual(heldAfterEdit(before, after, 2, { first: 6, last: 7 }), { turnIndex: 1, range: null });
+});
+
+// Intent: Can't tell writes [unclear] over the selected words and keeps the other edits.
+test("Can't tell marks the selected words of an edited line", () => {
+  const draft = "Mga tapos na hours.";
+  assert.equal(unclearOver(draft, 6, 8), "Mga [unclear] na hours.");
+  assert.equal(unclearOver(draft, 1, 1), "[unclear] tapos na hours.");
+  assert.equal(unclearOver(draft, 4, 12), "Mga [unclear] [unclear] hours.");
+});
+
+// Intent: Undo takes back what this edit did and no earlier fix.
+test("Undo covers only the fixes an edit added", () => {
+  const fix = (index: number, was_text: string, now_text: string) => ({ index, first: index, last: index, was_text, now_text });
+  const old = fix(0, "top us", "tapos");
+  assert.deepEqual(addedFixes([old], [old, fix(1, "Yes", "Yeah"), fix(2, "really.", "rarely.")]), [2, 1]);
+  assert.deepEqual(addedFixes([old], [old]), []);
+  // Fixing the fixed word again folds into the earlier fix.
+  assert.deepEqual(addedFixes([old], [fix(0, "top us", "[unclear]")]), []);
+});
+
+// Intent: offer a fixed name to My words, never a number or a "not" word, and
+// never one that saving would cut short.
+test("Not words, spoken numbers and overlong names are not offered", () => {
+  const offer = (word: string) => wordToRemember("about hours", `about ${word}`, [], 60);
+  assert.equal(offer("couldn\u2019t"), null);
+  assert.equal(offer("Wouldn't"), null);
+  assert.equal(offer("kinse"), null);
+  assert.equal(offer("beinte"), null);
+  assert.equal(offer("ayoko"), null);
+  assert.equal(offer("mil"), null);
+  assert.equal(offer("a".repeat(61)), null);
+  assert.equal(offer("a".repeat(60)), "a".repeat(60));
+});
+
+// Intent: reopening lands on the first waiting quote as spoken, however late it
+// was saved.
+test("Two open quotes on one line are taken in spoken order", () => {
+  const quote = makeDetail().highlights[0];
+  const detail = makeDetail({
+    highlights: [{ ...quote, first: 4, last: 5 }, { ...quote, index: 1, id: "q-2", first: 2, last: 3 }],
+    queue: [
+      { turn_index: 1, first: 2, last: 3, start_ms: 10_000, end_ms: 10_800, kind: "quote" },
+      { turn_index: 1, first: 4, last: 5, start_ms: 10_800, end_ms: 12_000, kind: "quote" },
+    ],
+  });
+  const held = passageInHand(detail, 1)!;
+  assert.deepEqual([held.first, held.last], [2, 3]);
+});
+
+// Intent: a pin's name says whether its passage is a locked quote or only checked.
+test("A checked pin is not named a locked quote", () => {
+  const marked = { turn_index: 1, first_word: 2, last_word: 5, time_ms: 12_000, source: "marked" as const, locked: true };
+  const label = (detail: Partial<JobDetailDto>) => layoutPins(makeDetail({ key_moments: [marked], ...detail }))[0].label;
+  assert.equal(label({ highlights: [], checks: [{ first: 2, last: 5 }] }), "Checked, not a quote");
+  // Checking settles a passage, so its pin shows as done.
+  const checked = makeDetail({ highlights: [], checks: [{ first: 2, last: 5 }], key_moments: [marked] });
+  assert.match(renderReviewHtml(makeSnapshot(), makeUi({ detail: checked })), /rev-pin is-locked/);
+  assert.equal(label({ highlights: [{ ...makeDetail().highlights[0], checked: true }] }), "Locked quote");
 });

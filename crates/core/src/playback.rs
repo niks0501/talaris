@@ -2,6 +2,7 @@
 
 use std::num::NonZero;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rodio::buffer::SamplesBuffer;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
@@ -46,11 +47,23 @@ pub fn full_window(start_ms: u64, total_ms: u64) -> Window {
 
 /// Sound in progress. Dropping it stops playback.
 pub struct Playback {
+    id: u64,
     player: Player,
     _device: MixerDeviceSink,
 }
 
 impl Playback {
+    /// Tells this sound apart from whatever replaced it.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// True once nothing is left to play. A stopped player is empty too, so a
+    /// caller who needs "reached the end" must know nobody stopped it.
+    pub fn is_done(&self) -> bool {
+        self.player.empty()
+    }
+
     pub fn wait(&self) {
         self.player.sleep_until_end();
     }
@@ -76,7 +89,9 @@ pub fn play(wav: &Path, window: Window) -> Result<Playback> {
     let player = Player::connect_new(device.mixer());
     let rate = NonZero::new(SAMPLE_RATE).unwrap_or(NonZero::<u32>::MIN);
     player.append(SamplesBuffer::new(NonZero::<u16>::MIN, rate, samples));
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     Ok(Playback {
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         player,
         _device: device,
     })

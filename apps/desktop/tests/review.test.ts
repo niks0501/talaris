@@ -212,8 +212,8 @@ test("Reading page uses quiet questions, larger answers, margin quotes, Save as 
   assert.match(html, /class="rev-text question rev-turn-words"/);
   assert.match(html, /class="rev-text answer rev-turn-words"/);
   assert.match(html, /<mark>|is-sel/);
-  assert.match(html, /Locked/);
-  assert.match(html, /Listen to lock/);
+  assert.match(html, /Quote, locked/);
+  assert.match(html, /Quote, listen to lock/);
   assert.match(html, /Save as Word/);
   assert.match(html, /class="glass player rev-player"/);
   assert.match(html, /data-action="jump-pin"/);
@@ -226,9 +226,9 @@ test("One passage bubble shows Listen, Quote and Fix the change below; fixing sw
     sampleSnapshot(),
     baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), selectedTurnIndex: 1 }),
   );
-  assert.match(bubbleHtml, /<span>Replay<\/span>/);
-  assert.match(bubbleHtml, /<span>Locked<\/span>/);
-  assert.match(bubbleHtml, /<span>Label<\/span>/);
+  assert.match(bubbleHtml, /<span>Play<\/span><kbd>Space<\/kbd>/);
+  assert.match(bubbleHtml, /<span>Locked<\/span><kbd>Enter<\/kbd>/);
+  assert.match(bubbleHtml, /<span>Quoted<\/span><kbd>Q<\/kbd>/);
   assert.match(bubbleHtml, /<span>Fix<\/span>/);
   assert.match(bubbleHtml, /<span>Fix the change below<\/span>/);
 

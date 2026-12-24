@@ -159,6 +159,7 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
     // Left unchecked, so checked highlights must not carry it.
     review.add_highlight(1, 1).unwrap();
     assert!(export::coded_quote(&review, &manifest, index).is_err());
+    review.set_heard(index).unwrap();
     review.set_checked(index, true).unwrap();
     review.save(dir.path()).unwrap();
 
@@ -680,6 +681,7 @@ fn an_unlabelled_passage_is_not_given_to_the_only_coded_speaker() {
     manifest.participant_codes.insert("1".into(), "P03".into());
     let mut review = Review::load(dir.path()).unwrap();
     let index = review.add_highlight(1, 1).unwrap();
+    review.set_heard(index).unwrap();
     review.set_checked(index, true).unwrap();
     assert_eq!(
         export::coded_quote(&review, &manifest, index).unwrap(),

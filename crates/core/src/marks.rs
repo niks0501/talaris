@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::checking::is_covered;
 use crate::error::Result;
 use crate::fsutil::{FileLock, read_json, unix_ms, write_json};
 use crate::transcript::{MomentKind, PendingMoment, Review, Turn};
@@ -218,6 +219,7 @@ fn reconcile_key_moments(
             ));
         }
     }
+    let settled = review.settled_ranges();
     for pm in &review.pending_moments {
         if pm.source == MomentKind::Marked {
             continue;
@@ -246,12 +248,9 @@ fn reconcile_key_moments(
                     }
                 })
                 .fold(f32::INFINITY, f32::min);
-            let locked = review
-                .highlights
-                .iter()
-                .any(|hl| hl.checked && hl.first <= first_word && hl.last >= last_word);
+            let locked = is_covered(&settled, first_word, last_word);
             // Keep the saved original confidence score separately from current
-            // ranking until Lock covers the whole passage, so replacing every
+            // ranking until a lock or a check covers the whole passage, so replacing every
             // word does not evict it and an interim [inaudible] does not overwrite it.
             let rank_score = if locked {
                 current_score
@@ -260,7 +259,7 @@ fn reconcile_key_moments(
             };
             let saved_score = if locked { None } else { pm.score };
             // Reconcile identical spans in place so a saved original wins before
-            // Lock and a fresh duplicate cannot restore retired priority after Lock.
+            // then and a fresh duplicate cannot restore retired priority afterwards.
             if let Some(existing) = unclear_candidates.iter_mut().find(|(_, _, m, _)| {
                 m.turn_index == turn_index && m.first_word == first_word && m.last_word == last_word
             }) {
@@ -322,19 +321,16 @@ pub fn sync_pending_moments(review: &mut Review, marks: &[Mark], threshold: f32)
         .collect();
 }
 
-/// First key moment not yet covered by a locked quote; else `last_word` or
+/// First key moment not yet covered by a locked quote or a check; else `last_word` or
 /// the persisted `review.last_word`.
 pub fn resume_point(
     review: &Review,
     moments: &[KeyMoment],
     last_word: Option<usize>,
 ) -> Option<ResumeTarget> {
+    let settled = review.settled_ranges();
     for moment in moments {
-        let locked = review
-            .highlights
-            .iter()
-            .any(|hl| hl.checked && hl.first <= moment.first_word && hl.last >= moment.last_word);
-        if !locked {
+        if !is_covered(&settled, moment.first_word, moment.last_word) {
             return Some(ResumeTarget::KeyMoment(moment.clone()));
         }
     }
@@ -431,6 +427,7 @@ mod tests {
         let partial = review
             .add_highlight(after_fix[0].first_word, after_fix[0].first_word)
             .unwrap();
+        review.set_heard(partial).unwrap();
         review.set_checked(partial, true).unwrap();
         assert_eq!(
             resume_point(&review, &after_fix, None),
@@ -450,6 +447,7 @@ mod tests {
 
         for m in &reloaded_moments {
             let idx = reloaded.add_highlight(m.first_word, m.last_word).unwrap();
+            reloaded.set_heard(idx).unwrap();
             reloaded.set_checked(idx, true).unwrap();
         }
         assert_eq!(
@@ -479,12 +477,14 @@ mod tests {
         assert_eq!(moments.len(), 1);
         assert_eq!((moments[0].first_word, moments[0].last_word), (1, 4));
         let partial = review.add_highlight(1, 3).unwrap();
+        review.set_heard(partial).unwrap();
         review.set_checked(partial, true).unwrap();
         assert_eq!(
             resume_point(&review, &moments, Some(5)),
             Some(ResumeTarget::KeyMoment(moments[0].clone()))
         );
         let full = review.add_highlight(1, 4).unwrap();
+        review.set_heard(full).unwrap();
         review.set_checked(full, true).unwrap();
         assert_eq!(
             resume_point(&review, &moments, Some(5)),
@@ -519,6 +519,7 @@ mod tests {
                 (1, 4)
             );
             let lock = r.add_highlight(1, 4).unwrap();
+            r.set_heard(lock).unwrap();
             r.set_checked(lock, true).unwrap();
             let ms = key_moments(&r, &[], DEFAULT_UNCLEAR_THRESHOLD);
             assert_eq!(
@@ -657,6 +658,7 @@ mod tests {
         // Once Lock covers the whole corrected passage, its old priority drops
         // so turn 12 takes its place and Continue advances to turn 1.
         let hl = review.add_highlight(0, 0).unwrap();
+        review.set_heard(hl).unwrap();
         review.set_checked(hl, true).unwrap();
         sync_pending_moments(&mut review, &[], DEFAULT_UNCLEAR_THRESHOLD);
         assert_eq!(review.pending_moments.len(), 12);
