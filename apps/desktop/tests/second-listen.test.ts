@@ -213,7 +213,12 @@ test("whole-line diff shows both lines whole and chosen state keeps first-listen
         status: "done",
         first_text: "Minsan nakakapagod kasi orders",
         second_text: "Madalas mahirap sa modules",
-        diffs: [],
+        diffs: [
+          { first_text: "Minsan", second_text: "Madalas", same: false, first_word_index: 0 },
+          { first_text: "nakakapagod", second_text: "mahirap", same: false, first_word_index: 1 },
+          { first_text: "kasi", second_text: "sa", same: false, first_word_index: 2 },
+          { first_text: "orders", second_text: "modules", same: false, first_word_index: 3 },
+        ],
         outcome: "whole_line_diff",
         decision: "none",
         heard_first: false,

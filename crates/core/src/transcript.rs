@@ -2028,7 +2028,7 @@ fn diff_hunks(old: &[Word], new: &[&str]) -> Vec<Hunk> {
 }
 
 /// Linear-space Hirschberg LCS returning matched `(old_idx, new_idx)` pairs.
-fn hirschberg_lcs(
+pub(crate) fn hirschberg_lcs(
     a: &[&str],
     b: &[&str],
     a_off: usize,

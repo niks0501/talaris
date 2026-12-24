@@ -18,6 +18,7 @@ import {
   addedFixes,
   cantTellWords,
   openChoice,
+  rangeAfterEdit,
   unclearOver,
 } from "../src/check-quotes.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
@@ -491,9 +492,28 @@ test("A second listen over two lines is answered line by line", () => {
   assert.equal(openChoice(after, 1), null);
   assert.equal(openChoice(after, 2)?.id, 1);
 
-  // Words only the second listen heard give Can't tell nothing to write over.
-  const added = { ...window, diffs: [diff(null, "", "so")] };
+  // A word only the second listen heard is asked about on the line it follows,
+  // and keeps that line waiting once its other difference is answered.
+  const added = { ...window, diffs: [answered.diffs[0], diff(3, "", "so")] };
+  const pending = makeDetail({ second_listen: { windows: [added] } as unknown as JobDetailDto["second_listen"] });
+  assert.equal(openChoice(pending, 1)?.id, 1);
+  assert.equal(openChoice(pending, 2), null);
   assert.deepEqual(cantTellWords(detail, added, 1), []);
+});
+
+// Intent: after an edit moves the words, Q and Enter still act on the quote in
+// hand and never on its neighbours.
+test("A quote in hand is found again after an edit moves it", () => {
+  const quote = (id: string, first: number, last: number) =>
+    ({ index: 0, id, first, last, checked: false }) as JobDetailDto["highlights"][number];
+  const before = makeDetail({ highlights: [quote("a", 4, 5)] });
+  const after = makeDetail({ highlights: [quote("new", 4, 4), quote("a", 5, 6)] });
+
+  assert.deepEqual(rangeAfterEdit(before, after, { first: 4, last: 5 }), { first: 5, last: 6 });
+  // Words that are no quote, and a quote the edit removed, are not kept.
+  assert.equal(rangeAfterEdit(before, after, { first: 2, last: 3 }), null);
+  assert.equal(rangeAfterEdit(before, makeDetail({ highlights: [] }), { first: 4, last: 5 }), null);
+  assert.equal(rangeAfterEdit(before, after, null), null);
 });
 
 // Intent: Can't tell writes [unclear] over the selected words and keeps the other edits.

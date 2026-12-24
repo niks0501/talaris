@@ -15,6 +15,7 @@ import {
   addedFixes,
   cantTellWords,
   openChoice,
+  rangeAfterEdit,
   passageInHand,
   quoteCovering,
   quoteInHand,
@@ -48,6 +49,7 @@ import {
   createInitialThemeTableUiState,
 } from "./theme-table-view";
 import type {
+  JobDetailDto,
   AppSnapshotDto,
   ExportFormat,
   ThemeQuoteDto,
@@ -821,6 +823,15 @@ async function goToTurn(turnIndex: number, range: { first: number; last: number 
   showTurn(turnIndex);
 }
 
+/** Takes the student to the quote they asked for, not what else waits on its line. */
+async function goToQuote(highlightIndex: number, firstWord: number): Promise<number | null> {
+  const turn = ui.detail?.turns.find((t) => firstWord >= t.first_word && firstWord <= t.last_word);
+  if (!turn) return null;
+  const quote = ui.detail?.highlights.find((h) => h.index === highlightIndex);
+  await goToTurn(turn.index, quote ? { first: quote.first, last: quote.last } : null);
+  return turn.index;
+}
+
 /** Goes on to the item after `from` in the queue and plays it. */
 async function goNext(from: QueueItemDto | null = currentItem()): Promise<void> {
   const detail = ui.detail;
@@ -1049,9 +1060,15 @@ async function markUnclear(turnIndex: number, words: number[]): Promise<void> {
   }
 }
 
+/** Takes a transcript whose words an edit may have moved. */
+function takeEdited(next: JobDetailDto): void {
+  if (ui.detail) ui.selectedWordRange = rangeAfterEdit(ui.detail, next, ui.selectedWordRange);
+  ui.detail = next;
+}
+
 async function undoFixes(jobId: string, indexes: number[]): Promise<void> {
   invalidateAiPreview();
-  for (const index of indexes) ui.detail = await api.undoFix(jobId, index);
+  for (const index of indexes) takeEdited(await api.undoFix(jobId, index));
   clearToast();
   render();
 }
@@ -1063,7 +1080,9 @@ async function cantTell(turnIndex: number | null = ui.selectedTurnIndex): Promis
   const win = openChoice(ui.detail, turnIndex);
   if (!win || win.outcome !== "diff") return;
   if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
-  await markUnclear(turnIndex, cantTellWords(ui.detail, win, turnIndex));
+  const words = cantTellWords(ui.detail, win, turnIndex);
+  // A line whose only difference is an added word has nothing to write over.
+  if (words.length > 0) await markUnclear(turnIndex, words);
 }
 
 function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
@@ -1565,18 +1584,8 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     ui.menu = null;
     stopThemeQuotePlayback();
     await selectJob(m.jobId);
-    if (ui.detail) {
-      const turn = ui.detail.turns.find(
-        (t) => m.firstWord >= t.first_word && m.firstWord <= t.last_word,
-      );
-      if (turn) {
-        ui.selectedTurnIndex = turn.index;
-        render();
-        if (openFix) {
-          openFixEditorForTurn(turn.index);
-        }
-      }
-    }
+    const turnIndex = await goToQuote(m.highlightIndex, m.firstWord);
+    if (openFix && turnIndex !== null) openFixEditorForTurn(turnIndex);
     return;
   }
 
@@ -1585,18 +1594,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (!first) return;
     stopThemeQuotePlayback();
     await selectJob(first.job_id);
-    if (ui.detail) {
-      const turn = ui.detail.turns.find(
-        (t) => first.first_word >= t.first_word && first.first_word <= t.last_word,
-      );
-      if (turn) {
-        ui.selectedTurnIndex = turn.index;
-        render();
-        root
-          .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${turn.index}"]`)
-          ?.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "center" });
-      }
-    }
+    await goToQuote(first.highlight_index, first.first_word);
     return;
   }
 
@@ -1651,7 +1649,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const matchId = el.dataset.matchId;
     if (matchId && ui.detail) {
       try {
-        ui.detail = await api.undoAppliedWordMatch(ui.detail.job_id, matchId);
+        takeEdited(await api.undoAppliedWordMatch(ui.detail.job_id, matchId));
         showToast({ message: "Original word restored.", iconName: "rotate-ccw" });
       } catch (e) {
         showError(String(e));
@@ -1992,7 +1990,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (!choice) return;
     try {
       invalidateAiPreview();
-      ui.detail = await api.chooseSecondListen(ui.detail.job_id, winId, choice);
+      takeEdited(await api.chooseSecondListen(ui.detail.job_id, winId, choice));
       showToast({
         message: choice === "second" ? "Second listen applied. First words kept." : "Kept first listen.",
         iconName: "circle-check",
@@ -2010,7 +2008,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (Number.isNaN(fixIdx)) return;
     try {
       invalidateAiPreview();
-      ui.detail = await api.undoFix(ui.detail.job_id, fixIdx);
+      takeEdited(await api.undoFix(ui.detail.job_id, fixIdx));
       showToast({ message: "First words restored.", iconName: "rotate-ccw" });
     } catch (e) {
       showError(String(e));
@@ -2805,7 +2803,7 @@ async function acceptCurrentWordMatch(): Promise<void> {
   const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
   const cur = matches[idx];
   try {
-    ui.detail = await api.applyWordMatch(ui.detail.job_id, cur.first, cur.last, cur.entry);
+    takeEdited(await api.applyWordMatch(ui.detail.job_id, cur.first, cur.last, cur.entry));
     ui.matchResults = [...(ui.matchResults ?? []), { entry: cur.entry, text: cur.text, accepted: true }];
     ui.matchIndex = Math.min(ui.matchIndex ?? 0, Math.max(0, (ui.detail.word_matches?.length ?? 1) - 1));
     render();

@@ -603,7 +603,7 @@ function renderTurnTextContent(
   const diffWordIndices = new Set<number>();
   if (slWin && slWin.outcome === "diff" && openChoice(detail, turn.index)) {
     for (const d of slWin.diffs) {
-      if (!d.same && d.first_word_index !== null) diffWordIndices.add(d.first_word_index);
+      if (!d.same && d.first_text && d.first_word_index !== null) diffWordIndices.add(d.first_word_index);
     }
   }
   if (words.length === 0) return highlightTurnText(turn.text, turnHighlights);

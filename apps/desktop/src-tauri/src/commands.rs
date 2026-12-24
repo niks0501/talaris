@@ -1549,7 +1549,7 @@ fn build_job_detail_with_words(
         speakers_guessed = has_guessed_speakers(&review);
         for window in second_listen.iter_mut().flat_map(|s| &mut s.windows) {
             if window.status == SecondListenWindowStatus::Done {
-                *window = window.against(&review);
+                *window = window.shown(&review);
             }
         }
         for (k, v) in speaker_samples(&review) {

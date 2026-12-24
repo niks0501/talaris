@@ -215,6 +215,9 @@ fn a_passage_the_recording_does_not_reach_is_not_played() {
     assert_eq!((window.start_ms, window.end_ms), (starts - 500, ends - 200));
     // Only the half second before the words is on the recording.
     assert!(review.passage_window(first, last, starts).is_err());
+    // The recording stops as the last word begins, inside the drift allowed.
+    let last_word = review.words[last].start_ms;
+    assert!(review.passage_window(first, last, last_word).is_err());
     assert!(review.passage_window(first, last, ends - 1_001).is_err());
 
     // The engine may give a word no length, which leaves nothing of it to hear.

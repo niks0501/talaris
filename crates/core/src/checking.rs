@@ -89,13 +89,16 @@ impl Review {
     }
 
     /// What to play for `first..=last`: the words and half a second before them.
-    /// Refuses words that a recording of `total_ms` does not hold, or a replay
-    /// of the half second alone would count as hearing them.
+    /// Refuses words that a recording of `total_ms` does not reach to the last
+    /// one, or a replay short of them would count as hearing them.
     pub fn passage_window(&self, first: usize, last: usize, total_ms: u64) -> Result<Window> {
         let passage = self.passage(first, last)?;
         // The recognizer may time a last word a little past the file.
         let end_ms = passage.end_ms.min(total_ms);
-        if passage.start_ms >= end_ms || passage.end_ms > total_ms + 1_000 {
+        if passage.start_ms >= end_ms
+            || self.words[last].start_ms >= total_ms
+            || passage.end_ms > total_ms + 1_000
+        {
             return Err(Error::Invalid(
                 "The sound for this passage is missing.".into(),
             ));

@@ -385,8 +385,8 @@ export function passageFor(detail: JobDetailDto, turn: TurnDto, first: number, l
 }
 
 /**
- * The passage in hand on a turn: the words the student selected, else an open
- * quote, else what the queue asks for, else their quote, else the whole turn.
+ * The passage in hand on a turn: the words the student selected, else what the
+ * queue asks for, else an open quote, else their quote, else the whole turn.
  */
 export function passageInHand(
   detail: JobDetailDto,
@@ -450,33 +450,21 @@ type ListenWindow = NonNullable<JobDetailDto["second_listen"]>["windows"][number
 const inTurnWord = (turn: TurnDto | undefined, index: number | null | undefined) =>
   turn !== undefined && index != null && index >= turn.first_word && index <= turn.last_word;
 
-/** The differences a turn's card shows: its own, or all of them when none falls in it. */
-export function shownDiffs(detail: JobDetailDto, win: ListenWindow, turnIndex: number) {
-  const turn = detail.turns.find((t) => t.index === turnIndex);
-  const all = win.diffs.filter((d) => !d.same);
-  const own = all.filter((d) => inTurnWord(turn, d.first_word_index));
-  return own.length > 0 ? own : all;
-}
-
-/** The words Can't tell writes over: the shown differences this turn has. */
+/** The words Can't tell writes over: this turn's words the two listens disagree on. */
 export function cantTellWords(detail: JobDetailDto, win: ListenWindow, turnIndex: number): number[] {
   const turn = detail.turns.find((t) => t.index === turnIndex);
-  return shownDiffs(detail, win, turnIndex)
-    .map((d) => d.first_word_index)
-    .filter((i): i is number => inTurnWord(turn, i));
+  return (
+    win.diffs
+      // A word only the second listen heard has nothing here to write over.
+      .filter((d) => !d.same && d.first_text !== "")
+      .map((d) => d.first_word_index)
+      .filter((i): i is number => inTurnWord(turn, i))
+  );
 }
 
-/** A second listen still waiting for the student to pick a word. */
+/** A second listen still waiting for the student to pick a word on this line. */
 export function openChoice(detail: JobDetailDto, turnIndex: number) {
-  // A line whose own differences are all answered waits for nothing, though
-  // the same second listen may still wait on the next line.
   const turn = detail.turns.find((t) => t.index === turnIndex);
-  const waits = (win: ListenWindow) => {
-    const differ = win.diffs.filter((d) => !d.same || d.answered);
-    const own = differ.filter((d) => inTurnWord(turn, d.first_word_index));
-    const here = own.length > 0 ? own : differ;
-    return here.length === 0 || here.some((d) => !d.same);
-  };
   return (
     detail.second_listen?.windows.find(
       (w) =>
@@ -485,9 +473,24 @@ export function openChoice(detail: JobDetailDto, turnIndex: number) {
         w.outcome !== "agree" &&
         w.decision === "none" &&
         w.turn_indices.includes(turnIndex) &&
-        waits(w),
+        // The same second listen may wait on a neighbouring line and not on this one.
+        w.diffs.some((d) => !d.same && inTurnWord(turn, d.first_word_index)),
     ) ?? null
   );
+}
+
+/**
+ * The range in hand once an edit has moved the words: a quote is found again by
+ * its id, and any other range is dropped rather than left on its neighbours.
+ */
+export function rangeAfterEdit(
+  before: JobDetailDto,
+  after: JobDetailDto,
+  held: RangeDto | null | undefined,
+): RangeDto | null {
+  const quote = held && before.highlights.find((h) => h.first === held.first && h.last === held.last);
+  const now = quote?.id ? after.highlights.find((h) => h.id === quote.id) : undefined;
+  return now ? { first: now.first, last: now.last } : null;
 }
 
 // Words that turn a sentence round: hearing one differently is a mistake to fix
