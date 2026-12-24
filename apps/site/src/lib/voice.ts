@@ -40,11 +40,10 @@ export const L1 = voice.words[FINE + 1][2] - 300;
 export const REST = voice.words[FINE][2] + 40;
 
 /** A small drawing of the clip from bar `from`, for players and lists. */
-export function bars(from: number, count: number, pitch: number, middle: number, height: number, quiet?: [number, number]): string {
+export function bars(from: number, count: number, pitch: number, middle: number, height: number): string {
   let d = "";
   for (let i = 0; i < count; i++) {
-    const silent = quiet && i > quiet[0] && i < quiet[1];
-    const h = silent ? 0.4 : Math.max(0.6, level(((from + i) % voice.enc.length) * voice.step) * height);
+    const h = Math.max(0.6, level(((from + i) % voice.enc.length) * voice.step) * height);
     d += `M${i * pitch + pitch / 2} ${(middle - h).toFixed(1)}V${(middle + h).toFixed(1)}`;
   }
   return d;
