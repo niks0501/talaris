@@ -246,6 +246,8 @@ export interface FixDto {
   last: number;
   was_text: string;
   now_text: string;
+  /** Talaris made this change from My words on its own. */
+  by_talaris: boolean;
 }
 
 export interface ReplaceAudioResultDto {

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::theme_export::{WordsMode, build_theme_export_table};
 use crate::themes::InterviewData;
-use crate::transcript::{FixMode, Review, join};
+use crate::transcript::{Fix, FixMode, Review, join};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct NoteCounts {
@@ -102,6 +102,27 @@ pub fn replaced_by_talaris(review: &Review) -> BTreeSet<usize> {
     replaced
 }
 
+/// True when `fix` holds nothing but Talaris's own My words swap. A later edit
+/// folds the student's words into the same fix, so the engine words it keeps
+/// must all come from that one swap.
+pub fn fix_is_talaris_swap(review: &Review, replaced: &BTreeSet<usize>, fix: &Fix) -> bool {
+    if fix.mode != FixMode::Replace || !(fix.first..=fix.last).all(|i| replaced.contains(&i)) {
+        return false;
+    }
+    let was = format!(" {} ", join(&fix.was));
+    let (start, end) = (
+        review.words[fix.first].start_ms,
+        review.words[fix.last].end_ms,
+    );
+    review.applied_word_matches.iter().any(|m| {
+        m.auto
+            && !m.undone
+            && m.start_ms <= start
+            && end <= m.end_ms
+            && format!(" {} ", m.original_text).contains(&was)
+    })
+}
+
 /// True when the student's own edit changed the wording of `first..=last`.
 /// Writing `[unclear]` is counted on its own, not as a correction.
 fn was_corrected(review: &Review, replaced: &BTreeSet<usize>, first: usize, last: usize) -> bool {
@@ -195,6 +216,49 @@ mod tests {
             .read_to_string(&mut xml)
             .unwrap();
         xml
+    }
+
+    /// Intent: TALA-60, a line names Talaris only while its fix holds nothing
+    /// the student did.
+    #[test]
+    fn a_fix_is_talaris_swap_only_while_the_student_added_nothing() {
+        let lines = |review: &Review| {
+            let replaced = replaced_by_talaris(review);
+            review
+                .fixes
+                .iter()
+                .map(|fx| fix_is_talaris_swap(review, &replaced, fx))
+                .collect::<Vec<_>>()
+        };
+        let entry = |text: &str| MyWordEntry {
+            text: text.into(),
+            hidden: false,
+        };
+        let mut swapped = interview("INT-1", "sa ji kash ji kash na lang").review;
+        swapped.apply_auto_word_matches(&[entry("GCash")]).unwrap();
+        assert_eq!(lines(&swapped), [true, true], "neighbouring swaps");
+
+        let mut typed_over = swapped.clone();
+        typed_over.replace_words(1, 1, "Maya").unwrap();
+        assert_eq!(lines(&typed_over).iter().filter(|&&own| own).count(), 1);
+
+        let mut deleted = interview("INT-2", "sa ji kash lang").review;
+        deleted.apply_auto_word_matches(&[entry("GCash")]).unwrap();
+        deleted.replace_words(1, 2, "GCash").unwrap();
+        assert_eq!(lines(&deleted), [true, false], "a removed neighbour");
+
+        let mut widened = interview("INT-3", "sa ji kash kami").review;
+        widened.apply_auto_word_matches(&[entry("GCash")]).unwrap();
+        widened.replace_words(1, 2, "doon kaming").unwrap();
+        widened.replace_words(1, 1, "GCash").unwrap();
+        assert!(
+            !lines(&widened).contains(&true),
+            "a fix holding typed words"
+        );
+
+        let mut accepted = interview("INT-4", "sa ji kash").review;
+        accepted.apply_word_match(1, 2, "GCash").unwrap();
+        assert_eq!(lines(&accepted), [false], "the student accepted it");
     }
 
     /// Intent: TALA-50, the note counts locked quotes, their interviews and the
