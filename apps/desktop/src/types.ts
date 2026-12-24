@@ -291,6 +291,8 @@ export interface StudyDto {
   text: string;
   stamp?: string;
   error: string | null;
+  /** Set by the page when a saved change could not be read back; the next read replaces it. */
+  stale?: boolean;
 }
 
 export interface StudyCopyDto {

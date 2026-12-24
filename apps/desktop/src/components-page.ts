@@ -59,6 +59,7 @@ function studyStates(): string {
   return [
     renderStudyList(ui, study, detail, turn, passage, options),
     renderStudyList(ui, { ...study, contexts: [], cues: [], error: "unreadable" }, detail, turn, passage, options),
+    renderStudyList(ui, { ...study, contexts: [], stale: true }, detail, turn, passage, options),
     renderStudyPreview({ ...ui, mode: "preview", copyFailed: "Copy did not work." }, study, detail, ["Maria"]),
     renderStudyPreview({ ...ui, mode: "times", shown: "older", textReady: true }, study, detail, []),
     renderWaitingMarks(study, detail),

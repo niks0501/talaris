@@ -320,3 +320,10 @@ test("a passage Study cues cannot act on claims no state of its own", () => {
   assert.match(page, /Select the words you mean first/);
   assert.doesNotMatch(page, /Checked, not a quote|<span>Checked<\/span>/);
 });
+
+test("a list that could not be read back offers a refresh, not old membership", () => {
+  const html = renderStudyList(ui, { ...study, stale: true }, detail(true), turn, "", options);
+  assert.match(html, /The list needs refreshing/);
+  assert.match(html, /data-action="study-reload"/);
+  assert.doesNotMatch(html, /data-action="study-(open-cue|remove|choose|preview)"|included/);
+});

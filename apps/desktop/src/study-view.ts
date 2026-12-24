@@ -155,7 +155,7 @@ function renderChoice(
   secondListenOpen: boolean,
   hinted: boolean,
 ): string {
-  if (study.error) return "";
+  if (study.error || study.stale) return "";
   const target = studyTarget(detail, turn.index, ui.highlightId, ui.selectedWordRange)!;
   const highlight = target.quote;
   const locked = Boolean(highlight?.checked);
@@ -200,7 +200,7 @@ export function renderStudyList(
     selectedWordRange?: { first: number; last: number } | null;
   },
 ): string {
-  const current = study.cues.filter((c) => c.current);
+  const current = study.stale ? [] : study.cues.filter((c) => c.current);
   const rows = study.cues
     .map((cue) => {
       const time = formatClock(cue.start_ms);
@@ -214,7 +214,13 @@ export function renderStudyList(
       </div>`;
     })
     .join("");
-  const list = study.error
+  const list = study.stale
+    ? `<div class="rev-state-card" role="alert">
+        <h2>The list needs refreshing</h2>
+        <p>Your change was saved, but the list could not be read again.</p>
+        <div class="rev-state-actions"><button class="btn" data-action="study-reload">Refresh list</button></div>
+      </div>`
+    : study.error
     ? `<div class="rev-state-card" role="alert">
         <h2>The Study cues list cannot be read</h2>
         <p>Your recording and transcript are not affected.</p>
@@ -251,7 +257,7 @@ export function renderStudyList(
   return `<div class="rev-page study-page">
     <button class="btn btn-quiet btn-sm study-back" data-action="study-back">${icon("chevron-left")}<span>Transcript</span></button>
     <h1 class="rev-display">Study cues</h1>
-    <p class="rev-subtitle" role="status">${current.length} included, ${escapeHtml(jobDisplayName(detail))}</p>
+    <p class="rev-subtitle" role="status">${study.stale ? "" : `${current.length} included, `}${escapeHtml(jobDisplayName(detail))}</p>
     ${list}
     ${marks}
     ${passage}

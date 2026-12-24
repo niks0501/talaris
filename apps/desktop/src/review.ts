@@ -1264,6 +1264,13 @@ async function refreshStudy(): Promise<boolean> {
   return true;
 }
 
+/** Reads the list after a saved change. A failed read is not a failed save. */
+async function readBackStudy(): Promise<void> {
+  await refreshStudy().catch(() => {
+    if (ui.studyData) ui.studyData.stale = true;
+  });
+}
+
 /** Hidden words changed: no copy until the preview is built with them. */
 function studyMasksChanged(): void {
   if (!ui.study) return;
@@ -1445,38 +1452,45 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
     await hideStudyWord(null, Number(el.dataset.index));
   } else if (action === "study-choose") {
     await api.setStudyCue(jobId, el.dataset.highlightId!, el.dataset.kind as CueKind);
-    await refreshStudy();
+    await readBackStudy();
     render();
   } else if (action === "study-remove") {
-    const gone = el.dataset.highlightId!;
-    const removed = await api.removeStudyCue(jobId, gone);
-    // The cue has left the file, so a list that cannot be read back is no failed removal.
-    await refreshStudy().catch(() => {
-      if (ui.studyData) ui.studyData.cues = ui.studyData.cues.filter((c) => c.highlight !== gone);
-    });
+    const removed = await api.removeStudyCue(jobId, el.dataset.highlightId!);
+    await readBackStudy();
     if (!removed) {
       render();
       return;
     }
-    showToast(
-      {
-        message: "Removed from Study cues.",
-        iconName: "rotate-ccw",
-        actionLabel: "Undo",
-        actionId: "toast-undo",
-      },
-      async () => {
-        try {
-          await api.restoreStudyCue(jobId, removed);
+    const undoUntil = Date.now() + 5000;
+    const offerUndo = (failed: boolean): void => {
+      const left = undoUntil - Date.now();
+      if (left <= 0) {
+        showStudyError("The cue was not put back. Add it again from its passage.");
+        return;
+      }
+      showToast(
+        {
+          message: failed ? "The cue was not put back. Try again." : "Removed from Study cues.",
+          isError: failed,
+          iconName: failed ? undefined : "rotate-ccw",
+          actionLabel: "Undo",
+          actionId: "toast-undo",
+        },
+        async () => {
+          try {
+            await api.restoreStudyCue(jobId, removed);
+          } catch {
+            offerUndo(true);
+            return;
+          }
           clearToast();
-          // The cue is back in the file; the list catches up at its next reading.
-          await refreshStudy().catch(() => {});
+          await readBackStudy();
           render();
-        } catch {
-          showStudyError("The cue was not put back. Try again.");
-        }
-      },
-    );
+        },
+        left,
+      );
+    };
+    offerUndo(false);
     root.querySelector<HTMLElement>('[data-action="toast-undo"]')?.focus({ preventScroll: true });
   } else if (action === "study-open-cue") {
     const first = Number(el.dataset.first);
@@ -1488,6 +1502,9 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
         .querySelector<HTMLElement>(`.rev-turn[data-turn-index="${turn.index}"]`)
         ?.scrollIntoView({ block: "nearest" });
     }
+  } else if (action === "study-reload") {
+    await refreshStudy();
+    render();
   } else if (action === "study-step") {
     const at = detail.turns.findIndex((t) => t.index === ui.selectedTurnIndex);
     const next = detail.turns[Math.max(0, at) + Number(el.dataset.step)];
