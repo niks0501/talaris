@@ -132,22 +132,31 @@ impl SecondListenWindow {
 
     /// The sound of the words first read, without the air, where other people's
     /// words may stand.
-    fn read_span(&self, review: &Review) -> (u64, u64) {
+    fn read_span(&self, review: &Review, heard: &[String]) -> (u64, u64) {
         self.read_ms.unwrap_or_else(|| {
-            // An uncut window ends a second after its last word, which a fix
-            // keeps even once deleted. Without such a word the window was cut
-            // short, by the recording or its own length, and was read to its end.
-            let last = self.end_ms.saturating_sub(WINDOW_AIR_MS);
-            let air = review
-                .words
-                .iter()
-                .chain(review.fixes.iter().flat_map(|f| &f.was))
-                .any(|w| w.end_ms == last);
             let from = match self.start_ms {
                 0 => 0,
                 start => start + WINDOW_AIR_MS,
             };
-            let to = if air { last } else { self.end_ms };
+            // The air after the last word can be any length, so its end is
+            // found by following the words read through the line as it stands
+            // and as its fixes keep it, deleted words included.
+            let mut line: Vec<&Word> = review
+                .words
+                .iter()
+                .chain(review.fixes.iter().flat_map(|f| &f.was))
+                .filter(|w| w.start_ms >= from && w.end_ms <= self.end_ms)
+                .collect();
+            line.sort_by_key(|w| w.start_ms);
+            let mut rest = line.into_iter();
+            let mut to = from;
+            for token in heard {
+                let mut ahead = rest.clone();
+                if let Some(w) = ahead.find(|w| normalize_token(&w.text) == *token) {
+                    to = w.end_ms;
+                    rest = ahead;
+                }
+            }
             (from, to)
         })
     }
@@ -160,7 +169,7 @@ impl SecondListenWindow {
             .split_whitespace()
             .map(normalize_token)
             .collect();
-        let (begins, ends) = self.read_span(review);
+        let (begins, ends) = self.read_span(review, &heard);
         let region: Vec<usize> = (0..review.words.len())
             .filter(|&i| {
                 let w = &review.words[i];
@@ -510,17 +519,18 @@ pub fn group_and_order_windows(
 
     drafts
         .into_iter()
+        // A clip cut short, by its length or the recording's end, was heard only
+        // as far as it goes, so a window none of whose words fit is not listened to.
+        .filter_map(|d| {
+            let last_word = (d.first_word..=d.last_word)
+                .rev()
+                .find(|&i| review.words[i].end_ms <= d.end_ms)?;
+            Some((d, last_word))
+        })
         .enumerate()
-        .map(|(id, d)| {
+        .map(|(id, (d, last_word))| {
             let mut turn_indices = d.turn_indices;
             turn_indices.sort_unstable();
-            // A long line is cut at the window's length, and only what the clip
-            // holds was heard.
-            let limit = d.start_ms.saturating_add(MAX_WINDOW_MS);
-            let mut last_word = d.last_word;
-            while last_word > d.first_word && review.words[last_word].end_ms > limit {
-                last_word -= 1;
-            }
             let read = &review.words[d.first_word..=last_word];
             let first_text = read
                 .iter()
@@ -982,10 +992,11 @@ mod tests {
     /// only in the air after the window's own words.
     #[test]
     fn a_deleted_word_is_not_looked_for_in_the_air_after_it() {
-        for kept in [true, false] {
+        // The air after the line is a full second, or cut short by the recording.
+        for (kept, end_ms) in [(true, 4_400), (false, 4_400), (false, 4_000)] {
             let (mut review, mut state) = second_heard("we said yes", "we said yeah");
             review.words.push(w("yes", 3_600, 3_900, 1, None));
-            state.windows[0].end_ms = 4_400;
+            state.windows[0].end_ms = end_ms;
             if !kept {
                 // A window saved before its span was kept.
                 state.windows[0].read_ms = None;
@@ -1053,6 +1064,15 @@ mod tests {
         let said = use_second(&mut review, &mut state);
         assert!(said.contains("w25 so w27"), "{said}");
         assert!(said.ends_with("w38 w39"), "{said}");
+
+        // The recording can end before the window's length does.
+        let windows = group_and_order_windows(&review, &[], DEFAULT_UNCLEAR_THRESHOLD, 10_000);
+        assert_eq!(windows[0].end_ms, 10_000);
+        assert!(windows[0].first_text.ends_with("w7"));
+        assert_eq!(windows[0].read_ms, Some((2_000, 9_900)));
+        // Or before any word of the line does.
+        let windows = group_and_order_windows(&review, &[], DEFAULT_UNCLEAR_THRESHOLD, 2_500);
+        assert!(windows.is_empty());
     }
 
     /// Intent: a name stays hidden once the second listen's reading is taken,
