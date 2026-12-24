@@ -1,0 +1,107 @@
+---
+import { IDLE, quotes, themesHtml } from "../lib/table";
+---
+
+<div data-table>
+  <div class="tools">
+    <div class="seg needs-js" role="group" aria-label="Quote wording">
+      <button type="button" data-t="0" aria-pressed="true">As spoken</button>
+      <button type="button" data-t="1" aria-pressed="false">Trimmed</button>
+    </div>
+    <span class="quiet needs-js" role="status" data-say>{IDLE}</span>
+    <button type="button" class="link" data-undo hidden>Undo</button>
+  </div>
+  <div class="themes" data-themes set:html={themesHtml({ quotes: quotes(), picked: -1, trimmed: false, live: false })} />
+  <p class="quiet" style="margin-top: 14px">These people and quotes are made up.</p>
+</div>
+
+<script>
+  import { $, $$, register, sleep, type Alive } from "../lib/dom";
+  import { IDLE, quotes, themes, themesHtml } from "../lib/table";
+
+  const box = $("[data-table]");
+  const list = $("[data-themes]", box);
+  const status = $("[data-say]", box);
+  const undoButton = $<HTMLButtonElement>("[data-undo]", box);
+  let held = quotes();
+  let picked = -1;
+  let trimmed = false;
+  let undo: [quote: number, theme: number] | null = null;
+
+  function draw(say: string, focus?: string) {
+    list.innerHTML = themesHtml({ quotes: held, picked, trimmed, live: true });
+    if (status.textContent !== say) status.textContent = say;
+    undoButton.hidden = !undo;
+    $$("[data-t]", box).forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.t === "1") === trimmed)));
+    if (focus) box.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+  }
+
+  function put(theme: number) {
+    const quote = held[picked];
+    const was = picked;
+    undo = [picked, quote[1]];
+    quote[1] = theme;
+    picked = -1;
+    draw(`Moved ${quote[0]}’s quote to ${themes[theme]}.`, `[data-q="${was}"]`);
+  }
+
+  box.addEventListener("click", (event) => {
+    const pressed = (event.target as Element).closest<HTMLButtonElement>("button");
+    if (!pressed) return;
+    const { t, q, put: theme } = pressed.dataset;
+    if (t) {
+      trimmed = t === "1";
+      draw(status.textContent!);
+    } else if (q) {
+      picked = picked === Number(q) ? -1 : Number(q);
+      draw(picked < 0 ? IDLE : "Now press the theme it belongs to.", `[data-q="${q}"]`);
+    } else if (theme) {
+      put(Number(theme));
+    } else if (pressed === undoButton && undo) {
+      held[undo[0]][1] = undo[1];
+      const back = undo[0];
+      undo = null;
+      draw("Put back.", `[data-q="${back}"]`);
+    }
+  });
+
+  list.addEventListener("dragstart", (event) => {
+    const quote = (event.target as Element).closest<HTMLElement>("[data-q]");
+    if (!quote) return;
+    picked = Number(quote.dataset.q);
+    event.dataTransfer!.setData("text/plain", "");
+  });
+  list.addEventListener("dragover", (event) => {
+    const cell = (event.target as Element).closest<HTMLElement>(".cell");
+    // A quote only moves within its own person's column.
+    if (cell && picked >= 0 && cell.dataset.p === held[picked][0]) event.preventDefault();
+  });
+  list.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const cell = (event.target as Element).closest<HTMLElement>(".cell");
+    if (cell && picked >= 0 && Number(cell.dataset.r) !== held[picked][1]) put(Number(cell.dataset.r));
+    else {
+      picked = -1;
+      draw(IDLE);
+    }
+  });
+
+  draw(IDLE);
+  register(box, {
+    demo: async (alive: Alive) => {
+      held = quotes();
+      undo = null;
+      trimmed = false;
+      picked = 0;
+      draw("Now press the theme it belongs to.");
+      await sleep(1500);
+      if (!alive()) return;
+      put(2);
+      await sleep(1100);
+      if (!alive()) return;
+      trimmed = true;
+      draw(status.textContent!);
+      await sleep(900);
+    },
+  });
+</script>

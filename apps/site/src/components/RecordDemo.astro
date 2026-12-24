@@ -1,0 +1,112 @@
+---
+---
+
+<div class="stage" data-record>
+  <div data-body>
+    <div class="stage">
+      <span class="rec glass" aria-hidden="true"><i></i></span>
+      <p>The microphone is off</p>
+    </div>
+  </div>
+  <p class="sr" role="status" data-say></p>
+  <small class="quiet">This is a picture of the app. Your microphone stays off.</small>
+</div>
+
+<script>
+  import { icon } from "../../../desktop/src/icons";
+  import { $, $$, bend, register, sleep, still, type Alive } from "../lib/dom";
+  import { edge, lit } from "../lib/play";
+  import { clamp, level } from "../lib/voice";
+
+  const stage = $("[data-record]");
+  const body = $("[data-body]", stage);
+  let run = 0;
+  let marks = 0;
+
+  const say = (text: string) => ($("[data-say]", stage).textContent = text);
+  const draw = (html: string) => {
+    body.innerHTML = html;
+    bend(body, true);
+  };
+
+  function idle() {
+    run++;
+    edge("");
+    draw(`<div class="stage"><button type="button" class="rec glass" data-x="go" aria-label="Start recording, a picture of the app"><i></i></button><p>The microphone is off</p></div>`);
+  }
+
+  function go() {
+    const id = ++run;
+    let tick = 0;
+    marks = 0;
+    edge("record");
+    draw(
+      `<div class="stage"><div class="island glass"><span class="timer">0:00</span><span class="level" aria-hidden="true">${"<i></i>".repeat(7)}</span><button type="button" class="btn" data-x="mark">${icon("bookmark")}Mark<b class="num" data-n></b></button><button type="button" class="stop" data-x="stop" aria-label="Stop recording"><i></i></button></div><p data-m>Listening. Press Mark when you hear something good.</p></div>`,
+    );
+    say("Listening. Press Mark when you hear something good.");
+    const meter = $$(".level i", body);
+    // Ten steps a second with no easing, as the app's own meter moves. Still when less motion is on.
+    const step = () => {
+      if (id !== run) return;
+      const l = level((tick * 100 + 3300) % 7000);
+      if (!still()) meter.forEach((bar, i) => (bar.style.transform = `scaleY(${clamp(l * (1 - Math.abs(i - 3) * 0.17) + 0.12, 0.12, 1)})`));
+      if (!still()) lit(0.4 + l * 0.6);
+      if (tick % 10 === 0) $(".timer", body).textContent = `0:${String((tick / 10) % 60).padStart(2, "0")}`;
+      tick++;
+      setTimeout(step, 100);
+    };
+    step();
+  }
+
+  function mark() {
+    marks++;
+    $("[data-n]", body).textContent = String(marks);
+    const text = `Marked at ${$(".timer", body).textContent}. You will read this part first.`;
+    $("[data-m]", body).textContent = text;
+    say(text);
+  }
+
+  function stop() {
+    const length = $(".timer", body).textContent;
+    const id = ++run;
+    edge("");
+    const row = (text: string, after: string) =>
+      `<div class="plate" style="width:100%"><div class="row"><span class="ok">${icon("circle-check")}</span><div class="grow"><b>Interview 01</b><small>${text}</small></div>${after}</div></div>`;
+    draw(row(`Saved, ${length}. Turning into text`, ""));
+    say(`Saved, ${length}. Turning into text`);
+    setTimeout(
+      () => {
+        if (id !== run) return;
+        const ready = `Text is ready${marks ? `, ${marks} key moment${marks > 1 ? "s" : ""} first` : ""}`;
+        draw(row(ready, `<button type="button" class="btn" data-x="again">Start over</button>`));
+        say(ready);
+      },
+      still() ? 0 : 1600,
+    );
+  }
+
+  const actions: Record<string, () => void> = { go, mark, stop, again: idle };
+  stage.addEventListener("click", (event) => {
+    const pressed = (event.target as Element).closest<HTMLElement>("[data-x]");
+    if (!pressed) return;
+    const name = pressed.dataset.x!;
+    actions[name]();
+    if (name !== "mark") body.querySelector<HTMLElement>("[data-x=stop],[data-x=again],[data-x=go]")?.focus({ preventScroll: true });
+  });
+
+  idle();
+  register(stage, {
+    demo: async (alive: Alive) => {
+      go();
+      await sleep(2400);
+      if (!alive()) return;
+      mark();
+      await sleep(1900);
+      if (alive()) stop();
+    },
+    // A recording the page started for itself must not keep running after it stops.
+    off: () => {
+      if (body.querySelector("[data-x=stop]")) idle();
+    },
+  });
+</script>

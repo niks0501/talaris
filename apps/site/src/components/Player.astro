@@ -1,0 +1,24 @@
+---
+// The app's own player, with a pin for each scene. It plays the page.
+import { bars } from "../lib/voice";
+import Icon from "./Icon.astro";
+
+const { names } = Astro.props as { names: string[] };
+const wave = bars(40, 90, 4, 16, 14);
+---
+
+<div class="player glass needs-js" data-player role="group" aria-label="Play this page">
+  <button type="button" class="round" data-tour aria-label="Play this page"><Icon name="play" /></button>
+  <div class="seek">
+    <svg viewBox="0 0 360 32" preserveAspectRatio="none" aria-hidden="true"><path d={wave} /></svg>
+    <svg class="done" viewBox="0 0 360 32" preserveAspectRatio="none" aria-hidden="true"><path d={wave} /></svg>
+    {
+      names.map((name, i) => (
+        <button type="button" class="pin" data-pin={i} style={`left: ${(i / (names.length - 1)) * 100}%`} aria-label={`${i + 1}. ${name}`} title={name}>
+          {i + 1}
+        </button>
+      ))
+    }
+  </div>
+  <span class="where">{names[0]}</span>
+</div>

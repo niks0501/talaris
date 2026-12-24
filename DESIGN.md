@@ -77,6 +77,8 @@ glass:
   blur-sheet: 9px
   blur-control: 4px
   blur-frost: 14px
+  blur-lens: 1px
+  lens-tint: 17%
   saturation: 1.5
   bend: 46px
   rim: 26px
@@ -169,6 +171,23 @@ motion:
   arrive:
     duration: 440ms
     timingFunction: cubic-bezier(0.3, 1.35, 0.5, 1)
+  sweep:
+    duration: 2400ms
+    timingFunction: cubic-bezier(0.25, 1, 0.5, 1)
+website:
+  display-face: '"Segoe UI Variable Display", var(--font)'
+  type:
+    launch: 700 clamp(44px, min(11vw, 12.6vh), 128px)/0.98
+    chapter: 700 clamp(34px, min(6.2vw, 9vh), 72px)/1.04
+    beside: 700 clamp(34px, min(5.6vw, 9vh), 62px)/1.04
+    spoken: 400 clamp(30px, 6vw, 64px)/1.3
+    band: 400 30px/40px
+    numeral: 700 clamp(150px, min(32vw, 30vh), 320px)/0.8
+  wash:
+    wing: 24%
+    speaker-1: 30%
+    speaker-2: 16%
+  scene-tone: 26%
 components:
   button:
     textColor: "{colors.light.text}"
@@ -423,10 +442,32 @@ Glass moves like something with weight: it settles, once. Motion explains where 
 
 Every component defines rest, hover, pressed, focus, disabled and reduced states. Focus is a 2px outline in the selected colour, 2px away. Targets are at least 32px in the panel and 28px in Review. Escape closes the top layer, and arrow keys move within menus.
 
+## Website
+
+The website is Talaris's first interview with a person. It uses the app's colours, type, glass and words, and adds only what a page at arm's length needs. Its rules are in `apps/site/src/styles/site.css`, which takes its values from the app's `tokens.css`; its icons and bent glass are the app's own.
+
+**Type.** `launch` is 700, clamp(44px, 11% of the page width, 128px) at 0.98, once on the home page. `chapter` is 700, clamp(34px, 6.2% of the page width, 72px) at 1.04, once in each scene. Both use Segoe UI Variable Display and fall back to Segoe UI. A `chapter` that stands beside its demonstration takes `beside`, the same face up to 62px, so its sentences keep their lines. Three sizes belong to one piece each, in the same face: `spoken` is the line in the check demonstration, `band` is the words read under the glass, and `numeral` is the single large zero. Everything else uses the app's roles.
+
+**Light.** The top of a page is washed in the voice colours, as Review is. Each scene may carry one quiet tone of its own. A thin light at the page edge shows a state and nothing else: blue while a voice plays, red while recording, green for a moment after a lock.
+
+**Listening glass.** One capsule on the home page may sit over the voice and show text, because reading through sound is what it explains. Its rim is clear glass (`lens-tint`, `blur-lens`) that bends the bars; its middle is thick glass at tint 0.9 in light and 0.93 in dark, so the words keep their contrast. Nowhere else is text read on glass.
+
+**Motion.** `sweep` is 2400ms and is used once, for the tape to reach its word. The page plays itself only when the person presses Play, and any wheel, touch, Escape or press stops it. With less motion the tape rests on its word at once and Play jumps from scene to scene.
+
+**Logo.** In the top bar of each page, and once at 120px in the last scene of the home page.
+
+**Docs.** A contents list on the left, a 600px reading column, and On this page on the right. The contents list is allowed here because a manual is looked up, not read. Search is the first control and answers to `/`.
+
+**Claims.** A page says only what the released app does. A part that is not in the released app says Not yet available, with the dashed circle and the warn colour, beside the words and never in a footnote. The home page's claims list marks each row Checked or Not yet in the same way.
+
+One filled button on each page: Get Talaris.
+
+**Website components.** Top bar (brand, a glass capsule of links, Get Talaris), voice tape (a slider under the listening glass), record demonstration, check demonstration, fieldwork tiles, theme demonstration, proof pack sheet, claims list, page player with one pin for each scene, and the not-found page. Each shows its resting state without scripts, and every demonstration says what is made up or only a picture.
+
 ## Do's and Don'ts
 
 - Do keep one filled button per page. Don't use orange for decoration.
-- Do let the wallpaper through. Don't add a header bar, a frame, a sidebar or a card around a card.
+- Do let the wallpaper through. Don't add a header bar, a frame, a sidebar on the app's screens, or a card around a card.
 - Do put status beside the thing it describes. Don't add a separate queue, activity or refresh area.
 - Do let settings apply at once and follow Windows. Don't add a setting for something Windows already decides.
 - Do test both themes, both reduced settings, 200% scaling and keyboard only. Don't approve a screen from one screenshot.

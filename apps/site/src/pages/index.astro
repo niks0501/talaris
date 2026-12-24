@@ -1,0 +1,143 @@
+---
+import logoLight from "../../../../assets/brand/talaris-logo.svg?url";
+import logoDark from "../../../../assets/brand/talaris-logo-dark.svg?url";
+import Claims from "../components/Claims.astro";
+import Icon from "../components/Icon.astro";
+import Player from "../components/Player.astro";
+import ProofPack from "../components/ProofPack.astro";
+import RecordDemo from "../components/RecordDemo.astro";
+import RuleDemo from "../components/RuleDemo.astro";
+import Tape from "../components/Tape.astro";
+import ThemeDemo from "../components/ThemeDemo.astro";
+import Page from "../layouts/Page.astro";
+import { bars } from "../lib/voice";
+import { headlines, href, settings } from "../settings";
+
+const [start, marked] = headlines[settings.headline];
+const scenes = ["Listen", "Record", "Check", "Fieldwork", "Themes", "Defend", "Private", "Proof", "Get it"];
+const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
+---
+
+<Page title="Talaris" description="Talaris records your interview, turns it into text on your own PC, and has you play every quote before you lock it." home>
+  <div class="wash" aria-hidden="true"></div>
+
+  <section class="scene hero" data-scene="Listen" aria-labelledby="h0">
+    <h1 id="h0">{start} <span class="mark">{marked}</span></h1>
+    <p class="say">Talaris records your interview, turns it into text on your own PC, and has you play every quote before you lock it.</p>
+    <Tape />
+    <div class="acts">
+      <button type="button" class="btn big needs-js" data-hear><Icon name="play" /><span>Hear this line</span></button>
+      <a class="link" href={href("docs/start/")}>Read the docs</a>
+    </div>
+    <p class="under" data-under aria-live="polite">Practice interview, read by a computer voice.</p>
+  </section>
+
+  <section class="scene" data-scene="Record" aria-labelledby="h1">
+    <div class="duo">
+      <div>
+        <h2 id="h1">Press once.<br />Then just listen.</h2>
+        <p class="say">One red button records the interview. A small bar stays beside your notes, and one key marks what you will want later.</p>
+        <a class="link" href={href("docs/record/")}>How recording works</a>
+      </div>
+      <RecordDemo />
+    </div>
+  </section>
+
+  <section class="scene" data-scene="Check" aria-labelledby="h2">
+    <h2 id="h2">You can’t lock what you haven’t played.</h2>
+    <p class="say">Speech tools can be wrong and still read well. So Talaris asks for the sound before it lets you lock the words. Try it.</p>
+    <RuleDemo />
+  </section>
+
+  <section class="scene" data-scene="Fieldwork" aria-labelledby="h3">
+    <h2 id="h3">Made for the way interviews really sound.</h2>
+    <div class="grid2">
+      <div class="tile">
+        <div><h3>Five voice notes. One interview.</h3><p>Notes from a chat join in the order they were sent.</p></div>
+        <div class="notes" aria-hidden="true">
+          {
+            notes.map((length, i) => (
+              <div>
+                <Icon name="mic" />
+                <svg class="mini" viewBox="0 0 200 16" preserveAspectRatio="none"><path class={i === 2 ? "v0" : "v1"} d={bars(i * 41, 40, 5, 8, 6.4)} /></svg>
+                <span class="num">{length}</span>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+      <div class="tile">
+        <div><h3>Taglish stays Taglish.</h3><p>What people say is written down in the words they used. It is never translated.</p></div>
+        <p class="said"><span lang="fil">“Mas okay kasi pag gabi,</span> <span class="en" lang="en">I can finally focus.</span>”</p>
+      </div>
+      <div class="tile">
+        <div><h3>It learns your words once.</h3><p>Give it the names and places of your thesis. It listens for them in every interview.</p></div>
+        <div class="chips">
+          {["jeepney", "Brgy. San Roque", "GCash", "sari-sari store", "commute time"].map((word) => <span class="chip">{word}</span>)}
+        </div>
+      </div>
+      <div class="tile">
+        <div><h3>Practice before it counts.</h3><p>A made-up interview has one wrong word in it. Finding it takes two minutes.</p></div>
+        <div class="two">
+          <div><span>It closes at <b>fine</b>.</span><small class="quiet">What you read</small></div>
+          <div><span>It closes at <b>five</b>.</span><small class="quiet">What you hear</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" data-scene="Themes" aria-labelledby="h4">
+    <h2 id="h4">Your quotes line up into a chapter.</h2>
+    <p class="say">Every locked quote falls into a row by theme and a column by person. Press a quote, then press where it should go.</p>
+    <ThemeDemo />
+  </section>
+
+  <section class="scene" data-scene="Defend" aria-labelledby="h5">
+    <div class="duo">
+      <div>
+        <h2 id="h5">When the panel asks,<br />press play.</h2>
+        <p class="say">Save a folder with your table and one short clip for each quote. Names you hide are silent in the clips.</p>
+        <a class="link" href={href("docs/proof/")}>What is in the proof pack</a>
+      </div>
+      <ProofPack />
+    </div>
+  </section>
+
+  <section class="scene zero" data-scene="Private" aria-labelledby="h6">
+    <p class="n num" aria-hidden="true">0</p>
+    <div class="flat" aria-hidden="true"></div>
+    <h2 id="h6">Zero internet connections.</h2>
+    <p class="say">Listening, writing and checking all happen on your PC. Talaris has no account, and nothing in it reports back.</p>
+    <div class="trio">
+      <div><Icon name="folder" /><b>Your files</b><p>Interviews are ordinary files in a folder you can open, copy and delete.</p></div>
+      <div><Icon name="mic" /><b>Your microphone</b><p>It is on only while you record or test it.</p></div>
+      <div><Icon name="copy" /><b>Your choice</b><p>Text leaves only when you save it, copy it or paste it somewhere.</p></div>
+    </div>
+    <p class="acts"><a class="link" href={href("privacy/")}>Read the privacy policy</a></p>
+  </section>
+
+  <section class="scene" data-scene="Proof" aria-labelledby="h7">
+    <h2 id="h7">This page follows the same rule.</h2>
+    <p class="say">Every claim is locked only after we checked it in the app. What is not ready says so.</p>
+    <Claims />
+  </section>
+
+  <section class="scene end" data-scene="Get it" aria-labelledby="h8">
+    <picture><source srcset={logoDark} media="(prefers-color-scheme: dark)" /><img class="mk" src={logoLight} alt="" width="120" height="90" loading="lazy" /></picture>
+    <h2 id="h8">Ready when your next interview is.</h2>
+    <p class="acts">
+      <a class="btn big" href={href("get/")}>{settings.released ? "Get Talaris" : "See when you can get it"}</a>
+      <a class="link" href={href("docs/start/")}>Start with the docs</a>
+    </p>
+  </section>
+
+  <Player slot="after" names={scenes} />
+
+  <script>
+    // The order matters: each demonstration registers with its scene before the tour reads them.
+    import { mountTape } from "../lib/tape";
+    import { mountTour } from "../lib/tour";
+    mountTape();
+    mountTour();
+  </script>
+</Page>

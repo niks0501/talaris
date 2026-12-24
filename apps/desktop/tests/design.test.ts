@@ -9,7 +9,9 @@ type Tree = { [key: string]: string & Tree };
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const tokensCss = read("../src/tokens.css");
-const componentsCss = read("../src/components.css").replace(/\/\*[\s\S]*?\*\//g, "");
+const rules = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "");
+const componentsCss = rules("../src/components.css");
+const siteCss = rules("../../site/src/styles/site.css");
 
 // The front matter is nested maps of scalars, so indentation is all there is to parse.
 function frontMatter(markdown: string): Tree {
@@ -127,20 +129,70 @@ test("a sheet bends by DESIGN.md's rim, and over text by half the rim width", ()
   assert.deepEqual(lensShape({ ...sheet, overText: true }), { rim, bend: rim / 2 });
 });
 
+// A value typed into a stylesheet, where DESIGN.md gives a token.
+function literals(css: string): string[] {
+  const declarations = [...css.matchAll(/(?<=[{;]\s*)([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)];
+  return declarations
+    .filter(([, property, value]) => {
+      if (/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch|oklab)\(|(?<![\w-])(white|black)(?![\w-])/i.test(value)) return true;
+      if (/blur\(\s*[\d.]/.test(value)) return true;
+      if (property === "box-shadow") return !/^(none|var\(--shadow-[\w-]+\))$/.test(value.trim());
+      if (property === "font" || property === "font-size") return !/^(inherit|var\(--type-[\w-]+\))$/.test(value.trim());
+      return false;
+    })
+    .map(([, property, value]) => `${property}: ${value.trim()}`);
+}
+
 test("components.css takes every colour, shadow, blur and type size from the tokens", () => {
-  const declarations = [...componentsCss.matchAll(/(?<=[{;]\s*)([\w-]+)\s*:\s*([^;{}]+)(?=;)/g)];
-  assert.ok(declarations.length > 500, "the stylesheet was read");
-  const literal = declarations.filter(([, property, value]) => {
-    if (/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch|oklab)\(|(?<![\w-])(white|black)(?![\w-])/i.test(value)) return true;
-    if (/blur\(\s*[\d.]/.test(value)) return true;
-    if (property === "box-shadow") return !/^(none|var\(--shadow-[\w-]+\))$/.test(value.trim());
-    if (property === "font" || property === "font-size") return !/^(inherit|var\(--type-[\w-]+\))$/.test(value.trim());
-    return false;
-  });
-  assert.deepEqual(
-    literal.map(([, property, value]) => `${property}: ${value}`),
-    [],
-  );
+  assert.ok(componentsCss.length > 10_000, "the stylesheet was read");
+  assert.deepEqual(literals(componentsCss), []);
+});
+
+// DESIGN.md, Website: the site adds nothing to the app's colours, shadows, blurs or type.
+test("the website's stylesheet takes every colour, shadow, blur and type size from the tokens", () => {
+  assert.ok(siteCss.length > 5_000, "the stylesheet was read");
+  assert.deepEqual(literals(siteCss), []);
+});
+
+// DESIGN.md, website: front matter.
+test("the website's type, light and lens tokens are the ones DESIGN.md states", () => {
+  const website = design.website;
+  assert.equal(token("display-face"), website["display-face"]);
+  for (const [name, type] of Object.entries(website.type)) assert.equal(token(`type-${name}`), `${type} var(--display-face)`, name);
+  for (const [name, share] of Object.entries(website.wash)) assert.equal(token(`wash-${name}`), share, name);
+  assert.equal(token("scene-tone"), website["scene-tone"]);
+  assert.equal(token("lens-tint"), design.glass["lens-tint"]);
+  assert.equal(token("blur-lens"), design.glass["blur-lens"]);
+});
+
+// DESIGN.md, Website: words stay readable on the page, on its light and on the listening glass.
+test("website text keeps 4.5 to 1 on the page, its light and its thick glass", () => {
+  const failures: string[] = [];
+  for (const theme of ["light", "dark"] as const) {
+    const colour = (name: string) => rgba(design.colors[theme][name === "wing" ? "canvas" : name]);
+    const canvas = colour("canvas");
+    const wing = rgba(design.colors.brand[theme === "light" ? "orange" : "orange-dark"]);
+    const lit = (source: Rgba, share: string) => over([source[0], source[1], source[2], parseFloat(share) / 100], canvas);
+    const [r, g, b] = colour("glass");
+    const surfaces: [string, Rgba][] = [
+      ["canvas", canvas],
+      ["wash of wing", lit(wing, design.website.wash.wing)],
+      ["wash of speaker-1", lit(colour("speaker-1"), design.website.wash["speaker-1"])],
+      ["wash of speaker-2", lit(colour("speaker-2"), design.website.wash["speaker-2"])],
+      // Behind the listening glass lie the bars, in a speaker colour.
+      ["listening glass", over([r, g, b, Number(design.glass[`tint-thick-${theme}`])], colour("speaker-1"))],
+      ...["record", "speaker-1", "speaker-2"].map(
+        (name): [string, Rgba] => [`scene tone of ${name}`, lit(colour(name), design.website["scene-tone"])],
+      ),
+    ];
+    for (const [surface, ground] of surfaces) {
+      for (const text of ["text", "text-secondary"]) {
+        const ratio = contrast(colour(text), ground);
+        if (ratio < 4.5) failures.push(`${theme} ${text} on ${surface}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
 });
 
 test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {

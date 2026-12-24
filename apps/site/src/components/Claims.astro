@@ -1,0 +1,29 @@
+---
+import { claims } from "../claims";
+import { href } from "../settings";
+import Icon from "./Icon.astro";
+---
+
+<ul class="claims">
+  {
+    claims.map((claim) => {
+      const checked = claim.state === "checked";
+      return (
+        <li>
+          <span class={`st ${checked ? "ok" : "warn"}`}>
+            <Icon name={checked ? "circle-check" : "circle-dashed"} />
+            {checked ? "Checked" : "Not yet"}
+          </span>
+          <span class:list={[{ odd: !checked }]}>{claim.text}</span>
+          {claim.docs ? (
+            <a href={href(`docs/${claim.docs}/`)} aria-label={`${checked ? "See how" : "Read more"}: ${claim.text}`}>
+              {checked ? "See how" : "Read more"}
+            </a>
+          ) : (
+            <span class="planned quiet">Planned</span>
+          )}
+        </li>
+      );
+    })
+  }
+</ul>
