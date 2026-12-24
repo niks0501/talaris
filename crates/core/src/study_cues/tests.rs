@@ -424,3 +424,23 @@ fn a_mark_context_stays_in_its_voice_note() {
 
     assert_eq!((context.start_ms, context.end_ms), (21_000, 29_000));
 }
+
+#[test]
+fn a_sound_that_cannot_be_read_in_full_verifies_nothing() {
+    let (tmp, _, late) = lecture();
+    let dir = tmp.path();
+    include(dir, &late, CueKind::Revisit).unwrap();
+    // The header still promises the whole lecture; the samples stop early.
+    let file = fs::File::options()
+        .write(true)
+        .open(dir.join(AUDIO_FILE))
+        .unwrap();
+    file.set_len(1_000).unwrap();
+    drop(file);
+
+    assert!(listening(dir, &Review::load(dir).unwrap(), 4, 7).is_err());
+    assert!(include(dir, &late, CueKind::ExamHint).is_err());
+    let cues = list(dir).unwrap();
+    assert_eq!(cues.len(), 1);
+    assert!(!cues[0].current);
+}

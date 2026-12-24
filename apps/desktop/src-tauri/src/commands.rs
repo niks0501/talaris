@@ -2877,13 +2877,16 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     }
     // Only an unchanged passage earns Study cues' record, and failing to keep it
     // must not lose the listen.
-    let study_unsaved = play
-        .listened
-        .filter(|heard| {
-            talaris_core::study_cues::listening(&dir, &review, play.first, play.last)
-                .is_ok_and(|now| now == *heard)
-        })
-        .is_some_and(|heard| talaris_core::study_cues::note_replay(&dir, heard).is_err());
+    // Sound that could not be read in full, before or after, counts as unsaved.
+    let study_unsaved = match (
+        play.listened,
+        talaris_core::study_cues::listening(&dir, &review, play.first, play.last),
+    ) {
+        (Some(heard), Ok(now)) => {
+            now == heard && talaris_core::study_cues::note_replay(&dir, heard).is_err()
+        }
+        _ => true,
+    };
     *state.heard_at.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((play.job_id.clone(), play.first, play.last, Instant::now()));
     state.emit_job_changed(app, &play.job_id);

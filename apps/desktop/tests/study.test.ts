@@ -2,8 +2,15 @@
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openChoice, studyJudgement, studyTarget } from "../src/check-quotes.ts";
-import { renderStudyList, renderStudyPreview, renderWaitingMarks, type StudyUiState } from "../src/study-view.ts";
+import { choiceRange, openChoice, studyJudgement, studyTarget } from "../src/check-quotes.ts";
+import { secondListenWindowForTurn } from "../src/review-view.ts";
+import {
+  renderStudyList,
+  renderStudyPreview,
+  renderWaitingMarks,
+  studyDoneHint,
+  type StudyUiState,
+} from "../src/study-view.ts";
 import type { JobDetailDto, StudyDto, TurnDto } from "../src/types.ts";
 
 const turn: TurnDto = {
@@ -211,6 +218,36 @@ test("a second listen waits only on the words of the passage in hand", () => {
   assert.equal(openChoice(listened, 0, { first: 0, last: 1 }), null);
   assert.notEqual(openChoice(listened, 0, { first: 2, last: 3 }), null);
   assert.notEqual(openChoice(listened, 0), null);
+});
+
+// Two turns joined by a speaker edit keep a second listen each.
+test("Study cues takes the second listen inside the passage in hand", () => {
+  const window = (id: string, word: number) => ({
+    id,
+    status: "done",
+    outcome: "diff",
+    decision: "none",
+    turn_indices: [0],
+    diffs: [{ same: false, first_word_index: word }],
+  });
+  const joined = {
+    ...detail(true),
+    highlights: [],
+    second_listen: { windows: [window("early", 0), window("late", 3)] },
+  } as unknown as JobDetailDto;
+  const selected = { first: 2, last: 3 };
+
+  const study = choiceRange(joined, 0, true, selected);
+  assert.equal(secondListenWindowForTurn(joined, 0, study)?.id, "late");
+  assert.equal(openChoice(joined, 0, study)?.id, "late");
+  // Ordinary Review still takes the first one waiting on the line.
+  assert.equal(secondListenWindowForTurn(joined, 0, choiceRange(joined, 0, false, selected))?.id, "early");
+});
+
+test("words crossing a quote are not told to press Q", () => {
+  const crossing = studyTarget(detail(true), 0, null, { first: 2, last: 3 })!;
+  assert.equal(studyJudgement(detail(true), crossing), "done");
+  assert.equal(studyDoneHint(crossing), "These words cross a quote. Select the whole quote first.");
 });
 
 test("a selection that is not exactly one quote adds nothing", () => {

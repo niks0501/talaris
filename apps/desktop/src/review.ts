@@ -43,7 +43,7 @@ import {
   renderReviewHtml,
   studyMasks,
 } from "./review-view";
-import { STUDY_REFUSAL, type StudyUiState } from "./study-view";
+import { STUDY_REFUSAL, studyDoneHint, type StudyUiState } from "./study-view";
 import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
 import {
   autoScrollDelta,
@@ -824,7 +824,7 @@ async function playPassage(): Promise<void> {
     render();
     if (result.study_unsaved) {
       showError(
-        "Study cues could not save this replay. Check that the interview folder can be written, then play it again.",
+        "Study cues could not save this replay. Check that the interview folder can be read and written, then play it again.",
       );
     }
   } catch (e) {
@@ -918,7 +918,7 @@ async function soundsRight(): Promise<void> {
   const pairs = openPairs(detail, p);
   const may = target ? studyJudgement(detail, target) : null;
   if (may === "done" && pairs.length === 0) {
-    showHint(quote ? "Already locked." : "Already checked. Press Q to quote it.");
+    showHint(studyDoneHint(target!));
     return;
   }
   if (!target && pairs.length === 0 && (quote ? quote.checked : isSettled(detail, p.first, p.last))) {

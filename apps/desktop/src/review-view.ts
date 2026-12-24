@@ -60,6 +60,7 @@ import type {
   ExportFormat,
   FixDto,
   HighlightDto,
+  RangeDto,
   JobDetailDto,
   JobSummaryDto,
   StudyDto,

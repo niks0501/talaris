@@ -16,7 +16,9 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::audio::{VOICE_NOTES_FILE, load_voice_notes, samples_to_ms, wav_len};
+use crate::audio::{
+    VOICE_NOTES_FILE, load_voice_notes, ms_to_samples, read_samples, samples_to_ms, wav_len,
+};
 use crate::error::{Error, IoContext, Result};
 use crate::export::{clock, redact};
 use crate::fsutil::{is_link_or_reparse, read_json, sha256_file, write_json};
@@ -168,27 +170,18 @@ fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
 }
 
 /// Feeds the samples of `start_ms..end_ms` into `hash`: another recording can
-/// keep the size and modification time. An unreadable stretch adds nothing, so
-/// it matches no record of what was played.
-fn add_sound(hash: &mut Sha256, job_dir: &Path, start_ms: u64, end_ms: u64) {
-    let Ok(mut reader) = hound::WavReader::open(job_dir.join(AUDIO_FILE)) else {
-        return;
-    };
-    let spec = reader.spec();
-    let at = |ms: u64| ms * u64::from(spec.sample_rate) / 1000;
-    let Ok(start) = u32::try_from(at(start_ms)) else {
-        return;
-    };
-    if reader.seek(start).is_err() {
-        return;
-    }
-    let count = at(end_ms.saturating_sub(start_ms)) * u64::from(spec.channels);
-    for sample in reader.samples::<i16>().take(count as usize) {
-        let Ok(sample) = sample else {
-            return;
-        };
+/// keep the size and modification time. A stretch read only in part is an error,
+/// so it never passes for the sound that was played.
+fn add_sound(hash: &mut Sha256, job_dir: &Path, start_ms: u64, end_ms: u64) -> Result<()> {
+    let samples = read_samples(
+        &job_dir.join(AUDIO_FILE),
+        ms_to_samples(start_ms),
+        ms_to_samples(end_ms),
+    )?;
+    for sample in samples {
         hash.update(sample.to_le_bytes());
     }
+    Ok(())
 }
 
 struct Passage {
@@ -197,6 +190,8 @@ struct Passage {
     start_ms: u64,
     end_ms: u64,
     checked: bool,
+    /// False where the sound of the passage could not be read in full.
+    readable: bool,
     /// Who spoke, or which of two listens is right, is still open.
     disputed: bool,
     /// Hidden words already read as the mask.
@@ -256,12 +251,13 @@ impl Source {
             add(code.map_or("", String::as_str));
         }
         add(&format!("{:?}", audio_stamp(job_dir)));
-        add_sound(
+        let readable = add_sound(
             &mut hash,
             job_dir,
             words.first()?.start_ms,
             words.last()?.end_ms,
-        );
+        )
+        .is_ok();
         let revision = hex(hash);
         Some(Passage {
             first: highlight.first,
@@ -269,6 +265,7 @@ impl Source {
             start_ms: words.first()?.start_ms,
             end_ms: words.last()?.end_ms,
             checked: highlight.checked,
+            readable,
             disputed: words.iter().any(|w| w.speaker.is_none())
                 || self.undecided.iter().flat_map(|w| &w.diffs).any(|d| {
                     !d.same
@@ -298,7 +295,7 @@ fn listened(
     manifest: &Manifest,
     start_ms: u64,
     end_ms: u64,
-) -> Listened {
+) -> Result<Listened> {
     let mut hash = Sha256::new();
     let mut add = |part: &str| {
         hash.update(part.as_bytes());
@@ -320,12 +317,12 @@ fn listened(
             .get(speaker)
             .map_or("", String::as_str));
     }
-    add_sound(&mut hash, job_dir, start_ms, end_ms);
-    Listened {
+    add_sound(&mut hash, job_dir, start_ms, end_ms)?;
+    Ok(Listened {
         start_ms,
         end_ms,
         identity: hex(hash),
-    }
+    })
 }
 
 /// What a replay of `first..=last` plays, taken before the sound is read. The
@@ -338,14 +335,14 @@ pub fn listening(job_dir: &Path, review: &Review, first: usize, last: usize) -> 
         .ok_or_else(|| Error::Invalid("that passage is not in the transcript".into()))?;
     let start_ms = words.iter().map(|w| w.start_ms).min().unwrap_or_default();
     let end_ms = words.iter().map(|w| w.end_ms).max().unwrap_or_default();
-    Ok(listened(
+    listened(
         job_dir,
         &sha256_file(&job_dir.join(RAW_FILE))?,
         review,
         &Manifest::load(job_dir)?,
         start_ms,
         end_ms,
-    ))
+    )
 }
 
 /// Keeps a replay that ran to its end.
@@ -380,7 +377,7 @@ fn resolve(job_dir: &Path) -> Result<Vec<(Cue, Passage)>> {
 }
 
 fn is_current(cue: &Cue, passage: &Passage) -> bool {
-    passage.checked && !passage.disputed && cue.revision == passage.revision
+    passage.checked && passage.readable && !passage.disputed && cue.revision == passage.revision
 }
 
 /// Rows, lines and stamp from one resolution, so they cannot disagree.
@@ -414,13 +411,23 @@ pub fn read(job_dir: &Path, redactions: &[String]) -> Result<Listing> {
     Ok(out)
 }
 
-fn others(job_dir: &Path, highlight: &str) -> Result<Vec<Cue>> {
+/// Every other link whose quote still exists in this transcription. Found without
+/// reading any sound: whether a link is current is judged when the list is read.
+fn others(job_dir: &Path, cues: Vec<Cue>, highlight: &str) -> Result<Vec<Cue>> {
+    if cues.is_empty() {
+        return Ok(cues);
+    }
+    let review = Review::load(job_dir)?;
+    let raw_hash = sha256_file(&job_dir.join(RAW_FILE))?;
     // Links that no longer resolve are forgotten at the next write, not on read,
     // so taking a quote back and undoing it keeps its cue.
-    Ok(resolve(job_dir)?
+    Ok(cues
         .into_iter()
-        .map(|(cue, _)| cue)
-        .filter(|cue| cue.highlight != highlight)
+        .filter(|cue| {
+            cue.highlight != highlight
+                && cue.source == raw_hash
+                && review.highlight_by_id(&cue.highlight).is_some()
+        })
         .collect())
 }
 
@@ -455,12 +462,13 @@ pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
                 &source.manifest,
                 p.start_ms,
                 p.end_ms,
-            ) == *p
+            )
+            .is_ok_and(|now| now == *p)
     });
     if !heard {
         return Err(Error::Invalid("listen to this passage again first".into()));
     }
-    file.cues = others(job_dir, highlight)?;
+    file.cues = others(job_dir, std::mem::take(&mut file.cues), highlight)?;
     file.cues.push(Cue {
         list: CueList::Study,
         highlight: highlight.to_string(),
@@ -480,7 +488,7 @@ pub fn remove(job_dir: &Path, highlight: &str) -> Result<Option<Cue>> {
         .find(|cue| cue.highlight == highlight)
         .cloned();
     if removed.is_some() {
-        file.cues = others(job_dir, highlight)?;
+        file.cues = others(job_dir, std::mem::take(&mut file.cues), highlight)?;
         save(job_dir, &file)?;
     }
     Ok(removed)
@@ -490,7 +498,7 @@ pub fn remove(job_dir: &Path, highlight: &str) -> Result<Option<Cue>> {
 /// changed meanwhile stays held back.
 pub fn restore(job_dir: &Path, cue: Cue) -> Result<()> {
     let mut file = load(job_dir)?;
-    file.cues = others(job_dir, &cue.highlight)?;
+    file.cues = others(job_dir, std::mem::take(&mut file.cues), &cue.highlight)?;
     file.cues.push(cue);
     save(job_dir, &file)
 }

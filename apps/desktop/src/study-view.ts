@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { isSettled, resolveKeyMoments, studyTarget, turnNeedsSpeaker } from "./check-quotes.ts";
+import { isSettled, resolveKeyMoments, studyTarget, turnNeedsSpeaker, type StudyTarget } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, jobDisplayName } from "./panel-view.ts";
 import type {
@@ -39,6 +39,12 @@ export const STUDY_REFUSAL = {
   ambiguous: "Select the words you mean first. If two quotes have the same words, take one out in the transcript.",
   covered: "These words cross a quote. Select the whole quote first.",
 };
+
+/** Why Sounds right has nothing to do here; it offers Q only where Q works. */
+export function studyDoneHint({ quote, refusal }: StudyTarget): string {
+  if (quote) return "Already locked.";
+  return refusal ? STUDY_REFUSAL[refusal] : "Already checked. Press Q to quote it.";
+}
 
 export const CUE_LABEL: Record<CueKind, string> = {
   revisit: "Revisit",
