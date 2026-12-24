@@ -10,7 +10,8 @@
     "dev": "astro dev",
     "build": "astro check && astro build && pagefind --site dist",
     "preview": "astro preview",
-    "test": "npm run build && playwright test"
+    "test": "npm run build && playwright test",
+    "pictures": "npm run build && node scripts/pictures.ts"
   },
   "dependencies": {
     "astro": "7.5.3"

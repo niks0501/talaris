@@ -1,5 +1,7 @@
 /** The facts that change between releases and hosts. */
 export const settings = {
+  /** The public address, without a slash at the end. */
+  siteUrl: "https://talaris-app.vercel.app",
   /** The path the site is served under, with a slash at both ends. */
   base: "/",
   /** The headline saved with the approved plan: "defend", "heard" or "lock". */

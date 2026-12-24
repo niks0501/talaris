@@ -123,9 +123,11 @@ export function mountTape(): void {
   }).observe(band);
 
   say(BASE);
-  if (still()) {
-    at = REST;
-  } else {
+  const rest = still();
+  // A slider needs its value from the start. The first measure and the first frame of the sweep
+  // come later, and Firefox and WebKit can show the page before either.
+  put(rest ? REST : 0);
+  if (!rest) {
     const sweep = parseFloat(getComputedStyle(tape).getPropertyValue("--sweep")); // milliseconds
     const started = performance.now();
     const step = (now: number) => {

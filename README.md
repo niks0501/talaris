@@ -75,6 +75,21 @@ npm run dev
 (Edge on Windows). Search works in the built site (`npm run preview`), not in
 `npm run dev`.
 The sample voice is made by `apps/site/voice/make-voice.py`.
+The tab icons and the social picture are made by `npm run pictures`; run it after the
+logo or the top of the home page changes.
+
+### How a change reaches the live site
+
+The site is at <https://talaris-app.vercel.app>. Its address is `siteUrl` in
+`apps/site/src/settings.ts`.
+
+1. Open a pull request. If it touches the site, the **Website** check builds and tests
+   it, and Vercel makes a preview that only the project's owner can open.
+2. Merge it. Vercel builds `main` and puts it live once the **Website** check passes on
+   that commit. A failing check leaves the last good version up.
+
+A release needs no separate step: change the site's words or settings for it (the
+Get page follows `storeUrl`) in a pull request, and merge that when the release is out.
 
 ## Build
 
