@@ -78,7 +78,7 @@ fn is_unclear(review: &Review, index: usize) -> bool {
 
 /// Words that still read as Talaris's own My words replacement left them.
 /// Found by time, because a later edit elsewhere moves word indexes.
-fn replaced_by_talaris(review: &Review) -> BTreeSet<usize> {
+pub fn replaced_by_talaris(review: &Review) -> BTreeSet<usize> {
     let mut replaced = BTreeSet::new();
     for found in review
         .applied_word_matches

@@ -227,6 +227,8 @@ export interface WordDto {
   hidden: boolean;
   unclear: boolean;
   fixed: boolean;
+  /** Still reads as Talaris's own My words swap left it. */
+  swapped_by_talaris: boolean;
 }
 
 export interface KeyMomentDto {

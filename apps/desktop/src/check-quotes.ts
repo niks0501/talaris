@@ -188,6 +188,7 @@ export function turnWords(detail: JobDetailDto, turn: TurnDto): WordDto[] {
     hidden: false,
     unclear: false,
     fixed: false,
+    swapped_by_talaris: false,
   }));
 }
 
