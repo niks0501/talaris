@@ -960,6 +960,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     return `${renderStudyList(ui.study, study, d, turn, turn ? turnHtml(turn) : "", {
       secondListenOpen: Boolean(turn && openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0),
       fixing: ui.fixTurnIndex != null,
+      hinted: Boolean(ui.hint),
       selectedWordRange: ui.selectedWordRange,
     })}`;
   }

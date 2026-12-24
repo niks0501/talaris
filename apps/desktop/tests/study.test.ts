@@ -170,6 +170,13 @@ test("words that cross a quote ask for the whole quote, and unquoted words ask f
 
   assert.match(note(detail(true)), /cross a quote/);
   assert.match(note({ ...detail(true), highlights: [] }), /quote it with Q/);
+  // While the passage shows its own hint, the line under it would repeat it.
+  const hinted = renderStudyList(ui, study, detail(true), turn, "", {
+    ...options,
+    hinted: true,
+    selectedWordRange: { first: 2, last: 3 },
+  });
+  assert.doesNotMatch(hinted, /study-note">These words/);
 });
 
 test("Sounds right in Study cues locks only its own quote", () => {

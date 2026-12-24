@@ -3014,7 +3014,11 @@ root.addEventListener("mouseup", (ev) => {
   const clamped = clampSelectionToSameSpeaker(ui.detail, anchor, focusWord);
   if (clamped) {
     ui.selectedWordRange = clamped;
-    if (ui.study) ui.study.highlightId = null;
+    if (ui.study) {
+      ui.study.highlightId = null;
+      // A hint about the words picked before would describe the wrong ones.
+      ui.hint = undefined;
+    }
     const hitTurn = ui.detail.turns.find(
       (t) => clamped.first >= t.first_word && clamped.first <= t.last_word,
     );

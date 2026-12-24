@@ -153,13 +153,15 @@ function renderChoice(
   detail: JobDetailDto,
   turn: TurnDto,
   secondListenOpen: boolean,
+  hinted: boolean,
 ): string {
   if (study.error) return "";
   const target = studyTarget(detail, turn.index, ui.highlightId, ui.selectedWordRange)!;
   const highlight = target.quote;
   const locked = Boolean(highlight?.checked);
   const cue = study.cues.find((c) => c.highlight === highlight?.id);
-  const note = (text: string) => `<p class="study-note">${escapeHtml(text)}</p>`;
+  // The passage's hint answers the last key, often in these same words.
+  const note = (text: string) => (hinted ? "" : `<p class="study-note">${escapeHtml(text)}</p>`);
 
   if (!detail.has_audio) return note("Find the sound file before adding a passage.");
   if (turnNeedsSpeaker(turn)) return note("Check who is speaking first.");
@@ -194,6 +196,7 @@ export function renderStudyList(
   options: {
     secondListenOpen: boolean;
     fixing: boolean;
+    hinted?: boolean;
     selectedWordRange?: { first: number; last: number } | null;
   },
 ): string {
@@ -237,6 +240,7 @@ export function renderStudyList(
         detail,
         turn,
         options.secondListenOpen,
+        Boolean(options.hinted),
       )}`
     : `<p class="study-note">This transcript has no words yet.</p>`;
   const preview =
