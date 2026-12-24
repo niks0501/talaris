@@ -73,10 +73,10 @@ function baseDetail(secondListen: JobDetailDto["second_listen"]): JobDetailDto {
     has_raw_transcript: true,
     marks: [{ offset_ms: 3_000, created_unix_ms: 1 }],
     words: [
-      { index: 0, text: "Minsan", start_ms: 1_000, end_ms: 1_400, speaker: "S1", p: 0.9, hidden: false, unclear: false, fixed: false },
-      { index: 1, text: "nakakapagod", start_ms: 1_400, end_ms: 2_000, speaker: "S1", p: 0.3, hidden: false, unclear: true, fixed: false },
-      { index: 2, text: "kasi", start_ms: 2_000, end_ms: 2_400, speaker: "S1", p: 0.9, hidden: false, unclear: false, fixed: false },
-      { index: 3, text: "orders", start_ms: 2_400, end_ms: 2_900, speaker: "S1", p: 0.9, hidden: false, unclear: false, fixed: false },
+      { index: 0, text: "Minsan", start_ms: 1_000, end_ms: 1_400, speaker: "S1", p: 0.9, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 1, text: "nakakapagod", start_ms: 1_400, end_ms: 2_000, speaker: "S1", p: 0.3, hidden: false, unclear: true, fixed: false, swapped_by_talaris: false },
+      { index: 2, text: "kasi", start_ms: 2_000, end_ms: 2_400, speaker: "S1", p: 0.9, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 3, text: "orders", start_ms: 2_400, end_ms: 2_900, speaker: "S1", p: 0.9, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
     ],
     key_moments: [{ turn_index: 0, first_word: 0, last_word: 3, time_ms: 3_000, source: "marked", locked: false }],
     turns: [

@@ -141,6 +141,8 @@ pub struct WordDto {
     pub hidden: bool,
     pub unclear: bool,
     pub fixed: bool,
+    /// Still reads as Talaris's own My words swap left it.
+    pub swapped_by_talaris: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1480,6 +1482,7 @@ fn build_job_detail_with_words(
             }
         }
         let masked_words = review.masked_words();
+        let swapped = talaris_core::chapter_note::replaced_by_talaris(&review);
         for (idx, w) in review.words.iter().enumerate() {
             let unclear = is_inaudible_word(&w.text)
                 || w.p.is_some_and(|prob| prob < DEFAULT_UNCLEAR_THRESHOLD);
@@ -1495,6 +1498,7 @@ fn build_job_detail_with_words(
                 hidden: hidden_set.contains(&idx),
                 unclear,
                 fixed: fixed_set.contains(&idx),
+                swapped_by_talaris: swapped.contains(&idx),
             });
         }
         let moments = key_moments(&review, &marks, DEFAULT_UNCLEAR_THRESHOLD);
@@ -3655,6 +3659,58 @@ mod tests {
         let snap = stop_recording_inner(&state, None).unwrap();
         assert!(!snap.recording.active);
         assert!(snap.recording.saved_banner.is_none());
+    }
+
+    /// Intent: TALA-59, the finish card counts only the student's corrections,
+    /// so the job detail says which fixed words Talaris swapped on its own.
+    #[test]
+    fn build_job_detail_marks_the_words_talaris_swapped_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let job_dir = tmp.path().join("job-swap");
+        fs::create_dir_all(&job_dir).unwrap();
+        Manifest::create(&job_dir, "INT-SWAP").unwrap();
+        fs::write(job_dir.join(RAW_FILE), b"{}").unwrap();
+
+        let mut review = Review {
+            words: "sa ji kash kami"
+                .split(' ')
+                .zip(0u64..)
+                .map(|(text, i)| talaris_core::transcript::Word {
+                    text: text.into(),
+                    start_ms: i * 400,
+                    end_ms: i * 400 + 350,
+                    segment: 0,
+                    speaker: Some("S1".into()),
+                    p: Some(0.95),
+                    speaker_source: None,
+                    speaker_unsure: false,
+                })
+                .collect(),
+            ..Review::default()
+        };
+        review
+            .apply_auto_word_matches(&[talaris_core::my_words::MyWordEntry {
+                text: "GCash".into(),
+                hidden: false,
+            }])
+            .unwrap();
+        review.replace_words(2, 2, "kaming").unwrap();
+        review.save(&job_dir).unwrap();
+
+        let detail = build_job_detail(tmp.path(), "job-swap").unwrap();
+        let marks: Vec<_> = detail
+            .words
+            .iter()
+            .map(|w| (w.text.as_str(), w.fixed, w.swapped_by_talaris))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("sa", false, false),
+                ("GCash", true, true),
+                ("kaming", true, false),
+            ]
+        );
     }
 
     /// Intent: build_job_detail returns masked turn and quote text and keeps

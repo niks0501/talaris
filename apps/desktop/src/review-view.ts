@@ -923,7 +923,7 @@ function renderFinishCard(
   // Each word once, however many quotes or fixes reach it.
   const quoted = (d.words ?? []).filter((w) => quotes.some((h) => w.index >= h.first && w.index <= h.last));
   const unclear = quoted.filter((w) => w.text.includes("[unclear]")).length;
-  const fixed = quoted.filter((w) => w.fixed && !w.text.includes("[unclear]")).length;
+  const fixed = quoted.filter((w) => w.fixed && !w.swapped_by_talaris && !w.text.includes("[unclear]")).length;
 
   const heading =
     quotes.length === 0

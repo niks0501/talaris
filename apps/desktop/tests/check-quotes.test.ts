@@ -100,14 +100,14 @@ function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
     has_raw_transcript: true,
     marks: [{ offset_ms: 12_000, created_unix_ms: 12_000 }],
     words: [
-      { index: 0, text: "How", start_ms: 0, end_ms: 500, speaker: "Interviewer", p: 0.99, hidden: false, unclear: false, fixed: false },
-      { index: 1, text: "long?", start_ms: 500, end_ms: 1_000, speaker: "Interviewer", p: 0.98, hidden: false, unclear: false, fixed: false },
-      { index: 2, text: "About", start_ms: 10_000, end_ms: 10_400, speaker: "Participant 1", p: 0.95, hidden: false, unclear: false, fixed: false },
-      { index: 3, text: "top", start_ms: 10_400, end_ms: 10_800, speaker: "Participant 1", p: 0.32, hidden: false, unclear: true, fixed: false },
-      { index: 4, text: "us", start_ms: 10_800, end_ms: 11_200, speaker: "Participant 1", p: 0.28, hidden: false, unclear: true, fixed: false },
-      { index: 5, text: "hours.", start_ms: 11_200, end_ms: 12_000, speaker: "Participant 1", p: 0.92, hidden: false, unclear: false, fixed: false },
-      { index: 6, text: "Yes", start_ms: 12_500, end_ms: 13_000, speaker: null, p: 0.9, hidden: false, unclear: false, fixed: false },
-      { index: 7, text: "really.", start_ms: 13_000, end_ms: 13_800, speaker: null, p: 0.89, hidden: false, unclear: false, fixed: false },
+      { index: 0, text: "How", start_ms: 0, end_ms: 500, speaker: "Interviewer", p: 0.99, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 1, text: "long?", start_ms: 500, end_ms: 1_000, speaker: "Interviewer", p: 0.98, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 2, text: "About", start_ms: 10_000, end_ms: 10_400, speaker: "Participant 1", p: 0.95, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 3, text: "top", start_ms: 10_400, end_ms: 10_800, speaker: "Participant 1", p: 0.32, hidden: false, unclear: true, fixed: false, swapped_by_talaris: false },
+      { index: 4, text: "us", start_ms: 10_800, end_ms: 11_200, speaker: "Participant 1", p: 0.28, hidden: false, unclear: true, fixed: false, swapped_by_talaris: false },
+      { index: 5, text: "hours.", start_ms: 11_200, end_ms: 12_000, speaker: "Participant 1", p: 0.92, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 6, text: "Yes", start_ms: 12_500, end_ms: 13_000, speaker: null, p: 0.9, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
+      { index: 7, text: "really.", start_ms: 13_000, end_ms: 13_800, speaker: null, p: 0.89, hidden: false, unclear: false, fixed: false, swapped_by_talaris: false },
     ],
     key_moments: [
       { turn_index: 1, first_word: 2, last_word: 5, time_ms: 12_000, source: "marked", locked: false },
@@ -343,6 +343,11 @@ test("The finish card counts quotes and corrected words and offers the next inte
   const both = [{ ...locked, first: 2, last: 4 }, { ...locked, index: 1, id: "q-2", first: 3, last: 5 }];
   const counted = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, words: marked, highlights: both } }));
   assert.match(counted, /You corrected 1 word\. 1 word stays as \[unclear\]\./);
+
+  // Talaris's own My words swap is marked as fixed, but the student did not make it.
+  const swap = words.map((w) => (w.index === 5 ? { ...w, fixed: true, swapped_by_talaris: true } : w));
+  const own = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, words: swap } }));
+  assert.match(own, /You corrected 1 word\./);
 
   const nothing = renderReviewHtml(snapshot, makeUi({ detail: makeDetail({ highlights: [], queue: [] }) }));
   assert.match(nothing, /Nothing left to check/);
