@@ -3051,7 +3051,7 @@ button.rev-word {
   font: inherit;
   letter-spacing: inherit;
   cursor: pointer;
-  outline: 1px solid var(--line);
+  outline: 1px solid color-mix(in srgb, var(--selected) 55%, transparent);
   outline-offset: 1px;
 }
 

@@ -782,7 +782,6 @@ function renderMarginCard(
 
   const actionsHtml = hl
     ? `<div class="rev-margin-actions">
-        ${hideBtn}
         ${isLocked ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>` : ""}
         ${isLocked ? `<button class="btn btn-sm btn-quiet" data-action="unlock-highlight" data-highlight-index="${hl.index}">Unlock</button>` : ""}
         <button class="btn btn-sm btn-quiet" data-action="remove-highlight" data-highlight-index="${hl.index}">${icon("rotate-ccw")}<span>Take back</span></button>
@@ -796,6 +795,7 @@ function renderMarginCard(
     ${whoPrompt}
     ${chipsHtml || suggestHtml || labelInputHtml ? `<div class="rev-card-chips">${chipsHtml}${suggestHtml}${labelInputHtml}</div>` : ""}
     ${noteHtml}
+    ${hideBtn ? `<div class="rev-margin-actions">${hideBtn}</div>` : ""}
     ${hideHint}
     ${actionsHtml}
   </div>`;

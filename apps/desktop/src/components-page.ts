@@ -247,8 +247,8 @@ function page(theme: "light" | "dark"): string {
             <input class="rev-chip-input" placeholder="Add label" />
           </div>
           <input class="rev-note-input" placeholder="Add a note" />
-          <p class="rev-note-text" role="status">Press a word to hide it in saved files and clips. Press [name] to show it again.</p>
           <div class="rev-margin-actions"><button class="btn btn-sm btn-quiet" aria-pressed="true">${icon("lock")}<span>Hide a name</span></button></div>
+          <p class="rev-note-text" role="status">Press a word to hide it in saved files and clips. Press [name] to show it again.</p>
         </div>` +
         `<p class="answer"><button type="button" class="rev-word is-sel" aria-pressed="false">asked</button> <button type="button" class="rev-word is-sel is-hidden" aria-pressed="true">[name]</button> <button type="button" class="rev-word is-sel" aria-pressed="false">today</button></p>` +
         `<div class="states">
