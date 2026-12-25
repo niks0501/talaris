@@ -1,11 +1,18 @@
 import type { ChapterNoteCounts } from "./types.ts";
 
 /** Which AI apps read any text, said once; nothing when none did. */
-function askedSentence({ ai_interviews, ai_claude, ai_other }: ChapterNoteCounts): string {
+function askedSentence(counts: ChapterNoteCounts): string {
+  const { ai_interviews } = counts;
   if (ai_interviews === 0) return "";
-  const who = ai_claude
-    ? ai_other ? "Claude and another AI app were" : "Claude was"
-    : "Another AI app was";
+  const apps = [
+    counts.ai_claude && "Claude",
+    counts.ai_chatgpt && "ChatGPT",
+    counts.ai_antigravity && "Antigravity",
+    counts.ai_other && "another AI app",
+  ].filter((app): app is string => Boolean(app));
+  const last = apps.pop() ?? "another AI app";
+  const named = apps.length ? `${apps.join(", ")} and ${last} were` : `${last} was`;
+  const who = named.charAt(0).toUpperCase() + named.slice(1);
   const from = ai_interviews === 1 ? "one interview" : `${ai_interviews} interviews`;
   return `${who} also asked about text from ${from}, and the researcher heard every quotation used.`;
 }

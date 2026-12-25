@@ -14,13 +14,16 @@ use talaris_core::my_words::MyWordEntry;
 use talaris_core::transcript::Review;
 use tauri::{AppHandle, Manager, State};
 
-use crate::ask_share::{Active, unix_ms};
+use crate::ask_share::{Active, Unanswered, unix_ms};
 use crate::commands::{AppState, current_my_words};
+use crate::inside::{self, Company, Failed, Program, Watch};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 
 /// Installed through Claude's own screens; Talaris writes nothing of Claude's.
 const EXTENSION_FILE: &str = "Talaris.mcpb";
 const READER_ADDED: &str = "claude-reader-added";
+/// The apps answering inside Talaris, each set up once on a PC.
+const INSIDE: [AiApp; 2] = [AiApp::Chatgpt, AiApp::Antigravity];
 
 /// The last quotes checked, keyed on everything a verdict depends on, so asking
 /// for the status again costs no matching.
@@ -30,6 +33,8 @@ static CHECKED: Mutex<Option<(u64, Vec<CheckedFinding>)>> = Mutex::new(None);
 #[serde(rename_all = "snake_case")]
 pub enum AiApp {
     Claude,
+    Chatgpt,
+    Antigravity,
     Other,
 }
 
@@ -37,9 +42,33 @@ impl AiApp {
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude",
+            Self::Chatgpt => "ChatGPT",
+            Self::Antigravity => "Antigravity",
             Self::Other => "Another AI",
         }
     }
+
+    /// Whose program answers inside Talaris, for the apps that do.
+    fn company(self) -> Option<Company> {
+        match self {
+            Self::Chatgpt => Some(Company::OpenAi),
+            Self::Antigravity => Some(Company::Google),
+            Self::Claude | Self::Other => None,
+        }
+    }
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Chatgpt => "chatgpt",
+            Self::Antigravity => "antigravity",
+            Self::Other => "other",
+        }
+    }
+}
+
+fn set_up_marker(app: AiApp) -> String {
+    format!("ask-ai-{}", app.slug())
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +86,11 @@ pub struct AskStatusDto {
     findings: Vec<CheckedFinding>,
     active: Option<ActiveDto>,
     reader_added: bool,
+    /// The apps set up to answer inside Talaris.
+    set_up: Vec<&'static str>,
+    /// The apps whose program is on this PC.
+    installed: Vec<&'static str>,
+    unanswered: Option<Unanswered>,
 }
 
 fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, String> {
@@ -89,6 +123,10 @@ fn checked(
 
 fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
     let dir = job_dir(state, job_id)?;
+    // The share is read before the record, so that one found ended already has
+    // its answer in the record read after it.
+    let active = state.asks.current();
+    let unanswered = state.asks.unanswered(job_id);
     let record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
     let findings = match &record.answer {
         Some(answer) => {
@@ -100,13 +138,24 @@ fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
     };
     Ok(AskStatusDto {
         findings,
-        active: state.asks.current().map(|a| ActiveDto {
+        active: active.map(|a| ActiveDto {
             app: a.app,
             record_id: a.record_id,
             ends_unix_ms: a.ends_unix_ms,
             job_id: a.job_id,
         }),
         reader_added: state.app_root.join(READER_ADDED).is_file(),
+        set_up: INSIDE
+            .into_iter()
+            .filter(|app| state.app_root.join(set_up_marker(*app)).is_file())
+            .map(AiApp::slug)
+            .collect(),
+        installed: INSIDE
+            .into_iter()
+            .filter(|app| app.company().and_then(inside::find).is_some())
+            .map(AiApp::slug)
+            .collect(),
+        unanswered,
         record,
     })
 }
@@ -129,8 +178,13 @@ fn outgoing(
     request: &ShareRequest,
 ) -> Result<Outgoing, String> {
     let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
-    let mut shown = ask::build_share(&load_review(state, dir)?, &manifest, request)
-        .map_err(|e| e.to_string())?;
+    // Google asks for nothing confidential, so Antigravity reads locked quotes only.
+    let build = match app {
+        AiApp::Antigravity => ask::build_locked_share,
+        _ => ask::build_share,
+    };
+    let mut shown =
+        build(&load_review(state, dir)?, &manifest, request).map_err(|e| e.to_string())?;
     let read = shown.text.clone();
     let (prompt, code) = match app {
         AiApp::Claude => {
@@ -139,7 +193,7 @@ fn outgoing(
             shown.text = format!("{prompt}\n\n{read}");
             (prompt, Some(code))
         }
-        AiApp::Other => (String::new(), None),
+        AiApp::Chatgpt | AiApp::Antigravity | AiApp::Other => (String::new(), None),
     };
     Ok(Outgoing {
         shown,
@@ -178,6 +232,7 @@ pub struct Agreed {
 
 #[tauri::command]
 pub fn ask_start(
+    handle: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     app: AiApp,
@@ -217,6 +272,17 @@ pub fn ask_start(
             })?;
     }
 
+    let program = match app.company() {
+        Some(company) => {
+            let program = inside::find(company).ok_or("no_app")?;
+            if !online() {
+                return Err("offline".into());
+            }
+            Some((company, program))
+        }
+        None => None,
+    };
+
     // Recorded before anything can leave, and kept whenever it may have.
     let at = unix_ms();
     let id = out.code.clone().unwrap_or_else(|| at.to_string());
@@ -250,6 +316,18 @@ pub fn ask_start(
             });
             return Err(error);
         }
+    } else if let Some((company, program)) = program {
+        state.asks.start(Active::new(
+            &job_id,
+            &dir,
+            &share,
+            &out.prompt,
+            &out.read,
+            hiding,
+        ));
+        std::thread::spawn(move || {
+            answer_inside(&handle, &job_id, &dir, &share, company, &program);
+        });
     } else {
         let copied = crate::clipboard::copy_privately(&out.read);
         if !copied.ok {
@@ -261,10 +339,98 @@ pub fn ask_start(
     Ok(())
 }
 
+/// Runs the company's program for one share, on a thread of its own, and keeps
+/// what comes back only if the share was never stopped.
+fn answer_inside(
+    handle: &AppHandle,
+    job_id: &str,
+    dir: &Path,
+    share: &ShareRecord,
+    company: Company,
+    program: &Program,
+) {
+    let state = handle.state::<AppState>();
+    let hub = &state.asks;
+    let folder = std::env::temp_dir().join(format!("talaris-ask-{}", share.id));
+    let stopped = || hub.current().is_none_or(|a| a.record_id != share.id);
+    let leaving = || {
+        if stopped() {
+            return Err(());
+        }
+        AskRecord::update(dir, |record| {
+            if let Some(s) = record.shares.iter_mut().find(|s| s.id == share.id) {
+                s.read = true;
+            }
+        })
+        .map_err(|_| ())?;
+        hub.notify(job_id);
+        Ok(())
+    };
+    let watch = Watch {
+        stopped: &stopped,
+        leaving: &leaving,
+    };
+    let answered = std::fs::create_dir(&folder)
+        .map_err(|_| Failed::Other)
+        .and_then(|()| inside::ask(company, program, &folder, &share.text, &watch))
+        .and_then(|text| match ask::parse_answer(&text) {
+            Ok(findings) if !findings.is_empty() => Ok(findings),
+            _ => Err(Failed::NoQuotes),
+        });
+    let _ = std::fs::remove_dir_all(&folder);
+
+    hub.finish(&share.id, |on| {
+        let saved = AskRecord::update(dir, |record| match &answered {
+            Ok(findings) if on => {
+                record.answer = Some(Answer {
+                    app: share.app.clone(),
+                    at_unix_ms: unix_ms(),
+                    findings: findings.clone(),
+                    hidden: share.terms.clone(),
+                    share_id: Some(share.id.clone()),
+                });
+            }
+            // A share whose text never left is not one to remember.
+            _ => record.shares.retain(|s| s.id != share.id || s.read),
+        });
+        let why = match answered {
+            Ok(_) => saved.is_err().then_some(Failed::Other),
+            Err(why) => Some(why),
+        };
+        why.map(|why| Unanswered {
+            job_id: job_id.into(),
+            app: share.app.clone(),
+            why,
+        })
+    });
+    hub.notify(job_id);
+}
+
 #[tauri::command]
 pub async fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskStatusDto, String> {
     state.asks.stop_job(&job_id);
+    state.asks.fail(None);
     status(&state, &job_id)
+}
+
+/// The student chose this app for this PC.
+#[tauri::command]
+pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
+    if app.company().is_none() {
+        return Err("That app needs no setting up".into());
+    }
+    std::fs::write(state.app_root.join(set_up_marker(app)), "").map_err(|e| e.to_string())
+}
+
+/// The company's own page for its program, in the student's browser.
+#[tauri::command]
+pub fn ask_get_program(app: AiApp) -> Result<(), String> {
+    let page = match app.company() {
+        Some(Company::OpenAi) => "https://developers.openai.com/codex/cli",
+        Some(Company::Google) => "https://antigravity.google/download",
+        None => return Err("That app has no program to get".into()),
+    };
+    open(page).map_err(|_| "The page did not open".into())
 }
 
 /// Opens Claude on the question again, while its share is still on.

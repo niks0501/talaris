@@ -275,6 +275,8 @@ export const api = {
   askReaderAdded: () => invoke<void>("ask_reader_added"),
   askAddToClaude: () => invoke<AskReaderDto>("ask_add_to_claude"),
   askGetClaude: () => invoke<void>("ask_get_claude"),
+  askGetProgram: (app: AskAppKind) => invoke<void>("ask_get_program", { app }),
+  askUse: (app: AskAppKind) => invoke<void>("ask_use", { app }),
   onOpenAsk: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
     listen<string>("talaris://open-ask", (event) => handler(event.payload)),
   onAskChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
