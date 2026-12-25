@@ -543,7 +543,7 @@ function waitScreen(ask: AskState): string {
     ${progress}
     <p class="my-words-quiet">You can keep checking quotes meanwhile. If Claude says your plan is used up for now, your question is kept: come back and open Claude again.</p>
     <button type="button" class="btn-link" data-action="ask-reopen">Open Claude again</button>
-    <button type="button" class="btn-link" data-action="ask-other">Ask another AI app</button>
+    <button type="button" class="btn-link" data-action="ask-back">Ask another AI app</button>
     <button type="button" class="btn-link" data-action="ask-setup">Set up Claude again</button>
   </div>
   ${stop}`;

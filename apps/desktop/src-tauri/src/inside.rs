@@ -165,7 +165,7 @@ pub fn ask_codex(
         .to_string();
 
     (watch.leaving)().map_err(|()| Failed::Stopped)?;
-    line.request(
+    let asked = line.request(
         "turn/start",
         json!({ "threadId": id, "input": [{ "type": "text", "text": text }] }),
     )?;
@@ -179,6 +179,12 @@ pub fn ask_codex(
         let Some(message) = line.read()? else {
             continue;
         };
+        // A turn Codex will not start is answered with an error and nothing more.
+        if message["id"] == asked
+            && let Some(error) = message.get("error")
+        {
+            return Err(with_reset(&mut line, agy_why(error)));
+        }
         let params = &message["params"];
         match message["method"].as_str() {
             Some("item/started" | "item/completed") => {
@@ -312,6 +318,8 @@ fn ask_agy(
     )?;
 
     let mut answer = String::new();
+    // A later word about a call may leave out its kind, so thinking calls are kept.
+    let mut thinking = Vec::new();
     loop {
         let Some(message) = line.read()? else {
             continue;
@@ -322,10 +330,21 @@ fn ask_agy(
                 Some("agent_message_chunk") => {
                     answer.push_str(update["content"]["text"].as_str().unwrap_or_default());
                 }
-                Some("tool_call" | "tool_call_update")
-                    if update["kind"].as_str().is_some_and(|kind| kind != "think") =>
-                {
-                    return Err(Failed::Refused);
+                // Refused unless known to be thinking: a kind left out may be
+                // any tool's.
+                Some("tool_call") => {
+                    if update["kind"] != "think" {
+                        return Err(Failed::Refused);
+                    }
+                    thinking.push(update["toolCallId"].clone());
+                }
+                Some("tool_call_update") => {
+                    let kind = &update["kind"];
+                    if !thinking.contains(&update["toolCallId"])
+                        || !(kind.is_null() || kind == "think")
+                    {
+                        return Err(Failed::Refused);
+                    }
                 }
                 _ => {}
             }
@@ -751,6 +770,12 @@ mod tests {
         );
         assert_eq!(run(Company::OpenAi, "offline").answer, Err(Failed::Offline));
         assert_eq!(run(Company::OpenAi, "quiet").answer, Err(Failed::NoQuotes));
+        assert_eq!(
+            run(Company::OpenAi, "turned_down").answer,
+            Err(Failed::Limit {
+                resets_unix_ms: Some(1_798_230_000_000)
+            })
+        );
     }
 
     #[test]
@@ -802,7 +827,14 @@ mod tests {
 
     #[test]
     fn antigravity_says_why_there_is_no_answer() {
-        assert_eq!(run(Company::Google, "runs").answer, Err(Failed::Refused));
+        for mode in ["runs", "unnamed", "unannounced"] {
+            assert_eq!(
+                run(Company::Google, mode).answer,
+                Err(Failed::Refused),
+                "{mode}"
+            );
+        }
+        assert_eq!(run(Company::Google, "thinks").answer, Ok(ANSWER.into()));
         assert_eq!(
             run(Company::Google, "limit").answer,
             Err(Failed::Limit {

@@ -42,6 +42,7 @@ function codex({ id, method, params }) {
   }
   if (method === "thread/start") return reply({ thread: { id: "thread-1" } });
   if (method !== "turn/start") return;
+  if (mode === "turned_down") return send({ id, error: { code: -32603, message: "rate limit reached" } });
   reply({ turn: { id: "turn-1" } });
 
   const item = (value) => send({ method: "item/completed", params: { item: value } });
@@ -99,6 +100,13 @@ function agy({ id, method }) {
   };
   if (mode === "limit") return fail({ code: -32603, message: "RESOURCE_EXHAUSTED: quota" });
   if (mode === "runs") return update({ sessionUpdate: "tool_call", kind: "execute", toolCallId: "1" });
+  // ACP lets a call leave out its kind, and a later word about it too.
+  if (mode === "unnamed") return update({ sessionUpdate: "tool_call", toolCallId: "1", title: "Run" });
+  if (mode === "unannounced") return update({ sessionUpdate: "tool_call_update", toolCallId: "2", status: "completed" });
+  if (mode === "thinks") {
+    update({ sessionUpdate: "tool_call", kind: "think", toolCallId: "1" });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "1", status: "completed" });
+  }
   if (mode === "asks") {
     return ask(
       [

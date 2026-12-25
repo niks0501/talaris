@@ -228,6 +228,94 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   assert.doesNotMatch(renderAskSheet(ask, detail), /Sharing stopped|sharing stopped/);
 });
 
+test("a share still being answered is returned to under its own app's name", async () => {
+  // Intent: TALA-64, the sheet shows ChatGPT's own wait, and why it failed.
+  const ask = sharing();
+  const active = { app: "ChatGPT", record_id: "two", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  let now = status({ active });
+  api.askStatus = async () => now;
+  api.askPreview = async () => share;
+  ask.status = now;
+  ask.screen = "apps";
+  const asking = controller(ask, () => "[]");
+  await asking.action("ask-waiting", {} as HTMLElement);
+  assert.match(renderAskSheet(ask, detail), /Asking ChatGPT/);
+  ask.app = "claude";
+  ask.screen = "apps";
+  await asking.open();
+  assert.match(renderAskSheet(ask, detail), /Asking ChatGPT/);
+  now = status({ unanswered: { app: "ChatGPT", kind: "signed_out" } });
+  await asking.changed("library");
+  assert.match(renderAskSheet(ask, detail), /You are not signed in to Codex/);
+});
+
+test("a failure seen from the app list is not blamed on hidden words, and Stop never opens older findings", async () => {
+  // Intent: TALA-64, each failure says what happened.
+  const ask = sharing();
+  ask.app = "chatgpt";
+  const old = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 0, text: TEXT, read: true };
+  const record = {
+    keep_on_pc: false,
+    shares: [old],
+    answer: { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" },
+    found: [],
+  };
+  const active = { app: "ChatGPT", record_id: "two", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  let now = status({ record, active });
+  api.askStatus = async () => now;
+  api.askStop = async () => status({ record });
+  api.askPreview = async () => share;
+  const asking = controller(ask, () => "[]");
+  ask.screen = "apps";
+  await asking.changed("library");
+  now = status({ record, unanswered: { app: "ChatGPT", kind: "offline" } });
+  await asking.changed("library");
+  assert.doesNotMatch(renderAskSheet(ask, detail), /You hid more words/);
+
+  now = status({ record, active });
+  ask.screen = "wait";
+  await asking.changed("library");
+  await asking.action("ask-stop", {} as HTMLElement);
+  assert.equal(ask.screen, "apps");
+});
+
+test("a lecture stays a lecture, with its permission, until a company's program has answered", async () => {
+  // Intent: TALA-64, failures keep the student's choices.
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.kind = "lecture";
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("chatgpt");
+  await tick(ask, "consent", true);
+  const active = { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  let now = status({ active });
+  api.askStart = async () => {};
+  api.askPreview = async () => share;
+  api.askStatus = async () => now;
+  const asking = controller(ask, () => "[]");
+  await asking.action("ask-go", {} as HTMLElement);
+  now = status({ unanswered: { app: "ChatGPT", kind: "offline" } });
+  await asking.changed("library");
+  assert.equal(ask.kind, "lecture");
+  assert.equal(button(ask), "");
+
+  now = status({ active });
+  await asking.action("ask-go", {} as HTMLElement);
+  const answer = { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" };
+  now = status({ record: { keep_on_pc: false, shares: [], answer, found: [] } });
+  await asking.changed("library");
+  assert.equal(ask.screen, "findings");
+  assert.equal(ask.kind, "interview");
+});
+
+test("Claude's wait screen leads back to the list of AI apps", () => {
+  // Intent: TALA-62, the approved prototype's "Ask another AI app".
+  const ask = sharing();
+  ask.screen = "wait";
+  assert.match(renderAskSheet(ask, detail), /data-action="ask-back">Ask another AI app/);
+});
+
 test("a word typed under Words to hide keeps the button off until it is entered", async () => {
   // Intent: TALA-62, the student hides words and they do not leave this PC.
   const ask = sharing();

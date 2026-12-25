@@ -425,11 +425,12 @@ pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
 /// The company's own page for its program, in the student's browser.
 #[tauri::command]
 pub fn ask_get_program(app: AiApp) -> Result<(), String> {
-    match app.company() {
-        Some(Company::OpenAi) => open("https://developers.openai.com/codex/cli"),
-        Some(Company::Google) => open("https://antigravity.google/download"),
-        None => Err("That app has no program to get".into()),
-    }
+    let page = match app.company() {
+        Some(Company::OpenAi) => "https://developers.openai.com/codex/cli",
+        Some(Company::Google) => "https://antigravity.google/download",
+        None => return Err("That app has no program to get".into()),
+    };
+    open(page).map_err(|_| "The page did not open".into())
 }
 
 /// Opens Claude on the question again, while its share is still on.

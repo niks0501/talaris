@@ -31,6 +31,9 @@ export interface AskHost {
   showTranscript: () => Promise<void> | void;
 }
 
+/** The apps a share stays on with until it is answered. */
+const INSIDE_OR_CLAUDE: AskAppKind[] = ["claude", "chatgpt", "antigravity"];
+
 export function askController(host: AskHost) {
   const { ask, render } = host;
   let seq = 0;
@@ -87,8 +90,12 @@ export function askController(host: AskHost) {
   let latest = 0;
   /** The newest command, which makes what an older one would do next unwanted. */
   let commands = 0;
-  /** The interview last sent to Claude, which may be shared before any status says so. */
+  /** The interview last shared with an app, which may be on before any status says so. */
   let sent: string | null = null;
+  /** The answer saved before the share waited on began; only another one is its own. */
+  let earlier: string | null | undefined;
+  /** A company's program has yet to answer, so this recording's kind is kept for another try. */
+  let kindKept = false;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
   const answered = ({ active, record }: AskStatusDto): boolean =>
@@ -103,15 +110,20 @@ export function askController(host: AskHost) {
     ask.error = "";
     // An answer asked for inside Talaris ends its own share, with or without words.
     const why = !sharingHere() && status.unanswered?.app === appName(ask.app) ? status.unanswered : null;
-    const newest = status.record.shares.at(-1);
-    const landed = Boolean(newest) && status.record.answer?.share_id === newest!.id;
+    const answer = status.record.answer?.share_id;
+    if (status.active?.job_id === ask.jobId && answer !== status.active.record_id) earlier = answer;
+    const landed = Boolean(answer) && answer !== earlier;
+    if (kindKept && (landed || answered(status))) {
+      ask.kind = "interview";
+      kindKept = false;
+    }
     if (why && (ask.screen === "wait" || ask.screen === "share")) {
       ask.screen = "share";
       ask.problem = why.kind === "stopped" ? null : why.kind;
       ask.resetsAt = why.resets_unix_ms ?? null;
     } else if (ask.screen === "wait" && (answered(status) || (!status.active && landed))) {
       ask.screen = "findings";
-    } else if (reading && before && !sharingHere() && !landed) {
+    } else if (reading && before && !sharingHere() && !landed && !status.unanswered) {
       // A share that a mere reading finds gone ended by itself.
       if (ask.screen === "wait") ask.screen = "apps";
       ask.error = Date.now() >= before.ends_unix_ms ? expired : stopped;
@@ -142,6 +154,12 @@ export function askController(host: AskHost) {
     }
   }
 
+  /** The wait screen speaks of the app the share is with, whichever was looked at since. */
+  function followShare(): void {
+    const app = INSIDE_OR_CLAUDE.find((kind) => appName(kind) === ask.status?.active?.app);
+    if (app && app !== ask.app) chooseApp(ask, app);
+  }
+
   /** Reads what stands now: the share may have ended and quotes may have changed. */
   async function refresh(): Promise<void> {
     const screen = ask.screen;
@@ -166,6 +184,7 @@ export function askController(host: AskHost) {
         if (ask.screen === "apps" && sharing) {
           ask.screen = answered(ask.status!) ? "findings" : "wait";
         }
+        if (ask.screen === "wait") followShare();
         render();
         host.focusStep();
         void preview();
@@ -251,7 +270,10 @@ export function askController(host: AskHost) {
       if (action === "ask-get-claude") return void api.askGetClaude().catch(failed);
       if (action === "ask-findings") return show("findings");
       if (action === "ask-record") return show("record");
-      if (action === "ask-waiting") return show("wait");
+      if (action === "ask-waiting") {
+        followShare();
+        return show("wait");
+      }
       if (action === "ask-paste") return show("paste");
       if (action === "ask-scope") {
         ask.scope = el.dataset.scope as AskScope;
@@ -291,6 +313,8 @@ export function askController(host: AskHost) {
         // A share stays live until it is read or answered; a copy is out of reach once made.
         const live = ask.app !== "other";
         if (live) sent = job;
+        earlier = ask.status?.record.answer?.share_id;
+        kindKept = ask.app === "chatgpt" || ask.app === "antigravity";
         try {
           await api.askStart(job, ask.app, askRequest(ask), share.text, agreed);
         } catch (e) {
@@ -303,7 +327,7 @@ export function askController(host: AskHost) {
         // A word hidden while this was on its way has already ended the share.
         if (ask.hidden.some((term) => !hidden.includes(term))) return;
         ask.answer = "";
-        ask.kind = "interview";
+        if (!kindKept) ask.kind = "interview";
         show(live ? "wait" : "paste");
         return refresh();
       }
