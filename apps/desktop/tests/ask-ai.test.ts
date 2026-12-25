@@ -28,6 +28,7 @@ function controller(ask: AskState, words: () => string) {
     myWords: words,
     render: () => {},
     focusStep: () => {},
+    showProblem: () => {},
     toast: () => {},
     openPassage: () => {},
   });
@@ -325,6 +326,33 @@ test("findings saved while another interview was in view show on the way back", 
     });
   await controller(ask, () => "[]").open();
   assert.equal(ask.screen, "findings");
+});
+
+test("a send that fails brings its warning into view", async () => {
+  // Intent: TALA-63, a student sees why nothing was sent.
+  const ask = sharing();
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  await tick(ask, "consent", true);
+  api.askPreview = async () => share;
+  api.askStart = async () => {
+    throw "offline";
+  };
+  const seen: string[] = [];
+  const asking = askController({
+    ask,
+    detail: () => detail,
+    myWords: () => "[]",
+    render: () => {},
+    focusStep: () => {},
+    showProblem: () => seen.push(renderAskSheet(ask, detail)),
+    toast: () => {},
+    openPassage: () => {},
+  });
+  await asking.action("ask-go", { dataset: {} } as unknown as HTMLElement);
+  assert.equal(seen.length, 1);
+  assert.match(seen[0], /role="alert"[\s\S]*There is no internet/);
 });
 
 test("hiding a word after a copy never says sharing stopped", async () => {

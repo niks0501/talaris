@@ -13,6 +13,8 @@ export interface AskHost {
   render: () => void;
   /** Puts the keyboard on the step now showing. */
   focusStep: () => void;
+  /** Brings the warning into view: the button that failed sits below it. */
+  showProblem: () => void;
   toast: (message: string) => void;
   /** Puts the passage in hand, so it can be heard and quoted. */
   openPassage: (first: number, last: number) => void;
@@ -64,6 +66,7 @@ export function askController(host: AskHost) {
     ask.problem = words === "no_app" || words === "offline" ? words : null;
     ask.error = ask.problem ? "" : words;
     render();
+    host.showProblem();
   }
 
   const sharingHere = () => ask.status?.active?.job_id === ask.jobId;

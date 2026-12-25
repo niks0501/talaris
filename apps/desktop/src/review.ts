@@ -667,6 +667,7 @@ const asking = askController({
   detail: () => ui.detail,
   render,
   focusStep: () => document.getElementById("ask-title")?.focus(),
+  showProblem: () => document.querySelector(".ask-sheet [role=alert]")?.scrollIntoView({ block: "nearest" }),
   toast: (message) => showToast({ message, iconName: "circle-check" }),
   openPassage: (first, last) => {
     const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
