@@ -617,6 +617,8 @@ mod tests {
         fs::create_dir_all(&study).unwrap();
         fs::write(study.join("cues.json"), b"{}").unwrap();
         fs::write(study.join(".cues.json123.partial"), b"{}").unwrap();
+        fs::write(dir.join("Ask_AI.json"), "{}").unwrap();
+        fs::write(dir.join(".ASK_AI.json1234.partial"), "{}").unwrap();
 
         let export_parent = tmp.path().join("portable");
         fs::create_dir_all(&export_parent).unwrap();
@@ -624,6 +626,9 @@ mod tests {
         assert!(exported.join(MANIFEST_FILE).is_file());
         assert!(exported.join("marks.json").is_file());
         assert!(!exported.join(talaris_core::study_cues::STUDY_DIR).exists());
+        // Intent: TALA-62, the record of what left this PC is not copied with it.
+        assert!(!exported.join("ask_ai.json").exists());
+        assert!(!exported.join(".ASK_AI.json1234.partial").exists());
 
         assert!(resolve_job_dir(&root, "..").is_err());
         assert!(resolve_job_dir(&root, "C:evil").is_err());

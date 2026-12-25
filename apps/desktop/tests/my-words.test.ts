@@ -9,6 +9,7 @@ import {
   startsWithTitle,
 } from "../src/my-words.ts";
 import { isFirstRun, renderPanelHtml, type PanelUiState } from "../src/panel-view.ts";
+import { createAskState } from "../src/ask-ai.ts";
 import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto, SettingsDto } from "../src/types.ts";
 
@@ -72,12 +73,6 @@ function basePanelUi(overrides: Partial<PanelUiState> = {}): PanelUiState {
     sub: [],
     selectedJobId: null,
     selectedDetail: null,
-    selectedAiHighlights: new Set(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedMessage: null,
     copyFailedMessage: null,
     copyFailedText: "",
     pendingCopyQuoteIndex: null,
@@ -219,12 +214,7 @@ test("word match aside gates Yes/No on play in hear mode and lists Undo in auto 
     activeTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
+    ask: createAskState(),
     copyFailedText: null,
     menu: null,
     menuStyle: "",

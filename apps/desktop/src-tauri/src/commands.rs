@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::Serialize;
+use talaris_core::ask::AskRecord;
 use talaris_core::audio::{
     VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
 };
@@ -372,6 +373,8 @@ pub struct AppState {
     pub timing_in_progress: std::sync::atomic::AtomicBool,
     pub second_listen: crate::second_listen::Runner,
     pub quitting: std::sync::atomic::AtomicBool,
+    /// What an AI app may read while a share is on.
+    pub asks: Arc<crate::ask_share::ShareHub>,
 }
 
 impl AppState {
@@ -452,6 +455,7 @@ impl AppState {
             timing_in_progress: std::sync::atomic::AtomicBool::new(false),
             second_listen: crate::second_listen::Runner::default(),
             quitting: std::sync::atomic::AtomicBool::new(false),
+            asks: Arc::default(),
         }
     }
 
@@ -1072,8 +1076,12 @@ pub fn get_glass_status(state: State<'_, AppState>) -> GlassLayerStatus {
 }
 
 #[tauri::command]
-pub async fn open_review_window(app: AppHandle, job_id: Option<String>) -> Result<(), String> {
-    crate::show_review_window(&app, job_id)
+pub async fn open_review_window(
+    app: AppHandle,
+    job_id: Option<String>,
+    ask: Option<bool>,
+) -> Result<(), String> {
+    crate::show_review_window(&app, job_id, ask.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -1415,6 +1423,8 @@ pub fn save_settings(
     }
     state.queue.set_mode(settings.mode);
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    // My words may now hide something a share still holds.
+    state.asks.current();
     state.clear_error(&app);
     if prev_glass != next_glass && app.get_webview_window(crate::PANEL_LABEL).is_some() {
         let _ = crate::reopen_panel_window(&app);
@@ -2313,6 +2323,8 @@ pub fn toggle_hidden_word(
         .toggle_hidden(index, word_index)
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
+    // Ends a share that still holds the word now, not at its next read.
+    state.asks.current();
     state.emit_job_changed(&app, &job_id);
     job_detail(&state, &j_root, &job_id)
 }
@@ -2558,11 +2570,32 @@ pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, Stri
 #[tauri::command]
 pub fn get_chapter_note(state: State<'_, AppState>) -> Result<NoteCounts, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let interviews: Vec<InterviewData> = load_all_jobs_with_data(&j_root, &[])
-        .into_iter()
-        .map(|(_, _, _, d)| d)
-        .collect();
-    Ok(chapter_note_counts(&interviews, &[]))
+    let (dirs, interviews): (Vec<PathBuf>, Vec<InterviewData>) =
+        load_all_jobs_with_data(&j_root, &[])
+            .into_iter()
+            .map(|(_, dir, _, d)| (dir, d))
+            .unzip();
+    let mut counts = chapter_note_counts(&interviews, &[]);
+    count_ai_reads(&dirs, &mut counts);
+    Ok(counts)
+}
+
+/// Interviews whose text an AI app read, and which apps, for the note to say so.
+fn count_ai_reads(dirs: &[PathBuf], counts: &mut NoteCounts) {
+    for dir in dirs {
+        let Ok(record) = AskRecord::load(dir) else {
+            continue;
+        };
+        let read: Vec<&str> = record
+            .shares
+            .iter()
+            .filter(|s| s.read)
+            .map(|s| s.app.as_str())
+            .collect();
+        counts.ai_interviews += usize::from(!read.is_empty());
+        counts.ai_claude |= read.contains(&"Claude");
+        counts.ai_other |= read.iter().any(|app| *app != "Claude");
+    }
 }
 
 #[tauri::command]
@@ -3189,20 +3222,6 @@ pub fn get_coded_quote(
 }
 
 #[tauri::command]
-pub fn preview_prompt_pack(
-    state: State<'_, AppState>,
-    job_id: String,
-    highlight_indices: Vec<usize>,
-    redactions: Vec<String>,
-) -> Result<String, String> {
-    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
-    export::prompt_pack(&review, &manifest, &highlight_indices, &redactions)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub fn copy_privately(text: String) -> CopyResultDto {
     clipboard::copy_privately(&text)
 }
@@ -3277,6 +3296,7 @@ pub fn delete_job(
     let _guard = state.try_reserve_job_op(&job_id, true)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     state.second_listen.stop(Some(&job_id));
+    state.asks.stop_job(&job_id);
     storage::delete_job(&j_root, &job_id)?;
     state
         .removed

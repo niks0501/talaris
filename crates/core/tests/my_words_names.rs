@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use talaris_core::ask::{self, Question, Scope, ShareRequest};
 use talaris_core::audio::write_wav;
 use talaris_core::export::{self, ExportFormat};
 use talaris_core::manifest::Manifest;
@@ -114,9 +115,20 @@ fn every_saved_file_hides_the_names_my_words_marks_hidden() {
             .contains(spoken)
     );
     assert!(
-        export::prompt_pack(&loaded, &manifest, &[0], &[])
-            .unwrap()
-            .contains(spoken)
+        ask::build_share(
+            &loaded,
+            &manifest,
+            &ShareRequest {
+                question: Question::Test,
+                own_question: String::new(),
+                scope: Scope::Locked,
+                picked: Vec::new(),
+                hidden: Vec::new(),
+            }
+        )
+        .unwrap()
+        .text
+        .contains(spoken)
     );
 
     let interviews = [InterviewData {

@@ -1,0 +1,484 @@
+// Ask AI: the sheet beside an interview. Rust builds the text, checks the quotes
+// and keeps the record; this shows them and holds what the student has chosen.
+
+import { formatClock } from "./api.ts";
+import { icon } from "./icons.ts";
+import { escapeHtml, pluralize } from "./panel-view.ts";
+import type {
+  AskAppKind,
+  AskQuestion,
+  AskReaderDto,
+  AskScope,
+  AskShareDto,
+  AskShareRequest,
+  AskStatusDto,
+  CheckedQuoteDto,
+  JobDetailDto,
+} from "./types.ts";
+
+export type AskScreen = "apps" | "setup" | "share" | "wait" | "paste" | "findings" | "record";
+
+export interface AskState {
+  jobId: string | null;
+  screen: AskScreen;
+  app: AskAppKind;
+  /** For the share being made only; it labels nothing on the recording. */
+  kind: "interview" | "lecture";
+  question: AskQuestion;
+  own: string;
+  scope: AskScope;
+  /** Ticked turns as "start-end", so an edit drops a tick rather than moving it. */
+  picked: Set<string>;
+  hidden: string[];
+  /** Each other interview's hidden words, kept while this Review window is open so they stay hidden there. */
+  hiddenElsewhere: Map<string, string[]>;
+  /** Typed under Words to hide and not yet entered. */
+  hideDraft: string;
+  share: AskShareDto | null;
+  shareError: string;
+  /** `share` is being built again, so what is on screen may not be what would leave. */
+  stale: boolean;
+  readToEnd: boolean;
+  /** Ticked permissions, one per interview and kind, asked again after Talaris closes. */
+  consented: Set<string>;
+  /** Ticked for each AI app, asked again after Talaris closes. */
+  trainingOff: Set<AskAppKind>;
+  trainingHelp: boolean;
+  status: AskStatusDto | null;
+  problem: "no_app" | "offline" | null;
+  error: string;
+  answer: string;
+  reader: AskReaderDto | null;
+  shownTexts: Set<string>;
+}
+
+export function createAskState(): AskState {
+  return {
+    jobId: null,
+    screen: "apps",
+    app: "claude",
+    kind: "interview",
+    question: "missed",
+    own: "",
+    scope: "whole",
+    picked: new Set(),
+    hidden: [],
+    hiddenElsewhere: new Map(),
+    hideDraft: "",
+    share: null,
+    shareError: "",
+    stale: false,
+    readToEnd: false,
+    consented: new Set(),
+    trainingOff: new Set(),
+    trainingHelp: false,
+    status: null,
+    problem: null,
+    error: "",
+    answer: "",
+    reader: null,
+    shownTexts: new Set(),
+  };
+}
+
+/** A new interview starts from nothing chosen; the ticks and hidden words stay with what they were given for. */
+export function forInterview(ask: AskState, jobId: string): void {
+  if (ask.jobId === jobId) return;
+  const { consented, trainingOff, hiddenElsewhere } = ask;
+  if (ask.jobId) hiddenElsewhere.set(ask.jobId, ask.hidden);
+  const hidden = hiddenFor(ask, jobId);
+  Object.assign(ask, createAskState(), { consented, trainingOff, hiddenElsewhere, hidden, jobId });
+}
+
+export function hiddenFor(ask: AskState, jobId: string): string[] {
+  return jobId === ask.jobId ? ask.hidden : (ask.hiddenElsewhere.get(jobId) ?? []);
+}
+
+/** A participant's yes never stands for a teacher's, so each kind has its own tick. */
+export function consentKey(ask: AskState, kind = ask.kind): string {
+  return `${kind}:${ask.jobId ?? ""}`;
+}
+
+/** The smallest text each question needs. */
+export function chooseQuestion(ask: AskState, question: AskQuestion): void {
+  ask.question = question;
+  ask.scope = question === "test" ? "locked" : question === "missed" ? "whole" : "picked";
+}
+
+export function askRequest(ask: AskState): AskShareRequest {
+  return {
+    question: ask.question,
+    own_question: ask.own,
+    scope: ask.scope,
+    picked: [...ask.picked].map((turn) => turn.split("-").map(Number) as [number, number]),
+    hidden: ask.hidden,
+  };
+}
+
+/** What still keeps the button off, first thing first; nothing when it is on. */
+export function askNeeds(ask: AskState): { id: string; words: string } | null {
+  if (ask.question === "own" && !ask.own.trim()) return { id: "ask-own", words: "Write your question" };
+  // A name typed there is meant to stay on this PC, entered or not.
+  if (ask.hideDraft.trim()) return { id: "ask-hide", words: "Press Enter to hide that word" };
+  if (!ask.share || ask.stale) {
+    const words = ask.shareError || "Preparing the text";
+    return { id: ask.scope === "picked" && !ask.share ? "ask-pick" : "ask-text", words };
+  }
+  if (ask.scope === "whole" && !ask.readToEnd) return { id: "ask-text", words: "Read the text to its end" };
+  if (!ask.consented.has(consentKey(ask))) {
+    const words = ask.kind === "lecture" ? "Tick that this is allowed" : "Tick what this person agreed to";
+    return { id: "ask-consent", words };
+  }
+  if (!ask.trainingOff.has(ask.app)) return { id: "ask-training", words: "Tick the training setting" };
+  return null;
+}
+
+export function appName(app: AskAppKind): string {
+  return app === "claude" ? "Claude" : "Another AI";
+}
+
+/** "Today, 2:14 PM", or the date before today. */
+export function sharedAt(unixMs: number, now = Date.now()): string {
+  const at = new Date(unixMs);
+  const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const day =
+    at.toDateString() === new Date(now).toDateString()
+      ? "Today"
+      : at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return `${day}, ${time}`;
+}
+
+function sharingHere(ask: AskState): boolean {
+  return ask.status?.active?.job_id === ask.jobId;
+}
+
+function head(title: string, back: boolean): string {
+  return `<div class="rev-side-head">
+    ${back ? `<button class="round round-sm" data-action="ask-back" aria-label="Back" title="Back">${icon("chevron-left")}</button>` : ""}
+    <h2 class="grow" id="ask-title" tabindex="-1">${escapeHtml(title)}</h2>
+    <button class="round round-sm" data-action="toggle-ai" aria-label="Close" title="Close">${icon("x")}</button>
+  </div>`;
+}
+
+function warning(title: string, sub: string, button = ""): string {
+  return `<div class="plate plate-stack" role="alert">
+    <div class="warning">${icon("triangle-alert")}<div class="grow">
+      <span class="row-title">${escapeHtml(title)}</span>
+      ${sub ? `<span class="row-sub">${escapeHtml(sub)}</span>` : ""}
+    </div></div>
+    ${button}
+  </div>`;
+}
+
+function problem(ask: AskState): string {
+  if (ask.problem === "no_app") {
+    return warning(
+      "Claude is not on this PC",
+      "Get it once from Anthropic, sign in there, then come back.",
+      `<button class="btn" data-action="ask-get-claude">Get it from Anthropic</button>`,
+    );
+  }
+  if (ask.problem === "offline") {
+    return warning(
+      "There is no internet",
+      "Talaris works without it, but Claude needs it. Nothing left this PC.",
+      `<button class="btn" data-action="ask-go">Try again</button>`,
+    );
+  }
+  return ask.error ? warning(ask.error, "") : "";
+}
+
+function appRow(action: string, title: string, sub: string, off: boolean): string {
+  return `<button type="button" class="row" data-action="${action}"${off ? " disabled" : ""}>
+    <span class="grow"><span class="row-title">${escapeHtml(title)}</span><span class="row-sub">${escapeHtml(sub)}</span></span>
+    <span class="row-chevron">${icon("chevron-right")}</span>
+  </button>`;
+}
+
+function appsScreen(ask: AskState): string {
+  const record = ask.status?.record;
+  const kept = Boolean(record?.keep_on_pc);
+  const count = ask.status?.findings.length ?? 0;
+  const answer = record?.answer;
+  const found =
+    answer && count
+      ? `<div class="plate plate-stack">${appRow(
+          "ask-findings",
+          pluralize(count, "finding"),
+          `From ${answer.app === "Claude" ? "Claude" : "your AI"}, ${sharedAt(answer.at_unix_ms)}`,
+          false,
+        )}</div>`
+      : "";
+  const sharing = sharingHere(ask)
+    ? `<div class="plate plate-stack">${appRow("ask-waiting", "Sharing is on", "Claude can read the text you shared.", false)}</div>`
+    : "";
+  const after = kept
+    ? `<div class="plate plate-stack"><div class="row">${icon("lock")}<span class="grow"><span class="row-title">This interview stays on this PC</span><span class="row-sub">No AI app can read it until you change this.</span></span></div></div>`
+    : "";
+  const past = record?.shares.length
+    ? `<button type="button" class="btn-link" data-action="ask-record">What left this PC</button>`
+    : `<p class="my-words-quiet">Nothing from this interview has left this PC.</p>`;
+  return `${head("Ask AI", false)}
+  <div class="rev-side-body">
+    <p class="my-words-quiet">Use the AI plan you already pay for. Talaris works the same without one.</p>
+    ${problem(ask)}
+    ${found}
+    ${sharing}
+    <div class="plate plate-stack">
+      ${appRow("ask-claude", "Claude", "Opens the Claude app. Findings come back here.", kept)}
+      ${appRow("ask-other", "Another AI", "Copy the text, then paste the answer back.", kept)}
+    </div>
+    <div class="plate plate-stack">
+      <label class="row"><input type="checkbox" data-ask="keep"${kept ? " checked" : ""} />
+        <span class="grow"><span class="row-title">Keep this interview on this PC</span><span class="row-sub">For people who said no to AI.</span></span>
+      </label>
+    </div>
+    ${after}
+    ${past}
+  </div>`;
+}
+
+function steps(items: [string, string][]): string {
+  return `<ol class="ask-steps">${items
+    .map(([title, sub]) => `<li><span class="row-title">${escapeHtml(title)}</span><span class="row-sub">${escapeHtml(sub)}</span></li>`)
+    .join("")}</ol>`;
+}
+
+function setupScreen(ask: AskState): string {
+  const reader = ask.reader;
+  const list: [string, string][] = !reader
+    ? [
+        ["Press Add to Claude", "Talaris saves one small file, a reader for Claude."],
+        ["Install it in Claude", "You do this once on this PC."],
+        ["Come back here", "Then choose your question."],
+      ]
+    : reader.opened
+      ? [["Choose Install in Claude", "It adds a small reader named Talaris."], ["Come back here", "You do this once."]]
+      : [
+          ["In Claude, open Settings", "Then Extensions, then Advanced settings."],
+          ["Choose Install Extension", `Pick ${reader.name}. The folder it is in is now open.`],
+          ["Come back here", "You do this once."],
+        ];
+  const where = reader ? `<p class="my-words-quiet ask-path">${escapeHtml(reader.path)}</p>` : "";
+  const footer = reader
+    ? `<button class="btn btn-quiet" data-action="ask-add">Show the file again</button>
+       <button class="btn btn-primary" data-action="ask-added">Done, ask Claude</button>`
+    : `<span></span><button class="btn btn-primary" data-action="ask-add">Add to Claude</button>`;
+  return `${head("Set up Claude", true)}
+  <div class="rev-side-body">
+    <p class="my-words-quiet">Once per PC.</p>
+    ${problem(ask)}
+    ${steps(list)}
+    ${where}
+    <p class="my-words-quiet">Talaris never asks for your Claude password. Claude is for people 18 and older.</p>
+  </div>
+  <div class="rev-side-footer">${footer}</div>`;
+}
+
+const QUESTIONS: [AskQuestion, string, string][] = [
+  ["missed", "What did I miss?", "Themes you have not labelled yet"],
+  ["test", "Do my quotes hold up?", "Weak themes and other ways to read them"],
+  ["own", "My own question", "You write it"],
+];
+
+const SCOPES: [AskScope, string][] = [
+  ["locked", "Locked quotes"],
+  ["picked", "Picked"],
+  ["whole", "Whole interview"],
+];
+
+function shareScreen(ask: AskState): string {
+  const claude = ask.app === "claude";
+  const questions = QUESTIONS.map(
+    ([value, title, sub]) => `<label class="row"><input type="radio" name="ask-question" id="ask-q-${value}" data-ask="question" value="${value}"${ask.question === value ? " checked" : ""} />
+      <span class="grow"><span class="row-title">${title}</span><span class="row-sub">${sub}</span></span></label>`,
+  ).join("");
+  const own =
+    ask.question === "own"
+      ? `<input id="ask-own" class="ask-input" type="text" data-ask="own" value="${escapeHtml(ask.own)}" placeholder="Write your question" aria-label="Write your question" />`
+      : "";
+  const scopes = SCOPES.map(
+    ([value, title]) =>
+      `<button type="button" class="seg-btn${ask.scope === value ? " seg-active" : ""}" data-action="ask-scope" id="ask-scope-${value}" data-scope="${value}" aria-pressed="${ask.scope === value}">${title}</button>`,
+  ).join("");
+  const tags = ask.hidden
+    .map(
+      (term, index) =>
+        `<button class="tag" data-action="ask-unhide" data-index="${index}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
+    )
+    .join("");
+  const passages = ask.share
+    ? ask.scope === "locked"
+      ? pluralize(ask.share.passages, "locked quote")
+      : pluralize(ask.share.passages, "passage")
+    : "Nothing yet";
+  const kinds = (["interview", "lecture"] as const)
+    .map(
+      (kind) =>
+        `<button type="button" class="seg-btn${ask.kind === kind ? " seg-active" : ""}" data-action="ask-kind" id="ask-kind-${kind}" data-kind="${kind}" aria-pressed="${ask.kind === kind}">${kind === "lecture" ? "Lecture" : "Interview"}</button>`,
+    )
+    .join("");
+  const [allowed, allows] =
+    ask.kind === "lecture"
+      ? ["My teacher or school allows this", "An AI service may read this lecture."]
+      : ["This person agreed in writing", "An AI service may read their words."];
+  const need = askNeeds(ask);
+  const footer = need
+    ? `<button type="button" class="btn-link" data-action="ask-fix-need" data-target="${need.id}">${escapeHtml(need.words)}</button>`
+    : `<span>${claude ? "Sharing stops after 24 hours" : "Ready to copy"}</span>`;
+  return `${head(claude ? "Ask Claude" : "Copy for another AI", true)}
+  <div class="rev-side-body">
+    ${problem(ask)}
+    <p class="section-label">This recording is</p>
+    <div class="mode-toggle" role="group" aria-label="This recording is">${kinds}</div>
+    <p class="section-label" id="ask-q-label">Question</p>
+    <div class="plate plate-stack" role="radiogroup" aria-labelledby="ask-q-label">${questions}</div>
+    ${own}
+    <p class="section-label">What ${claude ? "Claude" : "it"} reads</p>
+    <div class="mode-toggle" id="ask-scope" role="group" aria-label="What ${claude ? "Claude" : "it"} reads">${scopes}</div>
+    ${ask.scope === "picked" ? `<p class="my-words-quiet">Tick passages in the interview.</p>` : ""}
+    <p class="section-label">Words to hide</p>
+    <div class="plate plate-stack"><div class="tags">${tags}<input id="ask-hide" type="text" data-ask="hide" value="${escapeHtml(ask.hideDraft)}" placeholder="Add a name" aria-label="Add a word to hide" /></div></div>
+    <p class="section-label" id="ask-text-label">Exactly what leaves this PC</p>
+    <div class="plate plate-stack"><div class="preview ask-text" id="ask-text" tabindex="0" role="region" aria-labelledby="ask-text-label">${escapeHtml(ask.share?.text ?? ask.shareError)}</div></div>
+    <p class="my-words-quiet">${claude ? "The first paragraph is typed into Claude; Claude reads the rest. " : ""}${passages}. Never the sound, the interview’s name or your notes.</p>
+    <div class="plate plate-stack">
+      <label class="row"><input type="checkbox" id="ask-consent" data-ask="consent"${ask.consented.has(consentKey(ask)) ? " checked" : ""} />
+        <span class="grow"><span class="row-title">${allowed}</span><span class="row-sub">${allows}</span></span></label>
+      <label class="row"><input type="checkbox" id="ask-training" data-ask="training"${ask.trainingOff.has(ask.app) ? " checked" : ""} />
+        <span class="grow"><span class="row-title">I turned off training</span><span class="row-sub">In ${claude ? "Claude’s" : "that AI’s"} own settings. Talaris cannot check it.</span></span></label>
+    </div>
+    <button type="button" class="btn-link" data-action="ask-training-help" aria-expanded="${ask.trainingHelp}">Where is the training setting?</button>
+    ${ask.trainingHelp ? `<p class="my-words-quiet">${claude ? "In Claude: Settings, Privacy, Model improvement." : "Look for model training in its privacy settings."}</p>` : ""}
+    ${claude ? `<button type="button" class="btn-link" data-action="ask-setup">Set up Claude again</button>` : `<button type="button" class="btn-link" data-action="ask-paste">I already have the answer</button>`}
+  </div>
+  <div class="rev-side-footer">
+    ${footer}
+    <button class="btn btn-primary" data-action="ask-go"${need ? " disabled" : ""}>${claude ? "Open Claude" : "Copy"}</button>
+  </div>`;
+}
+
+function waitScreen(ask: AskState): string {
+  const status = ask.status;
+  const share = status?.record.shares.find((s) => s.id === status.active?.record_id);
+  const read = Boolean(share?.read);
+  const step = (done: boolean, words: string) =>
+    `<li class="${done ? "is-done" : ""}">${icon(done ? "circle-check" : "circle-dashed")}<span>${escapeHtml(words)}</span><span class="sr-only">${done ? ", done" : ", not yet"}</span></li>`;
+  return `${head("Asking Claude", true)}
+  <div class="rev-side-body">
+    <p>Your question is waiting in Claude. Press Send there.</p>
+    ${problem(ask)}
+    <ul class="ask-progress" aria-live="polite">
+      ${step(read, `Reading ${pluralize(share?.passages ?? 0, "passage")}`)}
+      ${step(false, "Writing findings")}
+      ${step(false, "Checking every quote on this PC")}
+    </ul>
+    <p class="my-words-quiet">You can keep checking quotes meanwhile. If Claude says your plan is used up for now, your question is kept: come back and open Claude again.</p>
+    <button type="button" class="btn-link" data-action="ask-reopen">Open Claude again</button>
+    <button type="button" class="btn-link" data-action="ask-other">Ask another AI app</button>
+    <button type="button" class="btn-link" data-action="ask-setup">Set up Claude again</button>
+  </div>
+  <div class="rev-side-footer"><span>Sharing is on</span><button class="btn" data-action="ask-stop">Stop sharing</button></div>`;
+}
+
+function pasteScreen(ask: AskState): string {
+  return `${head("Paste the answer", true)}
+  <div class="rev-side-body">
+    <p>Copied. Paste it into your AI, then bring the answer back here. Talaris checks every quote in it.</p>
+    ${problem(ask)}
+    <textarea id="ask-answer" class="ask-answer" data-ask="answer" rows="10" aria-label="The AI’s answer" placeholder="Paste the answer here">${escapeHtml(ask.answer)}</textarea>
+  </div>
+  <div class="rev-side-footer"><span>Waiting for the answer</span><button class="btn btn-primary" data-action="ask-check"${ask.answer.trim() ? "" : " disabled"}>Check quotes</button></div>`;
+}
+
+/** The passage a quote stands in, and what the student has already done with it. */
+function quoteCard(quote: CheckedQuoteDto, finding: number, index: number, detail: JobDetailDto): string {
+  const said = `“${escapeHtml(quote.text)}”`;
+  if (quote.kind === "differs") {
+    return `<div class="ask-quote is-warn"><p>${said}</p><p class="ask-verdict">${icon("triangle-alert")}<span>Words differ. They said “${escapeHtml(quote.said ?? "")}”</span></p></div>`;
+  }
+  if (quote.kind === "missing") {
+    return `<div class="ask-quote is-warn"><p>${said}</p><p class="ask-verdict">${icon("triangle-alert")}<span>Not in this interview. You cannot quote it.</span></p></div>`;
+  }
+  const first = quote.first ?? 0;
+  const last = quote.last ?? first;
+  const turn = detail.turns.find((t) => first >= t.first_word && first <= t.last_word);
+  const code = turn?.participant_code || turn?.speaker || "Speaker";
+  const time = formatClock(detail.words?.[first]?.start_ms ?? turn?.start_ms ?? 0);
+  const held = detail.highlights.find((h) => first >= h.first && last <= h.last);
+  const state = held?.checked ? "Already locked" : held ? "Quoted" : "Word for word";
+  return `<button type="button" class="ask-quote is-ok" data-action="ask-quote" id="ask-quote-${finding}-${index}" data-finding="${finding}" data-quote="${index}"><span>${said}</span><span class="ask-verdict">${icon(held?.checked ? "lock" : "circle-check")}<span>${state}, ${escapeHtml(code)} ${time}</span></span></button>`;
+}
+
+function findingsScreen(ask: AskState, detail: JobDetailDto): string {
+  const findings = ask.status?.findings ?? [];
+  const quotes = findings.flatMap((f) => f.quotes);
+  const good = quotes.filter((q) => q.kind === "exact").length;
+  const from = ask.status?.record.answer?.app === "Claude" ? "From Claude." : "From your AI.";
+  const plates = findings
+    .map(
+      (f, at) => `<div class="plate plate-stack ask-finding">
+        ${f.finding ? `<p class="row-title">${escapeHtml(f.finding)}</p>` : ""}
+        ${f.quotes.map((q, i) => quoteCard(q, at, i, detail)).join("")}
+        ${f.quotes.length === 0 ? `<p class="row-sub">No quote came with this one.</p>` : ""}
+      </div>`,
+    )
+    .join("");
+  return `${head(pluralize(findings.length, "finding"), true)}
+  <div class="rev-side-body">
+    <p class="my-words-quiet">${from} Press a quote to hear it.</p>
+    ${problem(ask)}
+    ${plates}
+  </div>
+  <div class="rev-side-footer"><span>${good} of ${pluralize(quotes.length, "quote")} ${good === 1 && quotes.length === 1 ? "matches" : "match"} word for word</span><button class="btn" data-action="ask-record">What left this PC</button></div>`;
+}
+
+function recordScreen(ask: AskState): string {
+  const shares = [...(ask.status?.record.shares ?? [])].reverse();
+  const on = sharingHere(ask);
+  const entries = shares
+    .map((s) => {
+      const shown = ask.shownTexts.has(s.id);
+      const hidden = s.hidden ? `, ${pluralize(s.hidden, "part")} hidden` : "";
+      const unread = s.read
+        ? ""
+        : s.app === "Claude"
+          ? " The interview has not been read."
+          : " No answer brought back yet.";
+      return `<div class="plate plate-stack ask-entry">
+        <p class="row-title">${escapeHtml(s.app)}</p>
+        <p class="row-sub">${sharedAt(s.at_unix_ms)}. ${pluralize(s.passages, "passage")}${hidden}. No sound.${unread}</p>
+        <button type="button" class="btn-link" data-action="ask-show-text" id="ask-show-${escapeHtml(s.id)}" data-id="${escapeHtml(s.id)}" aria-expanded="${shown}">${shown ? "Hide the text" : "Show the text"}</button>
+        ${shown ? `<div class="preview ask-text" tabindex="0" role="region" aria-label="Text shared with ${escapeHtml(s.app)}">${escapeHtml(s.text)}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+  return `${head("What left this PC", true)}
+  <div class="rev-side-body">
+    ${entries || `<p class="my-words-quiet">Nothing from this interview has left this PC.</p>`}
+    <p class="section-label">If this person changes their mind</p>
+    ${steps([
+      ["Stop sharing", on ? "It also stops by itself after 24 hours." : "Stopped. No AI app can read it now."],
+      ["Delete the chat in the AI app", "Talaris cannot take back what it already read."],
+    ])}
+  </div>
+  <div class="rev-side-footer"><span>Sharing is ${on ? "on" : "off"}</span>${on ? `<button class="btn" data-action="ask-stop">Stop sharing</button>` : ""}</div>`;
+}
+
+export function renderAskSheet(ask: AskState, detail: JobDetailDto): string {
+  const body =
+    ask.screen === "setup"
+      ? setupScreen(ask)
+      : ask.screen === "share"
+        ? shareScreen(ask)
+        : ask.screen === "wait"
+          ? waitScreen(ask)
+          : ask.screen === "paste"
+            ? pasteScreen(ask)
+            : ask.screen === "findings"
+              ? findingsScreen(ask, detail)
+              : ask.screen === "record"
+                ? recordScreen(ask)
+                : appsScreen(ask);
+  return `<aside class="glass thick rev-side ask-sheet" aria-label="Ask AI" data-screen="${ask.screen}">${body}</aside>`;
+}

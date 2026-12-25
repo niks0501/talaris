@@ -20,6 +20,7 @@ import {
   heldAfterEdit,
   unclearOver,
 } from "../src/check-quotes.ts";
+import { createAskState } from "../src/ask-ai.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
@@ -163,6 +164,7 @@ function makeUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     activeWordIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
+    ask: createAskState(),
     helpOpen: false,
     whoOpen: false,
     fixWordsEnabled: true,
@@ -171,12 +173,6 @@ function makeUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     suggestedLabels: ["Cost", "Waiting"],
     askingWhoForTurn: null,
     audioLengthWarning: null,
-    selectedAiHighlights: new Set<number>(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
     copyFailedText: null,
     menu: null,
     menuStyle: "",

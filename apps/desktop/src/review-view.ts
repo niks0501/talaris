@@ -1,4 +1,5 @@
 import { formatClock } from "./api.ts";
+import { hiddenFor, renderAskSheet, type AskState } from "./ask-ai.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import {
   type OpenPair,
@@ -132,12 +133,7 @@ export interface ReviewUiState {
   suggestedLabels?: string[];
   askingWhoForTurn?: number | null;
   audioLengthWarning?: string | null;
-  selectedAiHighlights: Set<number>;
-  redactions: string[];
-  aiPreviewText: string;
-  aiPreviewReady: boolean;
-  aiPreviewStatus: string;
-  aiCopyFailedText: string | null;
+  ask: AskState;
   copyFailedText: string | null;
   menu: ReviewMenuKind;
   menuStyle: string;
@@ -346,7 +342,12 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     ? `<div class="glass rev-cap">
         ${detailTableBtn}
         ${myWordsBtn}
-        <button class="rev-cap-btn" data-action="toggle-ai" aria-label="AI chat" title="AI chat" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>AI chat</span></button>
+        ${
+          // The practice interview is never saved, so there is nothing to share or record.
+          ui.isPractice
+            ? ""
+            : `<button class="rev-cap-btn" data-action="toggle-ai" aria-label="Ask AI" title="Ask AI" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>Ask AI</span></button>`
+        }
         ${helpButton}
         <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
       </div>
@@ -374,6 +375,11 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
 
 export function studyMasks(ui: ReviewUiState, jobId: string): string[] {
   return ui.studyHidden?.get(jobId) ?? [];
+}
+
+/** Words hidden from Ask AI are hidden from Study cues of the same interview, never the other way round. */
+export function studyRedactions(ui: ReviewUiState, jobId: string): string[] {
+  return [...new Set([...hiddenFor(ui.ask, jobId), ...studyMasks(ui, jobId)])];
 }
 
 function renderListPage(snapshot: AppSnapshotDto): string {
@@ -758,7 +764,18 @@ function renderMarginCard(
   // With no one passage to describe, the card holds only an open second listen.
   if (target?.refusal) return slHtml ? `<div class="rev-card is-cur">${slHtml}</div>` : "";
   const state = target ? passageState(detail, passage, hl) : passageState(detail, passage);
-  if (!hl && !moment && !isSelected && !slHtml && !state.settled) return "";
+  const found = detail.words?.length
+    ? ui.ask.status?.record.found.find(
+        (f) =>
+          ui.ask.jobId === detail.job_id &&
+          f.start_ms >= turn.start_ms &&
+          f.end_ms <= turn.end_ms,
+      )
+    : undefined;
+  if (!hl && !moment && !isSelected && !slHtml && !state.settled && !found) return "";
+  const foundHtml = found
+    ? `<p class="km-why">${icon("message-square-text")}<span>Found with ${found.app === "Claude" ? "Claude" : "AI"}</span></p>`
+    : "";
 
   const isLocked = Boolean(hl?.checked);
   const askingWho = ui.askingWhoForTurn === turn.index && turnNeedsSpeaker(turn);
@@ -836,6 +853,7 @@ function renderMarginCard(
   return `<div class="rev-card${isSelected ? " is-cur" : ""}">
     <div class="rev-card-head">${lockState}</div>
     ${sourceHint}
+    ${foundHtml}
     ${slHtml}
     ${whoPrompt}
     ${chipsHtml || suggestHtml || labelInputHtml ? `<div class="rev-card-chips">${chipsHtml}${suggestHtml}${labelInputHtml}</div>` : ""}
@@ -893,12 +911,19 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
 
   const marginHtml = renderMarginCard(turn, d, ui, isSelected);
 
+  const picking = ui.aiOpen && ui.ask.jobId === ui.detail?.job_id && ui.ask.screen === "share" && ui.ask.scope === "picked";
+  const pickKey = `${turn.start_ms}-${turn.end_ms}`;
+  const pickHtml = picking
+    ? `<label class="ask-pick"><input type="checkbox" data-ask="pick" id="ask-pick-${turn.index}" data-turn="${pickKey}"${ui.ask.picked.has(pickKey) ? " checked" : ""} /><span>Share</span><span class="sr-only"> the passage at ${formatClock(turn.start_ms)}</span></label>`
+    : "";
+
   return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
     <div class="rev-turn-main">
       <button class="who who-${role} rev-who" data-action="menu-speaker" data-turn-index="${turn.index}" title="${turn.speaker_unsure && !primaryHl?.checked ? "Speaker not certain. Click to change" : "Change speaker"}">
         <span>${escapeHtml(speakerDisplayCode(turn, Boolean(primaryHl?.checked)))}</span>
         <time class="mono">${formatClock(turn.start_ms)}</time>
       </button>
+      ${pickHtml}
       ${bodyHtml}
       ${fixDiffHtml}
       ${isSelected && !isFixingWords ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
@@ -1144,94 +1169,6 @@ function renderPlayer(ui: ReviewUiState): string {
     </div>
     <time class="mono">${formatClock(ui.activePlayMs)} / ${formatClock(d.duration_ms)}</time>
   </div>`;
-}
-
-function renderAiSheet(ui: ReviewUiState): string {
-  if (!ui.aiOpen || ui.view !== "detail" || !ui.detail) return "";
-  const checked = ui.detail.highlights.filter((h) => h.checked);
-
-  const quotesHtml =
-    checked.length === 0
-      ? `<div class="empty-state">Check a quote by ear first to include it here.</div>`
-      : checked
-          .map((hl) => {
-            const isChecked = ui.selectedAiHighlights.has(hl.index);
-            return `<label class="row rev-ai-row">
-              <input type="checkbox" data-ai-highlight="${hl.index}"${isChecked ? " checked" : ""} />
-              <div class="grow">
-                <span class="panel-quote-text">${escapeHtml(hl.text)}</span>
-                <span class="row-sub">${escapeHtml(`${hl.participant_code ?? hl.speaker ?? "Speaker"} · ${hl.time_range}`)}</span>
-              </div>
-            </label>`;
-          })
-          .join("");
-
-  const tagsHtml = ui.redactions
-    .map(
-      (term, idx) =>
-        `<button class="tag" data-action="remove-redaction" data-index="${idx}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
-    )
-    .join("");
-
-  const copyFailHtml = ui.aiCopyFailedText
-    ? `<div class="plate plate-stack">
-        <div class="warning">
-          ${icon("triangle-alert")}
-          <div class="grow">
-            <span class="row-title">Windows did not accept the copy</span>
-            <span class="row-sub">The text stays visible below so you can copy it manually.</span>
-          </div>
-        </div>
-        <div class="panel-textarea-wrap">
-          <textarea readonly rows="4" aria-label="AI chat text kept visible after copy failure">${escapeHtml(ui.aiCopyFailedText)}</textarea>
-        </div>
-      </div>`
-    : "";
-
-  const quoteCount = ui.selectedAiHighlights.size;
-  const wordCount = ui.redactions.length;
-  const footerStatus = ui.aiPreviewReady
-    ? `${pluralize(quoteCount, "quote")}, ${pluralize(wordCount, "word")} hidden`
-    : ui.aiPreviewStatus || "Preview before copying";
-
-  return `<aside class="glass thick rev-side" aria-label="Prepare for AI chat">
-    <div class="rev-side-head">
-      <h2>AI chat</h2>
-      <button class="round round-sm" data-action="toggle-ai" aria-label="Close" title="Close">${icon("x")}</button>
-    </div>
-    <div class="rev-side-body">
-      <div class="plate plate-stack">
-        <div class="warning">
-          ${icon("triangle-alert")}
-          <div class="grow">
-            <span class="row-title">This text leaves your PC when you paste it</span>
-            <span class="row-sub">Redaction only removes listed words, emails, and long numbers.</span>
-          </div>
-        </div>
-      </div>
-      ${copyFailHtml}
-      <p class="section-label">Quotes to include</p>
-      <div class="plate plate-stack">${quotesHtml}</div>
-      <p class="section-label">Words to hide</p>
-      <div class="plate plate-stack">
-        <div class="tags">
-          ${tagsHtml}
-          <input id="rev-ai-redaction-input" type="text" placeholder="Add a name" aria-label="Add a word to hide" />
-        </div>
-      </div>
-      <div class="rev-side-preview-head">
-        <p class="section-label">Preview</p>
-        <button class="btn btn-sm" data-action="preview-ai">Update preview</button>
-      </div>
-      <div class="plate plate-stack">
-        <div class="preview" tabindex="0" aria-label="Redacted AI chat preview">${escapeHtml(ui.aiPreviewText || ui.aiPreviewStatus || "Choose checked quotes, then update the preview.")}</div>
-      </div>
-    </div>
-    <div class="rev-side-footer">
-      <span>${escapeHtml(footerStatus)}</span>
-      <button class="btn btn-primary" data-action="copy-ai"${ui.aiPreviewReady ? "" : " disabled"}>Copy</button>
-    </div>
-  </aside>`;
 }
 
 function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
@@ -1674,7 +1611,7 @@ export function renderReviewHtml(
     ${renderMatchAside(snapshot, ui)}
     ${renderProofPackSheet(ui)}
     ${renderChapterNoteSheet(ui)}
-    ${renderAiSheet(ui)}
+    ${ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id ? renderAskSheet(ui.ask, ui.detail) : ""}
     ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}
     ${renderDeleteDialog(ui)}`;

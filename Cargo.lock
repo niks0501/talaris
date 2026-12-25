@@ -4219,6 +4219,7 @@ dependencies = [
  "tempfile",
  "windows 0.61.3",
  "windows-version",
+ "zip",
 ]
 
 [[package]]

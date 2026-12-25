@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coveredWords, openPairs, showsWholeLines, type OpenPair } from "../src/check-quotes.ts";
 import { renderListenRows } from "../src/panel-view.ts";
+import { createAskState } from "../src/ask-ai.ts";
 import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
@@ -114,12 +115,7 @@ function baseUi(detail: JobDetailDto): ReviewUiState {
     activeTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
+    ask: createAskState(),
     copyFailedText: null,
     menu: null,
     menuStyle: "",

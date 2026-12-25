@@ -23,6 +23,11 @@ pub struct NoteCounts {
     pub unlocked: usize,
     /// Locked, but kept out of the table: no label, two speakers or no code.
     pub outside_table: usize,
+    /// Interviews whose text an AI app read.
+    pub ai_interviews: usize,
+    pub ai_claude: bool,
+    /// An AI reached by copy and paste.
+    pub ai_other: bool,
 }
 
 /// Counts over the quotes `build_theme_export_table` saves, so the note and a
@@ -296,6 +301,9 @@ mod tests {
                 unclear: 1,
                 unlocked: 2,
                 outside_table: 1,
+                ai_interviews: 0,
+                ai_claude: false,
+                ai_other: false,
             }
         );
         let xml = word_xml(&all);

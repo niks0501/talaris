@@ -1,5 +1,15 @@
 import type { ChapterNoteCounts } from "./types.ts";
 
+/** Which AI apps read any text, said once; nothing when none did. */
+function askedSentence({ ai_interviews, ai_claude, ai_other }: ChapterNoteCounts): string {
+  if (ai_interviews === 0) return "";
+  const who = ai_claude
+    ? ai_other ? "Claude and another AI app were" : "Claude was"
+    : "Another AI app was";
+  const from = ai_interviews === 1 ? "one interview" : `${ai_interviews} interviews`;
+  return `${who} also asked about text from ${from}, and the researcher heard every quotation used.`;
+}
+
 /**
  * The methods note, or null when no quote is in the theme table. It states only
  * what was counted: nothing about accuracy and no participant.
@@ -22,6 +32,7 @@ export function chapterNoteText(counts: ChapterNoteCounts): string | null {
       : unclear === 1
         ? "One word that could not be heard is marked [unclear]."
         : `${unclear} words that could not be heard are marked [unclear].`,
+    askedSentence(counts),
     several
       ? "The rest of the transcripts was not compared word by word with the recordings."
       : "The rest of the transcript was not compared word by word with the recording.",

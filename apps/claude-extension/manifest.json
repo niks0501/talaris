@@ -1,0 +1,31 @@
+{
+  "manifest_version": "0.3",
+  "name": "talaris",
+  "display_name": "Talaris",
+  "version": "1.0.0",
+  "description": "Reads the interview text you share from Talaris on this PC, and saves findings back to it. It reads nothing else.",
+  "author": {
+    "name": "Talaris"
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"]
+    }
+  },
+  "tools": [
+    {
+      "name": "read_share",
+      "description": "Read the interview text the person is sharing from Talaris."
+    },
+    {
+      "name": "save_findings",
+      "description": "Save findings and their quotes to Talaris, which checks each quote."
+    }
+  ],
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

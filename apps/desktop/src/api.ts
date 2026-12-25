@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AskAppKind,
+  AskPressedQuote,
+  AskReaderDto,
+  AskShareDto,
+  AskShareRequest,
+  AskStatusDto,
   AppSnapshotDto,
   CopyResultDto,
   ExportFormat,
@@ -43,8 +49,8 @@ export const api = {
       skipped_frames: number;
       dpi_scale: number;
     }>("get_glass_status"),
-  openReviewWindow: (jobId?: string) =>
-    invoke<void>("open_review_window", { jobId: jobId ?? null }),
+  openReviewWindow: (jobId?: string, ask = false) =>
+    invoke<void>("open_review_window", { jobId: jobId ?? null, ask }),
   closeReviewWindow: () => invoke<void>("close_review_window"),
 
   startRecording: (interviewId?: string) =>
@@ -250,6 +256,29 @@ export const api = {
     invoke<void>("restore_study_cue", { jobId, cue }),
   copyStudyText: (jobId: string, which: "times" | "cues", shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
+  askStatus: (jobId: string) => invoke<AskStatusDto>("ask_status", { jobId }),
+  askPreview: (jobId: string, app: AskAppKind, request: AskShareRequest) =>
+    invoke<AskShareDto>("ask_preview", { jobId, app, request }),
+  askStart: (
+    jobId: string,
+    app: AskAppKind,
+    request: AskShareRequest,
+    shown: string,
+    agreed: { consent: boolean; training_off: boolean; read_to_end: boolean },
+  ) => invoke<void>("ask_start", { jobId, app, request, shown, agreed }),
+  askStop: (jobId: string) => invoke<AskStatusDto>("ask_stop", { jobId }),
+  askReopen: (jobId: string) => invoke<void>("ask_reopen", { jobId }),
+  askKeep: (jobId: string, keep: boolean) => invoke<AskStatusDto>("ask_keep", { jobId, keep }),
+  askPaste: (jobId: string, answer: string) => invoke<AskStatusDto>("ask_paste", { jobId, answer }),
+  askFound: (jobId: string, pressed: AskPressedQuote) =>
+    invoke<AskStatusDto>("ask_found", { jobId, pressed }),
+  askReaderAdded: () => invoke<void>("ask_reader_added"),
+  askAddToClaude: () => invoke<AskReaderDto>("ask_add_to_claude"),
+  askGetClaude: () => invoke<void>("ask_get_claude"),
+  onOpenAsk: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
+    listen<string>("talaris://open-ask", (event) => handler(event.payload)),
+  onAskChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
+    listen<string>("talaris://ask-changed", (event) => handler(event.payload)),
   copyPrivately: (text: string) => invoke<CopyResultDto>("copy_privately", { text }),
 
   listModels: () => invoke<ModelInfoDto[]>("list_models"),

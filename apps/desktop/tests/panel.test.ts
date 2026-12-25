@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { api } from "../src/api.ts";
 import { clampCornerRadius } from "../src/panel-geometry.ts";
 import {
   type PanelUiState,
@@ -104,12 +105,6 @@ function makeUi(overrides: Partial<PanelUiState> = {}): PanelUiState {
       speakers: ["1"],
       last_export_format: "docx",
     },
-    selectedAiHighlights: new Set([0]),
-    redactions: ["Aling Rosa"],
-    aiPreviewText: "Excerpt preview",
-    aiPreviewReady: true,
-    aiPreviewStatus: "",
-    aiCopyFailedMessage: null,
     copyFailedMessage: null,
     copyFailedText: "",
     pendingCopyQuoteIndex: null,
@@ -270,7 +265,6 @@ test("all panel pages keep at most one filled button and report glass pieces", (
         copyFailedText: "Kept text",
       }),
     ],
-    ["ai", makeSnapshot(), makeUi({ tab: "list", sub: ["item", "ai"] })],
     ["settings", makeSnapshot(), makeUi({ tab: "set" })],
     ["models", makeSnapshot(), makeUi({ tab: "set", sub: ["models"] })],
     ["storage", makeSnapshot(), makeUi({ tab: "set", sub: ["storage"] })],
@@ -302,6 +296,22 @@ test("clampCornerRadius never exceeds half the shortest side", () => {
   assert.equal(clampCornerRadius(999, 64, 64), 32);
   assert.equal(clampCornerRadius(32, 372, 200), 32);
   assert.equal(clampCornerRadius(-5, 100, 100), 0);
+});
+
+test("the interview page offers Ask AI, and Review can be asked to open with its sheet", async () => {
+  // Intent: TALA-62, Ask AI in Review replaces the panel's AI chat sheet.
+  const html = renderPanelHtml(makeSnapshot(), makeUi({ tab: "list", sub: ["item"] }));
+  assert.match(html, /<button class="tile" data-action="go-ai">.*Ask AI<\/button>/);
+
+  const calls: [string, unknown][] = [];
+  const invoke = async (command: string, args: unknown) => void calls.push([command, args]);
+  Object.assign(globalThis, { window: { __TAURI_INTERNALS__: { invoke } } });
+  try {
+    await api.openReviewWindow("job-1", true);
+  } finally {
+    delete (globalThis as { window?: unknown }).window;
+  }
+  assert.deepEqual(calls, [["open_review_window", { jobId: "job-1", ask: true }]]);
 });
 
 test("Settings shows the Liquid glass switch reflecting the saved setting", () => {

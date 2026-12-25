@@ -20,7 +20,7 @@ Designed for local speech recognition.
 - `apps/desktop` (`talaris-desktop`) is the Tauri 2 Windows system tray shell
   with a compact on-demand panel (`Ctrl+Shift+Space`), live moment marking
   (`Ctrl+Shift+M`), background queue controls, private Windows clipboard copy
-  (`ClipboardContentOptions`), redacted AI chat excerpt preview, and an optional
+  (`ClipboardContentOptions`), Ask AI in Review, and an optional
   expanded review view (marked-moments-first replay, boundary replay, word
   shifting, coded quote copy, local model manager, portable export, and
   explicit delete). Closing or hiding a window destroys its WebView2 instance so
@@ -37,8 +37,11 @@ Designed for local speech recognition.
   pause, resume or cancel.
 - Lets you label speakers and move words between them; the recognizer's
   `raw_transcript.json` is never edited.
-- Writes Word, Markdown, TXT, JSON, SRT and VTT files, coded quotes, and
-  redacted excerpts to paste into an AI chat yourself.
+- Writes Word, Markdown, TXT, JSON, SRT and VTT files and coded quotes.
+- Shares text with an AI app only when you ask. Claude reads it through a small
+  desktop extension (`apps/claude-extension`) over a named pipe on this PC; any
+  other AI works by copy and paste. Talaris checks every quote that comes back,
+  and opens no network connection of its own.
 
 The offline installer brings the speech files with it: `whisper-cli.exe` and two
 models, one for Fast and one for More accurate. A build you make yourself has

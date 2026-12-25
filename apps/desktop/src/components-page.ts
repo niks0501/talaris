@@ -2,6 +2,7 @@
 // then open /components.html. It is not part of the app's build.
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
+import { createAskState, forInterview, renderAskSheet, type AskState } from "./ask-ai.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
@@ -11,7 +12,7 @@ import type { JobDetailDto, StudyDto } from "./types.ts";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
 
-const SAMPLE_NOTE = { transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1 };
+const SAMPLE_NOTE = { transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1, ai_interviews: 1, ai_claude: true, ai_other: false };
 
 /** `make` gets the class that holds a state still and the attribute that disables. */
 function everyState(make: (cls: string, off: string) => string): string {
@@ -81,6 +82,83 @@ const listens = (status: "done" | "pending", paused_reason?: string) =>
     second_listen: { paused_reason, windows: [{ id: 0, status, start_ms: 0, end_ms: 1_000 }] },
   }) as unknown as JobDetailDto;
 
+const SAMPLE_PASSAGE = "It is quiet, and nobody asks me to help with the dishes.";
+
+const sampleDetail = {
+  job_id: "sample",
+  turns: [{ index: 0, first_word: 0, last_word: 11, start_ms: 4000, speaker: "Participant 1", participant_code: "P02" }],
+  words: [{ start_ms: 4000 }],
+  highlights: [],
+} as unknown as JobDetailDto;
+
+/** The Ask AI sheet on each of its screens, held beside each other. */
+function askSheets(theme: string): string {
+  let sheets = 0;
+  const show = (change: (ask: AskState) => void) => {
+    const ask = createAskState();
+    forInterview(ask, "sample");
+    ask.status = {
+      record: {
+        keep_on_pc: false,
+        shares: [
+          { id: "one", app: "Claude", at_unix_ms: 0, scope: "whole", passages: 4, hidden: 1, text: SAMPLE_PASSAGE, read: true },
+        ],
+        answer: { app: "Claude", at_unix_ms: 0 },
+        found: [],
+      },
+      findings: [
+        {
+          finding: "Home is too loud to study in.",
+          quotes: [
+            { text: "nobody asks me to help with the dishes", kind: "exact", first: 0, last: 7, turn: 0 },
+            { text: "nobody ever asks me to do the dishes", kind: "differs", first: 0, turn: 0, said: SAMPLE_PASSAGE },
+            { text: "I am scared to walk home", kind: "missing" },
+          ],
+        },
+      ],
+      active: { app: "Claude", record_id: "one", ends_unix_ms: 0, job_id: "sample" },
+      reader_added: true,
+    };
+    change(ask);
+    // Radio groups of two columns must not share a name.
+    return renderAskSheet(ask, sampleDetail)
+      .replaceAll('name="ask-question"', `name="ask-question-${theme}-${++sheets}"`)
+      .replace('class="glass thick rev-side ask-sheet"', 'class="glass thick rev-side ask-sheet" style="position:relative;inset:auto;width:372px;max-width:100%;height:680px"');
+  };
+  return [
+    show(() => {}),
+    show((ask) => {
+      ask.screen = "setup";
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.hidden = ["Ate Liza"];
+      ask.share = { text: `Question: What did I miss?\n\nP02 0:04  ${SAMPLE_PASSAGE}`, question: "What did I miss?", passages: 1, hidden: 1 };
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.kind = "lecture";
+    }),
+    show((ask) => {
+      ask.screen = "wait";
+    }),
+    show((ask) => {
+      ask.screen = "paste";
+      ask.app = "other";
+    }),
+    show((ask) => {
+      ask.screen = "findings";
+    }),
+    show((ask) => {
+      ask.screen = "record";
+      ask.shownTexts.add("one");
+    }),
+    show((ask) => {
+      ask.problem = "offline";
+    }),
+  ].join("");
+}
+
 const ribbon = `<svg class="ribbon" viewBox="0 0 120 44" preserveAspectRatio="none" aria-label="Interview drawn as sound">
   <path class="voice-0" d="M2 18v8M8 14v16M14 17v10"/>
   <path class="voice-1" d="M22 8v28M28 14v16M34 4v36M40 12v20M46 16v12M52 10v24"/>
@@ -145,7 +223,7 @@ function page(theme: "light" | "dark"): string {
     group("Latest interview chip", `<div class="glass chip"><div class="grow"><div class="job-title">Ferry interview</div><div class="detail">Ready to read</div></div><button class="btn btn-sm">Open</button></div>`),
     group(
       "Tiles",
-      `<div class="glass sheet sheet-demo"><div class="tiles">${["copy:Copy a quote", "folder:Export folder", "message-square-text:Use in AI chat"]
+      `<div class="glass sheet sheet-demo"><div class="tiles">${["copy:Copy a quote", "folder:Export folder", "message-square-text:Ask AI"]
         .map((t) => {
           const [name, label] = t.split(":");
           return `<button class="tile">${icon(name as "copy")}${label}</button>`;
@@ -255,7 +333,7 @@ function page(theme: "light" | "dark"): string {
           <span class="grow"></span>
           <div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
           <span class="grow"></span>
-          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="AI chat">${icon("message-square-text")}<span>AI chat</span></button></div>
+          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="Ask AI">${icon("message-square-text")}<span>Ask AI</span></button></div>
         </div></div>
         <p class="rev-spots">Then 2 hard-to-hear spots, if you have time</p>
         <p class="km-why is-marked">${icon("bookmark")}<span>You marked this</span></p>
@@ -500,6 +578,7 @@ function page(theme: "light" | "dark"): string {
       ),
     ),
     group("Study cues", onPage(studyStates())),
+    group("Ask AI", onPage(askSheets(theme))),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }

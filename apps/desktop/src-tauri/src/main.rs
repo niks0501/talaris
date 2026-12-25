@@ -1,6 +1,9 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ask_ai;
+mod ask_pipe;
+mod ask_share;
 mod clipboard;
 mod commands;
 mod desktop_glass;
@@ -185,17 +188,28 @@ pub fn toggle_panel_window(app: &AppHandle) {
     }
 }
 
-pub fn show_review_window(app: &AppHandle, job_id: Option<String>) -> Result<(), String> {
+/// `ask` opens the interview's Ask AI sheet too.
+pub fn show_review_window(
+    app: &AppHandle,
+    job_id: Option<String>,
+    ask: bool,
+) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         if let Some(id) = job_id {
-            let _ = app.emit_to(REVIEW_LABEL, "talaris://select-job", id);
+            let event = if ask {
+                "talaris://open-ask"
+            } else {
+                "talaris://select-job"
+            };
+            let _ = app.emit_to(REVIEW_LABEL, event, id);
         }
         return Ok(());
     }
     let url = match job_id {
+        Some(id) if ask => format!("review.html?job={id}&ask=1"),
         Some(id) => format!("review.html?job={id}"),
         None => "review.html".to_string(),
     };
@@ -355,7 +369,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "review" => {
-                let _ = show_review_window(app, None);
+                let _ = show_review_window(app, None, false);
             }
             "folder" => {
                 if let Some(state) = app.try_state::<AppState>() {
@@ -484,7 +498,17 @@ fn main() {
             commands::export_highlights,
             commands::get_job_text_preview,
             commands::get_coded_quote,
-            commands::preview_prompt_pack,
+            ask_ai::ask_status,
+            ask_ai::ask_preview,
+            ask_ai::ask_start,
+            ask_ai::ask_stop,
+            ask_ai::ask_reopen,
+            ask_ai::ask_keep,
+            ask_ai::ask_paste,
+            ask_ai::ask_found,
+            ask_ai::ask_add_to_claude,
+            ask_ai::ask_reader_added,
+            ask_ai::ask_get_claude,
             commands::copy_privately,
             study::get_study,
             study::set_study_cue,
@@ -515,6 +539,15 @@ fn main() {
         .setup(move |app| {
             if let Some(state) = app.try_state::<AppState>() {
                 commands::install_completion_notifier(app.handle().clone(), &state);
+                let handle = app.handle().clone();
+                let words = app.handle().clone();
+                state.asks.on_hiding(move |dir| {
+                    let words = commands::current_my_words(&words.state::<commands::AppState>());
+                    talaris_core::ask::Hiding::now(dir, &words).ok()
+                });
+                state.asks.on_change(move |job_id| {
+                    let _ = handle.emit("talaris://ask-changed", job_id);
+                });
             }
             commands::spawn_bundled_verification(app.handle().clone());
             build_tray(app.handle())?;

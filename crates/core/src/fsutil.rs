@@ -237,7 +237,13 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
     for entry in fs::read_dir(src).at(src)? {
         let entry = entry.at(src)?;
         let name = entry.file_name();
-        if name.to_string_lossy().ends_with(".lock")
+        // Windows opens a name in any case, so it is matched in any case.
+        let text = name.to_string_lossy().to_ascii_lowercase();
+        // What was shared with an AI app belongs to this PC's copy, a half
+        // written one too. Filtered before copying, so it never lands there.
+        if text.ends_with(".lock")
+            || text == crate::ask::ASK_FILE
+            || text.starts_with(&format!(".{}", crate::ask::ASK_FILE))
             || leave_out.is_some_and(|skip| name.eq_ignore_ascii_case(skip))
         {
             continue;
