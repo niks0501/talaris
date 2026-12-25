@@ -152,11 +152,16 @@ test("the recording picture marks a moment and lists it first, without using the
 test("the list says which claims were checked and which are not ready", async ({ page }) => {
   await page.goto("/");
   const rows = scene(page, "Proof").getByRole("listitem");
-  await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(7);
-  await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(3);
+  await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(8);
+  await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(2);
   // The app now counts a quote as heard only when its sound has ended.
   await expect(rows.filter({ hasText: "Waits for the sound to end" })).toContainText("Checked");
-  await expect(rows.filter({ hasText: "key moments twice" })).toContainText("Not yet");
+  // The app runs the second listen by itself, so neither the list nor its page may call it missing.
+  const twice = rows.filter({ hasText: "key moments twice" });
+  await expect(twice).toContainText("Checked");
+  await twice.getByRole("link").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The second listen");
+  await expect(page.getByRole("main")).not.toContainText("Not yet available");
 });
 
 test("the keyboard starts at a skip link, on a page with one title and its place marked", async ({ page }) => {
