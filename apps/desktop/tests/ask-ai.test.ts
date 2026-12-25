@@ -241,6 +241,7 @@ test("a pressed quote opens its passage only if it is still the one that was che
     myWords: () => "[]",
     render: () => {},
     focusStep: () => {},
+    showProblem: () => {},
     toast: () => {},
     openPassage: (first, last) => opened.push([first, last]),
   });
@@ -421,6 +422,7 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
     myWords: () => "[]",
     render: () => {},
     focusStep: () => {},
+    showProblem: () => {},
     toast: () => {},
     openPassage: (first) => opened.push(first),
   });
