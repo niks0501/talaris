@@ -30,7 +30,7 @@ export interface AskState {
   /** Ticked turns as "start-end", so an edit drops a tick rather than moving it. */
   picked: Set<string>;
   hidden: string[];
-  /** Each other interview's hidden words, kept until Talaris closes so they stay hidden there. */
+  /** Each other interview's hidden words, kept while this Review window is open so they stay hidden there. */
   hiddenElsewhere: Map<string, string[]>;
   /** Typed under Words to hide and not yet entered. */
   hideDraft: string;
