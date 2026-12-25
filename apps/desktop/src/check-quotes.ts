@@ -613,6 +613,35 @@ export function listenWaitText(detail: JobDetailDto): string {
   }
 }
 
+/** The second row of the panel's interview sheet, or null where there is none to show. */
+export function listenRow(detail: JobDetailDto): { text: string; state: "done" | "listening" | "waiting" } | null {
+  const state = detail.second_listen;
+  if (!state) return null;
+  const pending = state.windows.filter((w) => w.status === "pending" || w.status === "running");
+  const done = state.windows.some((w) => w.status === "done")
+    ? ({ text: "Second listen is done", state: "done" } as const)
+    : null;
+  if (pending.length === 0 && done) return done;
+  const wait = listenWaitText(detail);
+  const waiting = wait ? ({ text: wait, state: "waiting" } as const) : null;
+  // No speech file or engine means nothing was ever lined up to listen to.
+  if (state.skipped_reason) return waiting ?? done;
+  if (pending.length === 0) return null;
+  if (waiting) return waiting;
+  if (!detail.has_audio) return { text: "The second listen waits for the sound file.", state: "waiting" };
+
+  const startsIn = (word: number, windows: typeof pending) => {
+    const at = detail.words?.find((w) => w.index === word)?.start_ms;
+    return at !== undefined && windows.some((w) => at >= w.start_ms && at < w.end_ms);
+  };
+  const forMoments = pending.filter((w) => !state.quote_windows?.includes(w.id));
+  const moments = (detail.key_moments ?? []).filter((m) => startsIn(m.first_word, forMoments)).length;
+  const quotes = detail.highlights.filter((h) => startsIn(h.first, pending)).length;
+  const [n, what] =
+    moments > 0 || quotes === 0 ? [moments || pending.length, "key moment"] : [quotes, "quote"];
+  return { text: `Listening again to ${n} ${what}${n === 1 ? "" : "s"}`, state: "listening" };
+}
+
 /** Locked quotes that hold an unanswered difference, by id. */
 export function reopenedQuotes(detail: JobDetailDto): string[] {
   return detail.highlights.filter((h) => h.checked && openPairs(detail, h).length > 0).map((h) => h.id ?? "");

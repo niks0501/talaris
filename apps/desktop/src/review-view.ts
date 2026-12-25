@@ -979,9 +979,8 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
 function fixLine(fx: FixDto): string {
   const was = `\u201c${escapeHtml(fx.was_text)}\u201d`;
   const now = `\u201c${escapeHtml(fx.now_text)}\u201d`;
-  return fx.by_talaris
-    ? `Talaris heard ${was} and changed it to ${now} from My words.`
-    : `Talaris heard ${was}. You typed ${now}.`;
+  if (fx.by_talaris) return `Talaris heard ${was} and changed it to ${now} from My words.`;
+  return `Talaris heard ${was}. You ${fx.picked ? "picked" : "typed"} ${now}.`;
 }
 
 function renderFinishCard(

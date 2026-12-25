@@ -248,6 +248,8 @@ export interface FixDto {
   now_text: string;
   /** Talaris made this change from My words on its own. */
   by_talaris: boolean;
+  /** The words were picked from the two readings. */
+  picked?: boolean;
 }
 
 export interface ReplaceAudioResultDto {
@@ -439,6 +441,8 @@ export interface SecondListenStateDto {
   first_proof?: ListenProofDto | null;
   second_proof?: ListenProofDto | null;
   windows: SecondListenWindowDto[];
+  /** Windows asked for by a quote rather than a key moment. */
+  quote_windows?: number[];
 }
 
 export interface ModelInfoDto {

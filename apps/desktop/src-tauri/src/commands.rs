@@ -197,6 +197,7 @@ pub struct FixDto {
     pub now_text: String,
     /// Talaris made this change from My words on its own.
     pub by_talaris: bool,
+    pub picked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1578,6 +1579,7 @@ fn build_job_detail_with_words(
                 was_text,
                 now_text,
                 by_talaris: talaris_core::chapter_note::fix_is_talaris_swap(&review, &swapped, fx),
+                picked: fx.picked,
             });
         }
         speakers_guessed = has_guessed_speakers(&review);

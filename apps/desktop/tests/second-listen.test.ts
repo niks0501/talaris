@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coveredWords, openPairs, showsWholeLines, type OpenPair } from "../src/check-quotes.ts";
+import { renderListenRows } from "../src/panel-view.ts";
 import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
@@ -264,4 +265,35 @@ test("The same difference heard by two windows is one question for both", () => 
     { windowId: 0, diffs: [1] },
     { windowId: 1, diffs: [1] },
   ]);
+});
+
+const rowTexts = (detail: JobDetailDto) =>
+  [...renderListenRows(detail).matchAll(/<span class="row-title">([^<]*)<\/span>/g)].map((m) => m[1]);
+
+// Intent: "two rows show the first listen ("Text is ready") and the second
+// listen" (DESIGN.md, Second listen).
+test("The interview sheet says where the second listen stands", () => {
+  const waiting = { ...finished(LINE, {}), status: "pending" as const };
+  const rows = (second: JobDetailDto["second_listen"]) => rowTexts(baseDetail(second));
+
+  assert.deepEqual(rows({ enabled: true, windows: [finished(LINE, {})] }), ["Text is ready", "Second listen is done"]);
+  assert.deepEqual(rows({ enabled: true, windows: [waiting] }), ["Text is ready", "Listening again to 1 key moment"]);
+  assert.deepEqual(rows({ enabled: true, paused_reason: "low_battery", windows: [waiting] }), [
+    "Text is ready",
+    "The second listen waits until the battery is charged.",
+  ]);
+  assert.deepEqual(rows({ enabled: false, skipped_reason: "accurate_first_listen", windows: [] }), ["Text is ready"]);
+
+  const quoted = baseDetail({ enabled: true, windows: [waiting], quote_windows: [0] });
+  quoted.highlights = [{ first: 0, last: 3 } as JobDetailDto["highlights"][number]];
+  assert.deepEqual(rowTexts(quoted), ["Text is ready", "Listening again to 1 quote"]);
+});
+
+// Intent: TALA-65, a line the student picked from two readings does not say they typed it.
+test("The line under a passage says a picked reading was picked", () => {
+  const detail = baseDetail(null);
+  detail.fixes = [{ index: 0, first: 1, last: 1, was_text: "nakakapagod", now_text: "nakaka-guilty", by_talaris: false, picked: true }];
+  const html = page(detail);
+  assert.match(html, /Talaris heard “nakakapagod”\. You picked “nakaka-guilty”\./);
+  assert.doesNotMatch(html, /You typed/);
 });

@@ -865,6 +865,7 @@ mod tests {
                 removed_highlights: Vec::new(),
                 removed_pending: Vec::new(),
                 saved_pending: Vec::new(),
+                picked: false,
             }],
         );
 

@@ -1688,6 +1688,17 @@ mark {
   transform-origin: center;
 }
 
+/* Two facts, not buttons: short rows keep the way into Review in sight. */
+.plate-stack.listen-rows .row {
+  min-height: 36px;
+  padding-block: var(--space-sm);
+}
+
+/* A pause reason is a sentence and must be read whole. */
+.listen-rows .row-title {
+  white-space: normal;
+}
+
 .warning .row-title {
   white-space: normal;
 }

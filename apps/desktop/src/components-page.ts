@@ -5,6 +5,8 @@ import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
+import { renderListenRows } from "./panel-view.ts";
+import type { JobDetailDto } from "./types.ts";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
 
@@ -28,6 +30,16 @@ function onPage(body: string): string {
 function group(title: string, body: string): string {
   return `<section class="group"><h2>${title}</h2>${body}</section>`;
 }
+
+/** Just enough of an interview for the listen rows of its sheet. */
+const listens = (status: "done" | "pending", paused_reason?: string) =>
+  ({
+    has_audio: true,
+    words: [{ index: 0, start_ms: 0 }],
+    key_moments: [{ first_word: 0 }],
+    highlights: [],
+    second_listen: { paused_reason, windows: [{ id: 0, status, start_ms: 0, end_ms: 1_000 }] },
+  }) as unknown as JobDetailDto;
 
 const ribbon = `<svg class="ribbon" viewBox="0 0 120 44" preserveAspectRatio="none" aria-label="Interview drawn as sound">
   <path class="voice-0" d="M2 18v8M8 14v16M14 17v10"/>
@@ -265,6 +277,11 @@ function page(theme: "light" | "dark"): string {
     ),
     group(
       "Second listen",
+      `<div class="glass sheet sheet-demo">` +
+        renderListenRows(listens("done")) +
+        renderListenRows(listens("pending")) +
+        renderListenRows(listens("pending", "low_battery")) +
+        `</div>` +
       onPage(
         `<p class="answer">Minsan <span class="rev-word rev-cover" style="width:11ch"><span class="sr-only">covered until heard</span></span> kasi inuuna ko yung <span class="rev-word rev-cover is-now" style="width:6ch"><span class="sr-only">covered until heard</span></span> orders.</p>` +
           `<p class="answer">Minsan <span class="rev-pair is-next" role="group" aria-label="Which did you hear?"><button>nakaka-guilty<kbd>1</kbd></button><button>nakakapagod<kbd>2</kbd></button><button class="rev-pair-none">Can’t tell<kbd>3</kbd></button></span> kasi <span class="rev-pair" role="group" aria-label="Which did you hear?"><button>inuuna</button><button>no word</button><button class="rev-pair-none">Can’t tell</button></span> ko.</p>` +

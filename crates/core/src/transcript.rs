@@ -126,6 +126,9 @@ pub struct Fix {
     /// Original bounds of pending unclear moments partially shrunk by a deletion.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_pending: Vec<PendingMoment>,
+    /// The words were picked from two readings, not typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
 }
 
 /// A key moment span persisted across word edits and reloads until a lock or a check covers it.
@@ -1224,6 +1227,7 @@ impl Review {
                     removed_highlights: carried_removed,
                     removed_pending: carried_pending,
                     saved_pending: carried_saved_pending,
+                    picked: false,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -1331,6 +1335,7 @@ impl Review {
                     removed_highlights: carried_removed,
                     removed_pending: carried_pending,
                     saved_pending: carried_saved_pending,
+                    picked: false,
                 };
                 self.fixes.push(fix);
                 added.push(self.fixes.len() - 1);
@@ -2668,6 +2673,7 @@ mod tests {
             removed_highlights: Vec::new(),
             removed_pending: Vec::new(),
             saved_pending: Vec::new(),
+            picked: false,
         });
         assert!(bad.replace_words(0, 1, "And now").is_err());
         let dir = tempfile::tempdir().unwrap();
