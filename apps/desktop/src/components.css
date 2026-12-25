@@ -1991,18 +1991,56 @@ mark {
   pointer-events: auto;
 }
 
-/* The count and the save button keep their words; the rest give way to them. */
-.rev-bar.has-count {
+/* The count and the save button keep their words; the rest give way to them.
+   The widths are what the labelled bar needs with the longest save format. */
+.rev-bar.is-reading {
   container-type: inline-size;
 }
 
-@container (max-width: 1000px) {
-  .has-count .rev-cap:not(.rev-queue) .rev-cap-btn {
+@container (max-width: 1020px) {
+  .is-reading .rev-cap:not(.rev-queue) .rev-cap-btn {
     padding: 0 10px;
   }
 
-  .has-count .rev-cap:not(.rev-queue) .rev-cap-btn span {
+  .is-reading .rev-cap:not(.rev-queue) .rev-cap-btn span {
     display: none;
+  }
+}
+
+/* The count takes room of its own, so beside it the labels give way sooner. */
+@container (max-width: 1300px) {
+  .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+@container (max-width: 880px) {
+  .is-reading .rev-cap {
+    padding-inline: 3px;
+  }
+
+  .is-reading .rev-queue .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading .rev-queue span {
+    max-width: 15ch;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.2;
+  }
+
+  .is-reading .rev-split > .btn:first-child {
+    padding: 0 12px;
+  }
+
+  /* The spacers keep their share of the free room; only the least gap shrinks. */
+  .is-reading > * + * {
+    margin-left: calc(6px - var(--space-gap));
   }
 }
 

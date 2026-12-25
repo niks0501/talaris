@@ -328,7 +328,7 @@ function page(theme: "light" | "dark"): string {
       "Check quotes",
       onPage(
         `<div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
-        <div style="position:relative;width:560px;height:46px"><div class="rev-bar has-count" style="inset:0">
+        <div style="position:relative;width:560px;height:46px"><div class="rev-bar is-reading" style="inset:0">
           <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="Interviews">${icon("chevron-left")}<span>Interviews</span></button></div>
           <span class="grow"></span>
           <div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
