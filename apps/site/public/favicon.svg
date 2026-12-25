@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="232 231.5 1584 1584">
+<style>.c0{fill:#DA7A0C}.c1{fill:#1D2939}@media (prefers-color-scheme:dark){.c0{fill:#F08A1A}.c1{fill:#F1F5F9}}</style>
+<g class="c0">
+    <polygon points="312,511 806,848 806,950 362,650" />
+    <polygon points="400,740 806,996 806,1095 446,870" />
+    <polygon points="516,976 806,1139 806,1235 559,1096" />
+    <polygon points="1736,511 1242,848 1242,950 1686,650" />
+    <polygon points="1648,740 1242,996 1242,1095 1602,870" />
+    <polygon points="1532,976 1242,1139 1242,1235 1489,1096" />
+  </g><g class="c1">
+    <rect x="692" y="647" width="664" height="85" />
+    <rect x="851.5" y="850" width="85" height="545" />
+    <rect x="981.5" y="647" width="85" height="890" />
+    <rect x="1111.5" y="850" width="85" height="545" />
+  </g>
+</svg>

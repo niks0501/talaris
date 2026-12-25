@@ -1,0 +1,38 @@
+name: Website
+
+# Vercel holds each release of the site until the check named Website passes on that commit, so
+# every push to main runs it. A pull request runs it when it changes something the site is built
+# from or tested against; apps/site/scripts/skip-preview.ts reads the same list.
+on:
+  pull_request:
+    paths:
+      - "apps/site/**"
+      - "apps/desktop/src/**"
+      - "apps/desktop/src-tauri/src/**"
+      - "apps/desktop/public/**"
+      - "assets/brand/**"
+      - "DESIGN.md"
+      - ".github/workflows/site.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    name: Website
+    # The browser tests play the site in Edge, which Windows ships.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/site/package-lock.json
+      - run: npm ci
+        working-directory: apps/site
+      - run: npm test
+        working-directory: apps/site

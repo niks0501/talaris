@@ -9,10 +9,15 @@ interface Props {
   title: string;
   description: string;
   home?: boolean;
+  /** A page with no address of its own, which search engines should leave out. */
+  unlisted?: boolean;
   /** The page the top bar marks as open. */
   here?: "docs" | "get" | "privacy" | "support";
 }
-const { title, description, home = false, here } = Astro.props;
+const { title, description, home = false, unlisted = false, here } = Astro.props;
+// The address the page is published at, also in a preview, so search engines keep one copy.
+const address = new URL(Astro.url.pathname.replace(/\/?$/, "/"), Astro.site).href;
+const picture = new URL(href("social.png"), Astro.site).href;
 const page = (name: string) => (here === name ? "page" : undefined);
 ---
 
@@ -24,8 +29,20 @@ const page = (name: string) => (here === name ? "page" : undefined);
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
-    <link rel="icon" type="image/svg+xml" href={logoLight} media="(prefers-color-scheme: light)" />
-    <link rel="icon" type="image/svg+xml" href={logoDark} media="(prefers-color-scheme: dark)" />
+    {unlisted ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={address} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Talaris" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {!unlisted && <meta property="og:url" content={address} />}
+    <meta property="og:image" content={picture} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Talaris home page: quotes you can defend." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href={href("favicon.ico")} sizes="32x32" />
+    <link rel="icon" type="image/svg+xml" href={href("favicon.svg")} />
+    <link rel="apple-touch-icon" href={href("apple-touch-icon.png")} />
     <script is:inline>document.documentElement.classList.add("js");</script>
   </head>
   <body class={home ? "home" : undefined}>

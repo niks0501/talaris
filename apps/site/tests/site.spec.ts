@@ -169,6 +169,22 @@ test("the keyboard starts at a skip link, on a page with one title and its place
   await expect(page.getByRole("navigation", { name: "Main" }).locator("[aria-current=page]")).toHaveText("Overview");
 });
 
+// The publishing brief's check in Windows high contrast, which paints every background the same.
+test("in Windows high contrast the open page and the current scene keep a mark", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  await page.goto("/");
+  const outline = (name: string) => page.locator(name).evaluate((element) => getComputedStyle(element).outlineStyle);
+  expect(await outline(".nav a[aria-current]")).toBe("solid");
+  expect(await outline('.pin[aria-current]')).toBe("solid");
+  expect(await outline(".nav a:not([aria-current]) >> nth=0")).toBe("none");
+});
+
+// Found by the publishing brief's screen reader pass, which read the words as one long one.
+test("a screen reader hears the words Talaris learns one at a time", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".chips")).toHaveText("jeepney Brgy. San Roque GCash sari-sari store commute time");
+});
+
 test("an address that does not exist says so and leads home", async ({ page }) => {
   const response = await page.goto("/no-such-page");
   expect(response!.status()).toBe(404);

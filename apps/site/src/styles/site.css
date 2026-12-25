@@ -378,10 +378,12 @@ kbd { display: inline-block; padding: 0 7px; border-radius: var(--radius-check);
 
 /* The bar's five parts need every pixel on the narrowest phones. */
 @media (max-width: 360px) {
-  .top { inset-inline: 8px; }
   .brand { min-width: 32px; }
-  .nav a { padding: 0 4px; }
-  .top .btn { min-width: 44px; }
+  /* iPhone and Android fonts run wider than Segoe UI. */
+  .top { inset-inline: 6px; gap: 4px; }
+  .nav { padding-inline: 2px; }
+  .nav a { padding: 0 3px; }
+  .top .btn { min-width: 44px; padding: 0 8px; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -389,5 +391,5 @@ kbd { display: inline-block; padding: 0 7px; border-radius: var(--radius-check);
 }
 @media (forced-colors: active) {
   .glass, .btn, .plate, .round, .pin, .q, .tile, .core, .facts > div, .call, .find input, .live, .path a, kbd { border: 1px solid; }
-  .toc a[aria-current], .keys .hit { outline: 2px solid; }
+  .toc a[aria-current], .nav a[aria-current], .pin[aria-current], .keys .hit { outline: 2px solid; }
 }
