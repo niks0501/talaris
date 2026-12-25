@@ -69,14 +69,19 @@ export function askController(host: AskHost) {
   const sharingHere = () => ask.status?.active?.job_id === ask.jobId;
   const stopped = "You hid more words, so sharing stopped. Share the text again.";
   const expired = "Sharing stopped after 24 hours. Share the text again.";
-  /** The newest command asked; an older one's status is out of date. */
+  /** The newest request of any kind; an older one's status is out of date. */
   let latest = 0;
+  /** The newest command, which makes what an older one would do next unwanted. */
+  let commands = 0;
+  /** The interview last sent, which may be shared before any status says so. */
+  let sent: string | null = null;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
   /** Takes a status in, and moves the sheet to what it shows. */
   function apply(status: AskStatusDto, reading: boolean): void {
     const before = sharingHere() ? ask.status!.active : null;
     ask.status = status;
+    if (!status.active) sent = null;
     ask.problem = null;
     ask.error = "";
     // A share that a mere reading finds gone ended by itself.
@@ -99,14 +104,16 @@ export function askController(host: AskHost) {
     if (!job) return false;
     const mine = ++latest;
     const reading = command === api.askStatus;
+    const turn = reading ? commands : ++commands;
+    // A later read only brings fresher facts; a later command replaces this one.
+    const wanted = () => (reading ? mine === latest : turn === commands);
     try {
       const status = await command(job);
       if (ask.jobId !== job) return false;
       if (mine === latest) apply(status, reading);
-      else if (reading) return false;
-      return true;
+      return wanted();
     } catch (e) {
-      if (ask.jobId === job && (mine === latest || !reading)) failed(e);
+      if (ask.jobId === job && wanted()) failed(e);
       return false;
     }
   }
@@ -231,14 +238,19 @@ export function askController(host: AskHost) {
         if (!share || askNeeds(ask)) return;
         const agreed = { consent: true, training_off: true, read_to_end: ask.readToEnd };
         const job = ask.jobId!;
+        const hidden = ask.hidden;
+        sent = job;
         try {
           await api.askStart(job, ask.app, askRequest(ask), share.text, agreed);
         } catch (e) {
+          sent = null;
           if (ask.jobId !== job) return;
           failed(e);
           return preview();
         }
         if (ask.jobId !== job) return;
+        // A word hidden while this was on its way has already ended the share.
+        if (ask.hidden.some((term) => !hidden.includes(term))) return;
         ask.answer = "";
         ask.kind = "interview";
         show(ask.app === "claude" ? "wait" : "paste");
@@ -272,9 +284,13 @@ export function askController(host: AskHost) {
           last: quote.last!,
         };
         // Checked against the words as they are now before the passage opens.
-        if (!(await run((id) => api.askFound(id, pressed)))) {
+        const found = run((id) => api.askFound(id, pressed));
+        const turn = commands;
+        if (!(await found)) {
+          if (turn !== commands) return;
           const why = ask.error;
           await run(api.askStatus);
+          if (turn !== commands) return;
           ask.error = why;
           return render();
         }
@@ -347,8 +363,10 @@ export function askController(host: AskHost) {
       ask.hidden = [...ask.hidden, term];
       render();
       void preview();
-      // A share made before this still holds the word.
-      if (sharingHere() && (await run(api.askStop))) {
+      // A share made before this still holds the word. The stop is asked even when
+      // none is known, since one just sent may not have been heard of yet.
+      const on = sharingHere() || sent === ask.jobId;
+      if ((await run(api.askStop)) && on) {
         ask.error = stopped;
         render();
       }

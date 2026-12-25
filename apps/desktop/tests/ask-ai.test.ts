@@ -176,6 +176,7 @@ test("a word typed under Words to hide keeps the button off until it is entered"
   ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
   api.askPreview = async () => share;
+  api.askStop = async () => status();
   const input = { dataset: { ask: "hide" }, value: "Liza" } as unknown as HTMLInputElement;
   controller(ask, () => "[]").typed(input);
   assert.equal(button(ask), " disabled");
@@ -281,6 +282,109 @@ test("a text counts as read only when its end is in view", () => {
   assert.equal(ask.readToEnd, false, "scrolled away above the sheet");
   asking.measure(box(400));
   assert.equal(ask.readToEnd, true);
+});
+
+test("a word hidden before the sheet has heard of the share still ends it", async () => {
+  // Intent: TALA-62, hiding more ends sharing.
+  const ask = sharing();
+  ask.app = "other";
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("other");
+  await tick(ask, "consent", true);
+  api.askPreview = async () => share;
+  api.askStart = async () => {};
+  api.askStatus = () => new Promise<AskStatusDto>(() => {});
+  const stopped: string[] = [];
+  api.askStop = async (job) => {
+    stopped.push(job);
+    return status();
+  };
+  const asking = controller(ask, () => "[]");
+  const press = (action: string) => asking.action(action, { dataset: {} } as unknown as HTMLElement);
+  void press("ask-go");
+  await settled();
+  await press("ask-other");
+  await asking.hide({ value: "Liza" } as HTMLInputElement);
+  assert.deepEqual(stopped, ["library"]);
+  assert.match(renderAskSheet(ask, detail), /You hid more words, so sharing stopped\./);
+});
+
+test("a word hidden while the share is being sent does not end on the waiting screen", async () => {
+  // Intent: TALA-62, hiding more ends sharing, and the sheet says so.
+  const ask = sharing();
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  await tick(ask, "consent", true);
+  api.askPreview = async () => share;
+  let arrive = () => {};
+  api.askStart = () => new Promise<void>((done) => (arrive = done));
+  api.askStop = async () => status();
+  api.askStatus = async () => status();
+  const asking = controller(ask, () => "[]");
+  const going = asking.action("ask-go", { dataset: {} } as unknown as HTMLElement);
+  const hiding = asking.hide({ value: "Liza" } as HTMLInputElement);
+  arrive();
+  await Promise.all([going, hiding]);
+  assert.equal(ask.screen, "share");
+  assert.match(renderAskSheet(ask, detail), /You hid more words, so sharing stopped\./);
+});
+
+test("only the quote pressed last opens, or says it cannot, however the checks come back", async () => {
+  // Intent: TALA-62, the passage of the chosen quote opens.
+  const ask = sharing();
+  ask.screen = "findings";
+  const quoted = (first: number) => ({ text: "q" + first, kind: "exact" as const, first, last: first, turn: 0 });
+  const answered = status({
+    record: {
+      keep_on_pc: false,
+      shares: [],
+      answer: { share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
+      found: [],
+    } as unknown as AskStatusDto["record"],
+    findings: [{ finding: "Quiet.", quotes: [quoted(1), quoted(2)] }],
+  });
+  ask.status = answered;
+  api.askStatus = async () => answered;
+  const opened: number[] = [];
+  const asking = askController({
+    ask,
+    detail: () => detail,
+    myWords: () => "[]",
+    render: () => {},
+    focusStep: () => {},
+    toast: () => {},
+    openPassage: (first) => opened.push(first),
+  });
+  const checks: Array<{ pass: () => void; fail: () => void }> = [];
+  api.askFound = () =>
+    new Promise<AskStatusDto>((done, reject) =>
+      checks.push({ pass: () => done(answered), fail: () => reject("Those words changed.") }),
+    );
+  const quote = (index: number) =>
+    asking.action("ask-quote", { dataset: { finding: "0", quote: String(index) } } as unknown as HTMLElement);
+
+  let presses = [quote(0), quote(1)];
+  checks[1].pass();
+  checks[0].pass();
+  await Promise.all(presses);
+  assert.deepEqual(opened, [2]);
+
+  presses = [quote(0), quote(1)];
+  checks[3].pass();
+  checks[2].fail();
+  await Promise.all(presses);
+  assert.deepEqual(opened, [2, 2]);
+  assert.doesNotMatch(renderAskSheet(ask, detail), /Those words changed\./);
+
+  // The later press has said it cannot; an older failure must not wipe that.
+  presses = [quote(0), quote(1)];
+  checks[5].fail();
+  await presses[1];
+  checks[4].fail();
+  await presses[0];
+  assert.match(renderAskSheet(ask, detail), /Those words changed\./);
 });
 
 test("a sheet drawn for one interview does nothing while another is shown", async () => {
