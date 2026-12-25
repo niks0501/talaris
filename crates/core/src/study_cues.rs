@@ -20,7 +20,7 @@ use crate::audio::{
     VOICE_NOTES_FILE, load_voice_notes, ms_to_samples, read_samples, samples_to_ms, wav_len,
 };
 use crate::error::{Error, IoContext, Result};
-use crate::export::{clock, redact};
+use crate::export::{clock, redact_words};
 use crate::fsutil::{is_link_or_reparse, read_json, sha256_file, write_json};
 use crate::manifest::Manifest;
 use crate::marks::load_marks;
@@ -29,7 +29,7 @@ use crate::recording::AUDIO_FILE;
 use crate::second_listen::{
     SecondListenDecision, SecondListenOutcome, SecondListenWindow, load_second_listen,
 };
-use crate::transcript::{RAW_FILE, Review, join};
+use crate::transcript::{RAW_FILE, Review};
 
 pub const STUDY_DIR: &str = "study";
 const CUES_FILE: &str = "cues.json";
@@ -195,8 +195,6 @@ struct Passage {
     readable: bool,
     /// Who spoke, or which of two listens is right, is still open.
     disputed: bool,
-    /// Hidden words already read as the mask.
-    text: String,
     revision: String,
 }
 
@@ -273,7 +271,6 @@ impl Source {
                         && d.first_word_index
                             .is_some_and(|i| (highlight.first..=highlight.last).contains(&i))
                 }),
-            text: join(&words),
             revision,
         })
     }
@@ -359,10 +356,12 @@ pub fn note_replay(job_dir: &Path, heard: Listened) -> Result<()> {
 }
 
 /// Cues whose passage still exists in this transcription, in audio order.
-fn resolve(job_dir: &Path) -> Result<Vec<(Cue, Passage)>> {
+/// The cues of this transcription with their passages, and the review both were
+/// read from: what is copied has to be the words the cue was judged against.
+fn resolve(job_dir: &Path) -> Result<Option<(Review, Vec<(Cue, Passage)>)>> {
     let cues = load(job_dir)?.cues;
     if cues.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let source = Source::load(job_dir)?;
     let mut out: Vec<(Cue, Passage)> = cues
@@ -374,7 +373,7 @@ fn resolve(job_dir: &Path) -> Result<Vec<(Cue, Passage)>> {
         })
         .collect();
     out.sort_by_key(|(_, p)| (p.start_ms, p.first));
-    Ok(out)
+    Ok(Some((source.review, out)))
 }
 
 fn is_current(cue: &Cue, passage: &Passage) -> bool {
@@ -385,13 +384,12 @@ fn is_current(cue: &Cue, passage: &Passage) -> bool {
 pub fn read(job_dir: &Path, my_words: &[MyWordEntry], redactions: &[String]) -> Result<Listing> {
     let mut out = Listing::default();
     let mut lines = Vec::new();
-    let resolved = resolve(job_dir)?;
+    let Some((mut review, resolved)) = resolve(job_dir)? else {
+        return Ok(out);
+    };
     // Only the lines that leave hide My words names: a cue is judged on the words
     // as Review shows them, so locking a name never asks for another replay.
-    let hiding = match resolved.is_empty() {
-        true => None,
-        false => Some(Review::load_hiding(job_dir, my_words)?),
-    };
+    review.hide_names(job_dir, my_words)?;
     for (cue, p) in resolved {
         let current = is_current(&cue, &p);
         if current {
@@ -399,7 +397,11 @@ pub fn read(job_dir: &Path, my_words: &[MyWordEntry], redactions: &[String]) -> 
                 "\u{2022} {} \u{b7} {} \u{2014} {}",
                 clock(p.start_ms),
                 cue.kind.label(),
-                redact(&spoken(hiding.as_ref(), &p)?, redactions)
+                redact_words(
+                    &review.words[p.first..=p.last],
+                    &review.masked_slice(p.first, p.last)?,
+                    redactions
+                )
             ));
             let _ = write!(
                 out.stamp,
@@ -417,14 +419,6 @@ pub fn read(job_dir: &Path, my_words: &[MyWordEntry], redactions: &[String]) -> 
     }
     out.text = lines.join("\n");
     Ok(out)
-}
-
-/// The words of `p` as they may be copied.
-fn spoken(hiding: Option<&Review>, p: &Passage) -> Result<String> {
-    match hiding {
-        Some(review) => Ok(join(&review.masked_slice(p.first, p.last)?)),
-        None => Ok(p.text.clone()),
-    }
 }
 
 /// Every other link whose quote still exists in this transcription. Found without

@@ -246,6 +246,31 @@ test("a second listen waits only on the words of the passage in hand", () => {
   assert.match(studyPage(listened, { first: 2, last: 3 }), /Choose between the two listens first/);
 });
 
+// Two turns joined by a speaker edit keep a second listen each.
+test("only the second listen of the selected words takes the reading buttons", () => {
+  const window = (id: number, word: number, first_text: string, second_text: string) => ({
+    id,
+    status: "done",
+    outcome: "diff",
+    decision: "none",
+    turn_indices: [0],
+    diffs: [{ same: false, first_word_index: word, first_text, second_text }],
+  });
+  const joined = {
+    ...twoQuotes(),
+    heard: [{ first: 0, last: 3 }],
+    second_listen: { windows: [window(1, 0, "Cold", "Gold"), window(2, 3, "oxygen", "nitrogen")] },
+  } as unknown as JobDetailDto;
+  const readings = (range: { first: number; last: number } | null) =>
+    [...studyPage(joined, range).matchAll(/data-action="pick-reading"[^>]*>([^<]*)/g)].map((m) => m[1]);
+
+  assert.deepEqual(readings({ first: 2, last: 3 }), ["nitrogen", "oxygen"]);
+  // With neither quote selected there is nothing to answer, by button or hint.
+  assert.deepEqual(readings(null), []);
+  assert.doesNotMatch(studyPage(joined, null), /Which did you hear|Choose between the two listens/);
+  assert.match(studyPage(joined, null), /Select the words you mean first/);
+});
+
 test("words crossing a quote are not told to press Q", () => {
   const crossing = studyTarget(detail(true), 0, null, { first: 2, last: 3 })!;
   assert.equal(studyJudgement(detail(true), crossing), "done");

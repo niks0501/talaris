@@ -567,6 +567,12 @@ function renderWhoScreen(detail: JobDetailDto): string {
   </div>`;
 }
 
+/** Study cues cannot tell which words are meant, so none are asked about. */
+function noPassageInHand(detail: JobDetailDto, turnIndex: number, ui: ReviewUiState): boolean {
+  if (!ui.study) return false;
+  return studyTarget(detail, turnIndex, ui.study.highlightId, ui.selectedWordRange)?.refusal === "ambiguous";
+}
+
 /** What the margin says about the second listen of the passage in hand. */
 function renderSecondListenCard(
   turn: TurnDto,
@@ -577,6 +583,7 @@ function renderSecondListenCard(
   quoted: boolean,
 ): string {
   const line = (text: string) => `<p class="sl-hint">${escapeHtml(text)}</p>`;
+  if (noPassageInHand(detail, turn.index, ui)) return "";
   const pairs = openPairs(detail, passage);
   if (pairs.length === 0) {
     if (stillListening(detail, passage)) {
@@ -853,7 +860,9 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
   const inHand = isSelected ? passageInHand(d, turn.index, ui.selectedWordRange) : null;
   const covered = inHand ? coveredWords(d, inHand) : new Map<number, number>();
   const open =
-    inHand && !isFixingWords && isHeard(d, inHand.first, inHand.last) ? openPairs(d, inHand) : [];
+    inHand && !isFixingWords && !noPassageInHand(d, turn.index, ui) && isHeard(d, inHand.first, inHand.last)
+      ? openPairs(d, inHand)
+      : [];
   const pairs = inHand && !showsWholeLines(open, inHand) ? open : [];
   const bodyHtml = isFixingWords
     ? `<textarea class="rev-fix-editor ${isQuestion ? "question" : "answer"}" id="rev-fix-input" data-fix-turn="${turn.index}" spellcheck="false" aria-label="Fix the words">${escapeHtml(ui.fixDraftText ?? turn.text)}</textarea>
@@ -967,7 +976,11 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   if (ui.study && study) {
     const turn = d.turns.find((t) => t.index === ui.selectedTurnIndex) ?? d.turns[0] ?? null;
     return `${renderStudyList(ui.study, study, d, turn, turn ? turnHtml(turn) : "", {
-      secondListenOpen: Boolean(turn && openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0),
+      secondListenOpen: Boolean(
+        turn &&
+          !noPassageInHand(d, turn.index, ui) &&
+          openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0,
+      ),
       fixing: ui.fixTurnIndex != null,
       hinted: Boolean(ui.hint),
       selectedWordRange: ui.selectedWordRange,

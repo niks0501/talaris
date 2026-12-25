@@ -173,6 +173,23 @@ fn a_name_locked_in_my_words_is_not_copied() {
     assert!(listing.cues[0].current);
 }
 
+// Hiding more never shows more: a mask inside a phrase hidden for Study cues
+// must not leave the rest of that phrase readable.
+#[test]
+fn a_mask_inside_a_hidden_phrase_keeps_the_whole_phrase_hidden() {
+    let (tmp, early, _) = lecture();
+    let dir = tmp.path();
+    include(dir, &early, CueKind::Revisit).unwrap();
+
+    // "Maria" is hidden by hand, inside the phrase hidden for Study cues.
+    let text = read(dir, &[], &["about Maria".into()]).unwrap().text;
+
+    assert!(
+        text.ends_with("Call [redacted] [redacted] [name]"),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_passage_nobody_is_named_for_cannot_be_added() {
     let (tmp, _, late) = lecture();

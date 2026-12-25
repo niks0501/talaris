@@ -612,6 +612,7 @@ function syncAiSelection(): void {
 
 function render(): void {
   if (!snapshot) return;
+  heedLockedNames();
   if (ui.study && ui.study.highlightTurn !== ui.selectedTurnIndex) ui.study.highlightId = null;
   const active = document.activeElement as HTMLElement | null;
   const focusId = active?.id || null;
@@ -1168,6 +1169,8 @@ function askedPairs() {
   const detail = ui.detail;
   const p = currentPassage();
   if (!detail || !p || ui.fixTurnIndex != null || !isHeard(detail, p.first, p.last)) return null;
+  // Two quotes and no selection: the fallback passage is nobody's choice.
+  if (studyTargetOn(p.turnIndex)?.refusal === "ambiguous") return null;
   const pairs = openPairs(detail, p);
   return pairs.length > 0 ? { p, pairs, whole: showsWholeLines(pairs, p) } : null;
 }
@@ -1263,6 +1266,7 @@ function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
 
 const STUDY_PLAY_FAILED = "This part could not be played. Check the sound file, then try again.";
 let studySeq = 0;
+let lockedNames = "";
 
 /** Reloads mark times and cues. A newer call or another interview wins. */
 async function refreshStudy(): Promise<boolean> {
@@ -1293,6 +1297,17 @@ function studyMasksChanged(): void {
   refreshStudy()
     .then(render)
     .catch(() => showError(STUDY_READ_FAILED));
+}
+
+/**
+ * My words can change in another window. Checked on every draw, so that no lines
+ * built with the older locks are ever drawn again. Mark times hold no words.
+ */
+function heedLockedNames(): void {
+  const names = JSON.stringify((snapshot?.settings.my_words ?? []).filter((w) => w.hidden).map((w) => w.text));
+  if (names === lockedNames) return;
+  lockedNames = names;
+  if (ui.study?.mode !== "times") studyMasksChanged();
 }
 
 /** Study masks on top of the AI ones: hiding more is the safe direction. */
