@@ -177,6 +177,8 @@ pub struct PassageResultDto {
     /// False when the clip was stopped or replaced before its end.
     pub completed: bool,
     pub detail: Option<JobDetailDto>,
+    /// The listen counts, but Study cues could not keep its record of it.
+    pub study_unsaved: bool,
 }
 
 /// A passage now playing, kept so only the player can call it heard.
@@ -186,6 +188,7 @@ pub struct PassagePlay {
     first: usize,
     last: usize,
     text: String,
+    listened: Option<talaris_core::study_cues::Listened>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1695,7 +1698,7 @@ fn build_job_detail_with_words(
     })
 }
 
-fn current_my_words(state: &AppState) -> Vec<MyWordEntry> {
+pub(crate) fn current_my_words(state: &AppState) -> Vec<MyWordEntry> {
     state
         .settings
         .lock()
@@ -2797,6 +2800,8 @@ pub fn play_passage(
     let window = review
         .passage_window(first, last, total_ms)
         .map_err(|e| e.to_string())?;
+    // Before the sound is read, so a file replaced from here on earns no credit.
+    let listened = talaris_core::study_cues::listening(&dir, &review, first, last).ok();
     let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
     let id = player.id();
     *state.passage.lock().unwrap_or_else(|e| e.into_inner()) = Some(PassagePlay {
@@ -2805,6 +2810,7 @@ pub fn play_passage(
         first,
         last,
         text: talaris_core::transcript::join(&review.words[first..=last]),
+        listened,
     });
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(id)
@@ -2822,6 +2828,7 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     let stopped = PassageResultDto {
         completed: false,
         detail: None,
+        study_unsaved: false,
     };
     loop {
         match state
@@ -2868,12 +2875,25 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
             save_second_listen(&dir, &listen).map_err(|e| e.to_string())?;
         }
     }
+    // Only an unchanged passage earns Study cues' record, and failing to keep it
+    // must not lose the listen.
+    // Sound that could not be read in full, before or after, counts as unsaved.
+    let study_unsaved = match (
+        play.listened,
+        talaris_core::study_cues::listening(&dir, &review, play.first, play.last),
+    ) {
+        (Some(heard), Ok(now)) => {
+            now == heard && talaris_core::study_cues::note_replay(&dir, heard).is_err()
+        }
+        _ => true,
+    };
     *state.heard_at.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((play.job_id.clone(), play.first, play.last, Instant::now()));
     state.emit_job_changed(app, &play.job_id);
     Ok(PassageResultDto {
         completed: true,
         detail: Some(job_detail(&state, &j_root, &play.job_id)?),
+        study_unsaved,
     })
 }
 

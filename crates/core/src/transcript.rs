@@ -394,11 +394,17 @@ impl Review {
     /// masked and silenced along with the words hidden by hand.
     pub fn load_hiding(job_dir: &Path, my_words: &[MyWordEntry]) -> Result<Self> {
         let mut review = Self::load(job_dir)?;
+        review.hide_names(job_dir, my_words)?;
+        Ok(review)
+    }
+
+    /// `load_hiding` for a review already in hand.
+    pub(crate) fn hide_names(&mut self, job_dir: &Path, my_words: &[MyWordEntry]) -> Result<()> {
         if my_words.iter().any(|entry| entry.hidden) {
             let raw: Transcript = read_json(&job_dir.join(RAW_FILE))?;
-            review.names = HiddenNames::new(my_words, &review.words, &raw.words);
+            self.names = HiddenNames::new(my_words, &self.words, &raw.words);
         }
-        Ok(review)
+        Ok(())
     }
 
     /// `text` as it may be written out, for what was typed rather than heard.

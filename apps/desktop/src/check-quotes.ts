@@ -414,6 +414,57 @@ export function passageInHand(
   return passageFor(detail, turn, range?.first ?? turn.first_word, range?.last ?? turn.last_word);
 }
 
+export interface StudyTarget {
+  passage: Passage;
+  quote: HighlightDto | null;
+  /** Why tools that change or add a quote must not act. */
+  refusal: "ambiguous" | "covered" | null;
+}
+
+/**
+ * Study cues adds one exact quote, so all of its tools act on that one or on
+ * none: never the first of two, and never a quote of other words. Nothing may
+ * act at all while it is "ambiguous".
+ */
+export function studyTarget(
+  detail: JobDetailDto,
+  turnIndex: number,
+  highlightId: string | null,
+  selection?: RangeDto | null,
+): StudyTarget | null {
+  const passage = passageInHand(detail, turnIndex, selection);
+  const turn = detail.turns.find((t) => t.index === turnIndex);
+  if (!passage || !turn) return null;
+  const overlaps = (h: RangeDto, r: RangeDto) => h.first <= r.last && h.last >= r.first;
+  const line = { first: turn.first_word, last: turn.last_word };
+  const exact = detail.highlights.filter((h) => h.first === passage.first && h.last === passage.last);
+  const opened = exact.find((h) => h.id === highlightId);
+  if (opened) return { passage, quote: opened, refusal: null };
+  const chosen = selection && overlaps(selection, line);
+  if (
+    (highlightId && !detail.highlights.some((h) => h.id === highlightId)) ||
+    exact.length > 1 ||
+    (!chosen && detail.highlights.filter((h) => overlaps(h, line)).length > 1)
+  ) {
+    return { passage, quote: null, refusal: "ambiguous" };
+  }
+  const covered = !exact[0] && detail.highlights.some((h) => overlaps(h, passage));
+  return { passage, quote: exact[0] ?? null, refusal: covered ? "covered" : null };
+}
+
+/**
+ * What Sounds right may do on Study cues' passage. "done": nothing is left to
+ * judge, and moving on would point Q at another quote. "other-quote": judging
+ * locks every open quote inside, and only the target may change.
+ */
+export function studyJudgement(detail: JobDetailDto, { passage, quote }: StudyTarget): "judge" | "done" | "other-quote" {
+  if (quote ? quote.checked : isSettled(detail, passage.first, passage.last)) return "done";
+  const another = detail.highlights.some(
+    (h) => !h.checked && h.first >= passage.first && h.last <= passage.last && h !== quote,
+  );
+  return another ? "other-quote" : "judge";
+}
+
 /** The queue the student is working through: spots only once they ask for them. */
 export function activeQueue(detail: JobDetailDto, extras: boolean): QueueItemDto[] {
   const queue = detail.queue ?? [];

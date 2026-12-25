@@ -6,7 +6,8 @@ import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
 import { renderListenRows } from "./panel-view.ts";
-import type { JobDetailDto } from "./types.ts";
+import { type StudyUiState, renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view";
+import type { JobDetailDto, StudyDto } from "./types.ts";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
 
@@ -25,6 +26,45 @@ function everyState(make: (cls: string, off: string) => string): string {
 /** A reading page is solid: words that are not on glass need it behind them. */
 function onPage(body: string): string {
   return `<div class="page">${body}</div>`;
+}
+
+/** The Study cues renderers with a sample lecture: list, changed cue, preview and waiting marks. */
+function studyStates(): string {
+  const turn = {
+    index: 0, first_word: 0, last_word: 3, speaker: "Participant 1", participant_code: "P01",
+    start_ms: 18_000, end_ms: 24_000, text: "Cold water holds oxygen", boundary_ms_after: null,
+  };
+  const detail: JobDetailDto = {
+    job_id: "sample", interview_id: "Lecture 4", duration_ms: 3_000_000, has_audio: true,
+    has_raw_transcript: true, marks: [], turns: [turn], participant_codes: {},
+    highlights: [{ index: 0, id: "q-1", first: 0, last: 3, checked: true, text: turn.text,
+      speaker: "Participant 1", participant_code: "P01", time_range: "0:18-0:24" }],
+  } as unknown as JobDetailDto;
+  const study: StudyDto = {
+    contexts: [{ mark_ms: 1_122_000, start_ms: 1_112_000, end_ms: 1_127_000 }],
+    times_text: "\u2022 18:32 \u2014 Marked at 18:42",
+    cues: [
+      { highlight: "q-1", kind: "exam_hint", current: true, first: 0, start_ms: 18_000 },
+      { highlight: "q-2", kind: "revisit", current: false, first: 0, start_ms: 95_000 },
+    ],
+    text: "\u2022 0:18 \u00b7 Exam hint \u2014 Cold water holds oxygen",
+    error: null,
+  };
+  const ui: StudyUiState = {
+    mode: "list", shown: study.text, stamp: "", copyFailed: null, textReady: false, highlightId: null,
+    back: { selectedTurnIndex: null, selectedWordRange: null, showMarkedOnly: false, scrollTop: 0, playMs: 0 },
+  };
+  const options = { secondListenOpen: false, fixing: false };
+  const passage = `<p class="rev-text answer">${turn.text}</p>`;
+  return [
+    renderStudyList(ui, study, detail, turn, passage, options),
+    renderStudyList(ui, { ...study, contexts: [], cues: [], error: "unreadable" }, detail, turn, passage, options),
+    renderStudyList(ui, { ...study, contexts: [], stale: true }, detail, turn, passage, options),
+    renderStudyPreview({ ...ui, mode: "preview", copyFailed: "Copy did not work." }, study, detail, ["Maria"]),
+    renderStudyPreview({ ...ui, mode: "times", shown: "older", textReady: true }, study, detail, []),
+    renderWaitingMarks(study, detail),
+    renderWaitingMarks({ ...study, contexts: [{ mark_ms: 1_122_000, start_ms: 900_000, end_ms: 900_000, past_sound: true }] }, detail),
+  ].join("");
 }
 
 function group(title: string, body: string): string {
@@ -459,6 +499,7 @@ function page(theme: "light" | "dark"): string {
         </div>`,
       ),
     ),
+    group("Study cues", onPage(studyStates())),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }

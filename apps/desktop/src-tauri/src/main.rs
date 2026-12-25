@@ -8,6 +8,7 @@ mod queue;
 mod second_listen;
 mod settings;
 mod storage;
+mod study;
 
 use std::sync::atomic::Ordering;
 
@@ -485,6 +486,11 @@ fn main() {
             commands::get_coded_quote,
             commands::preview_prompt_pack,
             commands::copy_privately,
+            study::get_study,
+            study::set_study_cue,
+            study::remove_study_cue,
+            study::restore_study_cue,
+            study::copy_study_text,
             commands::list_models,
             commands::import_local_model,
             commands::export_portable_job,

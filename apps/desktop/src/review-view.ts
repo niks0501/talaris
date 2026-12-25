@@ -16,6 +16,7 @@ import {
   inOrder,
   listenWaitText,
   openPairs,
+  studyTarget,
   passageInHand,
   queueTimeText,
   rowStateText,
@@ -36,6 +37,12 @@ import {
   progressRingSvg,
   voiceRibbonSvg,
 } from "./panel-view.ts";
+import {
+  type StudyUiState,
+  renderStudyList,
+  renderStudyPreview,
+  renderWaitingMarks,
+} from "./study-view.ts";
 import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
 import {
   canOpenThemeTable,
@@ -55,6 +62,7 @@ import type {
   HighlightDto,
   JobDetailDto,
   JobSummaryDto,
+  StudyDto,
   TurnDto,
 } from "./types.ts";
 
@@ -141,6 +149,11 @@ export interface ReviewUiState {
   matchHeard?: Record<string, boolean>;
   matchPlaying?: boolean;
   matchResults?: { entry: string; text: string; accepted: boolean }[];
+  /** Mark times and cues of the open interview. */
+  studyData?: StudyDto | null;
+  /** Words hidden from Study cues, per interview. AI excerpts keep their own. */
+  studyHidden?: Map<string, string[]>;
+  study?: StudyUiState | null;
 }
 
 const MARK_WINDOW_MS = 10_000;
@@ -298,6 +311,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     d &&
       d.has_audio &&
       !d.has_raw_transcript &&
+      !summary?.has_raw_transcript &&
       (isFailed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording")),
   );
 
@@ -320,6 +334,14 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       ? `<div class="glass rev-cap rev-queue"><button class="rev-cap-btn" data-action="next-passage"><span>${waiting.length} to check, ${queueTimeText(waiting, snapshot.passage_extra_ms)}</span><kbd>Tab</kbd></button></div>`
       : "";
 
+  const study =
+    ready && !ui.isPractice && !ui.study && !ui.whoOpen
+      ? `<div class="glass rev-cap"><button class="rev-cap-btn" data-action="open-study" aria-label="Study cues" title="Study cues">${icon("list")}<span>Study cues</span></button></div>`
+      : "";
+
+  const save = ui.study ? "btn" : "btn btn-primary";
+  const marksWaiting = Boolean(d?.has_audio && ui.studyData?.contexts.length && !ui.isPractice);
+  const retry = ui.study || marksWaiting ? "btn" : "btn btn-primary";
   const rightControls = ready
     ? `<div class="glass rev-cap">
         ${detailTableBtn}
@@ -329,25 +351,29 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
         <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
       </div>
       <div class="split rev-split">
-        <button class="btn btn-primary" data-action="export-primary">${escapeHtml(formatExportButtonLabel(lastFmt))}</button>
-        <button class="btn btn-primary" data-action="menu-fmt" aria-label="Other formats and notes folder" title="Other formats and notes folder" aria-expanded="${ui.menu?.type === "fmt"}">${icon("chevron-down")}</button>
+        <button class="${save}" data-action="export-primary">${escapeHtml(formatExportButtonLabel(lastFmt))}</button>
+        <button class="${save}" data-action="menu-fmt" aria-label="Other formats and notes folder" title="Other formats and notes folder" aria-expanded="${ui.menu?.type === "fmt"}">${icon("chevron-down")}</button>
       </div>`
     : d
       ? `<div class="glass rev-cap">
           ${helpButton}
           <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
         </div>
-        ${showTranscribe ? `<button class="btn btn-primary rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
+        ${showTranscribe ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
-  return `<div class="rev-bar${pill ? " has-count" : ""}">
+  return `<div class="rev-bar${pill || study ? " has-count" : ""}">
     <div class="glass rev-cap">
       <button class="rev-cap-btn" data-action="go-list" aria-label="Interviews" title="Interviews">${icon("chevron-left")}<span>Interviews</span></button>
     </div>
     <span class="grow"></span>
-    ${pill ? `${pill}<span class="grow"></span>` : ""}
+    ${pill || study ? `${pill}${study}<span class="grow"></span>` : ""}
     ${rightControls}
   </div>`;
+}
+
+export function studyMasks(ui: ReviewUiState, jobId: string): string[] {
+  return ui.studyHidden?.get(jobId) ?? [];
 }
 
 function renderListPage(snapshot: AppSnapshotDto): string {
@@ -433,7 +459,10 @@ function renderTurnBubble(
   }
 
   const passage = passageInHand(detail, turn.index, ui.selectedWordRange)!;
-  const state = passageState(detail, passage);
+  const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
+  const state = target
+    ? passageState(detail, passage, target.quote, Boolean(target.refusal))
+    : passageState(detail, passage);
   const playing = ui.playingTurn === turn.index;
   const fixWordsEnabled = ui.fixWordsEnabled ?? true;
   const button = (action: string, iconName: Parameters<typeof icon>[0], label: string, key: string, extra = "") =>
@@ -463,6 +492,7 @@ function renderTurnBubble(
     ${rightBtn}
     ${quoteBtn}
     ${fixBtn}
+    ${ui.study || ui.isPractice ? "" : `<button data-action="open-study" data-turn-index="${turn.index}">${icon("list")}<span>Study cues</span></button>`}
     ${canFixBoundary ? `<button data-action="toggle-fix">${icon("chevrons-up-down")}<span>Fix the change below</span></button>` : ""}
   </div>`;
 }
@@ -537,6 +567,12 @@ function renderWhoScreen(detail: JobDetailDto): string {
   </div>`;
 }
 
+/** Study cues cannot tell which words are meant, so none are asked about. */
+function noPassageInHand(detail: JobDetailDto, turnIndex: number, ui: ReviewUiState): boolean {
+  if (!ui.study) return false;
+  return studyTarget(detail, turnIndex, ui.study.highlightId, ui.selectedWordRange)?.refusal === "ambiguous";
+}
+
 /** What the margin says about the second listen of the passage in hand. */
 function renderSecondListenCard(
   turn: TurnDto,
@@ -547,6 +583,7 @@ function renderSecondListenCard(
   quoted: boolean,
 ): string {
   const line = (text: string) => `<p class="sl-hint">${escapeHtml(text)}</p>`;
+  if (noPassageInHand(detail, turn.index, ui)) return "";
   const pairs = openPairs(detail, passage);
   if (pairs.length === 0) {
     if (stillListening(detail, passage)) {
@@ -663,13 +700,18 @@ function isHidingNames(ui: ReviewUiState, turn: TurnDto, turnHighlights: Highlig
 }
 
 /** The six states of a passage, each with its own words, icon and colour. */
-function passageState(detail: JobDetailDto, passage: Passage) {
-  const quote = quoteCovering(detail, passage);
+function passageState(
+  detail: JobDetailDto,
+  passage: Passage,
+  quote = quoteCovering(detail, passage),
+  refused = false,
+) {
   // A locked quote a second listen disagrees with asks for one more answer.
   const reopened = Boolean(quote?.checked) && openPairs(detail, passage).length > 0;
   const locked = Boolean(quote?.checked) && !reopened;
   const heard = isHeard(detail, passage.first, passage.last);
-  const settled = locked || (!quote && isSettled(detail, passage.first, passage.last));
+  // Words Study cues refuses to act on may sit inside quotes, so "not a quote" would be false.
+  const settled = locked || (!quote && !refused && isSettled(detail, passage.first, passage.last));
   const [kind, iconName, label]: [string, Parameters<typeof icon>[0], string] = reopened
     ? ["is-waiting", "quote", "Quote, one word to hear"]
     : quote
@@ -710,9 +752,12 @@ function renderMarginCard(
 ): string {
   const moment = keyMomentForTurn(detail, turn.index);
   const passage = passageInHand(detail, turn.index, isSelected ? ui.selectedWordRange : null)!;
-  const hl = quoteInHand(detail, passage);
-  const state = passageState(detail, passage);
+  const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
+  const hl = target ? target.quote : quoteInHand(detail, passage);
   const slHtml = renderSecondListenCard(turn, detail, ui, passage, isSelected, Boolean(hl));
+  // With no one passage to describe, the card holds only an open second listen.
+  if (target?.refusal) return slHtml ? `<div class="rev-card is-cur">${slHtml}</div>` : "";
+  const state = target ? passageState(detail, passage, hl) : passageState(detail, passage);
   if (!hl && !moment && !isSelected && !slHtml && !state.settled) return "";
 
   const isLocked = Boolean(hl?.checked);
@@ -801,11 +846,77 @@ function renderMarginCard(
   </div>`;
 }
 
+function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
+  const role = speakerRoleIndex(turn, d.speakers);
+  const isQuestion = role === 0;
+  const isSelected = ui.selectedTurnIndex === turn.index;
+  const isNow = ui.isListening && ui.activeTurnIndex === turn.index;
+  const isFixingWords = ui.fixTurnIndex === turn.index;
+  const nextTurn = d.turns.find((t) => t.index === turn.index + 1);
+  const turnHighlights = d.highlights.filter((h) => turnOverlapsHighlight(turn, h));
+  const primaryHl = turnHighlights[0] ?? null;
+  const turnFixes = fixesForTurn(d, turn);
+
+  const inHand = isSelected ? passageInHand(d, turn.index, ui.selectedWordRange) : null;
+  const covered = inHand ? coveredWords(d, inHand) : new Map<number, number>();
+  const open =
+    inHand && !isFixingWords && !noPassageInHand(d, turn.index, ui) && isHeard(d, inHand.first, inHand.last)
+      ? openPairs(d, inHand)
+      : [];
+  const pairs = inHand && !showsWholeLines(open, inHand) ? open : [];
+  const bodyHtml = isFixingWords
+    ? `<textarea class="rev-fix-editor ${isQuestion ? "question" : "answer"}" id="rev-fix-input" data-fix-turn="${turn.index}" spellcheck="false" aria-label="Fix the words">${escapeHtml(ui.fixDraftText ?? turn.text)}</textarea>
+      <div class="rev-fix-actions">
+        <button class="btn btn-primary btn-sm" data-action="save-fix" data-turn-index="${turn.index}">Save</button>
+        <button class="btn btn-sm" data-action="cancel-fix">Cancel</button>
+        <button class="btn btn-sm btn-quiet" data-action="cant-tell-selection" data-turn-index="${turn.index}">Can\u2019t tell</button>
+        <span class="rev-note-text">Enter saves and replays. Ctrl+Space plays.</span>
+      </div>`
+    : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words" ${
+        // Buttons cannot stand inside a button.
+        isHidingNames(ui, turn, turnHighlights)
+          ? `role="group" aria-label="Words to hide"`
+          : `data-action="select-turn"${pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`}`
+      } data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
+
+  const fixDiffHtml = turnFixes
+    // The line beneath a fix would spell a covered word out.
+    .filter((fx) => ![...covered.keys()].some((i) => i >= fx.first && i <= fx.last))
+    .map(
+      (fx) => `<div class="rev-fix-diff">
+        ${icon("rotate-ccw")}
+        <span>${fixLine(fx)}</span>
+        <button class="btn btn-sm btn-quiet" data-action="undo-fix" data-fix-index="${fx.index}">Put back</button>
+      </div>`,
+    )
+    .join("");
+
+  const marginHtml = renderMarginCard(turn, d, ui, isSelected);
+
+  return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
+    <div class="rev-turn-main">
+      <button class="who who-${role} rev-who" data-action="menu-speaker" data-turn-index="${turn.index}" title="${turn.speaker_unsure && !primaryHl?.checked ? "Speaker not certain. Click to change" : "Change speaker"}">
+        <span>${escapeHtml(speakerDisplayCode(turn, Boolean(primaryHl?.checked)))}</span>
+        <time class="mono">${formatClock(turn.start_ms)}</time>
+      </button>
+      ${bodyHtml}
+      ${fixDiffHtml}
+      ${isSelected && !isFixingWords ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
+      ${isSelected && ui.hint ? `<p class="rev-hint" role="status">${escapeHtml(ui.hint)}</p>` : ""}
+    </div>
+    <div class="rev-margin">${marginHtml}</div>
+  </div>`;
+}
+
 function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   const d = ui.detail;
   if (!d) return renderListPage(snapshot);
   if (ui.whoOpen) return renderWhoScreen(d);
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
+  const study = ui.studyData;
+  if (ui.study && study && ui.study.mode !== "list") {
+    return renderStudyPreview(ui.study, study, d, studyMasks(ui, d.job_id));
+  }
 
   // Screen 7: Still transcribing / failed / no transcript yet
   if (!d.has_raw_transcript) {
@@ -841,6 +952,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
       <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
       ${waitAction}
+      ${ui.isPractice ? "" : renderWaitingMarks(ui.studyData ?? null, d)}
     </div>`;
   }
 
@@ -859,6 +971,21 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     ui.showMarkedOnly && d.marks.length > 0
       ? `<div class="rev-filter-note">Showing marked moments only. <button class="btn-link" data-action="toggle-marked-only">Show full transcript</button></div>`
       : "";
+
+  const turnHtml = (turn: TurnDto): string => renderTurn(turn, d, ui);
+  if (ui.study && study) {
+    const turn = d.turns.find((t) => t.index === ui.selectedTurnIndex) ?? d.turns[0] ?? null;
+    return `${renderStudyList(ui.study, study, d, turn, turn ? turnHtml(turn) : "", {
+      secondListenOpen: Boolean(
+        turn &&
+          !noPassageInHand(d, turn.index, ui) &&
+          openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0,
+      ),
+      fixing: ui.fixTurnIndex != null,
+      hinted: Boolean(ui.hint),
+      selectedWordRange: ui.selectedWordRange,
+    })}`;
+  }
 
   const missingAudioBanner = !d.has_audio
     ? `<div class="rev-state-card" role="alert">
@@ -883,7 +1010,6 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       : spots.length > 0
         ? `<p class="rev-spots">Then ${pluralize(spots.length, "hard-to-hear spot")}, if you have time</p>`
         : "";
-
   const turnsHtml =
     visibleTurns.length === 0
       ? `<div class="empty-state"><b>No passages match</b>${
@@ -892,65 +1018,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
             : "This transcript has no words yet."
         }</div>`
       : visibleTurns
-          .map((turn) => {
-            const role = speakerRoleIndex(turn, d.speakers);
-            const isQuestion = role === 0;
-            const isSelected = ui.selectedTurnIndex === turn.index;
-            const isNow = ui.isListening && ui.activeTurnIndex === turn.index;
-            const isFixingWords = ui.fixTurnIndex === turn.index;
-            const nextTurn = d.turns.find((t) => t.index === turn.index + 1);
-            const turnHighlights = d.highlights.filter((h) => turnOverlapsHighlight(turn, h));
-            const primaryHl = turnHighlights[0] ?? null;
-            const turnFixes = fixesForTurn(d, turn);
-
-            const inHand = isSelected ? passageInHand(d, turn.index, ui.selectedWordRange) : null;
-            const covered = inHand ? coveredWords(d, inHand) : new Map<number, number>();
-            const open =
-              inHand && !isFixingWords && isHeard(d, inHand.first, inHand.last) ? openPairs(d, inHand) : [];
-            const pairs = inHand && !showsWholeLines(open, inHand) ? open : [];
-            const bodyHtml = isFixingWords
-              ? `<textarea class="rev-fix-editor ${isQuestion ? "question" : "answer"}" id="rev-fix-input" data-fix-turn="${turn.index}" spellcheck="false" aria-label="Fix the words">${escapeHtml(ui.fixDraftText ?? turn.text)}</textarea>
-                <div class="rev-fix-actions">
-                  <button class="btn btn-primary btn-sm" data-action="save-fix" data-turn-index="${turn.index}">Save</button>
-                  <button class="btn btn-sm" data-action="cancel-fix">Cancel</button>
-                  <button class="btn btn-sm btn-quiet" data-action="cant-tell-selection" data-turn-index="${turn.index}">Can\u2019t tell</button>
-                  <span class="rev-note-text">Enter saves and replays. Ctrl+Space plays.</span>
-                </div>`
-              : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words" ${
-                  // Buttons cannot stand inside a button.
-                  isHidingNames(ui, turn, turnHighlights)
-                    ? `role="group" aria-label="Words to hide"`
-                    : `data-action="select-turn"${pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`}`
-                } data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
-
-            const fixDiffHtml = turnFixes
-              // The line beneath a fix would spell a covered word out.
-              .filter((fx) => ![...covered.keys()].some((i) => i >= fx.first && i <= fx.last))
-              .map(
-                (fx) => `<div class="rev-fix-diff">
-                  ${icon("rotate-ccw")}
-                  <span>${fixLine(fx)}</span>
-                  <button class="btn btn-sm btn-quiet" data-action="undo-fix" data-fix-index="${fx.index}">Put back</button>
-                </div>`,
-              )
-              .join("");
-
-            const marginHtml = renderMarginCard(turn, d, ui, isSelected);
-
-            return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">
-              <div class="rev-turn-main">
-                <button class="who who-${role} rev-who" data-action="menu-speaker" data-turn-index="${turn.index}" title="${turn.speaker_unsure && !primaryHl?.checked ? "Speaker not certain. Click to change" : "Change speaker"}">
-                  <span>${escapeHtml(speakerDisplayCode(turn, Boolean(primaryHl?.checked)))}</span>
-                  <time class="mono">${formatClock(turn.start_ms)}</time>
-                </button>
-                ${bodyHtml}
-                ${fixDiffHtml}
-                ${isSelected && !isFixingWords ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
-                ${isSelected && ui.hint ? `<p class="rev-hint" role="status">${escapeHtml(ui.hint)}</p>` : ""}
-              </div>
-              <div class="rev-margin">${marginHtml}</div>
-            </div>`;
-          })
+          .map(turnHtml)
           .join("");
 
   const practiceBanner = ui.isPractice
@@ -1379,6 +1447,8 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       </div>
       <p class="section-label">Keys while checking</p>
       <div class="plate plate-stack help-keys">${keysHtml}</div>
+      <p class="section-label">Study cues</p>
+      <p class="study-note">Open an interview, choose Study cues, play a passage to the end and choose Sounds right. If it is not a quote yet, press Q. Then add it as Revisit or Exam hint. Preview before you copy.</p>
       <p class="section-label">Where things are</p>
       <div class="plate plate-stack">
         <div class="row">

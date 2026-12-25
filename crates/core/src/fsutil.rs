@@ -221,6 +221,12 @@ pub fn is_link_or_reparse(path: &Path) -> Result<bool> {
 /// Copies a directory recursively while skipping `.lock` files and refusing
 /// symlinks or reparse points so unrelated files cannot leak.
 pub fn copy_dir_no_links(src: &Path, dst: &Path) -> Result<()> {
+    copy_dir_no_links_except(src, dst, None)
+}
+
+/// [`copy_dir_no_links`] that never reads the folder named `leave_out` directly
+/// inside `src`, so its files do not exist in the copy even for a moment.
+pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>) -> Result<()> {
     if is_link_or_reparse(src)? {
         return Err(Error::Invalid(format!(
             "refused to copy linked entry: {}",
@@ -231,7 +237,9 @@ pub fn copy_dir_no_links(src: &Path, dst: &Path) -> Result<()> {
     for entry in fs::read_dir(src).at(src)? {
         let entry = entry.at(src)?;
         let name = entry.file_name();
-        if name.to_string_lossy().ends_with(".lock") {
+        if name.to_string_lossy().ends_with(".lock")
+            || leave_out.is_some_and(|skip| name.eq_ignore_ascii_case(skip))
+        {
             continue;
         }
         let from = entry.path();

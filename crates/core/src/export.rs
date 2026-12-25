@@ -401,6 +401,51 @@ const REDACTED: &str = "[redacted]";
 /// and runs of seven or more digits such as telephone numbers.
 pub fn redact(text: &str, terms: &[String]) -> String {
     let chars: Vec<char> = text.chars().collect();
+    write_redacted(&chars, &redacted_chars(&chars, terms))
+}
+
+/// `redact` for a passage with words already masked: `shown` is `spoken` with
+/// those masks. A term matches the words as spoken or as shown: a mask inside a
+/// longer phrase never leaves the rest readable, and a phrase typed as it reads
+/// on screen is hidden too.
+pub(crate) fn redact_words(spoken: &[Word], shown: &[Word], terms: &[String]) -> String {
+    let chars: Vec<char> = join(spoken).chars().collect();
+    let mut hidden = redacted_chars(&chars, terms);
+    let as_shown: Vec<char> = join(shown).chars().collect();
+    let hidden_as_shown = redacted_chars(&as_shown, terms);
+    let mut masks = Vec::new();
+    let (mut at, mut shown_at) = (0, 0);
+    for (word, mask) in spoken.iter().zip(shown) {
+        let end = at + word.text.chars().count();
+        if word.text != mask.text {
+            // The spaces around a mask stay, so it never runs into the next one.
+            hidden[at.saturating_sub(1)..(end + 1).min(chars.len())].fill(false);
+            masks.push((at, end, mask.text.as_str()));
+        } else {
+            // The word and the space after it stand in both readings.
+            for (to, &also) in hidden[at..]
+                .iter_mut()
+                .zip(&hidden_as_shown[shown_at..])
+                .take(end - at + 1)
+            {
+                *to |= also;
+            }
+        }
+        at = end + 1;
+        shown_at += mask.text.chars().count() + 1;
+    }
+    let mut out = String::new();
+    let mut done = 0;
+    for (start, end, mask) in masks {
+        out.push_str(&write_redacted(&chars[done..start], &hidden[done..start]));
+        out.push_str(mask);
+        done = end;
+    }
+    out.push_str(&write_redacted(&chars[done..], &hidden[done..]));
+    out
+}
+
+fn redacted_chars(chars: &[char], terms: &[String]) -> Vec<bool> {
     let mut hidden = vec![false; chars.len()];
     let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
     for term in terms {
@@ -422,8 +467,12 @@ pub fn redact(text: &str, terms: &[String]) -> String {
             }
         }
     }
-    hide_emails(&chars, &mut hidden);
-    hide_numbers(&chars, &mut hidden);
+    hide_emails(chars, &mut hidden);
+    hide_numbers(chars, &mut hidden);
+    hidden
+}
+
+fn write_redacted(chars: &[char], hidden: &[bool]) -> String {
     let mut out = String::new();
     for (index, &c) in chars.iter().enumerate() {
         if !hidden[index] {
