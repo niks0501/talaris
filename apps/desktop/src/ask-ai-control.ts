@@ -77,6 +77,9 @@ export function askController(host: AskHost) {
   let sent: string | null = null;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
+  const answered = ({ active, record }: AskStatusDto): boolean =>
+    Boolean(active) && record.answer?.share_id === active!.record_id;
+
   /** Takes a status in, and moves the sheet to what it shows. */
   function apply(status: AskStatusDto, reading: boolean): void {
     const before = sharingHere() ? ask.status!.active : null;
@@ -89,10 +92,8 @@ export function askController(host: AskHost) {
       if (ask.screen === "wait") ask.screen = "apps";
       ask.error = Date.now() >= before.ends_unix_ms ? expired : stopped;
     }
-    const { active, record } = status;
-    if (ask.screen === "wait" && active && record.answer?.share_id === active.record_id) {
-      ask.screen = "findings";
-    }
+    if (ask.screen === "wait" && answered(status)) ask.screen = "findings";
+    const { active } = status;
     clearTimeout(expiry);
     const left = sharingHere() ? active!.ends_unix_ms - Date.now() : 0;
     if (left > 0) expiry = setTimeout(() => void refresh(), left);
@@ -138,7 +139,10 @@ export function askController(host: AskHost) {
       if (await run(api.askStatus)) {
         const sharing = ask.status?.active?.job_id === job;
         if (ask.screen === "wait" && !sharing) ask.screen = "apps";
-        if (ask.screen === "apps" && sharing) ask.screen = "wait";
+        // Findings may have come in while another interview was in view.
+        if (ask.screen === "apps" && sharing) {
+          ask.screen = answered(ask.status!) ? "findings" : "wait";
+        }
         render();
         host.focusStep();
         void preview();

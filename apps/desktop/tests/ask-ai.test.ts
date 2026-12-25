@@ -309,6 +309,24 @@ test("a word hidden before the sheet has heard of the share still ends it", asyn
   assert.match(renderAskSheet(ask, detail), /You hid more words, so sharing stopped\./);
 });
 
+test("findings saved while another interview was in view show on the way back", async () => {
+  // Intent: TALA-63, a late reply stays with its own share.
+  const ask = createAskState();
+  api.askPreview = async () => share;
+  api.askStatus = async () =>
+    status({
+      active: { app: "Claude", record_id: "one", ends_unix_ms: 1, job_id: "library" },
+      record: {
+        keep_on_pc: false,
+        shares: [],
+        answer: { app: "Claude", share_id: "one", at_unix_ms: 1, findings: [], hidden: [] },
+        found: [],
+      },
+    });
+  await controller(ask, () => "[]").open();
+  assert.equal(ask.screen, "findings");
+});
+
 test("hiding a word after a copy never says sharing stopped", async () => {
   // Intent: TALA-63, the sheet says sharing stopped only when a share did.
   const ask = sharing();
