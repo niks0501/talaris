@@ -181,13 +181,16 @@ fn a_mask_inside_a_hidden_phrase_keeps_the_whole_phrase_hidden() {
     let dir = tmp.path();
     include(dir, &early, CueKind::Revisit).unwrap();
 
-    // "Maria" is hidden by hand, inside the phrase hidden for Study cues.
-    let text = read(dir, &[], &["about Maria".into()]).unwrap().text;
+    // "Maria" is hidden by hand, inside the phrase hidden for Study cues, which
+    // may be typed as it is spoken or as it reads on screen.
+    for phrase in ["about Maria", "about [name]"] {
+        let text = read(dir, &[], &[phrase.into()]).unwrap().text;
 
-    assert!(
-        text.ends_with("Call [redacted] [redacted] [name]"),
-        "{text}"
-    );
+        assert!(
+            text.ends_with("Call [redacted] [redacted] [name]"),
+            "{phrase}: {text}"
+        );
+    }
 }
 
 #[test]
