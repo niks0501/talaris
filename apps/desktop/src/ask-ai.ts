@@ -214,8 +214,8 @@ function warning(title: string, sub: string, button = ""): string {
     <div class="warning">${icon("triangle-alert")}<div class="grow">
       <span class="row-title">${escapeHtml(title)}</span>
       ${sub ? `<span class="row-sub">${escapeHtml(sub)}</span>` : ""}
+      ${button ? `<div class="actions notice-actions">${button}</div>` : ""}
     </div></div>
-    ${button}
   </div>`;
 }
 
