@@ -456,19 +456,149 @@ fn within_limits(findings: &[Finding]) -> Result<()> {
     Ok(())
 }
 
+/// Text without the markdown an AI writes around its words: code marks, bold and
+/// italics. A mark standing alone, or inside a word as in "a_b", is kept.
+fn unmarked(text: &str) -> String {
+    let text = text.replace('`', "").replace("**", "").replace("__", "");
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let chars: Vec<char> = line.chars().collect();
+            let mut marks = BTreeSet::new();
+            for mark in ['*', '_'] {
+                let mut open = None;
+                for (at, _) in chars.iter().enumerate().filter(|(_, c)| **c == mark) {
+                    let before = at.checked_sub(1).map(|i| chars[i]);
+                    let after = chars.get(at + 1).copied();
+                    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+                    let ink = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+                    match open {
+                        Some(from) if ink(before) && !word(after) => {
+                            marks.extend([from, at]);
+                            open = None;
+                        }
+                        _ if ink(after) && !word(before) => open = Some(at),
+                        _ => {}
+                    }
+                }
+            }
+            chars
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !marks.contains(at))
+                .map(|(_, c)| c)
+                .collect()
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// What follows a list mark: "- ", "• ", "2. " or "2) ". The flag is true for a
+/// numbered one.
+fn list_item(line: &str) -> Option<(bool, &str)> {
+    let line = line.trim_start();
+    let number = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (numbered, rest) = match number {
+        0 => (false, line.strip_prefix(['-', '*', '+', '•'])?),
+        1..=3 => (true, line[number..].strip_prefix(['.', ')'])?),
+        _ => return None,
+    };
+    rest.starts_with([' ', '\t'])
+        .then(|| (numbered, rest.trim_start()))
+}
+
+/// Whether a line is a quote with at most its source, such as "(P02 0:14)".
+fn only_a_quote(line: &str) -> bool {
+    let line = list_item(line).map_or(line, |(_, rest)| rest).trim();
+    if !line.starts_with(['"', '“', '„', '«']) {
+        return false;
+    }
+    // One that closes on a later line has nothing else on this one.
+    let Some(&(_, close, _)) = quoted(line).spans.first() else {
+        return true;
+    };
+    let after =
+        |text: &'_ str| -> String { text.trim_start_matches([' ', '.', ',', ';']).to_string() };
+    let mut rest = after(line[close..].trim_start_matches(['"', '”', '“', '»']));
+    // A source in brackets; words after it are the claim again.
+    if rest.starts_with(['(', '['])
+        && let Some(end) = rest.find([')', ']'])
+    {
+        rest = after(&rest[end + 1..]);
+    }
+    rest.starts_with(['-', '–', '—'])
+        || rest
+            .split_whitespace()
+            .all(|word| word.chars().any(|c| c.is_ascii_digit()))
+}
+
+/// The pieces of a block that each make their own finding: its outermost list
+/// items, numbered ones before bullets so that bullets under a number stay with
+/// it. An item that is only a quote stays with what it supports.
+fn items(block: &str) -> Vec<&str> {
+    let spans = quoted(block).spans;
+    let mut marks: Vec<(usize, bool, usize, &str)> = Vec::new();
+    let mut at = 0;
+    for line in block.split('\n') {
+        let quoted_speech = spans
+            .iter()
+            .any(|(open, close, _)| *open < at && at <= *close);
+        if let Some((numbered, _)) = list_item(line)
+            && !quoted_speech
+        {
+            let indent = line.len() - line.trim_start().len();
+            marks.push((at, numbered, indent, line));
+        }
+        at += line.len() + 1;
+    }
+    let outer = marks.iter().map(|m| m.2).min();
+    marks.retain(|m| Some(m.2) == outer);
+    let numbered = marks.iter().any(|m| m.1);
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    for (at, _, _, line) in marks.into_iter().filter(|m| m.1 == numbered) {
+        if at > from && !only_a_quote(line) {
+            pieces.push(&block[from..at - 1]);
+            from = at;
+        }
+    }
+    pieces.push(&block[from..]);
+    pieces
+}
+
+/// A line of an answer as it reads in a finding.
 fn plain(line: &str) -> String {
-    line.trim()
-        .trim_start_matches('#')
-        .replace("**", "")
+    let line = line.trim().trim_start_matches('#').trim_start();
+    // A rule between sections says nothing.
+    if line.chars().all(|c| matches!(c, '-' | '*' | '_' | ' ')) {
+        return String::new();
+    }
+    list_item(line)
+        .map_or(line, |(_, rest)| rest)
         .trim()
         .to_string()
 }
 
-/// Reads an answer pasted back from any AI: each block of lines is one finding.
+/// Reads an answer pasted back from any AI. Each block of lines is one finding,
+/// and each item of a list is one of its own.
 pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
-    let answer = answer.replace("\r\n", "\n");
+    let answer = unmarked(&answer.replace("\r\n", "\n"));
+    let mut findings = read_findings(answer.split("\n\n").flat_map(items))?;
+    // A list longer than the limit reads by its paragraphs rather than being refused.
+    if findings.len() > MAX_FINDINGS {
+        findings = read_findings(answer.split("\n\n"))?;
+    }
+    if findings.iter().all(|f| f.quotes.is_empty()) {
+        return Ok(Vec::new());
+    }
+    within_limits(&findings)?;
+    Ok(findings)
+}
+
+/// One finding for each block that says something.
+fn read_findings<'a>(blocks: impl Iterator<Item = &'a str>) -> Result<Vec<Finding>> {
     let mut findings: Vec<Finding> = Vec::new();
-    for block in answer.split("\n\n") {
+    for block in blocks {
         let found = quoted(block);
         if found.open {
             return Err(Error::Invalid(
@@ -482,9 +612,12 @@ pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
             .filter(|line| {
                 let (from, to) = (at, at + line.len());
                 at = to + 1;
-                !found.spans.iter().any(|(open, close, _)| {
-                    starts_its_line(block, *open) && *open <= to && *close >= from
-                })
+                // A list item that goes on past its quote is the claim itself.
+                let says_more = list_item(line).is_some() && !only_a_quote(line);
+                says_more
+                    || !found.spans.iter().any(|(open, close, _)| {
+                        starts_its_line(block, *open) && *open <= to && *close >= from
+                    })
             })
             .map(plain)
             .filter(|line| !line.is_empty())
@@ -507,10 +640,6 @@ pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
             quotes,
         });
     }
-    if findings.iter().all(|f| f.quotes.is_empty()) {
-        return Ok(Vec::new());
-    }
-    within_limits(&findings)?;
     Ok(findings)
 }
 
@@ -523,16 +652,23 @@ pub fn bounded_findings(findings: Vec<Finding>) -> Result<Vec<Finding>> {
             let mut quotes: Vec<String> = f
                 .quotes
                 .iter()
-                .map(|q| q.trim().trim_matches(['"', '“', '”']).trim().to_string())
+                .map(|q| {
+                    unmarked(q)
+                        .trim()
+                        .trim_matches(['"', '“', '”'])
+                        .trim()
+                        .to_string()
+                })
                 .filter(|q| !q.is_empty())
                 .collect();
-            for (_, _, quote) in quoted(&f.finding).spans {
+            let finding = unmarked(&f.finding);
+            for (_, _, quote) in quoted(&finding).spans {
                 if !quotes.contains(&quote) {
                     quotes.push(quote);
                 }
             }
             Finding {
-                finding: f.finding.trim().to_string(),
+                finding: finding.trim().to_string(),
                 quotes,
             }
         })
@@ -1084,7 +1220,7 @@ mod tests {
             parse_answer(answer).unwrap(),
             vec![
                 Finding {
-                    finding: "1. Closing time moves study. \"Quiet\" is not enough.".into(),
+                    finding: "Closing time moves study. \"Quiet\" is not enough.".into(),
                     quotes: vec!["Quiet".into(), "lets me use her wifi".into()],
                 },
                 Finding {
@@ -1095,6 +1231,77 @@ mod tests {
             ]
         );
         assert_eq!(parse_answer("Your themes look sound.").unwrap(), Vec::new());
+    }
+
+    /// Intent: TALA-72, a listed answer shows one finding per item, with no stray
+    /// markdown, and every quote in it is still checked. The shape is a real
+    /// Antigravity answer.
+    #[test]
+    fn each_listed_item_is_its_own_finding_without_markdown() {
+        let answer = "Partially. It is thin.\n\n\
+            1. **Quietness:** At P02 0:04, `\"It is quiet\"` states it.\n\
+            2. **Chores:** `\"nobody asks me to help with the dishes.\"` is about *being left alone*.\n\
+            3. **No place:** it never names a _place_.\n   - not the library\n\
+            4. `\"with the dishes\"` is all the evidence there is.";
+        let findings = parse_answer(answer).unwrap();
+        let said: Vec<(&str, Vec<&str>)> = findings
+            .iter()
+            .map(|f| {
+                let quotes = f.quotes.iter().map(String::as_str).collect();
+                (f.finding.as_str(), quotes)
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Partially. It is thin.", vec![]),
+                (
+                    "Quietness: At P02 0:04, \"It is quiet\" states it.",
+                    vec!["It is quiet"]
+                ),
+                (
+                    "Chores: \"nobody asks me to help with the dishes.\" is about being left alone.",
+                    vec!["nobody asks me to help with the dishes."]
+                ),
+                ("No place: it never names a place. not the library", vec![]),
+                (
+                    "\"with the dishes\" is all the evidence there is.",
+                    vec!["with the dishes"]
+                ),
+            ]
+        );
+        assert!(
+            check_findings(&review(), &[], &findings)
+                .iter()
+                .flat_map(|f| &f.quotes)
+                .all(|q| matches!(q.verdict, Verdict::Exact { .. }))
+        );
+    }
+
+    /// Intent: TALA-72, bullets split too, a quote listed under a claim stays with
+    /// it, and a mark that is not markdown is kept.
+    #[test]
+    fn bulleted_claims_split_and_keep_their_listed_quotes() {
+        let answer = "- Home is busy.\n- \"nobody asks me\" (P02 0:04)\n\
+            • Rated 5 * 4 in file_name_a.\n- \"my aunt’s shop\", P02 0:14\n\
+            - \"the counter\" (P02 0:14) is a trade.";
+        assert_eq!(
+            parse_answer(answer).unwrap(),
+            vec![
+                Finding {
+                    finding: "Home is busy.".into(),
+                    quotes: vec!["nobody asks me".into()],
+                },
+                Finding {
+                    finding: "Rated 5 * 4 in file_name_a.".into(),
+                    quotes: vec!["my aunt’s shop".into()],
+                },
+                Finding {
+                    finding: "\"the counter\" (P02 0:14) is a trade.".into(),
+                    quotes: vec!["the counter".into()],
+                },
+            ]
+        );
     }
 
     /// Intent: TALA-62, every returned quote is checked, one over two lines too,
@@ -1122,6 +1329,9 @@ mod tests {
         ] {
             assert!(bounded_findings(over).is_err());
         }
+        // TALA-72: a long list reads by its paragraphs instead of being refused.
+        let listed = format!("{}- \"a b\" holds.", "- A point.\n".repeat(20));
+        assert_eq!(parse_answer(&listed).unwrap().len(), 1);
         // A pasted answer is held to the same limit, not cut to it.
         assert!(parse_answer(&"\"a b\"\n\n".repeat(21)).is_err());
     }
