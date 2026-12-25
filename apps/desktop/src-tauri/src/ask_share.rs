@@ -259,7 +259,17 @@ impl ShareHub {
                 if findings.is_empty() {
                     return (Reply::refused("There are no findings to save."), None);
                 }
+                let mut read = false;
                 let saved = AskRecord::update(&active.job_dir, |record| {
+                    // Findings are taken only from a reader that had the text.
+                    read = !record.keep_on_pc
+                        && record
+                            .shares
+                            .iter()
+                            .any(|s| s.id == active.record_id && s.read);
+                    if !read {
+                        return;
+                    }
                     record.answer = Some(Answer {
                         app: active.app.clone(),
                         at_unix_ms: unix_ms(),
@@ -270,6 +280,9 @@ impl ShareHub {
                 });
                 if saved.is_err() {
                     return (Reply::refused("Talaris could not save the findings."), None);
+                }
+                if !read {
+                    return (Reply::refused(NOTHING), None);
                 }
                 let reply = Reply {
                     message: Some("Saved. Talaris checks each quote on this PC.".into()),
@@ -442,6 +455,9 @@ mod tests {
 
         let on = active(dir.path(), Hiding::default());
         hub.start(on.clone());
+        // Nothing is taken for a share that has not been read.
+        assert_eq!(claude.save("one"), "Nothing is shared.");
+        assert!(AskRecord::load(dir.path()).unwrap().answer.is_none());
         assert_eq!(claude.read("one"), TEXT);
         assert!(AskRecord::load(dir.path()).unwrap().shares[0].read);
         assert!(claude.save("one").starts_with("Saved."));

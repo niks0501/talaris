@@ -906,7 +906,7 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
 
   const marginHtml = renderMarginCard(turn, d, ui, isSelected);
 
-  const picking = ui.aiOpen && ui.ask.screen === "share" && ui.ask.scope === "picked";
+  const picking = ui.aiOpen && ui.ask.jobId === ui.detail?.job_id && ui.ask.screen === "share" && ui.ask.scope === "picked";
   const pickKey = `${turn.start_ms}-${turn.end_ms}`;
   const pickHtml = picking
     ? `<label class="ask-pick"><input type="checkbox" data-ask="pick" id="ask-pick-${turn.index}" data-turn="${pickKey}"${ui.ask.picked.has(pickKey) ? " checked" : ""} /><span>Share</span><span class="sr-only"> the passage at ${formatClock(turn.start_ms)}</span></label>`
@@ -1606,7 +1606,7 @@ export function renderReviewHtml(
     ${renderMatchAside(snapshot, ui)}
     ${renderProofPackSheet(ui)}
     ${renderChapterNoteSheet(ui)}
-    ${ui.aiOpen && ui.view === "detail" && ui.detail ? renderAskSheet(ui.ask, ui.detail) : ""}
+    ${ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id ? renderAskSheet(ui.ask, ui.detail) : ""}
     ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}
     ${renderDeleteDialog(ui)}`;

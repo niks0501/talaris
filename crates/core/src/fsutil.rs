@@ -237,7 +237,8 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
     for entry in fs::read_dir(src).at(src)? {
         let entry = entry.at(src)?;
         let name = entry.file_name();
-        let text = name.to_string_lossy();
+        // Windows opens a name in any case, so it is matched in any case.
+        let text = name.to_string_lossy().to_ascii_lowercase();
         // What was shared with an AI app belongs to this PC's copy, a half
         // written one too. Filtered before copying, so it never lands there.
         if text.ends_with(".lock")

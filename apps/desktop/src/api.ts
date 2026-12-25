@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AskAppKind,
+  AskPressedQuote,
   AskReaderDto,
   AskShareDto,
   AskShareRequest,
@@ -264,13 +265,13 @@ export const api = {
     request: AskShareRequest,
     shown: string,
     agreed: { consent: boolean; training_off: boolean; read_to_end: boolean },
-  ) => invoke<AskStatusDto>("ask_start", { jobId, app, request, shown, agreed }),
+  ) => invoke<void>("ask_start", { jobId, app, request, shown, agreed }),
   askStop: (jobId: string) => invoke<AskStatusDto>("ask_stop", { jobId }),
   askReopen: (jobId: string) => invoke<void>("ask_reopen", { jobId }),
   askKeep: (jobId: string, keep: boolean) => invoke<AskStatusDto>("ask_keep", { jobId, keep }),
   askPaste: (jobId: string, answer: string) => invoke<AskStatusDto>("ask_paste", { jobId, answer }),
-  askFound: (jobId: string, finding: number, quote: number) =>
-    invoke<AskStatusDto>("ask_found", { jobId, finding, quote }),
+  askFound: (jobId: string, pressed: AskPressedQuote) =>
+    invoke<AskStatusDto>("ask_found", { jobId, pressed }),
   askReaderAdded: () => invoke<void>("ask_reader_added"),
   askAddToClaude: () => invoke<AskReaderDto>("ask_add_to_claude"),
   askGetClaude: () => invoke<void>("ask_get_claude"),

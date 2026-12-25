@@ -10,6 +10,7 @@ use talaris_core::ask::{
     self, Answer, AskRecord, CheckedFinding, Found, Hiding, Scope, Share, ShareRecord, ShareRequest,
 };
 use talaris_core::manifest::Manifest;
+use talaris_core::my_words::MyWordEntry;
 use talaris_core::transcript::Review;
 use tauri::{AppHandle, Manager, State};
 
@@ -66,11 +67,13 @@ fn load_review(state: &AppState, dir: &Path) -> Result<Review, String> {
     Review::load_hiding(dir, &current_my_words(state)).map_err(|e| e.to_string())
 }
 
-fn checked(state: &AppState, dir: &Path, answer: &Answer) -> Result<Vec<CheckedFinding>, String> {
-    let words = current_my_words(state);
-    let review = Review::load_hiding(dir, &words).map_err(|e| e.to_string())?;
+fn checked(
+    review: &Review,
+    words: &[MyWordEntry],
+    answer: &Answer,
+) -> Result<Vec<CheckedFinding>, String> {
     let mut hasher = DefaultHasher::new();
-    serde_json::to_vec(&(&review, &words, answer))
+    serde_json::to_vec(&(review, words, answer))
         .map_err(|e| e.to_string())?
         .hash(&mut hasher);
     let key = hasher.finish();
@@ -79,7 +82,7 @@ fn checked(state: &AppState, dir: &Path, answer: &Answer) -> Result<Vec<CheckedF
     {
         return Ok(findings.clone());
     }
-    let findings = ask::check_findings(&review, &answer.hidden, &answer.findings);
+    let findings = ask::check_findings(review, &answer.hidden, &answer.findings);
     *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, findings.clone()));
     Ok(findings)
 }
@@ -88,7 +91,11 @@ fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
     let dir = job_dir(state, job_id)?;
     let record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
     let findings = match &record.answer {
-        Some(answer) => checked(state, &dir, answer)?,
+        Some(answer) => {
+            let words = current_my_words(state);
+            let review = Review::load_hiding(&dir, &words).map_err(|e| e.to_string())?;
+            checked(&review, &words, answer)?
+        }
         None => Vec::new(),
     };
     Ok(AskStatusDto {
@@ -177,7 +184,7 @@ pub fn ask_start(
     request: ShareRequest,
     shown: String,
     agreed: Agreed,
-) -> Result<AskStatusDto, String> {
+) -> Result<(), String> {
     let dir = job_dir(&state, &job_id)?;
     if AskRecord::load(&dir).map_err(|e| e.to_string())?.keep_on_pc {
         return Err("This interview stays on this PC".into());
@@ -249,7 +256,9 @@ pub fn ask_start(
             return Err(copied.message);
         }
     }
-    status(&state, &job_id)
+    // The status is asked for apart, so that nothing about reading it can make
+    // a handoff that happened look like a failed one.
+    Ok(())
 }
 
 #[tauri::command]
@@ -325,33 +334,48 @@ pub async fn ask_paste(
     status(&state, &job_id)
 }
 
-/// Checks one quote of the answer against the words as they are now, and
-/// remembers its passage. The returned status says where that passage is.
-#[tauri::command]
-pub async fn ask_found(
-    state: State<'_, AppState>,
-    job_id: String,
+/// The quote the student pressed, as the sheet showed it.
+#[derive(Debug, Deserialize)]
+pub struct Pressed {
     finding: usize,
     quote: usize,
-) -> Result<AskStatusDto, String> {
-    let dir = job_dir(&state, &job_id)?;
-    let answer = AskRecord::load(&dir).map_err(|e| e.to_string())?.answer;
+    answered_at_unix_ms: u64,
+    text: String,
+    first: usize,
+    last: usize,
+}
+
+/// Credits the pressed quote's passage to the AI app, only while the answer and
+/// the words are still the ones the student pressed.
+fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Result<(), String> {
     let gone = "Those words changed. Read the results again.";
-    let findings = checked(&state, &dir, &answer.ok_or(gone)?)?;
-    let Some(ask::Verdict::Exact { first, last, .. }) = findings
-        .get(finding)
-        .and_then(|f| f.quotes.get(quote))
-        .map(|q| &q.verdict)
-    else {
+    let answer = AskRecord::load(dir)
+        .map_err(|e| e.to_string())?
+        .answer
+        .filter(|a| a.at_unix_ms == pressed.answered_at_unix_ms)
+        .ok_or(gone)?;
+    // One reading of the transcript both checks the quote and times the passage.
+    let review = Review::load_hiding(dir, words).map_err(|e| e.to_string())?;
+    let findings = checked(&review, words, &answer)?;
+    let still = findings
+        .get(pressed.finding)
+        .and_then(|f| f.quotes.get(pressed.quote))
+        .is_some_and(|q| {
+            q.text == pressed.text
+                && matches!(q.verdict, ask::Verdict::Exact { first, last, .. }
+                    if first == pressed.first && last == pressed.last)
+        });
+    if !still {
         return Err(gone.into());
-    };
-    let review = load_review(&state, &dir)?;
-    let (start_ms, end_ms) = (review.words[*first].start_ms, review.words[*last].end_ms);
-    AskRecord::update(&dir, |record| {
-        let app = record
-            .answer
-            .as_ref()
-            .map_or_else(String::new, |a| a.app.clone());
+    }
+    let start_ms = review.words[pressed.first].start_ms;
+    let end_ms = review.words[pressed.last].end_ms;
+    let mut replaced = false;
+    AskRecord::update(dir, |record| {
+        if record.answer.as_ref() != Some(&answer) {
+            replaced = true;
+            return;
+        }
         if !record
             .found
             .iter()
@@ -360,11 +384,22 @@ pub async fn ask_found(
             record.found.push(Found {
                 start_ms,
                 end_ms,
-                app,
+                app: answer.app.clone(),
             });
         }
     })
     .map_err(|e| e.to_string())?;
+    if replaced { Err(gone.into()) } else { Ok(()) }
+}
+
+#[tauri::command]
+pub async fn ask_found(
+    state: State<'_, AppState>,
+    job_id: String,
+    pressed: Pressed,
+) -> Result<AskStatusDto, String> {
+    let dir = job_dir(&state, &job_id)?;
+    remember_found(&dir, &current_my_words(&state), &pressed)?;
     status(&state, &job_id)
 }
 
@@ -554,7 +589,89 @@ fn open(target: &str) -> Result<(), String> {
 mod tests {
     use std::io::Read;
 
+    use serde_json::json;
+    use talaris_core::ask::Finding;
+    use talaris_core::transcript::Word;
+
     use super::*;
+
+    /// Intent: TALA-62, only a matching quote can be used, and the AI app is
+    /// credited with the passage the student pressed and no other.
+    #[test]
+    fn a_pressed_quote_is_credited_only_while_it_still_stands_as_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let words: Vec<Word> = "It is quiet and she helps"
+            .split(' ')
+            .enumerate()
+            .map(|(at, text)| Word {
+                text: text.into(),
+                start_ms: at as u64 * 500,
+                end_ms: at as u64 * 500 + 400,
+                segment: 0,
+                speaker: None,
+                p: None,
+                speaker_source: None,
+                speaker_unsure: false,
+            })
+            .collect();
+        let review = Review {
+            words: words.clone(),
+            ..Review::default()
+        };
+        let write = |name: &str, value: serde_json::Value| {
+            std::fs::write(dir.path().join(name), value.to_string()).unwrap();
+        };
+        write("transcript.json", serde_json::to_value(&review).unwrap());
+        write(
+            "raw_transcript.json",
+            json!({"schema_version": 1, "model": "ggml-small.bin", "language": "en", "words": words}),
+        );
+        AskRecord::update(dir.path(), |record| {
+            record.answer = Some(Answer {
+                app: "Claude".into(),
+                at_unix_ms: 7,
+                findings: vec![Finding {
+                    finding: "Quiet.".into(),
+                    quotes: vec!["It is quiet".into()],
+                }],
+                hidden: Vec::new(),
+                share_id: None,
+            });
+        })
+        .unwrap();
+        let pressed = |answered_at_unix_ms, text: &str, last| Pressed {
+            finding: 0,
+            quote: 0,
+            answered_at_unix_ms,
+            text: text.into(),
+            first: 0,
+            last,
+        };
+        let found = || AskRecord::load(dir.path()).unwrap().found;
+
+        for stale in [
+            pressed(6, "It is quiet", 2),
+            pressed(7, "It is loud", 2),
+            pressed(7, "It is quiet", 3),
+        ] {
+            assert_eq!(
+                remember_found(dir.path(), &[], &stale),
+                Err("Those words changed. Read the results again.".into())
+            );
+        }
+        assert!(found().is_empty());
+
+        remember_found(dir.path(), &[], &pressed(7, "It is quiet", 2)).unwrap();
+        remember_found(dir.path(), &[], &pressed(7, "It is quiet", 2)).unwrap();
+        assert_eq!(
+            found(),
+            [Found {
+                start_ms: 0,
+                end_ms: 1400,
+                app: "Claude".into()
+            }]
+        );
+    }
 
     /// Intent: TALA-62, Claude gets one small reader that opens in its own app
     /// through its published link, with the question already typed.

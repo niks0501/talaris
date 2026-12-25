@@ -532,6 +532,16 @@ export interface AskShareDto {
   hidden: number;
 }
 
+/** A pressed quote as the sheet showed it, so only that one can be credited. */
+export interface AskPressedQuote {
+  finding: number;
+  quote: number;
+  answered_at_unix_ms: number;
+  text: string;
+  first: number;
+  last: number;
+}
+
 export interface CheckedQuoteDto {
   text: string;
   kind: "exact" | "differs" | "missing";

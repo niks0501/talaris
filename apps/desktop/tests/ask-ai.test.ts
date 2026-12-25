@@ -130,25 +130,157 @@ test("hiding one more word stops a share that is already on", async () => {
   assert.deepEqual(ask.hidden, ["Ate Liza"]);
 });
 
-test("a missing Claude or no internet says so and keeps every choice", async () => {
+test("a missing Claude or no internet says so, keeps every choice and sends on the next press", async () => {
   // Intent: TALA-62, a missing app, no internet or a used-up plan keeps the
   // question, the hidden words and the ticks for another try.
   const ask = sharing();
+  chooseQuestion(ask, "test");
+  const scope = ask.scope;
   ask.share = share;
   ask.readToEnd = true;
   ask.trainingOff.add("claude");
   ask.hidden = ["Ate Liza"];
   await tick(ask, "consent", true);
   api.askPreview = async () => share;
+  api.askStatus = async () => status();
+  const sent: unknown[] = [];
+  const reopened: string[] = [];
+  api.askReopen = async (job) => {
+    reopened.push(job);
+  };
   for (const [failure, says] of [["no_app", "Claude is not on this PC"], ["offline", "There is no internet"]]) {
     api.askStart = async () => Promise.reject(failure);
     await press(ask, "ask-go");
     await settled();
     assert.ok(renderAskSheet(ask, detail).includes(says), failure);
     assert.deepEqual(ask.hidden, ["Ate Liza"]);
-    assert.equal(ask.question, "missed");
+    assert.equal(ask.question, "test");
     assert.equal(button(ask), "");
   }
+  api.askStart = async (_job, app, request) => {
+    sent.push({ app, question: request.question, scope: request.scope, hidden: request.hidden });
+  };
+  await press(ask, "ask-go");
+  assert.deepEqual(sent, [{ app: "claude", question: "test", scope, hidden: ["Ate Liza"] }]);
+  assert.equal(ask.screen, "wait");
+  await press(ask, "ask-reopen");
+  assert.deepEqual(reopened, ["library"]);
+  assert.equal(sent.length, 1, "opening Claude again shares nothing more");
+});
+
+test("a word typed under Words to hide keeps the button off until it is entered", async () => {
+  // Intent: TALA-62, the student hides words and they do not leave this PC.
+  const ask = sharing();
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  await tick(ask, "consent", true);
+  api.askPreview = async () => share;
+  const input = { dataset: { ask: "hide" }, value: "Liza" } as unknown as HTMLInputElement;
+  controller(ask, () => "[]").typed(input);
+  assert.equal(button(ask), " disabled");
+  assert.match(renderAskSheet(ask, detail), /data-ask="hide" value="Liza"/);
+  await controller(ask, () => "[]").hide(input);
+  await settled();
+  assert.deepEqual(ask.hidden, ["Liza"]);
+  assert.equal(ask.hideDraft, "");
+});
+
+test("a status asked for earlier does not undo a later one", async () => {
+  // Intent: TALA-63, the sheet shows what stands now.
+  const ask = sharing();
+  const answers: Array<(value: AskStatusDto) => void> = [];
+  api.askStatus = () => new Promise((done) => answers.push(done));
+  const asking = controller(ask, () => "[]");
+  const first = asking.changed("library");
+  const second = asking.changed("library");
+  answers[1](status({ reader_added: false }));
+  answers[0](status({ reader_added: true }));
+  await Promise.all([first, second]);
+  assert.equal(ask.status?.reader_added, false);
+});
+
+test("a share that reaches its time limit leaves the waiting screen and says so", async (t) => {
+  // Intent: TALA-62, the time limit ends access, and the sheet says it has.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 });
+  const ask = sharing();
+  ask.screen = "wait";
+  const active = { app: "Claude", record_id: "one", ends_unix_ms: 5_000, job_id: "library" };
+  let now = status({ active });
+  api.askStatus = async () => now;
+  await controller(ask, () => "[]").changed("library");
+  now = status();
+  t.mock.timers.tick(4_000);
+  await settled();
+  assert.equal(ask.screen, "apps");
+  assert.match(renderAskSheet(ask, detail), /Sharing stopped after 24 hours\./);
+});
+
+test("a pressed quote opens its passage only if it is still the one that was checked", async () => {
+  // Intent: TALA-62, only a matching quote can be used.
+  const ask = sharing();
+  ask.screen = "findings";
+  const quoted = { text: "It is quiet", kind: "exact" as const, first: 3, last: 5, turn: 0 };
+  const answered = status({
+    record: {
+      keep_on_pc: false,
+      shares: [],
+      answer: { share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
+      found: [],
+    } as unknown as AskStatusDto["record"],
+    findings: [{ finding: "Quiet.", quotes: [quoted] }],
+  });
+  ask.status = answered;
+  api.askStatus = async () => answered;
+  const opened: number[][] = [];
+  const asking = askController({
+    ask,
+    detail: () => detail,
+    myWords: () => "[]",
+    render: () => {},
+    focusStep: () => {},
+    toast: () => {},
+    openPassage: (first, last) => opened.push([first, last]),
+  });
+  const quote = () =>
+    asking.action("ask-quote", { dataset: { finding: "0", quote: "0" } } as unknown as HTMLElement);
+
+  const pressed: unknown[] = [];
+  api.askFound = async (_job, shown) => {
+    pressed.push(shown);
+    return Promise.reject("Those words changed. Read the results again.");
+  };
+  await quote();
+  assert.deepEqual(pressed, [
+    { finding: 0, quote: 0, answered_at_unix_ms: 7, text: "It is quiet", first: 3, last: 5 },
+  ]);
+  assert.deepEqual(opened, []);
+  assert.match(renderAskSheet(ask, detail), /Those words changed\./);
+
+  api.askFound = async () => answered;
+  await quote();
+  assert.deepEqual(opened, [[3, 5]]);
+});
+
+test("a text counts as read only when its end is in view", () => {
+  // Intent: TALA-62, a whole interview is read to its end before it is shared.
+  const ask = sharing();
+  ask.share = share;
+  const box = (bottom: number) =>
+    ({
+      scrollTop: 100,
+      clientHeight: 100,
+      scrollHeight: 200,
+      getBoundingClientRect: () => ({ bottom }),
+      closest: () => ({ getBoundingClientRect: () => ({ top: 100, bottom: 500 }) }),
+    }) as unknown as HTMLElement;
+  const asking = controller(ask, () => "[]");
+  asking.measure(box(600));
+  assert.equal(ask.readToEnd, false, "below the sheet's fold");
+  asking.measure(box(50));
+  assert.equal(ask.readToEnd, false, "scrolled away above the sheet");
+  asking.measure(box(400));
+  assert.equal(ask.readToEnd, true);
 });
 
 test("a sheet drawn for one interview does nothing while another is shown", async () => {
@@ -190,13 +322,15 @@ test("hiding a name in My words rebuilds the text on screen, though the intervie
   assert.equal(ask.readToEnd, false);
 });
 
-test("a share ended by a newly hidden name leaves the waiting screen and says why", async () => {
+test("a share ended by a newly hidden name leaves the waiting screen and says why", async (t) => {
   // Intent: the same for a share already on: Rust ends it, and the
   // student is told instead of waiting on an app that can read nothing.
+  // The share still has time left, which is what tells hiding from expiry.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 });
   const ask = sharing();
   ask.screen = "wait";
   let words = "[]";
-  const active = { app: "Claude", record_id: "one", ends_unix_ms: 1, job_id: "library" };
+  const active = { app: "Claude", record_id: "one", ends_unix_ms: 5_000, job_id: "library" };
   ask.status = status({ active });
   api.askStatus = async () => status(words === "[]" ? { active } : {});
   const asking = controller(ask, () => words);

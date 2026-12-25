@@ -30,6 +30,8 @@ export interface AskState {
   /** Ticked turns as "start-end", so an edit drops a tick rather than moving it. */
   picked: Set<string>;
   hidden: string[];
+  /** Typed under Words to hide and not yet entered. */
+  hideDraft: string;
   share: AskShareDto | null;
   shareError: string;
   /** `share` is being built again, so what is on screen may not be what would leave. */
@@ -59,6 +61,7 @@ export function createAskState(): AskState {
     scope: "whole",
     picked: new Set(),
     hidden: [],
+    hideDraft: "",
     share: null,
     shareError: "",
     stale: false,
@@ -106,6 +109,8 @@ export function askRequest(ask: AskState): AskShareRequest {
 /** What still keeps the button off, first thing first; nothing when it is on. */
 export function askNeeds(ask: AskState): { id: string; words: string } | null {
   if (ask.question === "own" && !ask.own.trim()) return { id: "ask-own", words: "Write your question" };
+  // A name typed there is meant to stay on this PC, entered or not.
+  if (ask.hideDraft.trim()) return { id: "ask-hide", words: "Press Enter to hide that word" };
   if (!ask.share || ask.stale) {
     const words = ask.shareError || "Preparing the text";
     return { id: ask.scope === "picked" && !ask.share ? "ask-pick" : "ask-text", words };
@@ -141,7 +146,7 @@ function sharingHere(ask: AskState): boolean {
 function head(title: string, back: boolean): string {
   return `<div class="rev-side-head">
     ${back ? `<button class="round round-sm" data-action="ask-back" aria-label="Back" title="Back">${icon("chevron-left")}</button>` : ""}
-    <h2 class="grow" tabindex="-1">${escapeHtml(title)}</h2>
+    <h2 class="grow" id="ask-title" tabindex="-1">${escapeHtml(title)}</h2>
     <button class="round round-sm" data-action="toggle-ai" aria-label="Close" title="Close">${icon("x")}</button>
   </div>`;
 }
@@ -324,7 +329,7 @@ function shareScreen(ask: AskState): string {
     <div class="mode-toggle" id="ask-scope" role="group" aria-label="What ${claude ? "Claude" : "it"} reads">${scopes}</div>
     ${ask.scope === "picked" ? `<p class="my-words-quiet">Tick passages in the interview.</p>` : ""}
     <p class="section-label">Words to hide</p>
-    <div class="plate plate-stack"><div class="tags">${tags}<input id="ask-hide" type="text" data-ask="hide" placeholder="Add a name" aria-label="Add a word to hide" /></div></div>
+    <div class="plate plate-stack"><div class="tags">${tags}<input id="ask-hide" type="text" data-ask="hide" value="${escapeHtml(ask.hideDraft)}" placeholder="Add a name" aria-label="Add a word to hide" /></div></div>
     <p class="section-label" id="ask-text-label">Exactly what leaves this PC</p>
     <div class="plate plate-stack"><div class="preview ask-text" id="ask-text" tabindex="0" role="region" aria-labelledby="ask-text-label">${escapeHtml(ask.share?.text ?? ask.shareError)}</div></div>
     <p class="my-words-quiet">${claude ? "The first paragraph is typed into Claude; Claude reads the rest. " : ""}${passages}. Never the sound, the interview’s name or your notes.</p>
@@ -413,6 +418,7 @@ function findingsScreen(ask: AskState, detail: JobDetailDto): string {
   return `${head(pluralize(findings.length, "finding"), true)}
   <div class="rev-side-body">
     <p class="my-words-quiet">${from} Press a quote to hear it.</p>
+    ${problem(ask)}
     ${plates}
   </div>
   <div class="rev-side-footer"><span>${good} of ${pluralize(quotes.length, "quote")} ${good === 1 && quotes.length === 1 ? "matches" : "match"} word for word</span><button class="btn" data-action="ask-record">What left this PC</button></div>`;

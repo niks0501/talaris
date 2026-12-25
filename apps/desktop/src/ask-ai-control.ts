@@ -66,35 +66,57 @@ export function askController(host: AskHost) {
     render();
   }
 
+  const sharingHere = () => ask.status?.active?.job_id === ask.jobId;
+  const stopped = "You hid more words, so sharing stopped. Share the text again.";
+  const expired = "Sharing stopped after 24 hours. Share the text again.";
+  /** The newest command asked; an older one's status is out of date. */
+  let latest = 0;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+
+  /** Takes a status in, and moves the sheet to what it shows. */
+  function apply(status: AskStatusDto, reading: boolean): void {
+    const before = sharingHere() ? ask.status!.active : null;
+    ask.status = status;
+    ask.problem = null;
+    ask.error = "";
+    // A share that a mere reading finds gone ended by itself.
+    if (reading && before && !sharingHere()) {
+      if (ask.screen === "wait") ask.screen = "apps";
+      ask.error = Date.now() >= before.ends_unix_ms ? expired : stopped;
+    }
+    const { active, record } = status;
+    if (ask.screen === "wait" && active && record.answer?.share_id === active.record_id) {
+      ask.screen = "findings";
+    }
+    clearTimeout(expiry);
+    const left = sharingHere() ? active!.ends_unix_ms - Date.now() : 0;
+    if (left > 0) expiry = setTimeout(() => void refresh(), left);
+  }
+
   /** Runs one command on the interview in view and keeps what it says now. */
   async function run(command: (job: string) => Promise<AskStatusDto>): Promise<boolean> {
     const job = ask.jobId;
     if (!job) return false;
+    const mine = ++latest;
+    const reading = command === api.askStatus;
     try {
       const status = await command(job);
       if (ask.jobId !== job) return false;
-      ask.status = status;
-      ask.problem = null;
-      ask.error = "";
+      if (mine === latest) apply(status, reading);
+      else if (reading) return false;
       return true;
     } catch (e) {
-      failed(e);
+      if (ask.jobId === job && (mine === latest || !reading)) failed(e);
       return false;
     }
   }
 
-  const sharingHere = () => ask.status?.active?.job_id === ask.jobId;
-  const stopped = "You hid more words, so sharing stopped. Share the text again.";
-
   /** Reads what stands now: the share may have ended and quotes may have changed. */
-  async function recheck(): Promise<void> {
-    const was = sharingHere();
+  async function refresh(): Promise<void> {
+    const screen = ask.screen;
     if (!(await run(api.askStatus))) return;
-    if (was && !sharingHere()) {
-      if (ask.screen === "wait") ask.screen = "apps";
-      ask.error = stopped;
-    }
     render();
+    if (screen !== ask.screen) host.focusStep();
   }
 
   return {
@@ -125,16 +147,17 @@ export function askController(host: AskHost) {
       seenDetail = host.detail();
       seenWords = host.myWords();
       if (ask.screen === "share") void preview();
-      else if (sharingHere() || ask.screen === "findings") void recheck();
+      else if (sharingHere() || ask.screen === "findings") void refresh();
     },
 
     /** The reader read the share or saved findings. */
     async changed(jobId: string): Promise<void> {
-      if (jobId !== ask.jobId || !(await run(api.askStatus))) return;
-      const { active, record } = ask.status!;
-      const answered = Boolean(active && record.answer?.share_id === active.record_id);
-      if (ask.screen === "wait" && answered) ask.screen = "findings";
-      render();
+      if (jobId === ask.jobId) await refresh();
+    },
+
+    /** The window came forward; a timer does not run while the PC sleeps. */
+    async resumed(): Promise<void> {
+      if (sharingHere()) await refresh();
     },
 
     async action(action: string, el: HTMLElement): Promise<void> {
@@ -207,11 +230,19 @@ export function askController(host: AskHost) {
         const share = ask.share;
         if (!share || askNeeds(ask)) return;
         const agreed = { consent: true, training_off: true, read_to_end: ask.readToEnd };
-        const sent = await run((job) => api.askStart(job, ask.app, askRequest(ask), share.text, agreed));
-        if (!sent) return preview();
+        const job = ask.jobId!;
+        try {
+          await api.askStart(job, ask.app, askRequest(ask), share.text, agreed);
+        } catch (e) {
+          if (ask.jobId !== job) return;
+          failed(e);
+          return preview();
+        }
+        if (ask.jobId !== job) return;
         ask.answer = "";
         ask.kind = "interview";
-        return show(ask.app === "claude" ? "wait" : "paste");
+        show(ask.app === "claude" ? "wait" : "paste");
+        return refresh();
       }
       if (action === "ask-stop") {
         if (!(await run(api.askStop))) return;
@@ -228,22 +259,27 @@ export function askController(host: AskHost) {
       if (action === "ask-quote") {
         const finding = Number(el.dataset.finding);
         const index = Number(el.dataset.quote);
-        const at = () => ask.status?.findings[finding]?.quotes[index];
-        const pressed = at();
-        if (pressed?.kind !== "exact") return;
-        const job = ask.jobId;
+        const quote = ask.status?.findings[finding]?.quotes[index];
+        const answer = ask.status?.record.answer;
+        if (quote?.kind !== "exact" || !answer) return;
+        const shown = host.detail();
+        const pressed = {
+          finding,
+          quote: index,
+          answered_at_unix_ms: answer.at_unix_ms,
+          text: quote.text,
+          first: quote.first!,
+          last: quote.last!,
+        };
         // Checked against the words as they are now before the passage opens.
-        if (!(await run((id) => api.askFound(id, finding, index)))) {
+        if (!(await run((id) => api.askFound(id, pressed)))) {
           const why = ask.error;
           await run(api.askStatus);
           ask.error = why;
           return render();
         }
-        const now = at();
         render();
-        if (job === host.detail()?.job_id && now?.kind === "exact" && now.text === pressed.text) {
-          host.openPassage(now.first!, now.last!);
-        }
+        if (shown === host.detail()) host.openPassage(pressed.first, pressed.last);
         return;
       }
       if (action === "ask-show-text") {
@@ -286,7 +322,11 @@ export function askController(host: AskHost) {
 
     typed(target: HTMLInputElement | HTMLTextAreaElement): void {
       const what = target.dataset.ask;
-      if (what === "own") {
+      if (what === "hide") {
+        const was = Boolean(ask.hideDraft.trim());
+        ask.hideDraft = target.value;
+        if (was !== Boolean(target.value.trim())) render();
+      } else if (what === "own") {
         ask.own = target.value;
         render();
         void preview();
@@ -300,9 +340,11 @@ export function askController(host: AskHost) {
 
     async hide(input: HTMLInputElement): Promise<void> {
       const term = input.value.trim();
-      if (!term || ask.hidden.includes(term)) return;
-      ask.hidden = [...ask.hidden, term];
+      if (!term) return;
       input.value = "";
+      ask.hideDraft = "";
+      if (ask.hidden.includes(term)) return render();
+      ask.hidden = [...ask.hidden, term];
       render();
       void preview();
       // A share made before this still holds the word.
@@ -318,7 +360,8 @@ export function askController(host: AskHost) {
       if (box.scrollTop + box.clientHeight < box.scrollHeight - 4) return;
       // Its end has to be in view, not below the fold of the sheet.
       const view = box.closest(".rev-side-body")?.getBoundingClientRect();
-      if (view && box.getBoundingClientRect().bottom > view.bottom + 4) return;
+      const end = box.getBoundingClientRect().bottom;
+      if (view && (end > view.bottom + 4 || end < view.top)) return;
       ask.readToEnd = true;
       render();
     },

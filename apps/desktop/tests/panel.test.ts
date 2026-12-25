@@ -298,7 +298,7 @@ test("clampCornerRadius never exceeds half the shortest side", () => {
   assert.equal(clampCornerRadius(-5, 100, 100), 0);
 });
 
-test("the interview page offers Ask AI, which opens Review with its sheet", async () => {
+test("the interview page offers Ask AI, and Review can be asked to open with its sheet", async () => {
   // Intent: TALA-62, Ask AI in Review replaces the panel's AI chat sheet.
   const html = renderPanelHtml(makeSnapshot(), makeUi({ tab: "list", sub: ["item"] }));
   assert.match(html, /<button class="tile" data-action="go-ai">.*Ask AI<\/button>/);

@@ -2,7 +2,7 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { createAskState } from "./ask-ai";
+import { createAskState, forInterview } from "./ask-ai";
 import { askController } from "./ask-ai-control";
 import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
@@ -666,7 +666,7 @@ const asking = askController({
   ask: ui.ask,
   detail: () => ui.detail,
   render,
-  focusStep: () => root.querySelector<HTMLElement>(".ask-sheet h2")?.focus(),
+  focusStep: () => document.getElementById("ask-title")?.focus(),
   toast: (message) => showToast({ message, iconName: "circle-check" }),
   openPassage: (first, last) => {
     const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
@@ -689,7 +689,11 @@ root.addEventListener(
 
 root.addEventListener("input", (ev) => {
   const target = ev.target as HTMLInputElement | HTMLTextAreaElement;
-  if (target.dataset.ask === "own" || target.dataset.ask === "answer") asking.typed(target);
+  if (["own", "answer", "hide"].includes(target.dataset.ask ?? "")) asking.typed(target);
+});
+
+window.addEventListener("focus", () => {
+  if (ui.aiOpen) asking.resumed().catch((e) => showError(String(e)));
 });
 
 function computeMenuStyle(anchor: HTMLElement): string {
@@ -2920,6 +2924,8 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     ui.chapterNote = null;
     ui.aiOpen = !ui.aiOpen;
     if (ui.aiOpen) {
+      // Bound before the first draw, so nothing of another interview is shown.
+      if (ui.detail) forInterview(ui.ask, ui.detail.job_id);
       ui.matchAsideOpen = false;
       ui.helpOpen = false;
       if (ui.themeTable) ui.themeTable.proofPackOpen = false;
@@ -3607,6 +3613,8 @@ function focusAskButton(): void {
 /** The panel's Ask AI lands on the interview with the sheet open. */
 async function openAsk(jobId: string): Promise<void> {
   await selectJob(jobId);
+  // A failed selection leaves the interview before it, which was not asked about.
+  if (ui.detail?.job_id !== jobId) return;
   const open = root.querySelector<HTMLElement>('[data-action="toggle-ai"]');
   if (open && !ui.aiOpen) await handleAction("toggle-ai", open);
 }

@@ -1,4 +1,4 @@
-import { createAskState } from "../src/ask-ai.ts";
+import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -261,14 +261,27 @@ test("Listening dims non-active passages and marks active turn", () => {
 });
 
 test("Ask AI sheet stays beside the page and names no AI chat", () => {
+  const ask = createAskState();
+  forInterview(ask, "int-market-02");
   const html = renderReviewHtml(
     sampleSnapshot(),
-    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), aiOpen: true }),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), aiOpen: true, ask }),
   );
   assert.match(html, /class="glass thick rev-side ask-sheet" aria-label="Ask AI"/);
   assert.match(html, /Keep this interview on this PC/);
   assert.match(html, /Nothing from this interview has left this PC/);
   assert.doesNotMatch(html, /AI chat/);
+});
+
+test("a sheet set up for another interview is not drawn over this one", () => {
+  // Intent: TALA-63, nothing of one interview is shown with another.
+  const ask = createAskState();
+  forInterview(ask, "int-clinic-04");
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), aiOpen: true, ask }),
+  );
+  assert.doesNotMatch(html, /ask-sheet/);
 });
 
 test("Still transcribing screen shows progress percentage and Listen while you wait", () => {
