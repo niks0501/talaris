@@ -355,10 +355,12 @@ pub fn note_replay(job_dir: &Path, heard: Listened) -> Result<()> {
     save(job_dir, &file)
 }
 
-/// Cues whose passage still exists in this transcription, in audio order.
-/// The cues of this transcription with their passages, and the review both were
-/// read from: what is copied has to be the words the cue was judged against.
-fn resolve(job_dir: &Path) -> Result<Option<(Review, Vec<(Cue, Passage)>)>> {
+/// A review and the cues judged against its words.
+type Resolved = (Review, Vec<(Cue, Passage)>);
+
+/// The cues whose passage still exists in this transcription, in audio order,
+/// and the review they were judged against: what is copied has to be those words.
+fn resolve(job_dir: &Path) -> Result<Option<Resolved>> {
     let cues = load(job_dir)?.cues;
     if cues.is_empty() {
         return Ok(None);
