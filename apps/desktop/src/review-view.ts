@@ -363,7 +363,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
         ${showTranscribe ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
-  return `<div class="rev-bar${pill || study ? " has-count" : ""}">
+  return `<div class="rev-bar${ready ? " is-reading" : ""}">
     <div class="glass rev-cap">
       <button class="rev-cap-btn" data-action="go-list" aria-label="Interviews" title="Interviews">${icon("chevron-left")}<span>Interviews</span></button>
     </div>
