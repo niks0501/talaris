@@ -1,0 +1,275 @@
+// What the Ask AI sheet's controls do. The page gives it its way to draw, to
+// speak and to open a passage.
+
+import { api } from "./api.ts";
+import { askNeeds, askRequest, chooseQuestion, forInterview, type AskState } from "./ask-ai.ts";
+import type { AskQuestion, AskScope, AskStatusDto, JobDetailDto } from "./types.ts";
+
+export interface AskHost {
+  ask: AskState;
+  detail: () => JobDetailDto | null;
+  /** My words as they stand, which decide what is hidden. */
+  myWords: () => string;
+  render: () => void;
+  toast: (message: string) => void;
+  /** Puts the passage in hand, so it can be heard and quoted. */
+  openPassage: (first: number, last: number) => void;
+}
+
+export function askController(host: AskHost) {
+  const { ask, render } = host;
+  let seq = 0;
+  /** What the sheet last drew from; a change means its text may be stale. */
+  let seenDetail: JobDetailDto | null = null;
+  let seenWords = "";
+
+  async function preview(): Promise<void> {
+    const job = ask.jobId;
+    if (!job || ask.screen !== "share") return;
+    seenDetail = host.detail();
+    seenWords = host.myWords();
+    const mine = ++seq;
+    let share = null;
+    let error = "";
+    try {
+      share = await api.askPreview(job, askRequest(ask));
+    } catch (e) {
+      error = String(e);
+    }
+    if (mine !== seq || ask.jobId !== job) return;
+    if (share?.text !== ask.share?.text) ask.readToEnd = false;
+    ask.share = share;
+    ask.shareError = error;
+    render();
+  }
+
+  function show(screen: AskState["screen"]): void {
+    ask.screen = screen;
+    ask.problem = null;
+    ask.error = "";
+    ask.reader = null;
+    render();
+    void preview();
+  }
+
+  function failed(error: unknown): void {
+    const words = String(error);
+    ask.problem = words === "no_app" || words === "offline" ? words : null;
+    ask.error = ask.problem ? "" : words;
+    render();
+  }
+
+  /** Runs one command on the interview in view and keeps what it says now. */
+  async function run(command: (job: string) => Promise<AskStatusDto>): Promise<boolean> {
+    const job = ask.jobId;
+    if (!job) return false;
+    try {
+      const status = await command(job);
+      if (ask.jobId !== job) return false;
+      ask.status = status;
+      ask.problem = null;
+      ask.error = "";
+      return true;
+    } catch (e) {
+      failed(e);
+      return false;
+    }
+  }
+
+  async function recheck(): Promise<void> {
+    if (!(await run(api.askStatus)) || ask.status?.active) return;
+    if (ask.screen === "wait") ask.screen = "apps";
+    ask.error = "You hid more words, so sharing stopped. Share the text again.";
+    render();
+  }
+
+  return {
+    preview,
+
+    async open(): Promise<void> {
+      const job = host.detail()?.job_id;
+      if (!job) return;
+      forInterview(ask, job);
+      ask.problem = null;
+      ask.error = "";
+      if (await run(api.askStatus)) {
+        const sharing = ask.status?.active?.job_id === job;
+        if (ask.screen === "wait" && !sharing) ask.screen = "apps";
+        if (ask.screen === "apps" && sharing) ask.screen = "wait";
+        render();
+        void preview();
+      }
+    },
+
+    /**
+     * After every draw: an edit to the words, or a name newly hidden in My
+     * words, makes the preview stale and may end a share that holds the name.
+     */
+    drawn(): void {
+      if (seenDetail === host.detail() && seenWords === host.myWords()) return;
+      seenDetail = host.detail();
+      seenWords = host.myWords();
+      if (ask.screen === "share") void preview();
+      else if (ask.status?.active?.job_id === ask.jobId) void recheck();
+    },
+
+    /** The reader read the share or saved findings. */
+    async changed(jobId: string): Promise<void> {
+      if (jobId !== ask.jobId || !(await run(api.askStatus))) return;
+      const status = ask.status!;
+      const share = status.record.shares.find((s) => s.id === status.active?.record_id);
+      const answer = status.record.answer;
+      if (ask.screen === "wait" && share && answer && answer.at_unix_ms >= share.at_unix_ms) {
+        ask.screen = "findings";
+      }
+      render();
+    },
+
+    async action(action: string, el: HTMLElement): Promise<void> {
+      if (action === "ask-back") return show("apps");
+      if (action === "ask-claude") {
+        ask.app = "claude";
+        return show(ask.status?.reader_added ? "share" : "setup");
+      }
+      if (action === "ask-other") {
+        ask.app = "other";
+        return show("share");
+      }
+      if (action === "ask-setup") return show("setup");
+      if (action === "ask-added") {
+        ask.app = "claude";
+        if (await run(api.askStatus)) show("share");
+        return;
+      }
+      if (action === "ask-add") {
+        try {
+          ask.reader = await api.askAddToClaude();
+          ask.problem = null;
+          ask.error = "";
+          render();
+        } catch (e) {
+          failed(e);
+        }
+        return;
+      }
+      if (action === "ask-get-claude") return void api.askGetClaude().catch(failed);
+      if (action === "ask-findings") return show("findings");
+      if (action === "ask-record") return show("record");
+      if (action === "ask-waiting") return show("wait");
+      if (action === "ask-paste") return show("paste");
+      if (action === "ask-scope") {
+        ask.scope = el.dataset.scope as AskScope;
+        render();
+        return preview();
+      }
+      if (action === "ask-unhide") {
+        ask.hidden = ask.hidden.filter((_, i) => i !== Number(el.dataset.index));
+        render();
+        return preview();
+      }
+      if (action === "ask-training-help") {
+        ask.trainingHelp = !ask.trainingHelp;
+        return render();
+      }
+      if (action === "ask-fix-need") {
+        const target = document.getElementById(el.dataset.target ?? "");
+        const control = target?.matches("input, [tabindex]") ? target : target?.querySelector<HTMLElement>("button");
+        control?.scrollIntoView({ block: "nearest" });
+        control?.focus();
+        return;
+      }
+      if (action === "ask-go") {
+        const share = ask.share;
+        if (!share || askNeeds(ask)) return;
+        const agreed = { consent: true, training_off: true, read_to_end: ask.readToEnd };
+        const sent = await run((job) => api.askStart(job, ask.app, askRequest(ask), share.text, agreed));
+        if (!sent) return preview();
+        ask.answer = "";
+        return show(ask.app === "claude" ? "wait" : "paste");
+      }
+      if (action === "ask-stop") {
+        if (!(await run(api.askStop))) return;
+        host.toast("Stopped. Nothing more is shared.");
+        if (ask.screen === "wait") show("apps");
+        else render();
+        return;
+      }
+      if (action === "ask-reopen") return void api.askReopen().catch(failed);
+      if (action === "ask-check") {
+        if (await run((job) => api.askPaste(job, ask.answer))) show("findings");
+        return;
+      }
+      if (action === "ask-quote") {
+        const quote = ask.status?.findings[Number(el.dataset.finding)]?.quotes[Number(el.dataset.quote)];
+        if (quote?.kind !== "exact") return;
+        const first = quote.first!;
+        const last = quote.last!;
+        host.openPassage(first, last);
+        if (await run((job) => api.askFound(job, first, last))) render();
+        return;
+      }
+      if (action === "ask-show-text") {
+        const id = el.dataset.id!;
+        if (!ask.shownTexts.delete(id)) ask.shownTexts.add(id);
+        return render();
+      }
+    },
+
+    /** A tick or a choice. */
+    async change(target: HTMLInputElement): Promise<void> {
+      const what = target.dataset.ask;
+      if (what === "keep") {
+        if (await run((job) => api.askKeep(job, target.checked))) render();
+      } else if (what === "question") {
+        chooseQuestion(ask, target.value as AskQuestion);
+        render();
+        await preview();
+      } else if (what === "consent") {
+        if (target.checked) ask.consented.add(ask.jobId ?? "");
+        else ask.consented.delete(ask.jobId ?? "");
+        render();
+      } else if (what === "training") {
+        if (target.checked) ask.trainingOff.add(ask.app);
+        else ask.trainingOff.delete(ask.app);
+        render();
+      } else if (what === "pick") {
+        const turn = Number(target.dataset.turn);
+        if (target.checked) ask.picked.add(turn);
+        else ask.picked.delete(turn);
+        render();
+        await preview();
+      }
+    },
+
+    typed(target: HTMLInputElement | HTMLTextAreaElement): void {
+      const what = target.dataset.ask;
+      if (what === "own") {
+        ask.own = target.value;
+        render();
+        void preview();
+      } else if (what === "answer") {
+        ask.answer = target.value;
+        // Drawing again would move the caret of a long pasted answer.
+        const check = document.querySelector<HTMLButtonElement>('[data-action="ask-check"]');
+        if (check) check.disabled = !target.value.trim();
+      }
+    },
+
+    hide(input: HTMLInputElement): void {
+      const term = input.value.trim();
+      if (!term || ask.hidden.includes(term)) return;
+      ask.hidden = [...ask.hidden, term];
+      input.value = "";
+      render();
+      void preview();
+    },
+
+    /** The text box was scrolled, or fits whole. */
+    measure(box: HTMLElement): void {
+      if (ask.readToEnd || !ask.share) return;
+      if (box.scrollTop + box.clientHeight < box.scrollHeight - 4) return;
+      ask.readToEnd = true;
+      render();
+    },
+  };
+}

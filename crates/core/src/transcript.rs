@@ -412,6 +412,11 @@ impl Review {
         self.names.mask(text)
     }
 
+    /// Where `mask_names` would write `[name]` in `text`, as byte ranges.
+    pub(crate) fn name_spans(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        self.names.spans(text)
+    }
+
     /// Initializes a clean review from `raw_transcript.json`, ignoring any
     /// prior `transcript.json` fixes or highlights (for confirmed retranscription).
     pub fn fresh(job_dir: &Path) -> Result<Self> {
@@ -702,7 +707,7 @@ impl Review {
             .copied()
     }
 
-    fn is_hidden(&self, index: usize) -> bool {
+    pub(crate) fn is_hidden(&self, index: usize) -> bool {
         self.names.words.contains(&index)
             || self.highlights.iter().any(|h| h.hidden.contains(&index))
     }

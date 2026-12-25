@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use talaris_core::ask::ASK_FILE;
 use talaris_core::audio::{samples_to_ms, wav_len};
 use talaris_core::checking::{QueueItem, QueueKind, is_covered};
 use talaris_core::export::ExportFormat;
@@ -576,6 +577,13 @@ pub fn export_portable_job(
         Some(talaris_core::study_cues::STUDY_DIR),
     )
     .map_err(|e| e.to_string())?;
+    // What was shared with an AI app stays with this PC's copy.
+    for name in [ASK_FILE, "ask_ai.lock"] {
+        match fs::remove_file(target.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
     Ok(target)
 }
 

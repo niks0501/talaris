@@ -29,7 +29,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "ai" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes";
+export type PanelSubpage = "item" | "quotes" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -50,12 +50,6 @@ export interface PanelUiState {
   sub: PanelSubpage[];
   selectedJobId: string | null;
   selectedDetail: JobDetailDto | null;
-  selectedAiHighlights: Set<number>;
-  redactions: string[];
-  aiPreviewText: string;
-  aiPreviewReady: boolean;
-  aiPreviewStatus: string;
-  aiCopyFailedMessage: string | null;
   copyFailedMessage: string | null;
   copyFailedText: string;
   pendingCopyQuoteIndex: number | null;
@@ -712,7 +706,7 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
         ? `<div class="tiles sheet-tiles">
             <button class="tile" data-action="go-quotes">${icon("quote")}Copy a quote</button>
             <button class="tile" data-action="copy-all">${icon("copy")}Copy all text</button>
-            <button class="tile" data-action="go-ai">${icon("message-square-text")}Prepare for AI chat</button>
+            <button class="tile" data-action="go-ai">${icon("message-square-text")}Ask AI</button>
           </div>`
         : job.has_audio && !job.queued && !job.transcribing && !job.paused
           ? `<div class="sheet-split"><button class="btn btn-primary" style="width:100%" data-action="enqueue-job" data-job-id="${escapeHtml(job.job_id)}">Transcribe audio</button></div>`
@@ -769,72 +763,6 @@ function renderQuotesPage(ui: PanelUiState): string {
           .join("");
 
   return `${renderSheetHead("Copy a quote", "back")}${copyFailPlate}<div class="plate plate-stack">${list}</div><p class="footnote">Speaker, time and interview are added for you.</p>`;
-}
-
-function renderAiPage(ui: PanelUiState): string {
-  const checked = ui.selectedDetail?.highlights.filter((h) => h.checked) ?? [];
-  const quotesHtml =
-    checked.length === 0
-      ? `<div class="empty-state">Check a quote in Review first.</div>`
-      : checked
-          .map((hl) => {
-            const isChecked = ui.selectedAiHighlights.has(hl.index);
-            return `<label class="row" style="cursor:pointer">
-              <input type="checkbox" data-ai-highlight="${hl.index}"${isChecked ? " checked" : ""} />
-              <div class="grow">
-                <span class="panel-quote-text">${escapeHtml(hl.text)}</span>
-                <span class="row-sub">${escapeHtml(`${hl.participant_code ?? "Speaker"} · ${hl.time_range}`)}</span>
-              </div>
-            </label>`;
-          })
-          .join("");
-
-  const tagsHtml = ui.redactions
-    .map(
-      (term, index) => `<button class="tag" data-action="remove-redaction" data-index="${index}" aria-label="Stop hiding ${escapeHtml(term)}">${escapeHtml(term)}${icon("x")}</button>`,
-    )
-    .join("");
-
-  const failHtml = ui.aiCopyFailedMessage
-    ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-title">Windows did not accept the copy</span><span class="row-sub">${escapeHtml(ui.aiCopyFailedMessage)}</span></div></div></div>`
-    : "";
-
-  return `${renderSheetHead("AI chat", "back")}
-    <div class="plate plate-stack">
-      <div class="warning">
-        ${icon("triangle-alert")}
-        <div class="grow">
-          <span class="row-title">This text leaves your PC when you paste it</span>
-          <span class="row-sub">Read the preview before you copy.</span>
-        </div>
-      </div>
-    </div>
-    ${failHtml}
-    <p class="section-label">Quotes to include</p>
-    <div class="plate plate-stack">${quotesHtml}</div>
-    <p class="section-label">Words to hide</p>
-    <div class="plate plate-stack">
-      <div class="tags">
-        ${tagsHtml}
-        <input id="ai-redaction-input" type="text" placeholder="Add a name" aria-label="Add a word to hide" />
-      </div>
-    </div>
-    <p class="section-label">Preview</p>
-    <div class="plate plate-stack">
-      <div class="preview" tabindex="0" aria-label="Preview">${escapeHtml(ui.aiPreviewText || ui.aiPreviewStatus || "Select a quote to build the preview.")}</div>
-    </div>`;
-}
-
-function renderAiFooter(ui: PanelUiState): string {
-  const quoteCount = ui.selectedAiHighlights.size;
-  const wordCount = ui.redactions.length;
-  const status = ui.aiPreviewReady
-    ? `${pluralize(quoteCount, "quote")}, ${pluralize(wordCount, "word")} hidden`
-    : ui.aiPreviewStatus || "Update preview first";
-  return `<div class="sheet-footer">
-    <span>${escapeHtml(status)}</span>
-    <button class="btn btn-primary" data-action="copy-ai"${ui.aiPreviewReady ? "" : " disabled"}>Copy</button>
-  </div>`;
 }
 
 function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
@@ -1330,10 +1258,7 @@ export function renderPanelHtml(
     else if (view === "list") inner = renderListPage(snapshot);
     else if (view === "item") inner = renderItemPage(snapshot, ui);
     else if (view === "quotes") inner = renderQuotesPage(ui);
-    else if (view === "ai") {
-      inner = renderAiPage(ui);
-      footer = renderAiFooter(ui);
-    } else if (view === "set") inner = renderSettingsPage(snapshot, ui);
+    else if (view === "set") inner = renderSettingsPage(snapshot, ui);
     else if (view === "models") inner = renderModelsPage(snapshot, ui);
     else if (view === "listening") inner = renderListeningPage(snapshot, false);
     else if (view === "my-words") inner = renderMyWordsPage(snapshot, ui, false);

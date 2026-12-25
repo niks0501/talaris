@@ -411,6 +411,11 @@ export interface ChapterNoteCounts {
   unclear: number;
   unlocked: number;
   outside_table: number;
+  /** Interviews whose text an AI app read. */
+  ai_interviews: number;
+  ai_claude: boolean;
+  /** An AI reached by copy and paste. */
+  ai_other: boolean;
 }
 
 export type SaveErrorKind = "file_open" | "disk_full" | "folder_gone" | "other";
@@ -505,4 +510,65 @@ export interface CopyResultDto {
   ok: boolean;
   message: string;
   text: string;
+}
+
+export type AskAppKind = "claude" | "other";
+export type AskQuestion = "missed" | "test" | "own";
+export type AskScope = "locked" | "picked" | "whole";
+
+export interface AskShareRequest {
+  question: AskQuestion;
+  own_question: string;
+  scope: AskScope;
+  picked_turns: number[];
+  hidden: string[];
+}
+
+export interface AskShareDto {
+  text: string;
+  question: string;
+  passages: number;
+  hidden: number;
+}
+
+export interface CheckedQuoteDto {
+  text: string;
+  kind: "exact" | "differs" | "missing";
+  first?: number;
+  last?: number;
+  turn?: number;
+  said?: string;
+}
+
+export interface CheckedFindingDto {
+  finding: string;
+  quotes: CheckedQuoteDto[];
+}
+
+export interface AskShareRecordDto {
+  id: string;
+  app: string;
+  at_unix_ms: number;
+  scope: AskScope;
+  passages: number;
+  hidden: number;
+  text: string;
+  read: boolean;
+}
+
+export interface AskStatusDto {
+  record: {
+    keep_on_pc: boolean;
+    shares: AskShareRecordDto[];
+    answer: { app: string; at_unix_ms: number } | null;
+    found: { start_ms: number; end_ms: number; app: string }[];
+  };
+  findings: CheckedFindingDto[];
+  active: { app: string; record_id: string; ends_unix_ms: number; job_id: string } | null;
+  reader_added: boolean;
+}
+
+export interface AskReaderDto {
+  opened: boolean;
+  path: string;
 }

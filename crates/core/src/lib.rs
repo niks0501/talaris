@@ -3,6 +3,7 @@
 //! Nothing in this crate opens a network connection. Speech recognition runs in
 //! a local `whisper-cli` process and every output is a file or a string.
 
+pub mod ask;
 pub mod audio;
 pub mod chapter_note;
 pub mod checking;

@@ -371,37 +371,13 @@ pub fn highlights_markdown(review: &Review, manifest: &Manifest) -> Result<Strin
     Ok(out)
 }
 
-/// Text for a person to paste into their own AI chat: the chosen checked
-/// passages with codes and times, with `redactions`, email addresses and long
-/// numbers removed. Show it to them before they copy it.
-pub fn prompt_pack(
-    review: &Review,
-    manifest: &Manifest,
-    highlights: &[usize],
-    redactions: &[String],
-) -> Result<String> {
-    if highlights.is_empty() {
-        return Err(Error::Invalid("choose at least one checked passage".into()));
-    }
-    let mut out = String::from(
-        "Summarize these interview excerpts. Keep each point tied to the participant \
-         code and time it came from, quote only words that appear below, and say \
-         when the excerpts do not support a conclusion.\n",
-    );
-    for &index in highlights {
-        let (text, code, range) = checked_passage(review, manifest, highlight(review, index)?)?;
-        let _ = write!(out, "\n[{code} · {range}] {}\n", redact(&text, redactions));
-    }
-    Ok(out)
-}
-
-const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
 
 /// Removes each listed name or phrase (whole words, any case), email addresses
 /// and runs of seven or more digits such as telephone numbers.
 pub fn redact(text: &str, terms: &[String]) -> String {
     let chars: Vec<char> = text.chars().collect();
-    write_redacted(&chars, &redacted_chars(&chars, terms))
+    write_redacted(&chars, &hidden_mask(&chars, terms))
 }
 
 /// `redact` for a passage with words already masked: `shown` is `spoken` with
@@ -410,9 +386,9 @@ pub fn redact(text: &str, terms: &[String]) -> String {
 /// on screen is hidden too.
 pub(crate) fn redact_words(spoken: &[Word], shown: &[Word], terms: &[String]) -> String {
     let chars: Vec<char> = join(spoken).chars().collect();
-    let mut hidden = redacted_chars(&chars, terms);
+    let mut hidden = hidden_mask(&chars, terms);
     let as_shown: Vec<char> = join(shown).chars().collect();
-    let hidden_as_shown = redacted_chars(&as_shown, terms);
+    let hidden_as_shown = hidden_mask(&as_shown, terms);
     let mut masks = Vec::new();
     let (mut at, mut shown_at) = (0, 0);
     for (word, mask) in spoken.iter().zip(shown) {
@@ -445,7 +421,8 @@ pub(crate) fn redact_words(spoken: &[Word], shown: &[Word], terms: &[String]) ->
     out
 }
 
-fn redacted_chars(chars: &[char], terms: &[String]) -> Vec<bool> {
+/// Which of `chars` `redact` hides.
+pub(crate) fn hidden_mask(chars: &[char], terms: &[String]) -> Vec<bool> {
     let mut hidden = vec![false; chars.len()];
     let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
     for term in terms {
@@ -536,7 +513,7 @@ fn hide_numbers(chars: &[char], hidden: &mut [bool]) {
 mod tests {
     use super::*;
 
-    /// Intent: redacted AI-chat prompt pack.
+    /// Intent: listed names, emails and long numbers never leave in shared text.
     #[test]
     fn names_emails_and_phone_numbers_are_removed() {
         let terms = ["maria santos".to_string(), "Cebu".to_string()];

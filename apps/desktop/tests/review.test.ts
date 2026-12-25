@@ -1,3 +1,4 @@
+import { createAskState } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -172,12 +173,7 @@ function baseUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     activeTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set<number>([0]),
-    redactions: ["Aling Rosa"],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
+    ask: createAskState(),
     copyFailedText: null,
     menu: null,
     menuStyle: "",
@@ -264,15 +260,15 @@ test("Listening dims non-active passages and marks active turn", () => {
   assert.match(html, /aria-label="Pause"/);
 });
 
-test("AI chat sheet stays beside the page, keeps warning visible, and disables Copy until preview is ready", () => {
+test("Ask AI sheet stays beside the page and names no AI chat", () => {
   const html = renderReviewHtml(
     sampleSnapshot(),
     baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), aiOpen: true }),
   );
-  assert.match(html, /class="glass thick rev-side"/);
-  assert.match(html, /This text leaves your PC when you paste it/);
-  assert.match(html, /Aling Rosa/);
-  assert.match(html, /data-action="copy-ai" disabled/);
+  assert.match(html, /class="glass thick rev-side ask-sheet" aria-label="Ask AI"/);
+  assert.match(html, /Keep this interview on this PC/);
+  assert.match(html, /Nothing from this interview has left this PC/);
+  assert.doesNotMatch(html, /AI chat/);
 });
 
 test("Still transcribing screen shows progress percentage and Listen while you wait", () => {

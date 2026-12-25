@@ -33,7 +33,6 @@ const USAGE: &str = "talaris-cli <command>
   turns <job>                            list the reviewed turns
   highlight <job> <first> <last>         play the words, then add them checked
   quote <job> <highlight>                print a coded quote
-  prompt <job> <highlight> [redact...]   print an AI-chat prompt pack
   export <job> docx|md|txt|json|srt|vtt <out>
   highlights <job> <out.md>";
 
@@ -167,18 +166,6 @@ fn main() -> CliResult {
             let quote =
                 export::coded_quote(&Review::load(job)?, &Manifest::load(job)?, index.parse()?)?;
             println!("{quote}");
-            Ok(())
-        }
-        ["prompt", job, index, redact @ ..] => {
-            let job = Path::new(job);
-            let redact: Vec<String> = redact.iter().map(ToString::to_string).collect();
-            let pack = export::prompt_pack(
-                &Review::load(job)?,
-                &Manifest::load(job)?,
-                &[index.parse()?],
-                &redact,
-            )?;
-            println!("{pack}");
             Ok(())
         }
         ["export", job, format, out] => {

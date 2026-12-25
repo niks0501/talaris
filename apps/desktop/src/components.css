@@ -4394,3 +4394,181 @@ button.rev-word:focus-visible {
 .study-waiting {
   margin-top: var(--space-lg);
 }
+
+/* ---------- Ask AI ---------- */
+
+input[type="radio"] {
+  border: 0;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-unchecked);
+  cursor: pointer;
+}
+
+input[type="radio"]:checked {
+  box-sizing: border-box;
+  border: 6px solid var(--selected);
+  box-shadow: none;
+}
+
+.ask-sheet .row {
+  justify-content: flex-start;
+  gap: var(--space-gap);
+}
+
+.ask-sheet .section-label {
+  margin: 0;
+}
+
+.ask-sheet .rev-side-body > p {
+  margin-bottom: var(--space-gap);
+}
+
+.ask-sheet .rev-side-body > .btn-link {
+  display: block;
+}
+
+.ask-sheet .mode-toggle {
+  margin-bottom: var(--space-gap);
+}
+
+.ask-input {
+  width: 100%;
+  margin-bottom: var(--space-gap);
+}
+
+.ask-answer {
+  min-height: 200px;
+}
+
+.preview.ask-text {
+  max-height: 220px;
+  user-select: text;
+}
+
+.ask-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ask-steps {
+  list-style: none;
+  margin: 0 0 var(--space-gap);
+  padding: 0;
+  counter-reset: ask-step;
+}
+
+.ask-steps li {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  column-gap: var(--space-gap);
+  padding: var(--space-sm) var(--space-gap);
+  counter-increment: ask-step;
+}
+
+.ask-steps li::before {
+  content: counter(ask-step);
+  grid-row: span 2;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  font: var(--type-detail-strong);
+}
+
+.ask-progress {
+  list-style: none;
+  margin: 0 0 var(--space-gap);
+  padding: 0;
+}
+
+.ask-progress li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  padding: 6px var(--space-gap);
+  color: var(--text-secondary);
+}
+
+.ask-progress li.is-done {
+  color: var(--text);
+}
+
+.ask-progress li.is-done .icon {
+  color: var(--ok);
+}
+
+.ask-finding > p {
+  padding: 12px var(--space-md) var(--space-sm);
+}
+
+.ask-quote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  padding: 9px var(--space-md);
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.ask-quote {
+  appearance: none;
+  cursor: pointer;
+}
+
+button.ask-quote:hover {
+  background: var(--fill);
+}
+
+button.ask-quote:active {
+  transform: scale(0.99);
+}
+
+.ask-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.ask-quote.is-ok .ask-verdict .icon {
+  color: var(--ok);
+}
+
+.ask-quote.is-warn .ask-verdict .icon {
+  color: var(--warn);
+}
+
+.ask-entry > p,
+.ask-entry > .btn-link {
+  padding-left: var(--space-md);
+  padding-right: var(--space-md);
+}
+
+.ask-entry > .row-title {
+  padding-top: 12px;
+}
+
+.ask-entry > .preview {
+  border-top: 1px solid var(--line);
+}
+
+.ask-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font: var(--type-detail-strong);
+  cursor: pointer;
+}

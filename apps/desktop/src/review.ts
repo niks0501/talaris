@@ -2,6 +2,8 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
+import { createAskState } from "./ask-ai";
+import { askController } from "./ask-ai-control";
 import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
 import { bendGlass } from "./glass";
@@ -74,7 +76,6 @@ let snapshot: AppSnapshotDto | null = null;
 let toastTimer: number | null = null;
 let toastUntil = 0;
 let playTimer: number | null = null;
-let previewSeq = 0;
 let undoAction: (() => Promise<void>) | null = null;
 const themeUndoStack: { undo: () => Promise<void> }[] = [];
 let themePlayTimer: number | null = null;
@@ -84,7 +85,6 @@ let dragStartY = 0;
 let dragWasMoved = false;
 let suppressNextThemeClick = false;
 let lastSavedFolderPath = "";
-const initializedAiJobs = new Set<string>();
 const playPositions = new Map<string, number>();
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 /** How far below the top of the page a passage is put, so the eye finds it in one place. */
@@ -119,12 +119,7 @@ const ui: ReviewUiState = {
   suggestedLabels: [],
   askingWhoForTurn: null,
   audioLengthWarning: null,
-  selectedAiHighlights: new Set<number>(),
-  redactions: [],
-  aiPreviewText: "",
-  aiPreviewReady: false,
-  aiPreviewStatus: "",
-  aiCopyFailedText: null,
+  ask: createAskState(),
   copyFailedText: null,
   menu: null,
   menuStyle: "",
@@ -592,24 +587,6 @@ function startPlaybackTicker(startMs: number, stopAfterMs?: number, passage = fa
   }, 80);
 }
 
-function invalidateAiPreview(reason = "Selection changed. Update preview before copying."): void {
-  previewSeq += 1;
-  ui.aiPreviewText = "";
-  ui.aiPreviewReady = false;
-  ui.aiPreviewStatus = reason;
-}
-
-function syncAiSelection(): void {
-  if (!ui.detail) return;
-  const checked = ui.detail.highlights.filter((h) => h.checked);
-  const valid = new Set(checked.map((h) => h.index));
-  ui.selectedAiHighlights = new Set([...ui.selectedAiHighlights].filter((i) => valid.has(i)));
-  if (!initializedAiJobs.has(ui.detail.job_id)) {
-    initializedAiJobs.add(ui.detail.job_id);
-    for (const h of checked) ui.selectedAiHighlights.add(h.index);
-  }
-}
-
 function render(): void {
   if (!snapshot) return;
   heedLockedNames();
@@ -620,6 +597,16 @@ function render(): void {
   const focusTurn = active?.dataset.turnIndex;
   // A clip ends while the student may be typing a label or a note.
   const typed = focusId && active instanceof HTMLInputElement ? active.value : null;
+  const caret =
+    active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.type === "text")
+      ? active.selectionStart
+      : null;
+  const askScroll = () => [
+    root.querySelector<HTMLElement>(".ask-sheet .rev-side-body"),
+    document.getElementById("ask-text"),
+  ];
+  const askScrolled = askScroll().map((el) => el?.scrollTop ?? 0);
+  const askScreen = root.querySelector<HTMLElement>(".ask-sheet")?.dataset.screen;
   const inHand = () =>
     root.querySelector<HTMLElement>(`.rev-turn[data-turn-index="${ui.selectedTurnIndex}"]`);
   const before = inHand()?.getBoundingClientRect().top;
@@ -638,6 +625,16 @@ function render(): void {
 
   const nextScroll = root.querySelector<HTMLElement>(".rev-scroll");
   if (nextScroll && prevScroll > 0) nextScroll.scrollTop = prevScroll;
+  if (askScreen === root.querySelector<HTMLElement>(".ask-sheet")?.dataset.screen) {
+    askScroll().forEach((el, i) => {
+      if (el) el.scrollTop = askScrolled[i];
+    });
+  }
+  if (ui.aiOpen && ui.view === "detail") {
+    asking.drawn();
+    const box = ui.ask.screen === "share" ? document.getElementById("ask-text") : null;
+    if (box) asking.measure(box);
+  }
   // The finish card comes in above the passage; the passage stays where it was.
   const after = inHand()?.getBoundingClientRect().top;
   const cardChanged = hadFinishCard !== Boolean(root.querySelector(".rev-done"));
@@ -653,11 +650,48 @@ function render(): void {
     const el = document.getElementById(focusId);
     if (typed !== null && el instanceof HTMLInputElement) el.value = typed;
     el?.focus({ preventScroll: true });
+    if (caret !== null && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+      el.setSelectionRange(caret, caret);
+    }
   } else if (focusAction) {
     const same = focusTurn === undefined ? "" : `[data-turn-index="${focusTurn}"]`;
     (root.querySelector<HTMLElement>(focusExact) ?? root.querySelector<HTMLElement>(`[data-action="${focusAction}"]${same}`))?.focus({ preventScroll: true });
   }
 }
+
+const asking = askController({
+  myWords: () => JSON.stringify(snapshot?.settings.my_words ?? []),
+  ask: ui.ask,
+  detail: () => ui.detail,
+  render,
+  toast: (message) => showToast({ message, iconName: "circle-check" }),
+  openPassage: (first, last) => {
+    const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
+    if (!turn) return;
+    ui.showMarkedOnly = false;
+    ui.selectedTurnIndex = turn.index;
+    ui.fixingBoundary = false;
+    ui.hint = undefined;
+    ui.selectedWordRange = { first, last: Math.min(last, turn.last_word) };
+    render();
+    root.querySelector(`.rev-turn[data-turn-index="${turn.index}"]`)?.scrollIntoView({ block: "center" });
+  },
+});
+
+// Scrolling does not bubble, so it is caught on the way down.
+root.addEventListener(
+  "scroll",
+  (ev) => {
+    const box = ev.target as HTMLElement;
+    if (box.id === "ask-text") asking.measure(box);
+  },
+  true,
+);
+
+root.addEventListener("input", (ev) => {
+  const target = ev.target as HTMLInputElement | HTMLTextAreaElement;
+  if (target.dataset.ask === "own" || target.dataset.ask === "answer") asking.typed(target);
+});
 
 function computeMenuStyle(anchor: HTMLElement): string {
   const rect = anchor.getBoundingClientRect();
@@ -969,9 +1003,7 @@ async function soundsRight(): Promise<void> {
         checks: [...(detail.checks ?? []), { first: p.first, last: p.last }],
       });
     } else {
-      invalidateAiPreview();
       ui.detail = await api.checkPassage(detail.job_id, p.first, p.last);
-      syncAiSelection();
     }
   } catch (e) {
     showError(String(e));
@@ -1018,15 +1050,12 @@ async function removeQuote(index: number, message: string): Promise<void> {
   const saved = { ...hl };
   const jobId = detail.job_id;
   try {
-    invalidateAiPreview();
     ui.detail = await api.removeHighlight(jobId, index);
-    syncAiSelection();
     // Hidden names belong to their quote, so they would otherwise return silently.
     const shownAgain = saved.hidden?.length ? " Its hidden names are no longer hidden." : "";
     showToast(
       { message: message + shownAgain, iconName: "rotate-ccw", actionLabel: "Undo", actionId: "toast-undo" },
       async () => {
-        invalidateAiPreview();
         ui.detail = await api.restoreHighlight(
           jobId,
           saved.index,
@@ -1035,7 +1064,6 @@ async function removeQuote(index: number, message: string): Promise<void> {
           saved.checked,
           highlightRestoreMeta(saved),
         );
-        syncAiSelection();
         clearToast();
         render();
       },
@@ -1086,10 +1114,8 @@ async function quotePassage(): Promise<void> {
         ],
       });
     } else {
-      invalidateAiPreview();
       ui.detail = await api.addHighlight(detail.job_id, p.first, p.last, false);
       locked = ui.detail.highlights.some((h) => h.checked && h.first <= p.first && h.last >= p.last);
-      syncAiSelection();
       await refreshSuggestionsForTurn(p.turnIndex);
     }
   } catch (e) {
@@ -1124,7 +1150,6 @@ async function markUnclear(turnIndex: number, words: number[]): Promise<void> {
   const inside = words.every((w) => w >= p.first && w <= p.last);
   const jobId = detail.job_id;
   try {
-    invalidateAiPreview();
     ui.detail = await api.markUnclear(
       jobId,
       inside ? p.first : turn.first_word,
@@ -1158,7 +1183,6 @@ function takeEdited(next: JobDetailDto): void {
 }
 
 async function undoFixes(jobId: string, indexes: number[]): Promise<void> {
-  invalidateAiPreview();
   for (const index of indexes) takeEdited(await api.undoFix(jobId, index));
   clearToast();
   render();
@@ -1184,7 +1208,6 @@ async function pickReading(side: "first" | "second", at = 0): Promise<void> {
   let { pairs } = asked;
   let last = p.last;
   try {
-    invalidateAiPreview();
     do {
       const pair = pairs[whole ? 0 : at];
       if (!pair) break;
@@ -1198,7 +1221,6 @@ async function pickReading(side: "first" | "second", at = 0): Promise<void> {
     } while (whole);
     ui.selectedWordRange = { first: p.first, last };
     ui.hint = undefined;
-    syncAiSelection();
   } catch (e) {
     showError(String(e));
     return;
@@ -1273,7 +1295,7 @@ async function refreshStudy(): Promise<boolean> {
   const jobId = ui.detail?.job_id;
   if (!jobId || ui.isPractice) return false;
   const seq = ++studySeq;
-  const data = await api.getStudy(jobId, studyRedactions(jobId));
+  const data = await api.getStudy(jobId, studyMasks(ui, jobId));
   if (seq !== studySeq || ui.detail?.job_id !== jobId) return false;
   ui.studyData = data;
   return true;
@@ -1310,10 +1332,6 @@ function heedLockedNames(): void {
   if (ui.study?.mode !== "times") studyMasksChanged();
 }
 
-/** Study masks on top of the AI ones: hiding more is the safe direction. */
-function studyRedactions(jobId: string): string[] {
-  return [...new Set([...ui.redactions, ...studyMasks(ui, jobId)])];
-}
 
 function scrollReader(top: number): void {
   const scrollEl = root.querySelector<HTMLElement>(".rev-scroll");
@@ -1472,7 +1490,7 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
       study.mode === "times" ? "times" : "cues",
       study.shown,
       study.stamp,
-      studyRedactions(jobId),
+      studyMasks(ui, jobId),
     );
     study.copyFailed = !res.ok && !res.changed ? STUDY_FAILED["study-copy"]! : null;
     if (res.changed) await refreshStudy();
@@ -1566,9 +1584,6 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     ui.isPractice = false;
     const opening = ui.view !== "detail" || ui.selectedJobId !== jobId;
     if (ui.selectedJobId !== jobId) {
-      ui.selectedAiHighlights.clear();
-      invalidateAiPreview("Choose checked quotes, then update the preview.");
-      ui.aiCopyFailedText = null;
       ui.copyFailedText = null;
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
@@ -1601,7 +1616,6 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     ui.matchHeard = {};
     ui.matchPlaying = false;
     ui.matchResults = [];
-    syncAiSelection();
     // Study cues failing to load must not keep the interview from opening. With
     // text there, the list is read only once Study cues opens.
     if (detail.has_raw_transcript) ui.studyData = null;
@@ -1673,32 +1687,6 @@ async function pickNotesFolder(): Promise<void> {
     showToast({ message: "Notes folder updated.", iconName: "folder" });
   } catch (e) {
     showError(String(e));
-  }
-}
-
-async function previewAi(): Promise<void> {
-  if (!ui.detail) return;
-  const reqJob = ui.detail.job_id;
-  const chosen = [...ui.selectedAiHighlights];
-  if (chosen.length === 0) {
-    invalidateAiPreview("Select at least one checked quote first.");
-    render();
-    return;
-  }
-  const seq = ++previewSeq;
-  try {
-    const pack = await api.previewPromptPack(reqJob, chosen, ui.redactions);
-    if (seq !== previewSeq || ui.detail?.job_id !== reqJob) return;
-    ui.aiPreviewText = pack;
-    ui.aiPreviewReady = true;
-    ui.aiPreviewStatus = "Preview ready.";
-    ui.aiCopyFailedText = null;
-    ui.errorMessage = null;
-    render();
-  } catch (e) {
-    if (seq !== previewSeq) return;
-    invalidateAiPreview(String(e));
-    render();
   }
 }
 
@@ -2376,7 +2364,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       return;
     }
     try {
-      invalidateAiPreview();
       const fixesBefore = ui.detail.fixes ?? [];
       ui.detail = await api.replaceWords(ui.detail.job_id, turn.first_word, turn.last_word, nextText);
       const added = addedFixes(fixesBefore, ui.detail.fixes ?? []);
@@ -2449,7 +2436,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const fixIdx = Number(el.dataset.fixIndex);
     if (Number.isNaN(fixIdx)) return;
     try {
-      invalidateAiPreview();
       takeEdited(await api.undoFix(ui.detail.job_id, fixIdx));
       showToast({ message: "First words restored.", iconName: "rotate-ccw" });
     } catch (e) {
@@ -2462,9 +2448,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (!ui.detail) return;
     const hlIdx = Number(el.dataset.highlightIndex);
     try {
-      invalidateAiPreview();
       ui.detail = await api.setHighlightChecked(ui.detail.job_id, hlIdx, false);
-      syncAiSelection();
       showToast({ message: "Quote unlocked.", iconName: "rotate-ccw" });
     } catch (e) {
       showError(String(e));
@@ -2625,8 +2609,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       ui.selectedJobId = null;
       ui.view = "list";
       ui.aiOpen = false;
-      ui.selectedAiHighlights.clear();
-      invalidateAiPreview();
       showToast({ message: "Interview deleted.", iconName: "trash-2" });
     } catch (e) {
       showError(String(e));
@@ -2706,7 +2688,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (!ui.detail) return;
     const word = Number(el.dataset.wordIndex);
     try {
-      invalidateAiPreview();
       ui.detail = await api.toggleHiddenWord(ui.detail.job_id, Number(el.dataset.highlightIndex), word);
       render();
       root.querySelector<HTMLElement>(`[data-action="toggle-hidden-word"][data-word-index="${word}"]`)?.focus();
@@ -2805,7 +2786,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const reverse = direction === "next" ? "previous" : "next";
     const jobId = ui.detail.job_id;
     try {
-      invalidateAiPreview();
       ui.detail = await api.moveWords(jobId, turnIdx, direction, 1);
       showToast(
         {
@@ -2815,7 +2795,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
           actionId: "toast-undo",
         },
         async () => {
-          invalidateAiPreview();
           ui.detail = await api.moveWords(jobId, turnIdx, reverse, 1);
           clearToast();
           render();
@@ -2835,9 +2814,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     const prevChecked = hl.checked;
     const jobId = ui.detail.job_id;
     try {
-      invalidateAiPreview();
       ui.detail = await api.setHighlightChecked(jobId, hlIdx, !prevChecked);
-      syncAiSelection();
       showToast(
         {
           message: !prevChecked ? "Quote marked checked." : "Quote unchecked.",
@@ -2846,9 +2823,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
           actionId: "toast-undo",
         },
         async () => {
-          invalidateAiPreview();
           ui.detail = await api.setHighlightChecked(jobId, hlIdx, prevChecked);
-          syncAiSelection();
           clearToast();
           render();
         },
@@ -2904,7 +2879,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       ui.askingWhoForTurn = null;
     };
     try {
-      invalidateAiPreview();
       await assign(speaker);
       showToast(
         {
@@ -2914,7 +2888,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
           actionId: "toast-undo",
         },
         async () => {
-          invalidateAiPreview();
           await assign(prevSpeaker);
           clearToast();
           render();
@@ -2933,7 +2906,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     if (!label || !input) return;
     ui.menu = null;
     try {
-      invalidateAiPreview();
       ui.detail = await api.setParticipantCode(ui.detail.job_id, label, input.value.trim());
       showToast({ message: `Saved code for ${label}.`, iconName: "circle-check" });
     } catch (e) {
@@ -2950,39 +2922,14 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       ui.matchAsideOpen = false;
       ui.helpOpen = false;
       if (ui.themeTable) ui.themeTable.proofPackOpen = false;
-      syncAiSelection();
     }
     render();
+    if (ui.aiOpen) await asking.open();
     return;
   }
 
-  if (action === "remove-redaction") {
-    const idx = Number(el.dataset.index);
-    ui.redactions.splice(idx, 1);
-    invalidateAiPreview();
-    studyMasksChanged();
-    render();
-    return;
-  }
-
-  if (action === "preview-ai") {
-    await previewAi();
-    return;
-  }
-
-  if (action === "copy-ai") {
-    if (!ui.aiPreviewReady || !ui.aiPreviewText) {
-      showError("Update the preview before copying.");
-      return;
-    }
-    const res = await api.copyPrivately(ui.aiPreviewText);
-    if (res.ok) {
-      ui.aiCopyFailedText = null;
-      showToast({ message: "Copied for AI chat. Paste manually.", iconName: "copy" });
-    } else {
-      ui.aiCopyFailedText = ui.aiPreviewText;
-      render();
-    }
+  if (action.startsWith("ask-")) {
+    await asking.action(action, el);
     return;
   }
 
@@ -3244,12 +3191,8 @@ root.addEventListener("change", (ev) => {
       .catch((e) => showError(String(e)));
     return;
   }
-  if (target.dataset.aiHighlight !== undefined) {
-    const idx = Number(target.dataset.aiHighlight);
-    if (target.checked) ui.selectedAiHighlights.add(idx);
-    else ui.selectedAiHighlights.delete(idx);
-    invalidateAiPreview();
-    render();
+  if (target.dataset.ask !== undefined && target.type !== "text") {
+    void asking.change(target).catch((e) => showError(String(e)));
   }
 });
 
@@ -3305,6 +3248,14 @@ async function refuseCurrentWordMatch(): Promise<void> {
 // On the document, because a passage in hand leaves focus on the body, outside the root.
 document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
+
+  if (ev.key !== "Escape" && target?.closest(".ask-sheet, .ask-pick")) {
+    if (ev.key === "Enter" && target.id === "ask-hide") {
+      ev.preventDefault();
+      asking.hide(target as HTMLInputElement);
+    }
+    return;
+  }
 
   if (ev.key === "Enter" && target?.dataset.labelTurn !== undefined && ui.detail) {
     ev.preventDefault();
@@ -3398,20 +3349,6 @@ document.addEventListener("keydown", (ev) => {
       void handleAction("pick-reading", choice);
       return;
     }
-  }
-
-  if (ev.key === "Enter" && target?.id === "rev-ai-redaction-input") {
-    ev.preventDefault();
-    const input = target as HTMLInputElement;
-    const val = input.value.trim();
-    if (val && !ui.redactions.includes(val)) {
-      ui.redactions.push(val);
-      invalidateAiPreview();
-      studyMasksChanged();
-      input.value = "";
-      render();
-    }
-    return;
   }
 
   if (ev.key === "Enter" && target?.id === "rev-study-redaction") {
@@ -3660,6 +3597,13 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
+/** The panel's Ask AI lands on the interview with the sheet open. */
+async function openAsk(jobId: string): Promise<void> {
+  await selectJob(jobId);
+  const open = root.querySelector<HTMLElement>('[data-action="toggle-ai"]');
+  if (open && !ui.aiOpen) await handleAction("toggle-ai", open);
+}
+
 async function init(): Promise<void> {
   snapshot = await api.getSnapshot();
   await api.onStateChanged((next) => {
@@ -3696,11 +3640,18 @@ async function init(): Promise<void> {
   await api.onSelectJob((jobId) => {
     selectJob(jobId).catch(() => {});
   });
+  await api.onAskChanged((jobId) => {
+    asking.changed(jobId).catch((e) => showError(String(e)));
+  });
+  await api.onOpenAsk((jobId) => {
+    openAsk(jobId).catch((e) => showError(String(e)));
+  });
 
   const params = new URLSearchParams(window.location.search);
   const initialJob = params.get("job");
   if (initialJob) {
-    await selectJob(initialJob);
+    if (params.has("ask")) await openAsk(initialJob);
+    else await selectJob(initialJob);
   } else {
     render();
   }

@@ -1,0 +1,978 @@
+//! Ask AI: the text a student shares with an AI app, the check every quote that
+//! comes back goes through, and the record of what left this PC.
+//!
+//! The text is built here and nowhere else, so what the sheet shows, what is
+//! copied and what an AI app reads are the same string.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::export::{REDACTED, clock, hidden_mask};
+use crate::fsutil::{FileLock, read_json, write_json};
+use crate::manifest::Manifest;
+use crate::my_words::MyWordEntry;
+use crate::speaker::INTERVIEWER_LABEL;
+use crate::transcript::{MASKED_NAME, Review, Word, join};
+
+/// The record, inside the interview's own folder so deleting the interview deletes it.
+pub const ASK_FILE: &str = "ask_ai.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Question {
+    Missed,
+    Test,
+    Own,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Locked,
+    Picked,
+    Whole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRequest {
+    pub question: Question,
+    #[serde(default)]
+    pub own_question: String,
+    pub scope: Scope,
+    /// Turns ticked in the transcript, for `Scope::Picked`.
+    #[serde(default)]
+    pub picked_turns: Vec<usize>,
+    /// Words and names the student listed to hide.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Share {
+    /// Every word that leaves.
+    pub text: String,
+    /// The question as it reads in `text`, hidden words and all.
+    pub question: String,
+    pub passages: usize,
+    /// Places in `text` where something is hidden.
+    pub hidden: usize,
+}
+
+/// What is hidden at one moment, to tell whether more has been hidden since.
+/// A share made before then still holds it, so that share has to end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hiding {
+    names: BTreeSet<String>,
+    times: BTreeSet<(u64, u64)>,
+}
+
+impl Hiding {
+    pub fn now(job_dir: &Path, my_words: &[MyWordEntry]) -> Result<Self> {
+        let review = Review::load_hiding(job_dir, my_words)?;
+        Ok(Self {
+            names: my_words
+                .iter()
+                .filter(|entry| entry.hidden)
+                .map(|entry| entry.text.clone())
+                .collect(),
+            times: review.hidden_times().into_iter().collect(),
+        })
+    }
+
+    pub fn adds_to(&self, earlier: &Self) -> bool {
+        !self.names.is_subset(&earlier.names) || !self.times.is_subset(&earlier.times)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Shown,
+    Name,
+    Redacted,
+}
+
+/// Text with every mask found on its original characters and only then laid
+/// together, so that hiding one thing never stops another from being found:
+/// a name hidden in My words must not keep a longer phrase from matching.
+struct Masked {
+    chars: Vec<char>,
+    marks: Vec<Mark>,
+}
+
+impl Masked {
+    fn new(text: &str, terms: &[String]) -> Self {
+        let chars: Vec<char> = text.chars().collect();
+        let marks = hidden_mask(&chars, terms)
+            .into_iter()
+            .map(|hidden| if hidden { Mark::Redacted } else { Mark::Shown })
+            .collect();
+        Self { chars, marks }
+    }
+
+    fn name(&mut self, range: Range<usize>) {
+        for mark in &mut self.marks[range] {
+            if *mark == Mark::Shown {
+                *mark = Mark::Name;
+            }
+        }
+    }
+
+    /// Text the student typed or chose, rather than said.
+    fn typed(review: &Review, text: &str, terms: &[String]) -> String {
+        let mut masked = Self::new(text, terms);
+        for span in review.name_spans(text) {
+            let from = text[..span.start].chars().count();
+            masked.name(from..from + text[span].chars().count());
+        }
+        masked.render(0..masked.chars.len())
+    }
+
+    /// One marker for each unbroken hidden stretch.
+    fn render(&self, range: Range<usize>) -> String {
+        let mut out = String::new();
+        let mut at = range.start;
+        while at < range.end {
+            if self.marks[at] == Mark::Shown {
+                out.push(self.chars[at]);
+                at += 1;
+                continue;
+            }
+            let mut marker = MASKED_NAME;
+            while at < range.end && self.marks[at] != Mark::Shown {
+                if self.marks[at] == Mark::Redacted {
+                    marker = REDACTED;
+                }
+                at += 1;
+            }
+            out.push_str(marker);
+        }
+        out
+    }
+}
+
+/// The interview's words as they may leave. The whole interview is masked at
+/// once, so a passage that ends inside a hidden phrase still hides its part.
+struct Spoken {
+    masked: Masked,
+    words: Vec<Range<usize>>,
+}
+
+impl Spoken {
+    fn new(review: &Review, terms: &[String]) -> Self {
+        let mut masked = Masked::new(&join(&review.words), terms);
+        let mut at = 0;
+        let words: Vec<Range<usize>> = review
+            .words
+            .iter()
+            .map(|word| {
+                let range = at..at + word.text.chars().count();
+                // The space `join` puts between words.
+                at = range.end + 1;
+                range
+            })
+            .collect();
+        for (index, range) in words.iter().enumerate() {
+            if review.is_hidden(index) {
+                masked.name(range.clone());
+            }
+        }
+        Self { masked, words }
+    }
+
+    fn text(&self, first: usize, last: usize) -> String {
+        self.masked
+            .render(self.words[first].start..self.words[last].end)
+    }
+}
+
+const ANSWER_RULE: &str =
+    "Give up to 5 findings. Put each quote in double quotation marks, copied word for word.";
+
+/// `review` must come from `Review::load_hiding`, so names marked Hidden in My
+/// words are already masked.
+pub fn build_share(review: &Review, manifest: &Manifest, request: &ShareRequest) -> Result<Share> {
+    let spoken = Spoken::new(review, &request.hidden);
+    let words = &review.words;
+    let terms = &request.hidden;
+    let question = match request.question {
+        Question::Missed => "What did I miss?",
+        Question::Test => "Do my quotes hold up?",
+        Question::Own => request.own_question.trim(),
+    };
+    if question.is_empty() {
+        return Err(Error::Invalid("Write your question".into()));
+    }
+    let question = Masked::typed(review, question, terms);
+
+    let code = |speaker: Option<&str>| match speaker {
+        Some(label) => manifest.participant_codes.get(label).map_or_else(
+            || {
+                if label == INTERVIEWER_LABEL {
+                    "INT".to_string()
+                } else {
+                    label.to_string()
+                }
+            },
+            Clone::clone,
+        ),
+        None => "Speaker".to_string(),
+    };
+    let line = |first: usize, last: usize| {
+        format!(
+            "{} {}  {}",
+            Masked::typed(review, &code(words[first].speaker.as_deref()), terms),
+            clock(words[first].start_ms),
+            spoken.text(first, last)
+        )
+    };
+
+    let turns = crate::transcript::turns(words);
+    let lines: Vec<String> = match request.scope {
+        Scope::Locked => review
+            .highlights
+            .iter()
+            .filter(|h| h.checked)
+            .filter(|h| h.first <= h.last && h.last < words.len())
+            .map(|h| line(h.first, h.last))
+            .collect(),
+        Scope::Picked => turns
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| request.picked_turns.contains(index))
+            .map(|(_, turn)| line(turn.first, turn.first + turn.words.len() - 1))
+            .collect(),
+        Scope::Whole => turns
+            .iter()
+            .map(|turn| line(turn.first, turn.first + turn.words.len() - 1))
+            .collect(),
+    };
+    if lines.is_empty() {
+        return Err(Error::Invalid(
+            match request.scope {
+                Scope::Locked => "Lock a quote first",
+                Scope::Picked => "Tick a passage to share",
+                Scope::Whole => "This interview has no words yet",
+            }
+            .into(),
+        ));
+    }
+
+    let mut text = format!("Question: {question}\n{ANSWER_RULE}\n");
+    // A question of the student's own need not be about their labels.
+    if request.question != Question::Own {
+        let mut labels: Vec<&str> = Vec::new();
+        for label in review.highlights.iter().flat_map(|h| &h.labels) {
+            if !labels.contains(&label.as_str()) {
+                labels.push(label);
+            }
+        }
+        if !labels.is_empty() {
+            let labels = Masked::typed(review, &labels.join(", "), terms);
+            text.push_str(&format!("Labels you used: {labels}\n"));
+        }
+    }
+    text.push('\n');
+    text.push_str(&lines.join("\n\n"));
+    let hidden = text.matches("[redacted]").count() + text.matches("[name]").count();
+    Ok(Share {
+        passages: lines.len(),
+        question,
+        hidden,
+        text,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    pub finding: String,
+    #[serde(default)]
+    pub quotes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Verdict {
+    /// The words stand in one speaker's turn exactly, whatever the case and
+    /// punctuation.
+    Exact {
+        first: usize,
+        last: usize,
+        turn: usize,
+    },
+    /// Close to a turn, which reads `said`.
+    Differs {
+        first: usize,
+        turn: usize,
+        said: String,
+    },
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckedQuote {
+    pub text: String,
+    #[serde(flatten)]
+    pub verdict: Verdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckedFinding {
+    pub finding: String,
+    pub quotes: Vec<CheckedQuote>,
+}
+
+const MAX_FINDINGS: usize = 20;
+const MAX_QUOTES: usize = 10;
+const MAX_CHARS: usize = 2_000;
+
+fn clip(text: &str) -> String {
+    text.trim().chars().take(MAX_CHARS).collect()
+}
+
+/// Words in double quotation marks, in order.
+fn quoted_spans(text: &str) -> Vec<&str> {
+    let mut spans = Vec::new();
+    let mut open: Option<(usize, char)> = None;
+    for (at, c) in text.char_indices() {
+        match open {
+            Some((from, mark)) => {
+                let closes = match mark {
+                    '"' => c == '"',
+                    '«' => c == '»',
+                    _ => c == '”' || c == '“' || c == '"',
+                };
+                if closes {
+                    spans.push(text[from..at].trim());
+                    open = None;
+                }
+            }
+            None if matches!(c, '"' | '“' | '„' | '«') => open = Some((at + c.len_utf8(), c)),
+            None => {}
+        }
+    }
+    spans.retain(|s| !s.is_empty());
+    spans
+}
+
+/// A line that is only a quote, perhaps behind a list mark and with its source.
+fn is_quote_line(line: &str) -> bool {
+    let line = line.trim_start_matches(['-', '*', '•', '>', ' ', '\t']);
+    let line = line
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(['.', ')', ' ']);
+    line.starts_with(['"', '“', '„', '«'])
+}
+
+/// The quotes of one finding: whole quoted lines, and quoted words inside a
+/// sentence when there are two or more, so a quoted theme name is not a quote.
+fn quotes_in(text: &str) -> Vec<String> {
+    let mut quotes = Vec::new();
+    for line in text.lines() {
+        let whole = is_quote_line(line);
+        for (index, span) in quoted_spans(line).into_iter().enumerate() {
+            if (whole && index == 0) || span.split_whitespace().count() > 1 {
+                quotes.push(clip(span));
+            }
+        }
+    }
+    quotes.truncate(MAX_QUOTES);
+    quotes
+}
+
+fn plain(line: &str) -> String {
+    line.trim()
+        .trim_start_matches('#')
+        .replace("**", "")
+        .trim()
+        .to_string()
+}
+
+/// Reads an answer pasted back from any AI: each block of lines is one finding.
+pub fn parse_answer(answer: &str) -> Vec<Finding> {
+    let answer = answer.replace("\r\n", "\n");
+    let mut findings: Vec<Finding> = Vec::new();
+    for block in answer.split("\n\n") {
+        let claim: Vec<String> = block
+            .lines()
+            .filter(|line| !is_quote_line(line))
+            .map(plain)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let claim = claim.join(" ");
+        let quotes = quotes_in(block);
+        if quotes.is_empty() {
+            if claim.is_empty() || claim.ends_with(':') {
+                continue;
+            }
+        } else if claim.is_empty()
+            && let Some(last) = findings.last_mut()
+            && last.quotes.is_empty()
+        {
+            last.quotes = quotes;
+            continue;
+        }
+        findings.push(Finding {
+            finding: clip(&claim),
+            quotes,
+        });
+    }
+    if findings.iter().all(|f| f.quotes.is_empty()) {
+        return Vec::new();
+    }
+    findings.truncate(MAX_FINDINGS);
+    findings
+}
+
+/// Keeps what an AI app saved within bounds, and adds any quote it wrote into
+/// the finding itself so that one is checked too.
+pub fn bounded_findings(findings: Vec<Finding>) -> Vec<Finding> {
+    findings
+        .into_iter()
+        .take(MAX_FINDINGS)
+        .map(|f| {
+            let mut quotes: Vec<String> = f
+                .quotes
+                .iter()
+                .map(|q| clip(q.trim().trim_matches(['"', '“', '”'])))
+                .filter(|q| !q.is_empty())
+                .collect();
+            for quote in quotes_in(&f.finding) {
+                if !quotes.contains(&quote) {
+                    quotes.push(quote);
+                }
+            }
+            quotes.truncate(MAX_QUOTES);
+            Finding {
+                finding: clip(&f.finding),
+                quotes,
+            }
+        })
+        .collect()
+}
+
+/// One comparable word and the transcript words it stands for.
+struct Token {
+    text: String,
+    first: usize,
+    last: usize,
+}
+
+const HIDDEN: &str = "[]";
+
+/// Lowercased runs of letters and digits. A hidden span is one token however
+/// many words it covered, and apostrophes join rather than split.
+fn tokens(text: &str) -> Vec<String> {
+    let text = text
+        .replace("[redacted]", " \u{1} ")
+        .replace("[name]", " \u{1} ")
+        .replace(['\'', '’', '‘'], "")
+        .to_lowercase();
+    let mut out: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '\u{1}')
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s == "\u{1}" {
+                HIDDEN.into()
+            } else {
+                s.into()
+            }
+        })
+        .collect();
+    out.dedup_by(|a, b| a == HIDDEN && b == HIDDEN);
+    out
+}
+
+fn turn_tokens(first: usize, len: usize, spoken: &Spoken) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::new();
+    for index in first..first + len {
+        for text in tokens(&spoken.text(index, index)) {
+            match out.last_mut() {
+                Some(last) if last.text == HIDDEN && text == HIDDEN => last.last = index,
+                _ => out.push(Token {
+                    text,
+                    first: index,
+                    last: index,
+                }),
+            }
+        }
+    }
+    out
+}
+
+struct Near {
+    cost: usize,
+    matched: usize,
+    start: usize,
+    end: usize,
+}
+
+/// The stretch of `said` closest to `quote`, by edits counted in words.
+fn nearest(quote: &[String], said: &[Token]) -> Option<Near> {
+    // (edits, words matched, where the stretch starts), one column per word said.
+    let mut column: Vec<(usize, usize, usize)> = (0..=quote.len()).map(|i| (i, 0, 0)).collect();
+    let mut best: Option<Near> = None;
+    for (j, token) in said.iter().enumerate() {
+        let mut diagonal = column[0];
+        column[0] = (0, 0, j + 1);
+        for i in 1..=quote.len() {
+            let same = quote[i - 1] == token.text;
+            let step = (
+                diagonal.0 + usize::from(!same),
+                diagonal.1 + usize::from(same),
+                diagonal.2,
+            );
+            diagonal = column[i];
+            let skip_said = (column[i].0 + 1, column[i].1, column[i].2);
+            let skip_quote = (column[i - 1].0 + 1, column[i - 1].1, column[i - 1].2);
+            column[i] = [step, skip_said, skip_quote]
+                .into_iter()
+                .min_by_key(|&(cost, matched, _)| (cost, usize::MAX - matched))
+                .unwrap_or(step);
+        }
+        let (cost, matched, start) = column[quote.len()];
+        if start <= j
+            && best
+                .as_ref()
+                .is_none_or(|b| (cost, b.matched) < (b.cost, matched))
+        {
+            best = Some(Near {
+                cost,
+                matched,
+                start,
+                end: j,
+            });
+        }
+    }
+    best
+}
+
+/// The whole sentences holding `first..=last` within `turn`.
+fn sentences(words: &[Word], turn: (usize, usize), first: usize, last: usize) -> (usize, usize) {
+    let ends = |i: usize| words[i].text.ends_with(['.', '?', '!']);
+    let from = (turn.0..first)
+        .rev()
+        .find(|&i| ends(i))
+        .map_or(turn.0, |i| i + 1);
+    let to = (last..=turn.1).find(|&i| ends(i)).unwrap_or(turn.1);
+    (from, to)
+}
+
+/// Checks every quote against what was said, with the same words hidden as in
+/// the text that was shared.
+pub fn check_findings(
+    review: &Review,
+    terms: &[String],
+    findings: &[Finding],
+) -> Vec<CheckedFinding> {
+    let spoken = Spoken::new(review, terms);
+    let words = &review.words;
+    let turns: Vec<((usize, usize), Vec<Token>)> = crate::transcript::turns(words)
+        .iter()
+        .map(|t| {
+            (
+                (t.first, t.first + t.words.len() - 1),
+                turn_tokens(t.first, t.words.len(), &spoken),
+            )
+        })
+        .collect();
+    let check = |quote: &str| {
+        let wanted = tokens(quote);
+        if wanted.is_empty() {
+            return Verdict::Missing;
+        }
+        for (turn, (_, said)) in turns.iter().enumerate() {
+            if let Some(at) = said
+                .windows(wanted.len())
+                .position(|w| w.iter().zip(&wanted).all(|(a, b)| a.text == *b))
+            {
+                return Verdict::Exact {
+                    first: said[at].first,
+                    last: said[at + wanted.len() - 1].last,
+                    turn,
+                };
+            }
+        }
+        let close = turns
+            .iter()
+            .enumerate()
+            .filter_map(|(turn, (range, said))| {
+                nearest(&wanted, said).map(|near| (turn, *range, said, near))
+            })
+            .filter(|(_, _, _, n)| n.cost * 2 <= wanted.len() && n.matched >= 2)
+            .min_by_key(|(_, _, _, n)| (n.cost, usize::MAX - n.matched));
+        match close {
+            Some((turn, range, said, near)) => {
+                let (from, to) =
+                    sentences(words, range, said[near.start].first, said[near.end].last);
+                Verdict::Differs {
+                    first: from,
+                    turn,
+                    said: spoken.text(from, to),
+                }
+            }
+            None => Verdict::Missing,
+        }
+    };
+    findings
+        .iter()
+        .map(|f| CheckedFinding {
+            finding: Masked::typed(review, &f.finding, terms),
+            quotes: f
+                .quotes
+                .iter()
+                .map(|q| CheckedQuote {
+                    text: q.clone(),
+                    verdict: check(q),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// One time text left this PC, or was made readable to an AI app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRecord {
+    pub id: String,
+    /// The AI app, by plain name.
+    pub app: String,
+    pub at_unix_ms: u64,
+    pub scope: Scope,
+    pub passages: usize,
+    pub hidden: usize,
+    pub text: String,
+    /// The words the student listed to hide in it.
+    #[serde(default)]
+    pub terms: Vec<String>,
+    /// Set when the app has read it. Copying counts as read, since Talaris
+    /// cannot see where the clipboard goes.
+    #[serde(default)]
+    pub read: bool,
+}
+
+/// The last answer checked for this interview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    pub app: String,
+    pub at_unix_ms: u64,
+    pub findings: Vec<Finding>,
+    /// The words the student listed to hide in the text this answers.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+}
+
+/// A passage the student opened from an answer, kept by its sound so an edit
+/// elsewhere does not move it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub app: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskRecord {
+    /// The participant said no to AI.
+    #[serde(default)]
+    pub keep_on_pc: bool,
+    #[serde(default)]
+    pub shares: Vec<ShareRecord>,
+    #[serde(default)]
+    pub answer: Option<Answer>,
+    #[serde(default)]
+    pub found: Vec<Found>,
+}
+
+impl AskRecord {
+    pub fn load(job_dir: &Path) -> Result<Self> {
+        let path = job_dir.join(ASK_FILE);
+        if path.exists() {
+            read_json(&path)
+        } else {
+            Ok(Self::default())
+        }
+    }
+
+    pub fn update(job_dir: &Path, change: impl FnOnce(&mut Self)) -> Result<Self> {
+        let _lock = FileLock::acquire(&job_dir.join("ask_ai.lock"))?;
+        let mut record = Self::load(job_dir)?;
+        change(&mut record);
+        write_json(&job_dir.join(ASK_FILE), &record)?;
+        Ok(record)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words of the made-up sample interview in the approved prototype.
+    const TURNS: [(&str, &str); 4] = [
+        (
+            "Interviewer",
+            "What do you like about working in the library?",
+        ),
+        (
+            "Participant 1",
+            "It is quiet, and nobody asks me to help with the dishes.",
+        ),
+        ("Interviewer", "What do you do after it closes?"),
+        (
+            "Participant 1",
+            "I walk to my aunt’s shop. Ate Liza lets me use her wifi if I watch the counter.",
+        ),
+    ];
+
+    fn review() -> Review {
+        let mut words = Vec::new();
+        for (segment, (speaker, text)) in TURNS.iter().enumerate() {
+            for text in text.split(' ') {
+                let at = words.len() as u64 * 500;
+                words.push(Word {
+                    text: text.into(),
+                    start_ms: at,
+                    end_ms: at + 400,
+                    segment: segment as u32,
+                    speaker: Some((*speaker).into()),
+                    p: None,
+                    speaker_source: None,
+                    speaker_unsure: false,
+                });
+            }
+        }
+        let mut review = Review {
+            words,
+            ..Review::default()
+        };
+        review.highlights.push(crate::transcript::Highlight {
+            first: 9,
+            last: 20,
+            checked: true,
+            labels: vec!["Quiet".into()],
+            ..Default::default()
+        });
+        review
+    }
+
+    fn manifest() -> Manifest {
+        let mut manifest: Manifest =
+            serde_json::from_str(r#"{"interview_id":"INT-Library-01"}"#).unwrap();
+        manifest.display_name = Some("Liza at the library".into());
+        manifest
+            .participant_codes
+            .insert("Participant 1".into(), "P02".into());
+        manifest
+    }
+
+    fn request(question: Question, scope: Scope, hidden: &[&str]) -> ShareRequest {
+        ShareRequest {
+            question,
+            own_question: "Why does Ate Liza matter?".into(),
+            scope,
+            picked_turns: vec![2],
+            hidden: hidden.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+
+    /// Intent: TALA-62, the box shows every word that leaves; a hidden word
+    /// appears nowhere in it; sound, the interview's name and notes never go.
+    #[test]
+    fn the_shared_text_is_the_question_labels_codes_times_and_words() {
+        let share = build_share(
+            &review(),
+            &manifest(),
+            &request(Question::Missed, Scope::Whole, &["Ate Liza"]),
+        )
+        .unwrap();
+        assert_eq!(
+            share.text,
+            "Question: What did I miss?\n\
+             Give up to 5 findings. Put each quote in double quotation marks, copied word for word.\n\
+             Labels you used: Quiet\n\
+             \n\
+             INT 0:00  What do you like about working in the library?\n\
+             \n\
+             P02 0:04  It is quiet, and nobody asks me to help with the dishes.\n\
+             \n\
+             INT 0:10  What do you do after it closes?\n\
+             \n\
+             P02 0:14  I walk to my aunt’s shop. [redacted] lets me use her wifi if I watch the counter."
+        );
+        assert_eq!((share.passages, share.hidden), (4, 1));
+    }
+
+    /// Intent: TALA-62, the smallest text a question needs, and hidden words
+    /// gone from the student's own question too.
+    #[test]
+    fn locked_and_picked_share_only_their_passages() {
+        let locked = build_share(
+            &review(),
+            &manifest(),
+            &request(Question::Test, Scope::Locked, &[]),
+        )
+        .unwrap();
+        assert!(locked.text.ends_with(
+            "Labels you used: Quiet\n\nP02 0:04  It is quiet, and nobody asks me to help with the dishes."
+        ));
+        let picked = build_share(
+            &review(),
+            &manifest(),
+            &request(Question::Own, Scope::Picked, &["Ate Liza"]),
+        )
+        .unwrap();
+        assert_eq!(picked.question, "Why does [redacted] matter?");
+        assert!(
+            picked
+                .text
+                .ends_with("word for word.\n\nINT 0:10  What do you do after it closes?")
+        );
+    }
+
+    fn verdict(quote: &str, hidden: &[String]) -> Verdict {
+        let finding = Finding {
+            finding: "x".into(),
+            quotes: vec![quote.into()],
+        };
+        check_findings(&review(), hidden, &[finding])[0].quotes[0]
+            .verdict
+            .clone()
+    }
+
+    /// Intent: TALA-62, every returned quote shows Word for word, Words differ
+    /// with the real words, or Not in this interview.
+    #[test]
+    fn a_quote_is_word_for_word_differs_or_is_missing() {
+        assert_eq!(
+            verdict("nobody asks me to help with the dishes", &[]),
+            Verdict::Exact {
+                first: 13,
+                last: 20,
+                turn: 1
+            }
+        );
+        assert_eq!(
+            verdict("nobody ever asks me to do the dishes", &[]),
+            Verdict::Differs {
+                first: 9,
+                turn: 1,
+                said: "It is quiet, and nobody asks me to help with the dishes.".into()
+            }
+        );
+        assert_eq!(
+            verdict("I am scared to walk home at night", &[]),
+            Verdict::Missing
+        );
+        // Two speakers' words are not one person's quote.
+        assert_ne!(
+            std::mem::discriminant(&verdict("the dishes. What do you do", &[])),
+            std::mem::discriminant(&Verdict::Exact {
+                first: 0,
+                last: 0,
+                turn: 0
+            })
+        );
+    }
+
+    /// Intent: TALA-62, the AI only ever saw the hidden form, so a quote of it
+    /// still matches what was said.
+    #[test]
+    fn a_quote_holding_a_hidden_word_matches_as_shared() {
+        assert_eq!(
+            verdict("[redacted] lets me use her wifi", &["Ate Liza".into()]),
+            Verdict::Exact {
+                first: 34,
+                last: 40,
+                turn: 3
+            }
+        );
+    }
+
+    /// Intent: the TALA-46 review's fault, not to be carried into Ask AI:
+    /// hiding more must never reveal a surname beside a hidden first name.
+    #[test]
+    fn hiding_a_first_name_in_my_words_does_not_reveal_the_surname() {
+        let job = tempfile::tempdir().unwrap();
+        let mut said = review();
+        said.words.truncate(9);
+        for (word, text) in said
+            .words
+            .iter_mut()
+            .zip("I study with Maria Santos at the town library.".split(' '))
+        {
+            word.text = text.into();
+        }
+        said.highlights.clear();
+        write_json(&job.path().join("transcript.json"), &said).unwrap();
+        write_json(
+            &job.path().join("raw_transcript.json"),
+            &serde_json::json!({
+                "schema_version": 1,
+                "model": "ggml-small.bin",
+                "language": "en",
+                "words": said.words,
+            }),
+        )
+        .unwrap();
+        let my_words: Vec<crate::my_words::MyWordEntry> =
+            serde_json::from_str(r#"[{"text":"Maria","hidden":true}]"#).unwrap();
+        let review = Review::load_hiding(job.path(), &my_words).unwrap();
+        let mut asked = request(Question::Own, Scope::Whole, &["Maria Santos"]);
+        asked.own_question = "Who is Maria Santos?".into();
+        let share = build_share(&review, &manifest(), &asked).unwrap();
+        assert_eq!(share.question, "Who is [redacted]?");
+        assert!(
+            share
+                .text
+                .ends_with("I study with [redacted] at the town library."),
+            "{}",
+            share.text
+        );
+    }
+
+    /// Intent: TALA-62, a hidden word appears nowhere outside this PC.
+    #[test]
+    fn a_passage_ending_inside_a_hidden_phrase_hides_its_part() {
+        let mut review = review();
+        // "… to my aunt’s shop. Ate" ends between the two words of the name.
+        review.highlights[0].first = 29;
+        review.highlights[0].last = 34;
+        let share = build_share(
+            &review,
+            &manifest(),
+            &request(Question::Test, Scope::Locked, &["Ate Liza"]),
+        )
+        .unwrap();
+        assert!(
+            share.text.ends_with("my aunt’s shop. [redacted]"),
+            "{}",
+            share.text
+        );
+    }
+
+    /// Intent: TALA-62, any other AI works by copy and paste back.
+    #[test]
+    fn a_pasted_answer_reads_as_findings_with_their_quotes() {
+        let answer = "Here are two findings:\r\n\r\n\
+            **1. Closing time moves study.** \"Quiet\" is not enough.\r\n\
+            - \"lets me use her wifi\" (P02 0:14)\r\n\r\n\
+            Walking home late feels unsafe, as in “I am scared to walk home”.";
+        assert_eq!(
+            parse_answer(answer),
+            vec![
+                Finding {
+                    finding: "1. Closing time moves study. \"Quiet\" is not enough.".into(),
+                    quotes: vec!["lets me use her wifi".into()],
+                },
+                Finding {
+                    finding: "Walking home late feels unsafe, as in “I am scared to walk home”."
+                        .into(),
+                    quotes: vec!["I am scared to walk home".into()],
+                },
+            ]
+        );
+        assert_eq!(parse_answer("Your themes look sound."), Vec::new());
+    }
+}

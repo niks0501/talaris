@@ -91,16 +91,9 @@ impl HiddenNames {
 
     /// `text` with every name in it written as `[name]`.
     pub(crate) fn mask(&self, text: &str) -> String {
-        let tokens = runs(text);
-        let words: Vec<&str> = tokens.iter().map(|(_, run)| run.as_str()).collect();
-        let mut spans: Vec<Range<usize>> = self
-            .found(&words)
-            .map(|(first, last)| tokens[first].0.start..tokens[last].0.end)
-            .collect();
-        spans.sort_by_key(|span| span.start);
         let mut out = String::new();
         let mut done = 0;
-        for span in spans {
+        for span in self.spans(text) {
             if span.start >= done {
                 out.push_str(&text[done..span.start]);
                 out.push_str(MASKED_NAME);
@@ -109,5 +102,17 @@ impl HiddenNames {
         }
         out.push_str(&text[done..]);
         out
+    }
+
+    /// The byte ranges of every name in `text`, by where they start.
+    pub(crate) fn spans(&self, text: &str) -> Vec<Range<usize>> {
+        let tokens = runs(text);
+        let words: Vec<&str> = tokens.iter().map(|(_, run)| run.as_str()).collect();
+        let mut spans: Vec<Range<usize>> = self
+            .found(&words)
+            .map(|(first, last)| tokens[first].0.start..tokens[last].0.end)
+            .collect();
+        spans.sort_by_key(|span| span.start);
+        spans
     }
 }

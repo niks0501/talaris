@@ -41,7 +41,6 @@ const root: HTMLElement = rootEl;
 let snapshot: AppSnapshotDto | null = null;
 let recordTick: number | null = null;
 let toastTimer: number | null = null;
-let previewSeq = 0;
 let stopCooldownUntil = 0;
 let levelStepCounter = 0;
 
@@ -50,12 +49,6 @@ const ui: PanelUiState = {
   sub: [],
   selectedJobId: null,
   selectedDetail: null,
-  selectedAiHighlights: new Set<number>(),
-  redactions: [],
-  aiPreviewText: "",
-  aiPreviewReady: false,
-  aiPreviewStatus: "",
-  aiCopyFailedMessage: null,
   copyFailedMessage: null,
   copyFailedText: "",
   pendingCopyQuoteIndex: null,
@@ -124,7 +117,6 @@ async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
   }
 }
 
-const initializedAiJobs = new Set<string>();
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function showToast(toast: PanelToast): void {
@@ -136,13 +128,6 @@ function showToast(toast: PanelToast): void {
     render();
   }, 5000);
   render();
-}
-
-function invalidateAiPreview(reason = "Selection changed. Update preview before copying."): void {
-  previewSeq += 1;
-  ui.aiPreviewText = "";
-  ui.aiPreviewReady = false;
-  ui.aiPreviewStatus = reason;
 }
 
 function render(): void {
@@ -230,7 +215,6 @@ function setSnapshot(next: AppSnapshotDto): void {
   if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {
     ui.selectedJobId = null;
     ui.selectedDetail = null;
-    ui.selectedAiHighlights.clear();
     ui.sub = [];
   }
   render();
@@ -307,45 +291,6 @@ async function loadSelectedDetail(jobId: string): Promise<void> {
   const detail = await api.getJobDetail(jobId);
   if (ui.selectedJobId !== jobId) return;
   ui.selectedDetail = detail;
-  const checked = detail.highlights.filter((h) => h.checked);
-  const valid = new Set(checked.map((h) => h.index));
-  ui.selectedAiHighlights = new Set([...ui.selectedAiHighlights].filter((i) => valid.has(i)));
-  if (!initializedAiJobs.has(jobId)) {
-    initializedAiJobs.add(jobId);
-    for (const h of checked) ui.selectedAiHighlights.add(h.index);
-  }
-}
-
-async function updateAiPreview(): Promise<void> {
-  if (!ui.selectedJobId) return;
-  const reqJob = ui.selectedJobId;
-  if (!ui.selectedDetail || ui.selectedDetail.job_id !== reqJob) {
-    await loadSelectedDetail(reqJob);
-  }
-  if (ui.selectedJobId !== reqJob) return;
-  const chosen = [...ui.selectedAiHighlights];
-  if (chosen.length === 0) {
-    invalidateAiPreview("Select at least one quote first.");
-    render();
-    return;
-  }
-  const seq = ++previewSeq;
-  ui.aiPreviewReady = false;
-  ui.aiPreviewStatus = "Updating preview...";
-  render();
-  try {
-    const pack = await api.previewPromptPack(reqJob, chosen, ui.redactions);
-    if (seq !== previewSeq || ui.selectedJobId !== reqJob) return;
-    ui.aiPreviewText = pack;
-    ui.aiPreviewReady = true;
-    ui.aiPreviewStatus = "";
-  } catch (e) {
-    if (seq !== previewSeq) return;
-    ui.aiPreviewText = "";
-    ui.aiPreviewReady = false;
-    ui.aiPreviewStatus = String(e);
-  }
-  render();
 }
 
 async function exportWithFormat(jobId: string, format: ExportFormat): Promise<void> {
@@ -368,37 +313,28 @@ async function exportWithFormat(jobId: string, format: ExportFormat): Promise<vo
   }
 }
 
-async function handlePrivateCopy(text: string, quoteIndex: number | null, forAi = false): Promise<void> {
+async function handlePrivateCopy(text: string, quoteIndex: number | null): Promise<void> {
   try {
     const res = await api.copyPrivately(text);
     if (res.ok) {
       ui.copyFailedMessage = null;
       ui.copyFailedText = "";
-      ui.aiCopyFailedMessage = null;
       ui.pendingCopyQuoteIndex = null;
       showToast({
-        message: forAi ? "Copied. Names stay hidden" : quoteIndex !== null ? "Copied with its source" : "Copied the full text",
+        message: quoteIndex !== null ? "Copied with its source" : "Copied the full text",
         iconName: "circle-check",
       });
       return;
     }
-    if (forAi) {
-      ui.aiCopyFailedMessage = res.message;
-    } else {
-      ui.copyFailedMessage = res.message;
-      ui.copyFailedText = res.text;
-      ui.pendingCopyQuoteIndex = quoteIndex;
-      if (!ui.sub.includes("quotes")) ui.sub = ["item", "quotes"];
-    }
+    ui.copyFailedMessage = res.message;
+    ui.copyFailedText = res.text;
+    ui.pendingCopyQuoteIndex = quoteIndex;
+    if (!ui.sub.includes("quotes")) ui.sub = ["item", "quotes"];
     render();
   } catch (e) {
-    if (forAi) {
-      ui.aiCopyFailedMessage = String(e);
-    } else {
-      ui.copyFailedMessage = String(e);
-      ui.copyFailedText = text;
-      ui.pendingCopyQuoteIndex = quoteIndex;
-    }
+    ui.copyFailedMessage = String(e);
+    ui.copyFailedText = text;
+    ui.pendingCopyQuoteIndex = quoteIndex;
     render();
   }
 }
@@ -449,7 +385,6 @@ async function handleAction(el: HTMLElement): Promise<void> {
   if (action === "back") {
     ui.sub.pop();
     ui.copyFailedMessage = null;
-    ui.aiCopyFailedMessage = null;
     render();
     return;
   }
@@ -781,7 +716,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
     const index = Number(el.dataset.highlightIndex);
     try {
       const quote = await api.getCodedQuote(ui.selectedJobId, index);
-      await handlePrivateCopy(quote, index, false);
+      await handlePrivateCopy(quote, index);
     } catch (e) {
       ui.problemMessage = String(e);
       render();
@@ -791,7 +726,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
 
   if (action === "retry-copy") {
     if (ui.copyFailedText) {
-      await handlePrivateCopy(ui.copyFailedText, ui.pendingCopyQuoteIndex, false);
+      await handlePrivateCopy(ui.copyFailedText, ui.pendingCopyQuoteIndex);
     }
     return;
   }
@@ -800,7 +735,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
     if (!ui.selectedJobId) return;
     try {
       const text = await api.getJobTextPreview(ui.selectedJobId, "txt");
-      await handlePrivateCopy(text, null, false);
+      await handlePrivateCopy(text, null);
     } catch (e) {
       ui.problemMessage = String(e);
       render();
@@ -810,27 +745,9 @@ async function handleAction(el: HTMLElement): Promise<void> {
 
   if (action === "go-ai") {
     if (!ui.selectedJobId) return;
-    ui.aiCopyFailedMessage = null;
-    ui.sub.push("ai");
-    invalidateAiPreview("Loading checked quotes...");
-    render();
-    await loadSelectedDetail(ui.selectedJobId).catch((e) => invalidateAiPreview(String(e)));
-    await updateAiPreview();
-    return;
-  }
-
-  if (action === "remove-redaction") {
-    const idx = Number(el.dataset.index);
-    if (!Number.isNaN(idx)) {
-      ui.redactions.splice(idx, 1);
-      await updateAiPreview();
-    }
-    return;
-  }
-
-  if (action === "copy-ai") {
-    if (!ui.aiPreviewReady || !ui.aiPreviewText) return;
-    await handlePrivateCopy(ui.aiPreviewText, null, true);
+    await api.openReviewWindow(ui.selectedJobId, true).catch((e) => {
+      showToast({ message: String(e) });
+    });
     return;
   }
 
@@ -1043,11 +960,6 @@ async function init(): Promise<void> {
 
   await api.onStateChanged((s) => {
     setSnapshot(s);
-    if (ui.selectedJobId && ui.sub.includes("ai")) {
-      void loadSelectedDetail(ui.selectedJobId).then(() => {
-        if (!ui.aiPreviewReady) render();
-      });
-    }
   });
 
   await api.onJobChanged((jobId) => {
@@ -1058,10 +970,7 @@ async function init(): Promise<void> {
         return;
       }
       ui.selectedDetail = null;
-      if (ui.sub.includes("ai")) {
-        invalidateAiPreview("Interview changed in Review. Updating preview...");
-        void updateAiPreview();
-      } else if (ui.sub.includes("quotes")) {
+      if (ui.sub.includes("quotes")) {
         void loadSelectedDetail(jobId).then(() => render());
       }
     }
@@ -1156,16 +1065,6 @@ async function init(): Promise<void> {
     }
   });
 
-  root!.addEventListener("change", (event) => {
-    const target = event.target as HTMLInputElement;
-    if (target.dataset.aiHighlight !== undefined) {
-      const index = Number(target.dataset.aiHighlight);
-      if (target.checked) ui.selectedAiHighlights.add(index);
-      else ui.selectedAiHighlights.delete(index);
-      void updateAiPreview();
-    }
-  });
-
   window.addEventListener("input", (event) => {
     const target = event.target as HTMLElement;
     if (target instanceof HTMLTextAreaElement && target.dataset.field === "my-words") {
@@ -1215,18 +1114,6 @@ async function init(): Promise<void> {
       ui.capturingShortcut = null;
       const patch = which === "wake" ? { wake_shortcut: combo } : { mark_shortcut: combo };
       void saveSettingsNow(patch);
-      return;
-    }
-
-    if (target.id === "ai-redaction-input" && event.key === "Enter") {
-      const input = target as HTMLInputElement;
-      const term = input.value.trim();
-      if (term) {
-        event.preventDefault();
-        if (!ui.redactions.includes(term)) ui.redactions.push(term);
-        input.value = "";
-        void updateAiPreview();
-      }
       return;
     }
 

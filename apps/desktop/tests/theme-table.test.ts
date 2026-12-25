@@ -18,6 +18,7 @@ import {
   createInitialThemeTableUiState,
   renderThemeTablePage,
 } from "../src/theme-table-view.ts";
+import { createAskState } from "../src/ask-ai.ts";
 import { renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, ThemeQuoteDto, ThemeRowDto, ThemeTableDto } from "../src/types.ts";
 
@@ -313,12 +314,7 @@ test("renderThemeTablePage renders Overview/Detailed, As spoken/Trimmed, tips, l
     activeTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
+    ask: createAskState(),
     copyFailedText: null,
     menu: {
       type: "tt-quote",
@@ -401,12 +397,7 @@ test("Theme table save split button and menu show Excel CSV and proof pack with 
     activeTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
+    ask: createAskState(),
     copyFailedText: null,
     menu: { type: "tt-save" },
     menuStyle: "",
@@ -442,12 +433,7 @@ test("Defense proof pack sheet warns about real voices and lists Word file plus 
     activeTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set(),
-    redactions: [],
-    aiPreviewText: "",
-    aiPreviewReady: false,
-    aiPreviewStatus: "",
-    aiCopyFailedText: null,
+    ask: createAskState(),
     copyFailedText: null,
     menu: null,
     menuStyle: "",

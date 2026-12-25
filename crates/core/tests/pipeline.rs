@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 
+use talaris_core::ask;
 use talaris_core::audio::{
     Resampler16k, VOICE_NOTE_GAP_MS, VoiceNoteSender, import_audio, join_voice_notes,
     load_voice_notes, samples_to_ms, save_voice_notes, wav_len, write_wav,
@@ -167,9 +168,19 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         export::coded_quote(&review, &manifest, index).unwrap(),
         "“call1” — P03 · 0:05–0:05 · Interview 04"
     );
-    let redact = ["CALL1".to_string()];
-    let pack = export::prompt_pack(&review, &manifest, &[index], &redact).unwrap();
-    assert!(pack.ends_with("\n[P03 · 0:05–0:05] [redacted]\n"), "{pack}");
+    let request = ask::ShareRequest {
+        question: ask::Question::Test,
+        own_question: String::new(),
+        scope: ask::Scope::Locked,
+        picked_turns: Vec::new(),
+        hidden: vec!["CALL1".to_string()],
+    };
+    let share = ask::build_share(&review, &manifest, &request).unwrap();
+    assert!(
+        share.text.ends_with("\n\nP03 0:05  [redacted]"),
+        "{}",
+        share.text
+    );
 
     let out = tempfile::tempdir().unwrap();
     for format in ExportFormat::ALL {

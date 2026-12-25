@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chapterNoteLeftOut, chapterNoteText } from "../src/chapter-note.ts";
+import { createAskState } from "../src/ask-ai.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, ChapterNoteCounts, JobDetailDto } from "../src/types.ts";
 
@@ -13,6 +14,9 @@ const prototype: ChapterNoteCounts = {
   unclear: 0,
   unlocked: 0,
   outside_table: 0,
+  ai_interviews: 0,
+  ai_claude: false,
+  ai_other: false,
 };
 
 const opening =
@@ -25,6 +29,17 @@ test("the note reads as the spec's, with what was not compared", () => {
     chapterNoteText(prototype),
     `${opening} The researcher replayed the recording of each of the 24 quotations used, from 4 interviews, and corrected the wording of 6. ${unchecked}`,
   );
+});
+
+/** Intent: TALA-62, the Chapter 3 note says when an AI read anything, names the app and says every quote used was heard. */
+test("an AI app that read an interview is named, and the quotes as heard", () => {
+  const read = (over: Partial<ChapterNoteCounts>) => chapterNoteText({ ...prototype, ...over })!;
+  assert.equal(
+    read({ ai_interviews: 2, ai_claude: true }),
+    `${opening} The researcher replayed the recording of each of the 24 quotations used, from 4 interviews, and corrected the wording of 6. Claude was also asked about text from 2 interviews, and the researcher heard every quotation used. ${unchecked}`,
+  );
+  assert.match(read({ ai_interviews: 1, ai_other: true }), /Another AI app was also asked about text from one interview,/);
+  assert.match(read({ ai_interviews: 3, ai_claude: true, ai_other: true }), /Claude and another AI app were also asked/);
 });
 
 /** Intent: TALA-50, "zero and one read correctly". */
@@ -83,8 +98,7 @@ const ui = (overrides: Partial<ReviewUiState>) =>
     selectedTurnIndex: null,
     showMarkedOnly: false,
     aiOpen: false,
-    selectedAiHighlights: new Set<number>(),
-    redactions: [],
+    ask: createAskState(),
     menu: null,
     toast: null,
     errorMessage: null,
