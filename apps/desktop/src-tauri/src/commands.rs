@@ -19,6 +19,7 @@ use talaris_core::marks::{
     key_moments, load_marks, resume_point,
 };
 use talaris_core::models::{self, MODELS, ModelSpec};
+use talaris_core::my_words::MyWordEntry;
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
     AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult, RecordingState,
@@ -1436,7 +1437,7 @@ fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Stri
 fn build_job_detail_with_words(
     jobs_root: &Path,
     job_id: &str,
-    my_words: &[talaris_core::my_words::MyWordEntry],
+    my_words: &[MyWordEntry],
 ) -> Result<JobDetailDto, String> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
@@ -1692,7 +1693,7 @@ fn build_job_detail_with_words(
     })
 }
 
-fn current_my_words(state: &AppState) -> Vec<talaris_core::my_words::MyWordEntry> {
+fn current_my_words(state: &AppState) -> Vec<MyWordEntry> {
     state
         .settings
         .lock()
@@ -2303,18 +2304,8 @@ pub fn toggle_hidden_word(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let hl = review
-        .highlights
-        .get(index)
-        .ok_or_else(|| "that quote is no longer in the transcript".to_string())?;
-    let mut hidden = hl.hidden.clone();
-    if let Some(pos) = hidden.iter().position(|&w| w == word_index) {
-        hidden.remove(pos);
-    } else {
-        hidden.push(word_index);
-    }
     review
-        .set_hidden(index, hidden)
+        .toggle_hidden(index, word_index)
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     state.emit_job_changed(&app, &job_id);
@@ -2395,7 +2386,10 @@ pub fn suggest_labels(
     ))
 }
 
-fn load_all_jobs_with_data(j_root: &Path) -> Vec<(String, PathBuf, bool, InterviewData)> {
+fn load_all_jobs_with_data(
+    j_root: &Path,
+    my_words: &[MyWordEntry],
+) -> Vec<(String, PathBuf, bool, InterviewData)> {
     let Ok(entries) = fs::read_dir(j_root) else {
         return Vec::new();
     };
@@ -2414,7 +2408,7 @@ fn load_all_jobs_with_data(j_root: &Path) -> Vec<(String, PathBuf, bool, Intervi
         if !dir.join(RAW_FILE).is_file() {
             continue;
         }
-        let Ok(review) = Review::load(&dir) else {
+        let Ok(review) = Review::load_hiding(&dir, my_words) else {
             continue;
         };
         let has_audio = dir.join(AUDIO_FILE).is_file();
@@ -2545,21 +2539,21 @@ fn build_theme_table_from_loaded(
     }
 }
 
-pub fn build_theme_table(j_root: &Path) -> ThemeTableDto {
-    let loaded = load_all_jobs_with_data(j_root);
+pub fn build_theme_table(j_root: &Path, my_words: &[MyWordEntry]) -> ThemeTableDto {
+    let loaded = load_all_jobs_with_data(j_root, my_words);
     build_theme_table_from_loaded(&loaded)
 }
 
 #[tauri::command]
 pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    Ok(build_theme_table(&j_root))
+    Ok(build_theme_table(&j_root, &current_my_words(&state)))
 }
 
 #[tauri::command]
 pub fn get_chapter_note(state: State<'_, AppState>) -> Result<NoteCounts, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let interviews: Vec<InterviewData> = load_all_jobs_with_data(&j_root)
+    let interviews: Vec<InterviewData> = load_all_jobs_with_data(&j_root, &[])
         .into_iter()
         .map(|(_, _, _, d)| d)
         .collect();
@@ -2579,7 +2573,7 @@ pub fn move_theme_quote(
     let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
-    let all = load_all_jobs_with_data(&j_root);
+    let all = load_all_jobs_with_data(&j_root, &[]);
     let interviews: Vec<InterviewData> = all.iter().map(|(_, _, _, d)| d.clone()).collect();
     let known = known_labels_from(&interviews);
     let (joined_existing, canonical_name) = match to.as_deref() {
@@ -2614,7 +2608,7 @@ pub fn move_theme_quote(
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
     Ok(ThemeMutationResultDto {
-        table: build_theme_table(&j_root),
+        table: build_theme_table(&j_root, &current_my_words(&state)),
         undo: vec![ThemeUndoEntryDto {
             job_id,
             interview_id: manifest.interview_id,
@@ -2634,7 +2628,7 @@ pub fn combine_theme_rows(
     into: String,
 ) -> Result<ThemeMutationResultDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let loaded = load_all_jobs_with_data(&j_root);
+    let loaded = load_all_jobs_with_data(&j_root, &[]);
     let mut interviews: Vec<InterviewData> = loaded.iter().map(|(_, _, _, d)| d.clone()).collect();
     let known = known_labels_from(&interviews);
     let (canonical_name, joined_existing) =
@@ -2665,7 +2659,7 @@ pub fn combine_theme_rows(
     }
     state.emit_state(&app);
     Ok(ThemeMutationResultDto {
-        table: build_theme_table(&j_root),
+        table: build_theme_table(&j_root, &current_my_words(&state)),
         undo: undo_dtos,
         joined_existing,
         canonical_name,
@@ -2680,7 +2674,7 @@ pub fn rename_theme_row(
     new_name: String,
 ) -> Result<ThemeMutationResultDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let loaded = load_all_jobs_with_data(&j_root);
+    let loaded = load_all_jobs_with_data(&j_root, &[]);
     let mut interviews: Vec<InterviewData> = loaded.iter().map(|(_, _, _, d)| d.clone()).collect();
     let known = known_labels_from(&interviews);
     let cleaned = clean_label(&new_name);
@@ -2723,7 +2717,7 @@ pub fn rename_theme_row(
     }
     state.emit_state(&app);
     Ok(ThemeMutationResultDto {
-        table: build_theme_table(&j_root),
+        table: build_theme_table(&j_root, &current_my_words(&state)),
         undo: undo_dtos,
         joined_existing,
         canonical_name,
@@ -2753,7 +2747,7 @@ pub fn restore_theme_labels(
         state.emit_job_changed(&app, &job_id);
     }
     state.emit_state(&app);
-    Ok(build_theme_table(&j_root))
+    Ok(build_theme_table(&j_root, &current_my_words(&state)))
 }
 
 #[tauri::command]
@@ -3110,9 +3104,10 @@ pub async fn export_job(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let dest = PathBuf::from(&dest_path);
+    let my_words = current_my_words(&state);
     let msg = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let _keep = guard;
-        export::save(&dir, format, &dest).map_err(|e| e.to_string())?;
+        export::save(&dir, format, &dest, &my_words).map_err(|e| e.to_string())?;
         Ok(format!("Saved {}", dest.display()))
     })
     .await
@@ -3135,9 +3130,10 @@ pub async fn export_highlights(
     let guard = state.try_reserve_job_op(&job_id, false)?;
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let dest = PathBuf::from(&dest_path);
+    let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let _keep = guard;
-        export::save_highlights(&dir, &dest).map_err(|e| e.to_string())?;
+        export::save_highlights(&dir, &dest, &my_words).map_err(|e| e.to_string())?;
         Ok(format!("Saved highlights to {}", dest.display()))
     })
     .await
@@ -3152,7 +3148,7 @@ pub fn get_job_text_preview(
 ) -> Result<String, String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
     let bytes = export::render(format, &review, &manifest).map_err(|e| e.to_string())?;
     String::from_utf8(bytes)
         .map_err(|_| "this format is binary and cannot be copied as text".into())
@@ -3166,7 +3162,7 @@ pub fn get_coded_quote(
 ) -> Result<String, String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
     export::coded_quote(&review, &manifest, highlight_index).map_err(|e| e.to_string())
 }
 
@@ -3179,7 +3175,7 @@ pub fn preview_prompt_pack(
 ) -> Result<String, String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
     export::prompt_pack(&review, &manifest, &highlight_indices, &redactions)
         .map_err(|e| e.to_string())
 }
@@ -3357,8 +3353,9 @@ pub async fn export_theme_table_docx(
     };
     check_theme_dest_outside_jobs(&j_root, &target)?;
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
+    let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
-        let loaded = load_all_jobs_with_data(&j_root);
+        let loaded = load_all_jobs_with_data(&j_root, &my_words);
         let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
         let table = build_theme_export_table(&interviews, &[], mode);
         let bytes = render_theme_docx(&table, None).map_err(|e| e.to_string())?;
@@ -3390,8 +3387,9 @@ pub async fn export_theme_table_csv(
     };
     check_theme_dest_outside_jobs(&j_root, &target)?;
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
+    let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
-        let loaded = load_all_jobs_with_data(&j_root);
+        let loaded = load_all_jobs_with_data(&j_root, &my_words);
         let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
         let table = build_theme_export_table(&interviews, &[], mode);
         let bytes = render_theme_csv(&table);
@@ -3429,8 +3427,9 @@ pub async fn export_defense_proof_pack(
     };
     check_theme_dest_outside_jobs(&j_root, &target)?;
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
+    let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
-        let loaded = load_all_jobs_with_data(&j_root);
+        let loaded = load_all_jobs_with_data(&j_root, &my_words);
         let mut audio_paths = BTreeMap::new();
         let mut interviews = Vec::with_capacity(loaded.len());
         for (_job_id, dir, has_audio, data) in loaded {
@@ -3782,7 +3781,7 @@ mod tests {
         }
 
         let start = std::time::Instant::now();
-        let table = build_theme_table(tmp.path());
+        let table = build_theme_table(tmp.path(), &[]);
         let elapsed = start.elapsed();
 
         assert_eq!(table.people.len(), 12);

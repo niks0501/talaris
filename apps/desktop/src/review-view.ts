@@ -113,6 +113,8 @@ export interface ReviewUiState {
   fixWordsEnabled?: boolean;
   fixTurnIndex?: number | null;
   fixDraftText?: string;
+  /** The turn whose quoted words are being picked to hide or show. */
+  hidingTurn?: number | null;
   selectedWordRange?: { first: number; last: number } | null;
   /** The student asked to go on into the hard-to-hear spots. */
   checkingSpots?: boolean;
@@ -646,10 +648,18 @@ function renderTurnTextContent(
         const covered = classes.filter((c) => c !== "is-unclear" && c !== "is-fixed").join(" ");
         return `<span class="${covered} rev-cover" ${where} style="width:${width}ch"><span class="sr-only">covered until heard</span></span>${added}`;
       }
+      const quote = turnHighlights.find((h) => w.index >= h.first && w.index <= h.last) ?? turnHighlights[0];
+      if (isHidingNames(ui, turn, turnHighlights) && (inQuote || w.hidden)) {
+        return `<button type="button" class="${classes.join(" ")}" data-action="toggle-hidden-word" ${where} data-highlight-index="${quote.index}" aria-pressed="${w.hidden}">${escapeHtml(w.text)}</button>${added}`;
+      }
       return `<span class="${classes.join(" ")}" ${where}>${escapeHtml(w.text)}</span>${added}`;
     })
     .filter(Boolean)
     .join(" ");
+}
+
+function isHidingNames(ui: ReviewUiState, turn: TurnDto, turnHighlights: HighlightDto[]): boolean {
+  return ui.hidingTurn === turn.index && ui.selectedTurnIndex === turn.index && turnHighlights.length > 0;
 }
 
 /** The six states of a passage, each with its own words, icon and colour. */
@@ -760,6 +770,16 @@ function renderMarginCard(
         ? `<p class="rev-note-text">${escapeHtml(hl.note)}</p>`
         : "";
 
+  const hiding = Boolean(hl) && isSelected && ui.hidingTurn === turn.index && ui.fixTurnIndex !== turn.index;
+  const hideHint = hiding
+    ? `<p class="rev-note-text" role="status">Press a word to hide it in saved files and clips. Press [name] to show it again.</p>`
+    : "";
+  // The practice interview is never saved, so it has nothing to hide from.
+  const hideBtn =
+    hl && isSelected && !ui.isPractice
+      ? `<button class="btn btn-sm btn-quiet" data-action="toggle-hiding" data-turn-index="${turn.index}" aria-pressed="${hiding}">${icon("lock")}<span>Hide a name</span></button>`
+      : "";
+
   const actionsHtml = hl
     ? `<div class="rev-margin-actions">
         ${isLocked ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>` : ""}
@@ -775,6 +795,8 @@ function renderMarginCard(
     ${whoPrompt}
     ${chipsHtml || suggestHtml || labelInputHtml ? `<div class="rev-card-chips">${chipsHtml}${suggestHtml}${labelInputHtml}</div>` : ""}
     ${noteHtml}
+    ${hideBtn ? `<div class="rev-margin-actions">${hideBtn}</div>` : ""}
+    ${hideHint}
     ${actionsHtml}
   </div>`;
 }
@@ -894,10 +916,12 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
                   <button class="btn btn-sm btn-quiet" data-action="cant-tell-selection" data-turn-index="${turn.index}">Can\u2019t tell</button>
                   <span class="rev-note-text">Enter saves and replays. Ctrl+Space plays.</span>
                 </div>`
-              : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words"${
+              : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words" ${
                   // Buttons cannot stand inside a button.
-                  pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`
-                } data-action="select-turn" data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
+                  isHidingNames(ui, turn, turnHighlights)
+                    ? `role="group" aria-label="Words to hide"`
+                    : `data-action="select-turn"${pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`}`
+                } data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
 
             const fixDiffHtml = turnFixes
               // The line beneath a fix would spell a covered word out.

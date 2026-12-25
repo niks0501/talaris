@@ -174,7 +174,7 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
     let out = tempfile::tempdir().unwrap();
     for format in ExportFormat::ALL {
         let dest = out.path().join(format!("export.{}", format.extension()));
-        export::save(dir.path(), format, &dest).unwrap();
+        export::save(dir.path(), format, &dest, &[]).unwrap();
         assert_eq!(
             Manifest::load(dir.path()).unwrap().last_export_format,
             Some(format)
@@ -193,7 +193,7 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         "{vtt}"
     );
     let highlights = out.path().join("highlights.md");
-    export::save_highlights(dir.path(), &highlights).unwrap();
+    export::save_highlights(dir.path(), &highlights, &[]).unwrap();
     assert_eq!(
         fs::read_to_string(&highlights).unwrap(),
         "# Checked highlights: Interview 04\n\n> call1\n>\n> — P03 · 0:05–0:05 · Interview 04\n"
@@ -209,8 +209,8 @@ fn markdown_is_not_written_into_a_sync_folder() {
     let synced = out.path().join("OneDrive - Uni").join("notes");
     fs::create_dir_all(&synced).unwrap();
     let dest = synced.join("notes.md");
-    assert!(export::save(dir.path(), ExportFormat::Markdown, &dest).is_err());
-    assert!(export::save_highlights(dir.path(), &dest).is_err());
+    assert!(export::save(dir.path(), ExportFormat::Markdown, &dest, &[]).is_err());
+    assert!(export::save_highlights(dir.path(), &dest, &[]).is_err());
     assert!(!dest.exists());
 }
 
@@ -536,8 +536,8 @@ fn no_export_is_written_into_a_job_folder() {
         "sub/new.txt",
     ] {
         let dest = dir.path().join(name);
-        assert!(export::save(dir.path(), ExportFormat::Txt, &dest).is_err());
-        assert!(export::save_highlights(dir.path(), &dest).is_err());
+        assert!(export::save(dir.path(), ExportFormat::Txt, &dest, &[]).is_err());
+        assert!(export::save_highlights(dir.path(), &dest, &[]).is_err());
     }
     assert_eq!(fs::read(dir.path().join(AUDIO_FILE)).unwrap(), audio);
     assert_eq!(fs::read(dir.path().join(RAW_FILE)).unwrap(), raw);

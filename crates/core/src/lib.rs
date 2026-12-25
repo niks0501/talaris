@@ -15,6 +15,7 @@ pub mod manifest;
 pub mod marks;
 pub mod models;
 pub mod my_words;
+mod names;
 pub mod playback;
 pub mod recording;
 pub mod second_listen;

@@ -163,8 +163,8 @@ pub fn build_theme_export_table(
                 .display_name
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or(&data.manifest.interview_id)
-                .to_string();
+                .unwrap_or(&data.manifest.interview_id);
+            let interview_name = data.review.mask_names(interview_name);
             let first_words = first_words_for_quote(&data.review, hl.first, hl.last);
             // Every hidden word the clip holds, whichever quote carries its mask.
             let from = q.start_ms.saturating_sub(CLIP_PAD_MS);
@@ -194,7 +194,7 @@ pub fn build_theme_export_table(
                 speaker_code: code,
                 text: display_text,
                 first_words,
-                note: q.note,
+                note: data.review.mask_names(&q.note),
                 start_ms: q.start_ms,
                 end_ms: q.end_ms,
                 hidden_spans_ms,
@@ -203,7 +203,10 @@ pub fn build_theme_export_table(
         }
         rows.push(ThemeExportRow {
             key: row.key,
-            name: row.name,
+            // A theme spans interviews, so it is masked by the names any of them hides.
+            name: interviews
+                .iter()
+                .fold(row.name, |name, d| d.review.mask_names(&name)),
             people_count: row.people_count,
             quotes,
         });
