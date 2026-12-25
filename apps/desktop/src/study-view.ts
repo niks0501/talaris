@@ -123,7 +123,8 @@ export function renderStudyPreview(
     : ui.shown
       ? `<button class="btn btn-primary" data-action="study-copy">${icon("copy")}<span>${times ? "Copy times" : "Copy study cues"}</span></button>`
       : "";
-  const ready = ui.textReady
+  // Review may reload the interview before it hears that the text arrived.
+  const ready = ui.textReady || (times && detail.has_raw_transcript)
     ? `<div class="rev-state-card" role="status">
         <p>The transcript is ready.</p>
         <div class="rev-state-actions"><button class="btn" data-action="study-open-transcript">Open transcript</button></div>

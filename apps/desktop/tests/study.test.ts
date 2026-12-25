@@ -133,6 +133,17 @@ test("an outdated preview offers refresh and no copy", () => {
   assert.match(current, /Other apps can read the clipboard/);
 });
 
+// Approved plan: when the text arrives the times stay and the transcript is
+// offered. Review may already hold the new text when it hears of it.
+test("a times preview offers the transcript once the interview has one", () => {
+  const times: StudyUiState = { ...ui, mode: "times", shown: study.times_text };
+  const offer = /data-action="study-open-transcript"/;
+
+  assert.match(renderStudyPreview(times, study, detail(true), []), offer);
+  const waiting = { ...detail(false), has_raw_transcript: false, turns: [] };
+  assert.doesNotMatch(renderStudyPreview(times, study, waiting, []), offer);
+});
+
 test("an empty preview has nothing to copy", () => {
   const html = renderStudyPreview({ ...ui, mode: "preview" }, study, detail(true), []);
 
