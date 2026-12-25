@@ -1,7 +1,8 @@
 //! The one door an AI app's reader comes through: a Windows named pipe that only
 //! this sign-in session can open and no other computer can reach.
 //!
-//! One request line in, one reply line out, then the pipe closes.
+//! A connection takes two lines and answers each: the reader first has Talaris
+//! prove it knows the share, then asks on that same connection.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -114,16 +115,20 @@ fn instance(
 fn serve_one(pipe: Instance, answer: &dyn Fn(&str) -> String) {
     let handle = pipe.0;
     // The File owns the handle from here and closes it.
-    let mut file = unsafe { File::from_raw_handle(handle.0) };
-    let mut line = String::new();
-    let read = BufReader::new((&file).take(MAX_REQUEST)).read_line(&mut line);
-    if read.is_ok() && line.ends_with('\n') {
+    let file = unsafe { File::from_raw_handle(handle.0) };
+    let mut lines = BufReader::new((&file).take(MAX_REQUEST));
+    for _ in 0..2 {
+        let mut line = String::new();
+        if lines.read_line(&mut line).is_err() || !line.ends_with('\n') {
+            break;
+        }
         let mut reply = answer(line.trim_end());
         reply.push('\n');
-        if file.write_all(reply.as_bytes()).is_ok() {
-            // So the reply is read before the disconnect drops it.
-            let _ = unsafe { FlushFileBuffers(handle) };
+        if (&file).write_all(reply.as_bytes()).is_err() {
+            break;
         }
+        // So the reply is read before the disconnect drops it.
+        let _ = unsafe { FlushFileBuffers(handle) };
     }
     let _ = unsafe { DisconnectNamedPipe(handle) };
 }

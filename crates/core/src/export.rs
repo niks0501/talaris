@@ -74,7 +74,7 @@ fn subtitle_time(ms: u64, separator: char) -> String {
 /// What each speaker label is called outside the app: its participant code, or
 /// an anonymous number in order of first speaking. A label may be a real name,
 /// so it is never written out.
-fn speaker_names(review: &Review, manifest: &Manifest) -> BTreeMap<String, String> {
+pub(crate) fn speaker_names(review: &Review, manifest: &Manifest) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for label in review.words.iter().filter_map(|w| w.speaker.as_ref()) {
         let number = names.len() + 1;

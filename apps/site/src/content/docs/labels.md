@@ -19,7 +19,7 @@ lead: "Say what a quote is about, and keep names out of what you share."
 
 Saved files, your theme table and text shared with an AI app show <b class="app">[name]</b>. Proof clips are silent there. Press <b class="app">[name]</b> to show the word again.
 
-Each place is hidden on its own, so hide the name in every line that says it. If you take the quote back, its names are no longer hidden. <b class="app">Copy interview to a folder</b> makes a full copy, hidden words included.
+Each place is hidden on its own, so hide the name in every line that says it. If you take the quote back, its names are no longer hidden. <b class="app">Copy interview to a folder</b> copies the sound and text, hidden words included. It leaves out your Ask AI history, which stays on this PC.
 
 > [!warn] Talaris does not find names by itself. Read every saved file and proof clip for names, places and jobs before you share it.
 

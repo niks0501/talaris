@@ -507,6 +507,7 @@ fn main() {
             ask_ai::ask_paste,
             ask_ai::ask_found,
             ask_ai::ask_add_to_claude,
+            ask_ai::ask_reader_added,
             ask_ai::ask_get_claude,
             commands::copy_privately,
             study::get_study,

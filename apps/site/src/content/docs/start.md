@@ -15,7 +15,7 @@ lead: "Talaris records an interview, turns it into text on your own PC, and help
 4. Hear each quote to the end, then lock it with a label.
 5. Your locked quotes fill a table of themes you can save for Word.
 
-> Everything happens on your PC. After the download, Talaris works with no internet.
+> Talaris does its own work on your PC, with no internet after the download. Only [Ask AI](../ai-chat/) needs the internet, and it sends text out only when you ask.
 
 ## Three words you will meet
 

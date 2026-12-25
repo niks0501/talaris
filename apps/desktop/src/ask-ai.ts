@@ -22,15 +22,20 @@ export interface AskState {
   jobId: string | null;
   screen: AskScreen;
   app: AskAppKind;
+  /** For the share being made only; it labels nothing on the recording. */
+  kind: "interview" | "lecture";
   question: AskQuestion;
   own: string;
   scope: AskScope;
-  picked: Set<number>;
+  /** Ticked turns as "start-end", so an edit drops a tick rather than moving it. */
+  picked: Set<string>;
   hidden: string[];
   share: AskShareDto | null;
   shareError: string;
+  /** `share` is being built again, so what is on screen may not be what would leave. */
+  stale: boolean;
   readToEnd: boolean;
-  /** Ticked for this interview, asked again after Talaris closes. */
+  /** Ticked permissions, one per interview and kind, asked again after Talaris closes. */
   consented: Set<string>;
   /** Ticked for each AI app, asked again after Talaris closes. */
   trainingOff: Set<AskAppKind>;
@@ -48,6 +53,7 @@ export function createAskState(): AskState {
     jobId: null,
     screen: "apps",
     app: "claude",
+    kind: "interview",
     question: "missed",
     own: "",
     scope: "whole",
@@ -55,6 +61,7 @@ export function createAskState(): AskState {
     hidden: [],
     share: null,
     shareError: "",
+    stale: false,
     readToEnd: false,
     consented: new Set(),
     trainingOff: new Set(),
@@ -75,6 +82,11 @@ export function forInterview(ask: AskState, jobId: string): void {
   Object.assign(ask, createAskState(), { consented, trainingOff, jobId });
 }
 
+/** A participant's yes never stands for a teacher's, so each kind has its own tick. */
+export function consentKey(ask: AskState, kind = ask.kind): string {
+  return `${kind}:${ask.jobId ?? ""}`;
+}
+
 /** The smallest text each question needs. */
 export function chooseQuestion(ask: AskState, question: AskQuestion): void {
   ask.question = question;
@@ -86,7 +98,7 @@ export function askRequest(ask: AskState): AskShareRequest {
     question: ask.question,
     own_question: ask.own,
     scope: ask.scope,
-    picked_turns: [...ask.picked].sort((a, b) => a - b),
+    picked: [...ask.picked].map((turn) => turn.split("-").map(Number) as [number, number]),
     hidden: ask.hidden,
   };
 }
@@ -94,12 +106,15 @@ export function askRequest(ask: AskState): AskShareRequest {
 /** What still keeps the button off, first thing first; nothing when it is on. */
 export function askNeeds(ask: AskState): { id: string; words: string } | null {
   if (ask.question === "own" && !ask.own.trim()) return { id: "ask-own", words: "Write your question" };
-  if (!ask.share) {
+  if (!ask.share || ask.stale) {
     const words = ask.shareError || "Preparing the text";
-    return { id: ask.scope === "picked" ? "ask-scope" : "ask-text", words };
+    return { id: ask.scope === "picked" && !ask.share ? "ask-pick" : "ask-text", words };
   }
   if (ask.scope === "whole" && !ask.readToEnd) return { id: "ask-text", words: "Read the text to its end" };
-  if (!ask.consented.has(ask.jobId ?? "")) return { id: "ask-consent", words: "Tick what this person agreed to" };
+  if (!ask.consented.has(consentKey(ask))) {
+    const words = ask.kind === "lecture" ? "Tick that this is allowed" : "Tick what this person agreed to";
+    return { id: "ask-consent", words };
+  }
   if (!ask.trainingOff.has(ask.app)) return { id: "ask-training", words: "Tick the training setting" };
   return null;
 }
@@ -126,7 +141,7 @@ function sharingHere(ask: AskState): boolean {
 function head(title: string, back: boolean): string {
   return `<div class="rev-side-head">
     ${back ? `<button class="round round-sm" data-action="ask-back" aria-label="Back" title="Back">${icon("chevron-left")}</button>` : ""}
-    <h2 class="grow">${escapeHtml(title)}</h2>
+    <h2 class="grow" tabindex="-1">${escapeHtml(title)}</h2>
     <button class="round round-sm" data-action="toggle-ai" aria-label="Close" title="Close">${icon("x")}</button>
   </div>`;
 }
@@ -227,7 +242,7 @@ function setupScreen(ask: AskState): string {
       ? [["Choose Install in Claude", "It adds a small reader named Talaris."], ["Come back here", "You do this once."]]
       : [
           ["In Claude, open Settings", "Then Extensions, then Advanced settings."],
-          ["Choose Install Extension", "Pick Talaris.mcpb. The folder it is in is now open."],
+          ["Choose Install Extension", `Pick ${reader.name}. The folder it is in is now open.`],
           ["Come back here", "You do this once."],
         ];
   const where = reader ? `<p class="my-words-quiet ask-path">${escapeHtml(reader.path)}</p>` : "";
@@ -283,6 +298,16 @@ function shareScreen(ask: AskState): string {
       ? pluralize(ask.share.passages, "locked quote")
       : pluralize(ask.share.passages, "passage")
     : "Nothing yet";
+  const kinds = (["interview", "lecture"] as const)
+    .map(
+      (kind) =>
+        `<button type="button" class="seg-btn${ask.kind === kind ? " seg-active" : ""}" data-action="ask-kind" id="ask-kind-${kind}" data-kind="${kind}" aria-pressed="${ask.kind === kind}">${kind === "lecture" ? "Lecture" : "Interview"}</button>`,
+    )
+    .join("");
+  const [allowed, allows] =
+    ask.kind === "lecture"
+      ? ["My teacher or school allows this", "An AI service may read this lecture."]
+      : ["This person agreed in writing", "An AI service may read their words."];
   const need = askNeeds(ask);
   const footer = need
     ? `<button type="button" class="btn-link" data-action="ask-fix-need" data-target="${need.id}">${escapeHtml(need.words)}</button>`
@@ -290,6 +315,8 @@ function shareScreen(ask: AskState): string {
   return `${head(claude ? "Ask Claude" : "Copy for another AI", true)}
   <div class="rev-side-body">
     ${problem(ask)}
+    <p class="section-label">This recording is</p>
+    <div class="mode-toggle" role="group" aria-label="This recording is">${kinds}</div>
     <p class="section-label" id="ask-q-label">Question</p>
     <div class="plate plate-stack" role="radiogroup" aria-labelledby="ask-q-label">${questions}</div>
     ${own}
@@ -300,10 +327,10 @@ function shareScreen(ask: AskState): string {
     <div class="plate plate-stack"><div class="tags">${tags}<input id="ask-hide" type="text" data-ask="hide" placeholder="Add a name" aria-label="Add a word to hide" /></div></div>
     <p class="section-label" id="ask-text-label">Exactly what leaves this PC</p>
     <div class="plate plate-stack"><div class="preview ask-text" id="ask-text" tabindex="0" role="region" aria-labelledby="ask-text-label">${escapeHtml(ask.share?.text ?? ask.shareError)}</div></div>
-    <p class="my-words-quiet">${passages}. Never the sound, the interview’s name or your notes.</p>
+    <p class="my-words-quiet">${claude ? "The first paragraph is typed into Claude; Claude reads the rest. " : ""}${passages}. Never the sound, the interview’s name or your notes.</p>
     <div class="plate plate-stack">
-      <label class="row"><input type="checkbox" id="ask-consent" data-ask="consent"${ask.consented.has(ask.jobId ?? "") ? " checked" : ""} />
-        <span class="grow"><span class="row-title">This person agreed in writing</span><span class="row-sub">An AI service may read their words.</span></span></label>
+      <label class="row"><input type="checkbox" id="ask-consent" data-ask="consent"${ask.consented.has(consentKey(ask)) ? " checked" : ""} />
+        <span class="grow"><span class="row-title">${allowed}</span><span class="row-sub">${allows}</span></span></label>
       <label class="row"><input type="checkbox" id="ask-training" data-ask="training"${ask.trainingOff.has(ask.app) ? " checked" : ""} />
         <span class="grow"><span class="row-title">I turned off training</span><span class="row-sub">In ${claude ? "Claude’s" : "that AI’s"} own settings. Talaris cannot check it.</span></span></label>
     </div>
@@ -398,7 +425,11 @@ function recordScreen(ask: AskState): string {
     .map((s) => {
       const shown = ask.shownTexts.has(s.id);
       const hidden = s.hidden ? `, ${pluralize(s.hidden, "part")} hidden` : "";
-      const unread = s.read ? "" : " Not read yet.";
+      const unread = s.read
+        ? ""
+        : s.app === "Claude"
+          ? " The interview has not been read."
+          : " No answer brought back yet.";
       return `<div class="plate plate-stack ask-entry">
         <p class="row-title">${escapeHtml(s.app)}</p>
         <p class="row-sub">${sharedAt(s.at_unix_ms)}. ${pluralize(s.passages, "passage")}${hidden}. No sound.${unread}</p>

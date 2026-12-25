@@ -4415,6 +4415,12 @@ input[type="radio"]:checked {
   box-shadow: none;
 }
 
+/* A finding is read whole, long words and all. */
+.ask-finding .row-title {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
 .ask-sheet .row {
   justify-content: flex-start;
   gap: var(--space-gap);

@@ -27,10 +27,20 @@ function controller(ask: AskState, words: () => string) {
     detail: () => detail,
     myWords: words,
     render: () => {},
+    focusStep: () => {},
     toast: () => {},
     openPassage: () => {},
   });
 }
+
+/** A tick made or taken off on the sheet. */
+function tick(ask: AskState, what: string, checked: boolean): Promise<void> {
+  const input = { dataset: { ask: what }, checked } as unknown as HTMLInputElement;
+  return controller(ask, () => "[]").change(input);
+}
+
+const press = (ask: AskState, action: string, data: Record<string, string> = {}) =>
+  controller(ask, () => "[]").action(action, { dataset: data } as unknown as HTMLElement);
 
 const settled = () => new Promise((done) => setImmediate(done));
 
@@ -44,7 +54,7 @@ function sharing(): AskState {
 /** The send button as the sheet draws it. */
 const button = (ask: AskState) => renderAskSheet(ask, detail).match(/data-action="ask-go"( disabled)?>/)![1] ?? "";
 
-test("the button stays off until the text is there, read to its end and both ticks are given", () => {
+test("the button stays off until the text is there, read to its end and both ticks are given", async () => {
   // Intent: TALA-62, the button stays off until the text matches, the written
   // yes and the training tick are given, and a whole interview is read.
   const ask = sharing();
@@ -54,7 +64,7 @@ test("the button stays off until the text is there, read to its end and both tic
   assert.equal(askNeeds(ask)?.words, "Read the text to its end");
   ask.readToEnd = true;
   assert.equal(askNeeds(ask)?.words, "Tick what this person agreed to");
-  ask.consented.add("library");
+  await tick(ask, "consent", true);
   assert.equal(askNeeds(ask)?.words, "Tick the training setting");
   assert.equal(button(ask), " disabled");
   ask.trainingOff.add("claude");
@@ -63,9 +73,105 @@ test("the button stays off until the text is there, read to its end and both tic
   assert.equal(button(ask), " disabled");
 });
 
+test("a lecture needs its own permission tick, which keeping it on this PC takes back", async () => {
+  // Intent: TALA-63, a student can choose Lecture for one share, with the tick
+  // "My teacher or school allows this".
+  const ask = sharing();
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  await tick(ask, "consent", true);
+  assert.equal(button(ask), "");
+
+  await press(ask, "ask-kind", { kind: "lecture" });
+  assert.equal(button(ask), " disabled", "a participant's yes is not a teacher's");
+  assert.match(renderAskSheet(ask, detail), /My teacher or school allows this/);
+  await tick(ask, "consent", true);
+  assert.equal(button(ask), "");
+
+  api.askKeep = async () => status();
+  await tick(ask, "keep", true);
+  assert.equal(button(ask), " disabled");
+  await press(ask, "ask-kind", { kind: "interview" });
+  assert.equal(button(ask), " disabled");
+});
+
+test("the button is off while the text is being built again", async () => {
+  // Intent: TALA-62, the button stays off until the text matches.
+  const ask = sharing();
+  api.askPreview = async () => share;
+  const asking = controller(ask, () => "[]");
+  await asking.preview();
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  await tick(ask, "consent", true);
+  assert.equal(button(ask), "");
+
+  api.askPreview = () => new Promise<AskShareDto>(() => {});
+  void asking.preview();
+  assert.equal(button(ask), " disabled");
+});
+
+test("hiding one more word stops a share that is already on", async () => {
+  // Intent: TALA-62, the student hides words and they do not leave this PC;
+  // a share made before the word was hidden still holds it.
+  const ask = sharing();
+  const active = { app: "Claude", record_id: "one", ends_unix_ms: 1, job_id: "library" };
+  ask.status = status({ active });
+  api.askPreview = async () => share;
+  const stopped: string[] = [];
+  api.askStop = async (job) => {
+    stopped.push(job);
+    return status();
+  };
+  const input = { value: " Ate Liza " } as HTMLInputElement;
+  await controller(ask, () => "[]").hide(input);
+  assert.deepEqual(stopped, ["library"]);
+  assert.deepEqual(ask.hidden, ["Ate Liza"]);
+});
+
+test("a missing Claude or no internet says so and keeps every choice", async () => {
+  // Intent: TALA-62, a missing app, no internet or a used-up plan keeps the
+  // question, the hidden words and the ticks for another try.
+  const ask = sharing();
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  ask.hidden = ["Ate Liza"];
+  await tick(ask, "consent", true);
+  api.askPreview = async () => share;
+  for (const [failure, says] of [["no_app", "Claude is not on this PC"], ["offline", "There is no internet"]]) {
+    api.askStart = async () => Promise.reject(failure);
+    await press(ask, "ask-go");
+    await settled();
+    assert.ok(renderAskSheet(ask, detail).includes(says), failure);
+    assert.deepEqual(ask.hidden, ["Ate Liza"]);
+    assert.equal(ask.question, "missed");
+    assert.equal(button(ask), "");
+  }
+});
+
+test("a sheet drawn for one interview does nothing while another is shown", async () => {
+  // Intent: TALA-62, only the interview the student is looking at is shared.
+  const ask = sharing();
+  forInterview(ask, "market");
+  ask.screen = "share";
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("claude");
+  await tick(ask, "consent", true);
+  const sent: string[] = [];
+  api.askStart = async (job) => {
+    sent.push(job);
+    return status();
+  };
+  await press(ask, "ask-go");
+  assert.deepEqual(sent, []);
+});
+
 test("hiding a name in My words rebuilds the text on screen, though the interview did not change", async () => {
-  // Intent: the TALA-46 review's fault, not to be carried into Ask AI: a
-  // settings-only lock change must never leave the old text to be sent.
+  // Intent: hiding a name in My words changes settings only, and the text on
+  // screen must not stay as it was and then be sent.
   const ask = sharing();
   let words = "[]";
   let text = TEXT;
@@ -85,7 +191,7 @@ test("hiding a name in My words rebuilds the text on screen, though the intervie
 });
 
 test("a share ended by a newly hidden name leaves the waiting screen and says why", async () => {
-  // Intent: the same fault for a share already on: Rust ends it, and the
+  // Intent: the same for a share already on: Rust ends it, and the
   // student is told instead of waiting on an app that can read nothing.
   const ask = sharing();
   ask.screen = "wait";

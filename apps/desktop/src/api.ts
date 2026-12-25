@@ -256,8 +256,8 @@ export const api = {
   copyStudyText: (jobId: string, which: "times" | "cues", shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
   askStatus: (jobId: string) => invoke<AskStatusDto>("ask_status", { jobId }),
-  askPreview: (jobId: string, request: AskShareRequest) =>
-    invoke<AskShareDto>("ask_preview", { jobId, request }),
+  askPreview: (jobId: string, app: AskAppKind, request: AskShareRequest) =>
+    invoke<AskShareDto>("ask_preview", { jobId, app, request }),
   askStart: (
     jobId: string,
     app: AskAppKind,
@@ -266,11 +266,12 @@ export const api = {
     agreed: { consent: boolean; training_off: boolean; read_to_end: boolean },
   ) => invoke<AskStatusDto>("ask_start", { jobId, app, request, shown, agreed }),
   askStop: (jobId: string) => invoke<AskStatusDto>("ask_stop", { jobId }),
-  askReopen: () => invoke<void>("ask_reopen"),
+  askReopen: (jobId: string) => invoke<void>("ask_reopen", { jobId }),
   askKeep: (jobId: string, keep: boolean) => invoke<AskStatusDto>("ask_keep", { jobId, keep }),
   askPaste: (jobId: string, answer: string) => invoke<AskStatusDto>("ask_paste", { jobId, answer }),
-  askFound: (jobId: string, first: number, last: number) =>
-    invoke<AskStatusDto>("ask_found", { jobId, first, last }),
+  askFound: (jobId: string, finding: number, quote: number) =>
+    invoke<AskStatusDto>("ask_found", { jobId, finding, quote }),
+  askReaderAdded: () => invoke<void>("ask_reader_added"),
   askAddToClaude: () => invoke<AskReaderDto>("ask_add_to_claude"),
   askGetClaude: () => invoke<void>("ask_get_claude"),
   onOpenAsk: (handler: (jobId: string) => void): Promise<UnlistenFn> =>

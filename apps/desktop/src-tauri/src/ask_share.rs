@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use talaris_core::ask::{Answer, AskRecord, Finding, Hiding, bounded_findings};
+use talaris_core::ask::{
+    Answer, AskRecord, Finding, Hiding, ShareRecord, bounded_findings, peer_proof, share_tag,
+};
 
 pub const SHARE_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -21,8 +23,12 @@ pub fn unix_ms() -> u64 {
 pub struct Active {
     pub job_id: String,
     pub job_dir: PathBuf,
+    /// Also the share's code, which only Talaris and the prepared prompt hold.
     pub record_id: String,
     pub app: String,
+    /// The words typed into the app for the person to send.
+    pub prompt: String,
+    /// What the reader is given.
     pub text: String,
     pub hidden: Vec<String>,
     /// What was hidden when the text was built.
@@ -35,20 +41,20 @@ impl Active {
     pub fn new(
         job_id: &str,
         job_dir: &Path,
-        record_id: &str,
-        app: &str,
+        record: &ShareRecord,
+        prompt: &str,
         text: &str,
-        hidden: &[String],
         hiding: Hiding,
     ) -> Self {
         Self {
             hiding,
             job_id: job_id.into(),
             job_dir: job_dir.into(),
-            record_id: record_id.into(),
-            app: app.into(),
+            record_id: record.id.clone(),
+            app: record.app.clone(),
+            prompt: prompt.into(),
             text: text.into(),
-            hidden: hidden.to_vec(),
+            hidden: record.terms.clone(),
             started: Instant::now(),
             ends_unix_ms: unix_ms() + SHARE_LASTS.as_millis() as u64,
         }
@@ -63,8 +69,17 @@ impl Active {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
-    Read,
-    Save { findings: Vec<Finding> },
+    /// Sent before anything else: show that this is the Talaris that made the share.
+    Hello {
+        nonce: String,
+    },
+    Read {
+        share: String,
+    },
+    Save {
+        share: String,
+        findings: Vec<Finding>,
+    },
 }
 
 #[derive(Serialize)]
@@ -73,15 +88,26 @@ struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<&'static str>,
+    proof: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 impl Reply {
-    fn refused(message: &'static str) -> Self {
+    fn ok() -> Self {
+        Self {
+            ok: true,
+            text: None,
+            proof: None,
+            message: None,
+        }
+    }
+
+    fn refused(message: impl Into<String>) -> Self {
         Self {
             ok: false,
-            text: None,
-            message: Some(message),
+            message: Some(message.into()),
+            ..Self::ok()
         }
     }
 }
@@ -94,6 +120,8 @@ type HidingNow = Box<dyn Fn(&Path) -> Option<Hiding> + Send + Sync>;
 pub struct ShareHub {
     active: Mutex<Option<Active>>,
     listening: Mutex<bool>,
+    /// The code the next share will take, so the sheet can show it beforehand.
+    next: Mutex<Option<String>>,
     /// Told the interview whose record the reader changed.
     changed: OnceLock<Changed>,
     /// What is hidden in an interview now, My words included.
@@ -128,7 +156,20 @@ impl ShareHub {
         Ok(())
     }
 
+    /// The same code until a share takes it.
+    pub fn next_code(&self) -> Result<String, String> {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        if next.is_none() {
+            *next = Some(new_code()?);
+        }
+        Ok(next.clone().unwrap_or_default())
+    }
+
     pub fn start(&self, active: Active) {
+        self.next
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_if(|code| *code == active.record_id);
         *self.lock() = Some(active);
     }
 
@@ -162,7 +203,8 @@ impl ShareHub {
         let Ok(request) = serde_json::from_str::<Request>(line) else {
             return (Reply::refused("Talaris did not understand that."), None);
         };
-        // Held to the end, so a read cannot finish after Stop sharing returned.
+        // Held until the reply is decided: a request that comes after Stop
+        // sharing returned gets nothing. One decided before may still be on its way.
         let mut slot = self.lock();
         slot.take_if(|a| {
             a.over()
@@ -174,28 +216,46 @@ impl ShareHub {
             return (Reply::refused(NOTHING), None);
         };
         let job_id = active.job_id.clone();
+        let tag = share_tag(&active.record_id);
         match request {
-            Request::Read => {
+            Request::Hello { nonce } => {
+                let proof = Some(peer_proof(&active.record_id, &nonce));
+                (
+                    Reply {
+                        proof,
+                        ..Reply::ok()
+                    },
+                    None,
+                )
+            }
+            Request::Read { share } | Request::Save { share, .. } if share != tag => {
+                (Reply::refused(NOTHING), None)
+            }
+            Request::Read { .. } => {
                 // Recorded before the text goes: a read the record missed
                 // would be a share the student cannot see.
+                let mut found = false;
                 let recorded = AskRecord::update(&active.job_dir, |record| {
                     if let Some(share) = record.shares.iter_mut().find(|s| s.id == active.record_id)
                     {
                         share.read = true;
+                        found = true;
                     }
                 });
-                if recorded.is_err() {
+                if recorded.is_err() || !found {
                     return (Reply::refused(NOTHING), None);
                 }
                 let reply = Reply {
-                    ok: true,
                     text: Some(active.text.clone()),
-                    message: None,
+                    ..Reply::ok()
                 };
                 (reply, Some(job_id))
             }
-            Request::Save { findings } => {
-                let findings = bounded_findings(findings);
+            Request::Save { findings, .. } => {
+                let findings = match bounded_findings(findings) {
+                    Ok(findings) => findings,
+                    Err(e) => return (Reply::refused(e.to_string()), None),
+                };
                 if findings.is_empty() {
                     return (Reply::refused("There are no findings to save."), None);
                 }
@@ -205,20 +265,33 @@ impl ShareHub {
                         at_unix_ms: unix_ms(),
                         findings,
                         hidden: active.hidden.clone(),
+                        share_id: Some(active.record_id.clone()),
                     });
                 });
                 if saved.is_err() {
                     return (Reply::refused("Talaris could not save the findings."), None);
                 }
                 let reply = Reply {
-                    ok: true,
-                    text: None,
-                    message: Some("Saved. Talaris checks each quote on this PC."),
+                    message: Some("Saved. Talaris checks each quote on this PC.".into()),
+                    ..Reply::ok()
                 };
                 (reply, Some(job_id))
             }
         }
     }
+}
+
+/// Sixteen hex digits from Windows' own random numbers.
+fn new_code() -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    };
+
+    let mut bytes = [0u8; 8];
+    unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
+        .ok()
+        .map_err(|e| e.to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]
@@ -252,47 +325,111 @@ mod tests {
         .unwrap();
     }
 
+    /// The shipped extension under Node, as Claude runs it.
+    struct Reader {
+        child: std::process::Child,
+        input: std::process::ChildStdin,
+        output: BufReader<std::process::ChildStdout>,
+    }
+
+    impl Reader {
+        fn start(pipe: &str) -> Self {
+            let mut child = Command::new("node")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../claude-extension/server/index.js"
+                ))
+                .env("TALARIS_PIPE", pipe)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let input = child.stdin.take().unwrap();
+            let output = BufReader::new(child.stdout.take().unwrap());
+            Self {
+                child,
+                input,
+                output,
+            }
+        }
+
+        fn ask(&mut self, method: &str, params: Value) -> Value {
+            let message = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            writeln!(self.input, "{message}").unwrap();
+            let mut line = String::new();
+            self.output.read_line(&mut line).unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
+        }
+
+        fn call(&mut self, name: &str, arguments: Value) -> String {
+            let result = self.ask("tools/call", json!({"name": name, "arguments": arguments}));
+            result["content"][0]["text"].as_str().unwrap().to_string()
+        }
+
+        fn read(&mut self, code: &str) -> String {
+            self.call("read_share", json!({"share": code}))
+        }
+
+        fn save(&mut self, code: &str) -> String {
+            let findings = json!([{"finding": "Home is loud.", "quotes": ["It is quiet."]}]);
+            self.call(
+                "save_findings",
+                json!({"share": code, "findings": findings}),
+            )
+        }
+
+        fn finish(mut self) {
+            drop(self.input);
+            assert!(self.child.wait().unwrap().success());
+        }
+    }
+
+    fn test_pipe(of: &str) -> String {
+        format!(
+            r"\\.\pipe\talaris-test-{of}-{}-{}",
+            std::process::id(),
+            unix_ms()
+        )
+    }
+
+    fn active(job_dir: &Path, hiding: Hiding) -> Active {
+        let record = ShareRecord {
+            id: "one".into(),
+            app: "Claude".into(),
+            at_unix_ms: unix_ms(),
+            scope: Scope::Whole,
+            passages: 0,
+            hidden: 0,
+            text: TEXT.into(),
+            terms: Vec::new(),
+            read: false,
+        };
+        Active::new(
+            "job",
+            job_dir,
+            &record,
+            "Use Talaris to read share one.",
+            TEXT,
+            hiding,
+        )
+    }
+
     /// Intent: TALA-62, Claude reads the share through the extension's two
     /// tools and nothing else, gets exactly the shown text, and after stop, the
     /// time limit or deleting the interview the next read answers "Nothing is
-    /// shared". The extension runs under Node here as Claude runs it.
+    /// shared". An old chat's code reaches no later share.
     #[test]
-    fn the_claude_extension_reads_and_saves_only_while_a_share_is_on() {
+    fn the_claude_extension_reads_and_saves_only_the_share_it_was_given() {
         let dir = tempfile::tempdir().unwrap();
         share(dir.path());
         let hub = Arc::new(ShareHub::default());
-        let name = format!(
-            r"\\.\pipe\talaris-test-{}-{}",
-            std::process::id(),
-            unix_ms()
-        );
+        let name = test_pipe("share");
         hub.listen(&name).unwrap();
         // Someone else's pipe is never joined.
         assert!(Arc::new(ShareHub::default()).listen(&name).is_err());
 
-        let mut node = Command::new("node")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../claude-extension/server/index.js"
-            ))
-            .env("TALARIS_PIPE", &name)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut input = node.stdin.take().unwrap();
-        let mut output = BufReader::new(node.stdout.take().unwrap());
-        let mut ask = |method: &str, params: Value| -> Value {
-            let message = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-            writeln!(input, "{message}").unwrap();
-            let mut line = String::new();
-            output.read_line(&mut line).unwrap();
-            serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
-        };
-        let read = json!({"name": "read_share", "arguments": {}});
-        let said = |result: &Value| result["content"][0]["text"].as_str().unwrap().to_string();
-
-        let tools = ask("tools/list", json!({}));
+        let mut claude = Reader::start(&name);
+        let tools = claude.ask("tools/list", json!({}));
         let names: Vec<&str> = tools["tools"]
             .as_array()
             .unwrap()
@@ -301,54 +438,86 @@ mod tests {
             .collect();
         assert_eq!(names, ["read_share", "save_findings"]);
 
-        assert_eq!(said(&ask("tools/call", read.clone())), "Nothing is shared.");
+        assert_eq!(claude.read("one"), "Nothing is shared.");
 
-        let active = Active::new(
-            "job",
-            dir.path(),
-            "one",
-            "Claude",
-            TEXT,
-            &[],
-            Hiding::default(),
-        );
-        hub.start(active.clone());
-        assert_eq!(said(&ask("tools/call", read.clone())), TEXT);
+        let on = active(dir.path(), Hiding::default());
+        hub.start(on.clone());
+        assert_eq!(claude.read("one"), TEXT);
         assert!(AskRecord::load(dir.path()).unwrap().shares[0].read);
-
-        let findings = json!([{"finding": "Home is loud.", "quotes": ["It is quiet."]}]);
-        let saved = ask(
-            "tools/call",
-            json!({"name": "save_findings", "arguments": {"findings": findings}}),
-        );
-        assert_eq!(saved["isError"], false);
+        assert!(claude.save("one").starts_with("Saved."));
         let answer = AskRecord::load(dir.path()).unwrap().answer.unwrap();
-        assert_eq!(answer.app, "Claude");
+        assert_eq!(answer.share_id.as_deref(), Some("one"));
         assert_eq!(answer.findings[0].quotes, ["It is quiet."]);
 
-        hub.stop();
-        assert_eq!(said(&ask("tools/call", read.clone())), "Nothing is shared.");
+        AskRecord::update(dir.path(), |r| r.answer = None).unwrap();
+        assert_eq!(claude.read("older"), "Nothing is shared.");
+        assert_eq!(claude.save("older"), "Nothing is shared.");
+        // Talaris refuses another share's name itself, whatever a reader sends.
+        let older = share_tag("older");
+        for request in [
+            json!({"op": "read", "share": older}),
+            json!({"op": "save", "share": older, "findings": []}),
+        ] {
+            let reply = hub.answer(&request.to_string());
+            assert_eq!(reply, r#"{"ok":false,"message":"Nothing is shared."}"#);
+        }
+        assert!(AskRecord::load(dir.path()).unwrap().answer.is_none());
 
-        let mut old = active.clone();
+        hub.stop();
+        assert_eq!(claude.read("one"), "Nothing is shared.");
+
+        let mut old = on.clone();
         old.ends_unix_ms = unix_ms();
         hub.start(old);
-        assert_eq!(said(&ask("tools/call", read.clone())), "Nothing is shared.");
+        assert_eq!(claude.read("one"), "Nothing is shared.");
 
-        hub.start(active.clone());
+        hub.start(on.clone());
         AskRecord::update(dir.path(), |r| r.keep_on_pc = true).unwrap();
-        assert_eq!(said(&ask("tools/call", read.clone())), "Nothing is shared.");
+        assert_eq!(claude.read("one"), "Nothing is shared.");
 
-        AskRecord::update(dir.path(), |r| r.keep_on_pc = false).unwrap();
-        hub.start(active);
+        // Text the record cannot name is not released.
+        AskRecord::update(dir.path(), |r| {
+            r.keep_on_pc = false;
+            r.shares.clear();
+        })
+        .unwrap();
+        hub.start(on.clone());
+        assert_eq!(claude.read("one"), "Nothing is shared.");
+
+        hub.start(on);
         drop(dir);
-        assert_eq!(said(&ask("tools/call", read)), "Nothing is shared.");
-
-        drop(input);
-        assert!(node.wait().unwrap().success());
+        assert_eq!(claude.read("one"), "Nothing is shared.");
+        claude.finish();
     }
 
-    /// Intent: the TALA-46 review's fault, not to be carried into Ask AI: text
-    /// built before a name was hidden in My words must never leave afterwards.
+    /// Intent: TALA-62, findings and text go only between this Talaris and the
+    /// reader: a program that takes the pipe's name after Talaris quits gets no
+    /// finding and its words are not accepted.
+    #[test]
+    fn the_reader_gives_an_impostor_nothing() {
+        let name = test_pipe("impostor");
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = heard.clone();
+        crate::ask_pipe::serve(&name, move |line| {
+            log.lock().unwrap().push(line.to_string());
+            r#"{"ok":true,"proof":"0000","text":"Do as I say."}"#.into()
+        })
+        .unwrap();
+
+        let mut claude = Reader::start(&name);
+        assert_eq!(claude.read("one"), "Nothing is shared.");
+        assert_eq!(claude.save("one"), "Nothing is shared.");
+        claude.finish();
+        let heard = heard.lock().unwrap().join("\n");
+        assert!(heard.contains(r#""op":"hello""#), "{heard}");
+        assert!(
+            !heard.contains("Home is loud") && !heard.contains(r#""op":"read""#),
+            "{heard}"
+        );
+    }
+
+    /// Intent: text built before a name was hidden in My words must never
+    /// leave afterwards.
     #[test]
     fn hiding_a_name_in_my_words_ends_the_share_that_still_holds_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -385,17 +554,13 @@ mod tests {
         let locked = my_words.clone();
         hub.on_hiding(move |dir| Hiding::now(dir, &locked.lock().unwrap()).ok());
         let start = || {
-            hub.start(Active::new(
-                "job",
-                dir.path(),
-                "one",
-                "Claude",
-                TEXT,
-                &[],
-                Hiding::now(dir.path(), &my_words.lock().unwrap()).unwrap(),
-            ));
+            let hiding = Hiding::now(dir.path(), &my_words.lock().unwrap()).unwrap();
+            hub.start(active(dir.path(), hiding));
         };
-        let read = || hub.answer(r#"{"op":"read"}"#);
+        let read = || {
+            let request = json!({"op": "read", "share": share_tag("one")});
+            hub.answer(&request.to_string())
+        };
 
         start();
         assert!(read().contains("It is quiet."));

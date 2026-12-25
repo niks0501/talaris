@@ -1423,6 +1423,8 @@ pub fn save_settings(
     }
     state.queue.set_mode(settings.mode);
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    // My words may now hide something a share still holds.
+    state.asks.current();
     state.clear_error(&app);
     if prev_glass != next_glass && app.get_webview_window(crate::PANEL_LABEL).is_some() {
         let _ = crate::reopen_panel_window(&app);
@@ -2321,6 +2323,8 @@ pub fn toggle_hidden_word(
         .toggle_hidden(index, word_index)
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
+    // Ends a share that still holds the word now, not at its next read.
+    state.asks.current();
     state.emit_job_changed(&app, &job_id);
     job_detail(&state, &j_root, &job_id)
 }
@@ -2566,19 +2570,20 @@ pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, Stri
 #[tauri::command]
 pub fn get_chapter_note(state: State<'_, AppState>) -> Result<NoteCounts, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let interviews: Vec<InterviewData> = load_all_jobs_with_data(&j_root, &[])
-        .into_iter()
-        .map(|(_, _, _, d)| d)
-        .collect();
+    let (dirs, interviews): (Vec<PathBuf>, Vec<InterviewData>) =
+        load_all_jobs_with_data(&j_root, &[])
+            .into_iter()
+            .map(|(_, dir, _, d)| (dir, d))
+            .unzip();
     let mut counts = chapter_note_counts(&interviews, &[]);
-    count_ai_reads(&j_root, &mut counts);
+    count_ai_reads(&dirs, &mut counts);
     Ok(counts)
 }
 
 /// Interviews whose text an AI app read, and which apps, for the note to say so.
-fn count_ai_reads(j_root: &Path, counts: &mut NoteCounts) {
-    for (_, dir, _, _) in load_all_jobs_with_data(j_root, &[]) {
-        let Ok(record) = AskRecord::load(&dir) else {
+fn count_ai_reads(dirs: &[PathBuf], counts: &mut NoteCounts) {
+    for dir in dirs {
+        let Ok(record) = AskRecord::load(dir) else {
             continue;
         };
         let read: Vec<&str> = record

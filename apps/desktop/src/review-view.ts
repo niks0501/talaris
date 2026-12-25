@@ -906,10 +906,10 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
 
   const marginHtml = renderMarginCard(turn, d, ui, isSelected);
 
-  const picking =
-    ui.aiOpen && ui.ask.screen === "share" && ui.ask.scope === "picked" && role !== 0;
+  const picking = ui.aiOpen && ui.ask.screen === "share" && ui.ask.scope === "picked";
+  const pickKey = `${turn.start_ms}-${turn.end_ms}`;
   const pickHtml = picking
-    ? `<label class="ask-pick"><input type="checkbox" data-ask="pick" id="ask-pick-${turn.index}" data-turn="${turn.index}"${ui.ask.picked.has(turn.index) ? " checked" : ""} /><span>Share</span><span class="sr-only"> the passage at ${formatClock(turn.start_ms)}</span></label>`
+    ? `<label class="ask-pick"><input type="checkbox" data-ask="pick" id="ask-pick-${turn.index}" data-turn="${pickKey}"${ui.ask.picked.has(pickKey) ? " checked" : ""} /><span>Share</span><span class="sr-only"> the passage at ${formatClock(turn.start_ms)}</span></label>`
     : "";
 
   return `<div class="rev-turn${isQuestion ? " is-ask" : ""}${isSelected ? " is-sel" : ""}${isNow ? " is-now" : ""}" data-turn-index="${turn.index}">

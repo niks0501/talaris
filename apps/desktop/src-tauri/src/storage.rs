@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use talaris_core::ask::ASK_FILE;
 use talaris_core::audio::{samples_to_ms, wav_len};
 use talaris_core::checking::{QueueItem, QueueKind, is_covered};
 use talaris_core::export::ExportFormat;
@@ -577,13 +576,6 @@ pub fn export_portable_job(
         Some(talaris_core::study_cues::STUDY_DIR),
     )
     .map_err(|e| e.to_string())?;
-    // What was shared with an AI app stays with this PC's copy.
-    for name in [ASK_FILE, "ask_ai.lock"] {
-        match fs::remove_file(target.join(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-            _ => {}
-        }
-    }
     Ok(target)
 }
 
@@ -625,6 +617,8 @@ mod tests {
         fs::create_dir_all(&study).unwrap();
         fs::write(study.join("cues.json"), b"{}").unwrap();
         fs::write(study.join(".cues.json123.partial"), b"{}").unwrap();
+        fs::write(dir.join("ask_ai.json"), "{}").unwrap();
+        fs::write(dir.join(".ask_ai.json1234.partial"), "{}").unwrap();
 
         let export_parent = tmp.path().join("portable");
         fs::create_dir_all(&export_parent).unwrap();
@@ -632,6 +626,9 @@ mod tests {
         assert!(exported.join(MANIFEST_FILE).is_file());
         assert!(exported.join("marks.json").is_file());
         assert!(!exported.join(talaris_core::study_cues::STUDY_DIR).exists());
+        // Intent: TALA-62, the record of what left this PC is not copied with it.
+        assert!(!exported.join("ask_ai.json").exists());
+        assert!(!exported.join(".ask_ai.json1234.partial").exists());
 
         assert!(resolve_job_dir(&root, "..").is_err());
         assert!(resolve_job_dir(&root, "C:evil").is_err());

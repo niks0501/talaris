@@ -7,7 +7,7 @@ lead: "Talaris shares text with an AI app only when you ask, and checks every qu
 
 You use an AI plan you already have. Talaris never asks for its password, and works the same without one.
 
-> [!warn] The AI app sends what it reads to its own company. Ask only about interviews whose participant agreed in writing that an AI service may read their words.
+> [!warn] The AI app sends what it reads to its own company. Ask only about interviews whose participant agreed in writing that an AI service may read their words. Ask about a lecture only if your teacher or school allows it.
 
 ## Ask Claude
 
@@ -15,10 +15,10 @@ You need the Claude app on this PC, signed in, and an internet connection. Claud
 
 1. Open an interview in Review, choose **Ask AI**, then **Claude**.
 2. The first time, press **Add to Claude** and follow the steps. It installs a small reader named Talaris.
-3. Choose your question and what Claude reads. Add names and words to hide. Emails and long numbers are hidden for you.
+3. Say whether this recording is an **Interview** or a **Lecture**. Choose your question and what Claude reads. Add names and words to hide. Emails and long numbers are hidden for you.
 4. Read <b class="app">Exactly what leaves this PC</b>. For a whole interview, read to the end.
-5. Tick that this person agreed in writing, and that you turned off training.
-6. Press **Open Claude**, then press **Send** in Claude.
+5. Tick that this person agreed in writing, or for a lecture that your teacher or school allows it. Tick that you turned off training.
+6. Press **Open Claude**. The first paragraph is typed into Claude with a code for this share. Press **Send**, and Claude reads the rest through the Talaris reader.
 7. Come back. Press a quote to hear it, then lock it.
 
 Sharing stops when you press **Stop sharing**, after 24 hours, when you close Talaris, and when you hide more words.

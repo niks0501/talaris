@@ -606,6 +606,7 @@ function render(): void {
     document.getElementById("ask-text"),
   ];
   const askScrolled = askScroll().map((el) => el?.scrollTop ?? 0);
+  const askText = document.getElementById("ask-text")?.textContent;
   const askScreen = root.querySelector<HTMLElement>(".ask-sheet")?.dataset.screen;
   const inHand = () =>
     root.querySelector<HTMLElement>(`.rev-turn[data-turn-index="${ui.selectedTurnIndex}"]`);
@@ -627,7 +628,8 @@ function render(): void {
   if (nextScroll && prevScroll > 0) nextScroll.scrollTop = prevScroll;
   if (askScreen === root.querySelector<HTMLElement>(".ask-sheet")?.dataset.screen) {
     askScroll().forEach((el, i) => {
-      if (el) el.scrollTop = askScrolled[i];
+      // New text starts from its top, to be read again.
+      if (el && (el.id !== "ask-text" || el.textContent === askText)) el.scrollTop = askScrolled[i];
     });
   }
   if (ui.aiOpen && ui.view === "detail") {
@@ -664,17 +666,12 @@ const asking = askController({
   ask: ui.ask,
   detail: () => ui.detail,
   render,
+  focusStep: () => root.querySelector<HTMLElement>(".ask-sheet h2")?.focus(),
   toast: (message) => showToast({ message, iconName: "circle-check" }),
   openPassage: (first, last) => {
     const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
     if (!turn) return;
-    ui.showMarkedOnly = false;
-    ui.selectedTurnIndex = turn.index;
-    ui.fixingBoundary = false;
-    ui.hint = undefined;
-    ui.selectedWordRange = { first, last: Math.min(last, turn.last_word) };
-    render();
-    root.querySelector(`.rev-turn[data-turn-index="${turn.index}"]`)?.scrollIntoView({ block: "center" });
+    goToTurn(turn.index, { first, last: Math.min(last, turn.last_word) }).catch((e) => showError(String(e)));
   },
 });
 
@@ -682,8 +679,10 @@ const asking = askController({
 root.addEventListener(
   "scroll",
   (ev) => {
-    const box = ev.target as HTMLElement;
-    if (box.id === "ask-text") asking.measure(box);
+    const scrolled = ev.target as HTMLElement;
+    if (scrolled.id !== "ask-text" && !scrolled.matches?.(".ask-sheet .rev-side-body")) return;
+    const box = document.getElementById("ask-text");
+    if (box) asking.measure(box);
   },
   true,
 );
@@ -1584,6 +1583,8 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     ui.isPractice = false;
     const opening = ui.view !== "detail" || ui.selectedJobId !== jobId;
     if (ui.selectedJobId !== jobId) {
+      // The sheet, its ticks and its commands belong to the interview left behind.
+      ui.aiOpen = false;
       ui.copyFailedText = null;
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
@@ -2925,6 +2926,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     }
     render();
     if (ui.aiOpen) await asking.open();
+    else focusAskButton();
     return;
   }
 
@@ -3252,7 +3254,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" && target?.closest(".ask-sheet, .ask-pick")) {
     if (ev.key === "Enter" && target.id === "ask-hide") {
       ev.preventDefault();
-      asking.hide(target as HTMLInputElement);
+      void asking.hide(target as HTMLInputElement);
     }
     return;
   }
@@ -3421,6 +3423,7 @@ document.addEventListener("keydown", (ev) => {
     if (ui.aiOpen) {
       ui.aiOpen = false;
       render();
+      focusAskButton();
       return;
     }
     if (ui.helpOpen) {
@@ -3596,6 +3599,10 @@ document.addEventListener("keydown", (ev) => {
     items[nextIdx]?.focus();
   }
 });
+
+function focusAskButton(): void {
+  root.querySelector<HTMLElement>('.rev-cap-btn[data-action="toggle-ai"]')?.focus();
+}
 
 /** The panel's Ask AI lands on the interview with the sheet open. */
 async function openAsk(jobId: string): Promise<void> {

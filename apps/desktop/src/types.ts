@@ -520,7 +520,8 @@ export interface AskShareRequest {
   question: AskQuestion;
   own_question: string;
   scope: AskScope;
-  picked_turns: number[];
+  /** Start and end of each ticked turn. */
+  picked: [number, number][];
   hidden: string[];
 }
 
@@ -560,7 +561,7 @@ export interface AskStatusDto {
   record: {
     keep_on_pc: boolean;
     shares: AskShareRecordDto[];
-    answer: { app: string; at_unix_ms: number } | null;
+    answer: { app: string; at_unix_ms: number; share_id?: string | null } | null;
     found: { start_ms: number; end_ms: number; app: string }[];
   };
   findings: CheckedFindingDto[];
@@ -571,4 +572,5 @@ export interface AskStatusDto {
 export interface AskReaderDto {
   opened: boolean;
   path: string;
+  name: string;
 }

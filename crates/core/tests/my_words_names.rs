@@ -122,7 +122,7 @@ fn every_saved_file_hides_the_names_my_words_marks_hidden() {
                 question: Question::Test,
                 own_question: String::new(),
                 scope: Scope::Locked,
-                picked_turns: Vec::new(),
+                picked: Vec::new(),
                 hidden: Vec::new(),
             }
         )

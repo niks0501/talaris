@@ -1,7 +1,9 @@
 //! Ask AI's commands: preview, share, stop, check an answer and keep the record.
 
-use std::io::Write;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use talaris_core::ask::{
@@ -18,6 +20,10 @@ use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 /// Installed through Claude's own screens; Talaris writes nothing of Claude's.
 const EXTENSION_FILE: &str = "Talaris.mcpb";
 const READER_ADDED: &str = "claude-reader-added";
+
+/// The last quotes checked, keyed on everything a verdict depends on, so asking
+/// for the status again costs no matching.
+static CHECKED: Mutex<Option<(u64, Vec<CheckedFinding>)>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,13 +66,29 @@ fn load_review(state: &AppState, dir: &Path) -> Result<Review, String> {
     Review::load_hiding(dir, &current_my_words(state)).map_err(|e| e.to_string())
 }
 
+fn checked(state: &AppState, dir: &Path, answer: &Answer) -> Result<Vec<CheckedFinding>, String> {
+    let words = current_my_words(state);
+    let review = Review::load_hiding(dir, &words).map_err(|e| e.to_string())?;
+    let mut hasher = DefaultHasher::new();
+    serde_json::to_vec(&(&review, &words, answer))
+        .map_err(|e| e.to_string())?
+        .hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some((seen, findings)) = &*CHECKED.lock().unwrap_or_else(|e| e.into_inner())
+        && *seen == key
+    {
+        return Ok(findings.clone());
+    }
+    let findings = ask::check_findings(&review, &answer.hidden, &answer.findings);
+    *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, findings.clone()));
+    Ok(findings)
+}
+
 fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
     let dir = job_dir(state, job_id)?;
     let record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
     let findings = match &record.answer {
-        Some(answer) => {
-            ask::check_findings(&load_review(state, &dir)?, &answer.hidden, &answer.findings)
-        }
+        Some(answer) => checked(state, &dir, answer)?,
         None => Vec::new(),
     };
     Ok(AskStatusDto {
@@ -82,23 +104,61 @@ fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
     })
 }
 
-fn share(state: &AppState, dir: &Path, request: &ShareRequest) -> Result<Share, String> {
-    let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
-    ask::build_share(&load_review(state, dir)?, &manifest, request).map_err(|e| e.to_string())
+/// Everything one send would put out, as the sheet shows it.
+struct Outgoing {
+    /// `text` is every word that leaves: the typed prompt first, for Claude.
+    shown: Share,
+    prompt: String,
+    /// What the reader is given, or what is copied.
+    read: String,
+    /// Claude's share is named by the code in its prompt.
+    code: Option<String>,
 }
 
+fn outgoing(
+    state: &AppState,
+    dir: &Path,
+    app: AiApp,
+    request: &ShareRequest,
+) -> Result<Outgoing, String> {
+    let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
+    let mut shown = ask::build_share(&load_review(state, dir)?, &manifest, request)
+        .map_err(|e| e.to_string())?;
+    let read = shown.text.clone();
+    let (prompt, code) = match app {
+        AiApp::Claude => {
+            let code = state.asks.next_code()?;
+            let prompt = ask::claude_prompt(&code, &shown.question);
+            shown.text = format!("{prompt}\n\n{read}");
+            (prompt, Some(code))
+        }
+        AiApp::Other => (String::new(), None),
+    };
+    Ok(Outgoing {
+        shown,
+        prompt,
+        read,
+        code,
+    })
+}
+
+// Async commands run off the thread that draws, since checking quotes can take a while.
 #[tauri::command]
-pub fn ask_status(state: State<'_, AppState>, job_id: String) -> Result<AskStatusDto, String> {
+pub async fn ask_status(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<AskStatusDto, String> {
     status(&state, &job_id)
 }
 
 #[tauri::command]
-pub fn ask_preview(
+pub async fn ask_preview(
     state: State<'_, AppState>,
     job_id: String,
+    app: AiApp,
     request: ShareRequest,
 ) -> Result<Share, String> {
-    share(&state, &job_dir(&state, &job_id)?, &request)
+    Ok(outgoing(&state, &job_dir(&state, &job_id)?, app, &request)?.shown)
 }
 
 /// What the student ticked before the button came on.
@@ -130,8 +190,8 @@ pub fn ask_start(
     }
     // Taken before the text is built, so a name hidden in between ends the share.
     let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
-    let share = share(&state, &dir, &request)?;
-    if share.text != shown {
+    let out = outgoing(&state, &dir, app, &request)?;
+    if out.shown.text != shown {
         return Err("The text changed. Read it again.".into());
     }
     if app == AiApp::Claude {
@@ -148,66 +208,65 @@ pub fn ask_start(
                 "Claude cannot reach Talaris. Close any other copy of Talaris and try again."
                     .to_string()
             })?;
-    } else {
-        let copied = crate::clipboard::copy_privately(&share.text);
-        if !copied.ok {
-            return Err(copied.message);
-        }
     }
 
+    // Recorded before anything can leave, and kept whenever it may have.
     let at = unix_ms();
-    let id = at.to_string();
-    AskRecord::update(&dir, |record| {
-        record.shares.push(ShareRecord {
-            id: id.clone(),
-            app: app.name().into(),
-            at_unix_ms: at,
-            scope: request.scope,
-            passages: share.passages,
-            hidden: share.hidden,
-            text: share.text.clone(),
-            terms: request.hidden.clone(),
-            read: app == AiApp::Other,
-        });
-    })
-    .map_err(|e| e.to_string())?;
+    let id = out.code.clone().unwrap_or_else(|| at.to_string());
+    let share = ShareRecord {
+        id: id.clone(),
+        app: app.name().into(),
+        at_unix_ms: at,
+        scope: request.scope,
+        passages: out.shown.passages,
+        hidden: out.shown.hidden,
+        text: out.shown.text.clone(),
+        terms: request.hidden.clone(),
+        read: false,
+    };
+    AskRecord::update(&dir, |record| record.shares.push(share.clone()))
+        .map_err(|e| e.to_string())?;
 
     if app == AiApp::Claude {
         state.asks.start(Active::new(
             &job_id,
             &dir,
-            &id,
-            app.name(),
-            &share.text,
-            &request.hidden,
+            &share,
+            &out.prompt,
+            &out.read,
             hiding,
         ));
-        if let Err(error) = open(&claude_link(&share.question)) {
+        if let Err(error) = open(&claude_link(&out.prompt)) {
             state.asks.stop();
-            let _ = AskRecord::update(&dir, |record| record.shares.retain(|s| s.id != id));
+            let _ = AskRecord::update(&dir, |record| {
+                record.shares.retain(|s| s.id != id || s.read);
+            });
             return Err(error);
+        }
+    } else {
+        let copied = crate::clipboard::copy_privately(&out.read);
+        if !copied.ok {
+            return Err(copied.message);
         }
     }
     status(&state, &job_id)
 }
 
 #[tauri::command]
-pub fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskStatusDto, String> {
-    state.asks.stop();
+pub async fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskStatusDto, String> {
+    state.asks.stop_job(&job_id);
     status(&state, &job_id)
 }
 
 /// Opens Claude on the question again, while its share is still on.
 #[tauri::command]
-pub fn ask_reopen(state: State<'_, AppState>) -> Result<(), String> {
-    let active = state.asks.current().ok_or("Nothing is shared")?;
-    let question = active
-        .text
-        .lines()
-        .next()
-        .and_then(|line| line.strip_prefix("Question: "))
-        .unwrap_or_default();
-    open(&claude_link(question))
+pub fn ask_reopen(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
+    let active = state
+        .asks
+        .current()
+        .filter(|active| active.job_id == job_id)
+        .ok_or("Nothing is shared")?;
+    open(&claude_link(&active.prompt))
 }
 
 /// Claude's own download page, in the student's browser.
@@ -217,7 +276,7 @@ pub fn ask_get_claude() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn ask_keep(
+pub async fn ask_keep(
     state: State<'_, AppState>,
     job_id: String,
     keep: bool,
@@ -232,50 +291,62 @@ pub fn ask_keep(
 
 /// An answer copied back from any AI.
 #[tauri::command]
-pub fn ask_paste(
+pub async fn ask_paste(
     state: State<'_, AppState>,
     job_id: String,
     answer: String,
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
-    let findings = ask::parse_answer(&answer);
+    let findings = ask::parse_answer(&answer).map_err(|e| e.to_string())?;
     if findings.is_empty() {
         return Err("No quotes found. Copy the whole answer, with its quotation marks.".into());
     }
     AskRecord::update(&dir, |record| {
         // The answer is checked with what was hidden in the text it answers.
-        let hidden = record
+        let copied = record
             .shares
-            .iter()
+            .iter_mut()
             .rev()
-            .find(|s| s.app == AiApp::Other.name())
-            .map(|s| s.terms.clone())
-            .unwrap_or_default();
+            .find(|s| s.app == AiApp::Other.name());
+        // An answer brought back is what shows an AI had the copied text.
+        let hidden = copied.map_or_else(Vec::new, |share| {
+            share.read = true;
+            share.terms.clone()
+        });
         record.answer = Some(Answer {
             app: AiApp::Other.name().into(),
             at_unix_ms: unix_ms(),
             findings,
             hidden,
+            share_id: None,
         });
     })
     .map_err(|e| e.to_string())?;
     status(&state, &job_id)
 }
 
-/// Remembers a passage the student opened from an answer.
+/// Checks one quote of the answer against the words as they are now, and
+/// remembers its passage. The returned status says where that passage is.
 #[tauri::command]
-pub fn ask_found(
+pub async fn ask_found(
     state: State<'_, AppState>,
     job_id: String,
-    first: usize,
-    last: usize,
+    finding: usize,
+    quote: usize,
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
-    let review = load_review(&state, &dir)?;
-    let (Some(first), Some(last)) = (review.words.get(first), review.words.get(last)) else {
-        return Err("That passage is no longer there".into());
+    let answer = AskRecord::load(&dir).map_err(|e| e.to_string())?.answer;
+    let gone = "Those words changed. Read the results again.";
+    let findings = checked(&state, &dir, &answer.ok_or(gone)?)?;
+    let Some(ask::Verdict::Exact { first, last, .. }) = findings
+        .get(finding)
+        .and_then(|f| f.quotes.get(quote))
+        .map(|q| &q.verdict)
+    else {
+        return Err(gone.into());
     };
-    let (start_ms, end_ms) = (first.start_ms, last.end_ms);
+    let review = load_review(&state, &dir)?;
+    let (start_ms, end_ms) = (review.words[*first].start_ms, review.words[*last].end_ms);
     AskRecord::update(&dir, |record| {
         let app = record
             .answer
@@ -302,6 +373,7 @@ pub struct ReaderDto {
     /// Claude was handed the file itself.
     opened: bool,
     path: String,
+    name: String,
 }
 
 /// Puts the reader's file where the student can give it to Claude.
@@ -315,9 +387,7 @@ pub fn ask_add_to_claude(app: AppHandle, state: State<'_, AppState>) -> Result<R
         Some(_) => state.app_root.clone(),
         None => app.path().download_dir().map_err(|e| e.to_string())?,
     };
-    let path = folder.join(EXTENSION_FILE);
-    write_extension(&path)?;
-    std::fs::write(state.app_root.join(READER_ADDED), b"").map_err(|e| e.to_string())?;
+    let path = write_extension(&folder)?;
     let opened = opens_extensions() && open(&path.to_string_lossy()).is_ok();
     if !opened {
         std::process::Command::new("explorer.exe")
@@ -327,11 +397,52 @@ pub fn ask_add_to_claude(app: AppHandle, state: State<'_, AppState>) -> Result<R
     }
     Ok(ReaderDto {
         opened,
+        name: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into(),
         path: path.display().to_string(),
     })
 }
 
-pub fn write_extension(path: &Path) -> Result<(), String> {
+/// The person says Claude has the reader; only they can know.
+#[tauri::command]
+pub fn ask_reader_added(state: State<'_, AppState>) -> Result<(), String> {
+    std::fs::write(state.app_root.join(READER_ADDED), b"").map_err(|e| e.to_string())
+}
+
+/// Puts the reader in `folder` without writing over any file there, and gives
+/// back the one already saved when it is the same.
+pub fn write_extension(folder: &Path) -> Result<PathBuf, String> {
+    let bytes = extension()?;
+    for number in 1..100 {
+        let name = match number {
+            1 => EXTENSION_FILE.to_string(),
+            n => EXTENSION_FILE.replace('.', &format!(" ({n}).")),
+        };
+        let path = folder.join(name);
+        let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(&bytes).map_err(failed)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&path).is_ok_and(|there| there == bytes) {
+                    return Ok(path);
+                }
+            }
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    Err(format!(
+        "No free name for {EXTENSION_FILE} in {}",
+        folder.display()
+    ))
+}
+
+fn extension() -> Result<Vec<u8>, String> {
     let files = [
         (
             "manifest.json",
@@ -342,24 +453,19 @@ pub fn write_extension(path: &Path) -> Result<(), String> {
             include_str!("../../../claude-extension/server/index.js"),
         ),
     ];
-    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).map_err(|e| failed(&e))?);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, content) in files {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .map_err(|e| failed(&e))?;
-        zip.write_all(content.as_bytes()).map_err(|e| failed(&e))?;
+            .map_err(|e| e.to_string())?;
+        zip.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
     }
-    zip.finish().map_err(|e| failed(&e))?;
-    Ok(())
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// The published link that opens a new chat with the question typed in. The
+/// The published link that opens a new chat with the prompt typed in. The
 /// student presses Send.
-fn claude_link(question: &str) -> String {
-    let prompt = format!(
-        "Use Talaris to read the interview I shared. {question} Give up to 5 findings, each with \
-         word-for-word quotes, then save them to Talaris."
-    );
+fn claude_link(prompt: &str) -> String {
     let mut link = String::from("claude://claude.ai/new?q=");
     for byte in prompt.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -455,8 +561,15 @@ mod tests {
     #[test]
     fn the_extension_and_the_link_are_what_claude_takes() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(EXTENSION_FILE);
-        write_extension(&path).unwrap();
+        std::fs::write(dir.path().join(EXTENSION_FILE), "the student's own file").unwrap();
+        let path = write_extension(dir.path()).unwrap();
+        // Nothing is written over, and showing it again makes no second copy.
+        assert_eq!(path, dir.path().join("Talaris (2).mcpb"));
+        assert_eq!(write_extension(dir.path()).unwrap(), path);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(EXTENSION_FILE)).unwrap(),
+            "the student's own file"
+        );
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         let mut manifest = String::new();
         zip.by_name("manifest.json")
@@ -467,10 +580,10 @@ mod tests {
         let entry = manifest["server"]["entry_point"].as_str().unwrap();
         assert!(zip.by_name(entry).is_ok());
         assert_eq!(
-            claude_link("Do my quotes hold up? 50% & more"),
-            "claude://claude.ai/new?q=Use%20Talaris%20to%20read%20the%20interview%20I%20shared.%20\
-             Do%20my%20quotes%20hold%20up%3F%2050%25%20%26%20more%20Give%20up%20to%205%20findings%2C%20\
-             each%20with%20word-for-word%20quotes%2C%20then%20save%20them%20to%20Talaris."
+            claude_link(&ask::claude_prompt("7f3a", "50% & more?")),
+            "claude://claude.ai/new?q=Use%20Talaris%20to%20read%20share%207f3a.%2050%25%20%26%20more%3F\
+             %20Give%20up%20to%205%20findings%2C%20each%20with%20word-for-word%20quotes%2C%20then%20save\
+             %20them%20to%20Talaris."
         );
     }
 }

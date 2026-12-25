@@ -93,6 +93,7 @@ const sampleDetail = {
 
 /** The Ask AI sheet on each of its screens, held beside each other. */
 function askSheets(theme: string): string {
+  let sheets = 0;
   const show = (change: (ask: AskState) => void) => {
     const ask = createAskState();
     forInterview(ask, "sample");
@@ -121,7 +122,7 @@ function askSheets(theme: string): string {
     change(ask);
     // Radio groups of two columns must not share a name.
     return renderAskSheet(ask, sampleDetail)
-      .replaceAll('name="ask-question"', `name="ask-question-${theme}"`)
+      .replaceAll('name="ask-question"', `name="ask-question-${theme}-${++sheets}"`)
       .replace('class="glass thick rev-side ask-sheet"', 'class="glass thick rev-side ask-sheet" style="position:relative;inset:auto;width:372px;max-width:100%;height:680px"');
   };
   return [
@@ -133,6 +134,10 @@ function askSheets(theme: string): string {
       ask.screen = "share";
       ask.hidden = ["Ate Liza"];
       ask.share = { text: `Question: What did I miss?\n\nP02 0:04  ${SAMPLE_PASSAGE}`, question: "What did I miss?", passages: 1, hidden: 1 };
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.kind = "lecture";
     }),
     show((ask) => {
       ask.screen = "wait";

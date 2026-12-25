@@ -9,10 +9,11 @@ use std::ops::Range;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::export::{REDACTED, clock, hidden_mask};
-use crate::fsutil::{FileLock, read_json, write_json};
+use crate::export::{REDACTED, clock, hidden_mask, speaker_names};
+use crate::fsutil::{FileLock, hex, read_json, write_json};
 use crate::manifest::Manifest;
 use crate::my_words::MyWordEntry;
 use crate::speaker::INTERVIEWER_LABEL;
@@ -43,9 +44,11 @@ pub struct ShareRequest {
     #[serde(default)]
     pub own_question: String,
     pub scope: Scope,
-    /// Turns ticked in the transcript, for `Scope::Picked`.
+    /// Start and end of each turn ticked in the transcript, for `Scope::Picked`.
+    /// By sound, so an edit that moves or reshapes turns drops a tick instead of
+    /// passing it to other words.
     #[serde(default)]
-    pub picked_turns: Vec<usize>,
+    pub picked: Vec<(u64, u64)>,
     /// Words and names the student listed to hide.
     #[serde(default)]
     pub hidden: Vec<String>,
@@ -208,17 +211,15 @@ pub fn build_share(review: &Review, manifest: &Manifest, request: &ShareRequest)
     }
     let question = Masked::typed(review, question, terms);
 
+    // A label without a code can be a person's name, so it leaves as a number.
+    let names = speaker_names(review, manifest);
     let code = |speaker: Option<&str>| match speaker {
-        Some(label) => manifest.participant_codes.get(label).map_or_else(
-            || {
-                if label == INTERVIEWER_LABEL {
-                    "INT".to_string()
-                } else {
-                    label.to_string()
-                }
-            },
-            Clone::clone,
-        ),
+        Some(label)
+            if label == INTERVIEWER_LABEL && !manifest.participant_codes.contains_key(label) =>
+        {
+            "INT".to_string()
+        }
+        Some(label) => names[label].clone(),
         None => "Speaker".to_string(),
     };
     let line = |first: usize, last: usize| {
@@ -241,9 +242,8 @@ pub fn build_share(review: &Review, manifest: &Manifest, request: &ShareRequest)
             .collect(),
         Scope::Picked => turns
             .iter()
-            .enumerate()
-            .filter(|(index, _)| request.picked_turns.contains(index))
-            .map(|(_, turn)| line(turn.first, turn.first + turn.words.len() - 1))
+            .filter(|turn| request.picked.contains(&(turn.start_ms(), turn.end_ms())))
+            .map(|turn| line(turn.first, turn.first + turn.words.len() - 1))
             .collect(),
         Scope::Whole => turns
             .iter()
@@ -325,16 +325,45 @@ pub struct CheckedFinding {
     pub quotes: Vec<CheckedQuote>,
 }
 
+/// The words typed into Claude for the person to send. `code` is the share's own
+/// secret: the reader asks only for that share, and only from a Talaris that
+/// proves it knows it.
+pub fn claude_prompt(code: &str, question: &str) -> String {
+    format!(
+        "Use Talaris to read share {code}. {question} Give up to 5 findings, each with \
+         word-for-word quotes, then save them to Talaris."
+    )
+}
+
+fn digest(of: &str) -> String {
+    hex(&Sha256::digest(of.as_bytes()))
+}
+
+/// Names a share in a request without sending its code.
+pub fn share_tag(code: &str) -> String {
+    digest(&format!("share:{code}"))
+}
+
+/// What shows the reader that the other end of the pipe knows the code.
+pub fn peer_proof(code: &str, nonce: &str) -> String {
+    digest(&format!("peer:{code}:{nonce}"))
+}
+
 const MAX_FINDINGS: usize = 20;
 const MAX_QUOTES: usize = 10;
 const MAX_CHARS: usize = 2_000;
+/// The longest quote looked for among near matches, to bound the work.
+const MAX_NEAR_WORDS: usize = 100;
 
-fn clip(text: &str) -> String {
-    text.trim().chars().take(MAX_CHARS).collect()
+struct Quoted {
+    /// Byte offset of each opening and closing mark, and the words between.
+    spans: Vec<(usize, usize, String)>,
+    /// A mark was opened and never closed.
+    open: bool,
 }
 
-/// Words in double quotation marks, in order.
-fn quoted_spans(text: &str) -> Vec<&str> {
+/// Words in double quotation marks, in order, across lines.
+fn quoted(text: &str) -> Quoted {
     let mut spans = Vec::new();
     let mut open: Option<(usize, char)> = None;
     for (at, c) in text.char_indices() {
@@ -346,41 +375,50 @@ fn quoted_spans(text: &str) -> Vec<&str> {
                     _ => c == '”' || c == '“' || c == '"',
                 };
                 if closes {
-                    spans.push(text[from..at].trim());
+                    let words: Vec<&str> = text[from + mark.len_utf8()..at]
+                        .split_whitespace()
+                        .collect();
+                    if !words.is_empty() {
+                        spans.push((from, at, words.join(" ")));
+                    }
                     open = None;
                 }
             }
-            None if matches!(c, '"' | '“' | '„' | '«') => open = Some((at + c.len_utf8(), c)),
+            None if matches!(c, '"' | '“' | '„' | '«') => open = Some((at, c)),
             None => {}
         }
     }
-    spans.retain(|s| !s.is_empty());
-    spans
-}
-
-/// A line that is only a quote, perhaps behind a list mark and with its source.
-fn is_quote_line(line: &str) -> bool {
-    let line = line.trim_start_matches(['-', '*', '•', '>', ' ', '\t']);
-    let line = line
-        .trim_start_matches(|c: char| c.is_ascii_digit())
-        .trim_start_matches(['.', ')', ' ']);
-    line.starts_with(['"', '“', '„', '«'])
-}
-
-/// The quotes of one finding: whole quoted lines, and quoted words inside a
-/// sentence when there are two or more, so a quoted theme name is not a quote.
-fn quotes_in(text: &str) -> Vec<String> {
-    let mut quotes = Vec::new();
-    for line in text.lines() {
-        let whole = is_quote_line(line);
-        for (index, span) in quoted_spans(line).into_iter().enumerate() {
-            if (whole && index == 0) || span.split_whitespace().count() > 1 {
-                quotes.push(clip(span));
-            }
-        }
+    Quoted {
+        spans,
+        open: open.is_some(),
     }
-    quotes.truncate(MAX_QUOTES);
-    quotes
+}
+
+/// Whether nothing but a list mark stands before byte `at` on its line.
+fn starts_its_line(text: &str, at: usize) -> bool {
+    let before = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+    before
+        .trim_start_matches(['-', '*', '•', '>', ' ', '\t'])
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(['.', ')', ' '])
+        .is_empty()
+}
+
+/// Refuses what is over the limits whole: a clipped quote would be checked as
+/// though it were the one the app gave.
+fn within_limits(findings: &[Finding]) -> Result<()> {
+    let long = |text: &String| text.chars().count() > MAX_CHARS;
+    if findings.len() > MAX_FINDINGS
+        || findings
+            .iter()
+            .any(|f| f.quotes.len() > MAX_QUOTES || long(&f.finding) || f.quotes.iter().any(long))
+    {
+        return Err(Error::Invalid(format!(
+            "Too long to check. Send up to {MAX_FINDINGS} findings, each with up to \
+             {MAX_QUOTES} quotes of {MAX_CHARS} characters."
+        )));
+    }
+    Ok(())
 }
 
 fn plain(line: &str) -> String {
@@ -392,18 +430,32 @@ fn plain(line: &str) -> String {
 }
 
 /// Reads an answer pasted back from any AI: each block of lines is one finding.
-pub fn parse_answer(answer: &str) -> Vec<Finding> {
+pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
     let answer = answer.replace("\r\n", "\n");
     let mut findings: Vec<Finding> = Vec::new();
     for block in answer.split("\n\n") {
+        let found = quoted(block);
+        if found.open {
+            return Err(Error::Invalid(
+                "A quotation mark is not closed. Fix it and check again.".into(),
+            ));
+        }
+        // Lines that are only a quote, perhaps with its source, are not the claim.
+        let mut at = 0;
         let claim: Vec<String> = block
-            .lines()
-            .filter(|line| !is_quote_line(line))
+            .split('\n')
+            .filter(|line| {
+                let (from, to) = (at, at + line.len());
+                at = to + 1;
+                !found.spans.iter().any(|(open, close, _)| {
+                    starts_its_line(block, *open) && *open <= to && *close >= from
+                })
+            })
             .map(plain)
             .filter(|line| !line.is_empty())
             .collect();
         let claim = claim.join(" ");
-        let quotes = quotes_in(block);
+        let quotes: Vec<String> = found.spans.into_iter().map(|(_, _, words)| words).collect();
         if quotes.is_empty() {
             if claim.is_empty() || claim.ends_with(':') {
                 continue;
@@ -416,42 +468,42 @@ pub fn parse_answer(answer: &str) -> Vec<Finding> {
             continue;
         }
         findings.push(Finding {
-            finding: clip(&claim),
+            finding: claim,
             quotes,
         });
     }
     if findings.iter().all(|f| f.quotes.is_empty()) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    findings.truncate(MAX_FINDINGS);
-    findings
+    within_limits(&findings)?;
+    Ok(findings)
 }
 
-/// Keeps what an AI app saved within bounds, and adds any quote it wrote into
-/// the finding itself so that one is checked too.
-pub fn bounded_findings(findings: Vec<Finding>) -> Vec<Finding> {
-    findings
+/// What an AI app saved, with any quote it wrote into the finding itself so that
+/// one is checked too.
+pub fn bounded_findings(findings: Vec<Finding>) -> Result<Vec<Finding>> {
+    let findings: Vec<Finding> = findings
         .into_iter()
-        .take(MAX_FINDINGS)
         .map(|f| {
             let mut quotes: Vec<String> = f
                 .quotes
                 .iter()
-                .map(|q| clip(q.trim().trim_matches(['"', '“', '”'])))
+                .map(|q| q.trim().trim_matches(['"', '“', '”']).trim().to_string())
                 .filter(|q| !q.is_empty())
                 .collect();
-            for quote in quotes_in(&f.finding) {
+            for (_, _, quote) in quoted(&f.finding).spans {
                 if !quotes.contains(&quote) {
                     quotes.push(quote);
                 }
             }
-            quotes.truncate(MAX_QUOTES);
             Finding {
-                finding: clip(&f.finding),
+                finding: f.finding.trim().to_string(),
                 quotes,
             }
         })
-        .collect()
+        .collect();
+    within_limits(&findings)?;
+    Ok(findings)
 }
 
 /// One comparable word and the transcript words it stands for.
@@ -464,15 +516,17 @@ struct Token {
 const HIDDEN: &str = "[]";
 
 /// Lowercased runs of letters and digits. A hidden span is one token however
-/// many words it covered, and apostrophes join rather than split.
+/// many words it covered. An apostrophe inside a word is part of it, since
+/// "we'll" is not "well".
 fn tokens(text: &str) -> Vec<String> {
     let text = text
         .replace("[redacted]", " \u{1} ")
         .replace("[name]", " \u{1} ")
-        .replace(['\'', '’', '‘'], "")
+        .replace(['’', '‘'], "'")
         .to_lowercase();
     let mut out: Vec<String> = text
-        .split(|c: char| !c.is_alphanumeric() && c != '\u{1}')
+        .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '\u{1}')
+        .map(|s| s.trim_matches('\''))
         .filter(|s| !s.is_empty())
         .map(|s| {
             if s == "\u{1}" {
@@ -585,16 +639,19 @@ pub fn check_findings(
             return Verdict::Missing;
         }
         for (turn, (_, said)) in turns.iter().enumerate() {
-            if let Some(at) = said
-                .windows(wanted.len())
-                .position(|w| w.iter().zip(&wanted).all(|(a, b)| a.text == *b))
-            {
-                return Verdict::Exact {
-                    first: said[at].first,
-                    last: said[at + wanted.len() - 1].last,
-                    turn,
-                };
+            for window in said.windows(wanted.len()) {
+                if !window.iter().zip(&wanted).all(|(a, b)| a.text == *b) {
+                    continue;
+                }
+                let (first, last) = (window[0].first, window[window.len() - 1].last);
+                // A match that begins or ends inside a word is not those words.
+                if tokens(&spoken.text(first, last)) == wanted {
+                    return Verdict::Exact { first, last, turn };
+                }
             }
+        }
+        if wanted.len() > MAX_NEAR_WORDS {
+            return Verdict::Missing;
         }
         let close = turns
             .iter()
@@ -647,8 +704,8 @@ pub struct ShareRecord {
     /// The words the student listed to hide in it.
     #[serde(default)]
     pub terms: Vec<String>,
-    /// Set when the app has read it. Copying counts as read, since Talaris
-    /// cannot see where the clipboard goes.
+    /// Set when an AI app is known to have had it: the reader read it, or an
+    /// answer to the copied text was brought back.
     #[serde(default)]
     pub read: bool,
 }
@@ -662,6 +719,9 @@ pub struct Answer {
     /// The words the student listed to hide in the text this answers.
     #[serde(default)]
     pub hidden: Vec<String>,
+    /// The share a reader saved this for.
+    #[serde(default)]
+    pub share_id: Option<String>,
 }
 
 /// A passage the student opened from an answer, kept by its sound so an edit
@@ -772,7 +832,7 @@ mod tests {
             question,
             own_question: "Why does Ate Liza matter?".into(),
             scope,
-            picked_turns: vec![2],
+            picked: vec![(10_500, 13_900)],
             hidden: hidden.iter().map(|s| (*s).to_string()).collect(),
         }
     }
@@ -890,8 +950,7 @@ mod tests {
         );
     }
 
-    /// Intent: the TALA-46 review's fault, not to be carried into Ask AI:
-    /// hiding more must never reveal a surname beside a hidden first name.
+    /// Intent: hiding more must never reveal a surname beside a hidden first name.
     #[test]
     fn hiding_a_first_name_in_my_words_does_not_reveal_the_surname() {
         let job = tempfile::tempdir().unwrap();
@@ -960,11 +1019,11 @@ mod tests {
             - \"lets me use her wifi\" (P02 0:14)\r\n\r\n\
             Walking home late feels unsafe, as in “I am scared to walk home”.";
         assert_eq!(
-            parse_answer(answer),
+            parse_answer(answer).unwrap(),
             vec![
                 Finding {
                     finding: "1. Closing time moves study. \"Quiet\" is not enough.".into(),
-                    quotes: vec!["lets me use her wifi".into()],
+                    quotes: vec!["Quiet".into(), "lets me use her wifi".into()],
                 },
                 Finding {
                     finding: "Walking home late feels unsafe, as in “I am scared to walk home”."
@@ -973,6 +1032,79 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(parse_answer("Your themes look sound."), Vec::new());
+        assert_eq!(parse_answer("Your themes look sound.").unwrap(), Vec::new());
+    }
+
+    /// Intent: TALA-62, every returned quote is checked, one over two lines too,
+    /// and nothing over the limits is checked as though it were whole.
+    #[test]
+    fn no_quote_is_dropped_or_cut_short() {
+        let answer = "She said \"No\" to it.\n- \"nobody asks me\nto help\"";
+        assert_eq!(
+            parse_answer(answer).unwrap(),
+            vec![Finding {
+                finding: "She said \"No\" to it.".into(),
+                quotes: vec!["No".into(), "nobody asks me to help".into()],
+            }]
+        );
+        assert!(parse_answer("Home is loud: \"nobody asks me").is_err());
+        let finding = |quotes: usize, length: usize| Finding {
+            finding: "x".into(),
+            quotes: vec!["a".repeat(length); quotes],
+        };
+        assert!(bounded_findings(vec![finding(10, 2_000); 20]).is_ok());
+        for over in [
+            vec![finding(11, 1)],
+            vec![finding(1, 2_001)],
+            vec![finding(1, 1); 21],
+        ] {
+            assert!(bounded_findings(over).is_err());
+        }
+        // A pasted answer is held to the same limit, not cut to it.
+        assert!(parse_answer(&"\"a b\"\n\n".repeat(21)).is_err());
+    }
+
+    /// Intent: TALA-62, only a word-for-word quote may be used.
+    #[test]
+    fn a_changed_or_partial_word_is_not_word_for_word() {
+        let mut said = review();
+        said.words[1].text = "we’ll".into();
+        said.words[2].text = "un-paid".into();
+        let exact = |quote: &str| {
+            let finding = Finding {
+                finding: "x".into(),
+                quotes: vec![quote.into()],
+            };
+            matches!(
+                check_findings(&said, &[], &[finding])[0].quotes[0].verdict,
+                Verdict::Exact { .. }
+            )
+        };
+        assert!(exact("What we'll un-paid like"));
+        assert!(!exact("What well un-paid like"));
+        assert!(!exact("paid like about"));
+    }
+
+    /// Intent: TALA-62, speakers leave as codes, never as the names given to them.
+    #[test]
+    fn a_speaker_without_a_code_leaves_as_a_number() {
+        let mut said = review();
+        for word in &mut said.words {
+            if word.speaker.as_deref() == Some("Participant 1") {
+                word.speaker = Some("Maria".into());
+            }
+        }
+        let share = build_share(
+            &said,
+            &manifest(),
+            &request(Question::Missed, Scope::Whole, &[]),
+        )
+        .unwrap();
+        assert!(
+            share.text.contains("\nSpeaker 2 0:04  It is quiet"),
+            "{}",
+            share.text
+        );
+        assert!(!share.text.contains("Maria"));
     }
 }

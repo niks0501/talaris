@@ -172,7 +172,7 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         question: ask::Question::Test,
         own_question: String::new(),
         scope: ask::Scope::Locked,
-        picked_turns: Vec::new(),
+        picked: Vec::new(),
         hidden: vec!["CALL1".to_string()],
     };
     let share = ask::build_share(&review, &manifest, &request).unwrap();
