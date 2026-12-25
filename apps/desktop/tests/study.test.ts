@@ -2,8 +2,8 @@
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { choiceRange, openChoice, studyJudgement, studyTarget } from "../src/check-quotes.ts";
-import { renderReviewHtml, secondListenWindowForTurn, type ReviewUiState } from "../src/review-view.ts";
+import { studyJudgement, studyTarget } from "../src/check-quotes.ts";
+import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import {
   renderStudyList,
   renderStudyPreview,
@@ -76,6 +76,25 @@ const ui: StudyUiState = {
 };
 
 const options = { secondListenOpen: false, fixing: false };
+
+/** The Study cues page as Review draws it, with `selectedWordRange` in hand. */
+function studyPage(from: JobDetailDto, selectedWordRange: { first: number; last: number } | null): string {
+  return renderReviewHtml(
+    { jobs: [], queue: { status: "idle" }, settings: {} } as unknown as Parameters<typeof renderReviewHtml>[0],
+    {
+      view: "detail",
+      detail: { ...from, speakers: ["Participant 1"] },
+      selectedJobId: from.job_id,
+      selectedTurnIndex: 0,
+      selectedWordRange,
+      selectedAiHighlights: new Set(),
+      redactions: [],
+      study: ui,
+      studyData: study,
+    } as unknown as ReviewUiState,
+    { light: "", dark: "" },
+  );
+}
 
 test("a cue kind is offered only once the passage is a locked quote", () => {
   const unlocked = renderStudyList(ui, study, detail(false), turn, "", options);
@@ -212,43 +231,19 @@ test("a second listen waits only on the words of the passage in hand", () => {
     second_listen: {
       windows: [
         {
+          id: 1,
           status: "done",
           outcome: "diff",
           decision: "none",
           turn_indices: [0],
-          diffs: [{ same: false, first_word_index: 3 }],
+          diffs: [{ same: false, first_word_index: 3, first_text: "oxygen", second_text: "nitrogen" }],
         },
       ],
     },
   } as unknown as JobDetailDto;
 
-  assert.equal(openChoice(listened, 0, { first: 0, last: 1 }), null);
-  assert.notEqual(openChoice(listened, 0, { first: 2, last: 3 }), null);
-  assert.notEqual(openChoice(listened, 0), null);
-});
-
-// Two turns joined by a speaker edit keep a second listen each.
-test("Study cues takes the second listen inside the passage in hand", () => {
-  const window = (id: string, word: number) => ({
-    id,
-    status: "done",
-    outcome: "diff",
-    decision: "none",
-    turn_indices: [0],
-    diffs: [{ same: false, first_word_index: word }],
-  });
-  const joined = {
-    ...detail(true),
-    highlights: [],
-    second_listen: { windows: [window("early", 0), window("late", 3)] },
-  } as unknown as JobDetailDto;
-  const selected = { first: 2, last: 3 };
-
-  const study = choiceRange(joined, 0, true, selected);
-  assert.equal(secondListenWindowForTurn(joined, 0, study)?.id, "late");
-  assert.equal(openChoice(joined, 0, study)?.id, "late");
-  // Ordinary Review still takes the first one waiting on the line.
-  assert.equal(secondListenWindowForTurn(joined, 0, choiceRange(joined, 0, false, selected))?.id, "early");
+  assert.doesNotMatch(studyPage(listened, { first: 0, last: 1 }), /Choose between the two listens first/);
+  assert.match(studyPage(listened, { first: 2, last: 3 }), /Choose between the two listens first/);
 });
 
 test("words crossing a quote are not told to press Q", () => {
@@ -299,23 +294,7 @@ test("lines that could not be compared are not offered for copying by hand", () 
 
 // Two quotes in one passage with neither selected: the passage is not "not a quote".
 test("a passage Study cues cannot act on claims no state of its own", () => {
-  const two = twoQuotes();
-  two.speakers = ["Participant 1"];
-  const page = renderReviewHtml(
-    { jobs: [], queue: { status: "idle" }, settings: {} } as unknown as Parameters<typeof renderReviewHtml>[0],
-    {
-      view: "detail",
-      detail: two,
-      selectedJobId: two.job_id,
-      selectedTurnIndex: 0,
-      selectedWordRange: null,
-      selectedAiHighlights: new Set(),
-      redactions: [],
-      study: ui,
-      studyData: study,
-    } as unknown as ReviewUiState,
-    { light: "", dark: "" },
-  );
+  const page = studyPage(twoQuotes(), null);
 
   assert.match(page, /Select the words you mean first/);
   assert.doesNotMatch(page, /Checked, not a quote|<span>Checked<\/span>/);

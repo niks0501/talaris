@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use serde::Serialize;
+use talaris_core::my_words::MyWordEntry;
 use talaris_core::study_cues::{self, Cue, CueKind, CueView, Listing, MarkContext};
 use tauri::State;
 
 use crate::clipboard::{self, CopyResultDto};
-use crate::commands::AppState;
+use crate::commands::{AppState, current_my_words};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 
 #[derive(Debug, Serialize)]
@@ -40,9 +41,13 @@ pub enum CopyWhich {
     Cues,
 }
 
-fn read_study(dir: &Path, redactions: &[String]) -> Result<StudyDto, String> {
+fn read_study(
+    dir: &Path,
+    my_words: &[MyWordEntry],
+    redactions: &[String],
+) -> Result<StudyDto, String> {
     let contexts = study_cues::mark_contexts(dir).map_err(|e| e.to_string())?;
-    let (listing, error) = match study_cues::read(dir, redactions) {
+    let (listing, error) = match study_cues::read(dir, my_words, redactions) {
         Ok(listing) => (listing, None),
         Err(e) => (Listing::default(), Some(e.to_string())),
     };
@@ -63,7 +68,7 @@ fn copy_checked(
     dir: &Path,
     which: CopyWhich,
     (shown, stamp): (&str, &str),
-    redactions: &[String],
+    (my_words, redactions): (&[MyWordEntry], &[String]),
     copy: impl FnOnce(&str) -> CopyResultDto,
 ) -> Result<StudyCopyDto, String> {
     let (now, now_stamp) = match which {
@@ -75,7 +80,7 @@ fn copy_checked(
             )
         }
         CopyWhich::Cues => {
-            let listing = study_cues::read(dir, redactions).map_err(|e| e.to_string())?;
+            let listing = study_cues::read(dir, my_words, redactions).map_err(|e| e.to_string())?;
             (listing.text, listing.stamp)
         }
     };
@@ -115,7 +120,11 @@ pub fn get_study(
     redactions: Vec<String>,
 ) -> Result<StudyDto, String> {
     let jobs = ensure_safe_jobs_root(&state.app_root)?;
-    read_study(&resolve_job_dir(&jobs, &job_id)?, &redactions)
+    read_study(
+        &resolve_job_dir(&jobs, &job_id)?,
+        &current_my_words(&state),
+        &redactions,
+    )
 }
 
 #[tauri::command]
@@ -161,12 +170,13 @@ pub fn copy_study_text(
     stamp: String,
     redactions: Vec<String>,
 ) -> Result<StudyCopyDto, String> {
+    let my_words = current_my_words(&state);
     with_job(&state, &job_id, |dir| {
         copy_checked(
             dir,
             which,
             (&shown, &stamp),
-            &redactions,
+            (&my_words, &redactions),
             clipboard::copy_privately,
         )
     })
@@ -186,7 +196,7 @@ mod tests {
         let second = vec![0i16; 16_000];
         talaris_core::audio::write_wav(&dir.join("audio.wav"), &second.repeat(60)).unwrap();
         talaris_core::marks::append_mark(dir, 30_000).unwrap();
-        let preview = read_study(dir, &[]).unwrap();
+        let preview = read_study(dir, &[], &[]).unwrap();
         let (shown, stamp) = (preview.times_text, preview.times_stamp);
         assert_eq!(shown, "\u{2022} 0:20 \u{2014} Marked at 0:30");
         let written = RefCell::new(Vec::new());
@@ -200,14 +210,14 @@ mod tests {
         };
 
         let previewed = (shown.as_str(), stamp.as_str());
-        let first = copy_checked(dir, CopyWhich::Times, previewed, &[], writer).unwrap();
+        let first = copy_checked(dir, CopyWhich::Times, previewed, (&[], &[]), writer).unwrap();
         // Another tap in the same second reads the same.
         std::fs::remove_file(dir.join(talaris_core::marks::MARKS_FILE)).unwrap();
         talaris_core::marks::append_mark(dir, 30_400).unwrap();
-        assert_eq!(read_study(dir, &[]).unwrap().times_text, shown);
-        let second = copy_checked(dir, CopyWhich::Times, previewed, &[], writer).unwrap();
+        assert_eq!(read_study(dir, &[], &[]).unwrap().times_text, shown);
+        let second = copy_checked(dir, CopyWhich::Times, previewed, (&[], &[]), writer).unwrap();
         talaris_core::marks::append_mark(dir, 45_000).unwrap();
-        let third = copy_checked(dir, CopyWhich::Times, previewed, &[], writer).unwrap();
+        let third = copy_checked(dir, CopyWhich::Times, previewed, (&[], &[]), writer).unwrap();
 
         assert!(first.ok && !first.changed);
         assert!(!second.ok && second.changed);

@@ -5,11 +5,12 @@
 use super::*;
 use crate::audio::{VoiceNoteEntry, VoiceNoteSender, WAV_SPEC, save_voice_notes};
 use crate::marks::append_mark;
+use crate::my_words::MyWordEntry;
 use crate::second_listen::{
     SecondListenDecision, SecondListenOutcome, SecondListenState, SecondListenWindow, WordDiff,
     save_second_listen,
 };
-use crate::transcript::Word;
+use crate::transcript::{Transcript, Word};
 
 fn wav(dir: &Path, seconds: u32) {
     let mut writer = hound::WavWriter::create(dir.join(AUDIO_FILE), WAV_SPEC).unwrap();
@@ -83,11 +84,11 @@ fn edit(dir: &Path, change: impl FnOnce(&mut Review)) {
 }
 
 fn list(dir: &Path) -> Result<Vec<CueView>> {
-    Ok(read(dir, &[])?.cues)
+    Ok(read(dir, &[], &[])?.cues)
 }
 
 fn text(dir: &Path, redactions: &[String]) -> Result<String> {
-    Ok(read(dir, redactions)?.text)
+    Ok(read(dir, &[], redactions)?.text)
 }
 
 /// The second listen heard "oxygen" differently and nobody has chosen.
@@ -117,6 +118,8 @@ fn open_second_listen(dir: &Path, decision: SecondListenDecision) {
             second_text: second.into(),
             same: first == second,
             first_word_index: Some(index),
+            kept: false,
+            heard: false,
         })
         .collect(),
         outcome: Some(SecondListenOutcome::Diff),
@@ -145,6 +148,29 @@ fn a_passage_with_two_listens_to_choose_between_is_neither_added_nor_copied() {
 
     assert_eq!(text(tmp.path(), &[]).unwrap(), "");
     assert!(!list(tmp.path()).unwrap()[0].current);
+}
+
+// A name locked in My words is hidden wherever text leaves Talaris.
+#[test]
+fn a_name_locked_in_my_words_is_not_copied() {
+    let (tmp, _, late) = lecture();
+    let dir = tmp.path();
+    let words = Review::load(dir).unwrap().words;
+    write_json(&dir.join(RAW_FILE), &Transcript { words }).unwrap();
+    play(dir, 4, 7);
+    include(dir, &late, CueKind::Revisit).unwrap();
+    let names = [MyWordEntry {
+        text: "oxygen".into(),
+        hidden: true,
+    }];
+
+    let listing = read(dir, &names, &[]).unwrap();
+
+    assert_eq!(
+        listing.text,
+        "\u{2022} 0:30 \u{b7} Revisit \u{2014} Cold water holds [name]"
+    );
+    assert!(listing.cues[0].current);
 }
 
 #[test]

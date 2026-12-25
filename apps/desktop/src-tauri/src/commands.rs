@@ -1698,7 +1698,7 @@ fn build_job_detail_with_words(
     })
 }
 
-fn current_my_words(state: &AppState) -> Vec<MyWordEntry> {
+pub(crate) fn current_my_words(state: &AppState) -> Vec<MyWordEntry> {
     state
         .settings
         .lock()

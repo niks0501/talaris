@@ -24,6 +24,7 @@ use crate::export::{clock, redact};
 use crate::fsutil::{is_link_or_reparse, read_json, sha256_file, write_json};
 use crate::manifest::Manifest;
 use crate::marks::load_marks;
+use crate::my_words::MyWordEntry;
 use crate::recording::AUDIO_FILE;
 use crate::second_listen::{
     SecondListenDecision, SecondListenOutcome, SecondListenWindow, load_second_listen,
@@ -381,17 +382,24 @@ fn is_current(cue: &Cue, passage: &Passage) -> bool {
 }
 
 /// Rows, lines and stamp from one resolution, so they cannot disagree.
-pub fn read(job_dir: &Path, redactions: &[String]) -> Result<Listing> {
+pub fn read(job_dir: &Path, my_words: &[MyWordEntry], redactions: &[String]) -> Result<Listing> {
     let mut out = Listing::default();
     let mut lines = Vec::new();
-    for (cue, p) in resolve(job_dir)? {
+    let resolved = resolve(job_dir)?;
+    // Only the lines that leave hide My words names: a cue is judged on the words
+    // as Review shows them, so locking a name never asks for another replay.
+    let hiding = match resolved.is_empty() {
+        true => None,
+        false => Some(Review::load_hiding(job_dir, my_words)?),
+    };
+    for (cue, p) in resolved {
         let current = is_current(&cue, &p);
         if current {
             lines.push(format!(
                 "\u{2022} {} \u{b7} {} \u{2014} {}",
                 clock(p.start_ms),
                 cue.kind.label(),
-                redact(&p.text, redactions)
+                redact(&spoken(hiding.as_ref(), &p)?, redactions)
             ));
             let _ = write!(
                 out.stamp,
@@ -409,6 +417,14 @@ pub fn read(job_dir: &Path, redactions: &[String]) -> Result<Listing> {
     }
     out.text = lines.join("\n");
     Ok(out)
+}
+
+/// The words of `p` as they may be copied.
+fn spoken(hiding: Option<&Review>, p: &Passage) -> Result<String> {
+    match hiding {
+        Some(review) => Ok(join(&review.masked_slice(p.first, p.last)?)),
+        None => Ok(p.text.clone()),
+    }
 }
 
 /// Every other link whose quote still exists in this transcription. Found without
