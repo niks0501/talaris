@@ -26,6 +26,8 @@ pub struct NoteCounts {
     /// Interviews whose text an AI app read.
     pub ai_interviews: usize,
     pub ai_claude: bool,
+    pub ai_chatgpt: bool,
+    pub ai_antigravity: bool,
     /// An AI reached by copy and paste.
     pub ai_other: bool,
 }
@@ -303,6 +305,8 @@ mod tests {
                 outside_table: 1,
                 ai_interviews: 0,
                 ai_claude: false,
+                ai_chatgpt: false,
+                ai_antigravity: false,
                 ai_other: false,
             }
         );

@@ -2,7 +2,7 @@
 // then open /components.html. It is not part of the app's build.
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
-import { createAskState, forInterview, renderAskSheet, type AskState } from "./ask-ai.ts";
+import { chooseApp, createAskState, forInterview, renderAskSheet, type AskState } from "./ask-ai.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
@@ -12,7 +12,7 @@ import type { JobDetailDto, StudyDto } from "./types.ts";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
 
-const SAMPLE_NOTE = { transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1, ai_interviews: 1, ai_claude: true, ai_other: false };
+const SAMPLE_NOTE = { transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1, ai_interviews: 1, ai_claude: true, ai_chatgpt: false, ai_antigravity: false, ai_other: false };
 
 /** `make` gets the class that holds a state still and the attribute that disables. */
 function everyState(make: (cls: string, off: string) => string): string {
@@ -118,6 +118,9 @@ function askSheets(theme: string): string {
       ],
       active: { app: "Claude", record_id: "one", ends_unix_ms: 0, job_id: "sample" },
       reader_added: true,
+      set_up: ["chatgpt", "antigravity"],
+      installed: ["chatgpt", "antigravity"],
+      unanswered: null,
     };
     change(ask);
     // Radio groups of two columns must not share a name.
@@ -155,6 +158,34 @@ function askSheets(theme: string): string {
     }),
     show((ask) => {
       ask.problem = "offline";
+    }),
+    show((ask) => {
+      ask.screen = "setup";
+      ask.app = "chatgpt";
+    }),
+    show((ask) => {
+      ask.screen = "setup";
+      ask.app = "antigravity";
+      ask.status!.installed = [];
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      chooseApp(ask, "antigravity");
+      ask.share = { text: `Question: Do my quotes hold up?\n\nP02 0:04  ${SAMPLE_PASSAGE}`, question: "Do my quotes hold up?", passages: 1, hidden: 0 };
+    }),
+    show((ask) => {
+      ask.screen = "wait";
+      ask.app = "chatgpt";
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.app = "chatgpt";
+      ask.problem = "signed_out";
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.app = "chatgpt";
+      ask.problem = "limit";
     }),
   ].join("");
 }

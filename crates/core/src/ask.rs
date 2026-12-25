@@ -198,6 +198,28 @@ const ANSWER_RULE: &str =
 /// `review` must come from `Review::load_hiding`, so names marked Hidden in My
 /// words are already masked.
 pub fn build_share(review: &Review, manifest: &Manifest, request: &ShareRequest) -> Result<Share> {
+    share_of(review, manifest, request, false)
+}
+
+/// For an app that may read locked quotes and nothing else: the labels of quotes
+/// not yet locked stay here too.
+pub fn build_locked_share(
+    review: &Review,
+    manifest: &Manifest,
+    request: &ShareRequest,
+) -> Result<Share> {
+    if request.scope != Scope::Locked {
+        return Err(Error::Invalid("Only locked quotes can be shared".into()));
+    }
+    share_of(review, manifest, request, true)
+}
+
+fn share_of(
+    review: &Review,
+    manifest: &Manifest,
+    request: &ShareRequest,
+    locked_only: bool,
+) -> Result<Share> {
     let spoken = Spoken::new(review, &request.hidden);
     let words = &review.words;
     let terms = &request.hidden;
@@ -265,7 +287,11 @@ pub fn build_share(review: &Review, manifest: &Manifest, request: &ShareRequest)
     // A question of the student's own need not be about their labels.
     if request.question != Question::Own {
         let mut labels: Vec<&str> = Vec::new();
-        for label in review.highlights.iter().flat_map(|h| &h.labels) {
+        let quoted = review
+            .highlights
+            .iter()
+            .filter(|h| h.checked || !locked_only);
+        for label in quoted.flat_map(|h| &h.labels) {
             if !labels.contains(&label.as_str()) {
                 labels.push(label);
             }
@@ -889,6 +915,29 @@ mod tests {
                 .text
                 .ends_with("word for word.\n\nINT 0:10  What do you do after it closes?")
         );
+    }
+
+    /// Intent: TALA-62, the captain's choice that Antigravity reads only quotes
+    /// already locked for the chapter.
+    #[test]
+    fn a_locked_only_share_leaves_unlocked_labels_and_wider_scopes_behind() {
+        let mut review = review();
+        review.highlights.push(crate::transcript::Highlight {
+            first: 0,
+            last: 3,
+            checked: false,
+            labels: vec!["Hard parts".into()],
+            ..Default::default()
+        });
+        let request_locked = request(Question::Test, Scope::Locked, &[]);
+        let share = build_locked_share(&review, &manifest(), &request_locked).unwrap();
+        assert!(share.text.ends_with(
+            "Labels you used: Quiet\n\nP02 0:04  It is quiet, and nobody asks me to help with the dishes."
+        ));
+        for scope in [Scope::Whole, Scope::Picked] {
+            let wider = request(Question::Missed, scope, &[]);
+            assert!(build_locked_share(&review, &manifest(), &wider).is_err());
+        }
     }
 
     fn verdict(quote: &str, hidden: &[String]) -> Verdict {

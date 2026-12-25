@@ -170,6 +170,64 @@ test("a missing Claude or no internet says so, keeps every choice and sends on t
   assert.equal(sent.length, 1, "opening Claude again shares nothing more");
 });
 
+test("Antigravity is offered the locked quotes only, and leaving it restores the question's own choice", async () => {
+  // Intent: TALA-62, the captain's choice that Antigravity reads only quotes
+  // already locked for the chapter.
+  const ask = sharing();
+  ask.status = status({ set_up: ["antigravity"], installed: ["antigravity"] });
+  api.askPreview = async () => share;
+  chooseQuestion(ask, "missed");
+  await press(ask, "ask-antigravity");
+  assert.deepEqual([ask.screen, ask.question, ask.scope], ["share", "test", "locked"]);
+  const html = renderAskSheet(ask, detail);
+  assert.doesNotMatch(html, /value="missed"/);
+  assert.doesNotMatch(html, /data-action="ask-scope"/);
+  chooseQuestion(ask, "own");
+  assert.equal(ask.scope, "locked");
+  await press(ask, "ask-claude");
+  assert.equal(ask.scope, "picked");
+});
+
+test("an answer asked for inside Talaris opens the findings, or says why there is none and keeps the choices", async () => {
+  // Intent: TALA-64, program missing, not signed in, plan used up and no
+  // internet each say what happened and keep the student's choices.
+  const ask = sharing();
+  chooseQuestion(ask, "test");
+  ask.app = "chatgpt";
+  ask.hidden = ["Ate Liza"];
+  const active = { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  let now = status({ active });
+  api.askStatus = async () => now;
+  api.askPreview = async () => share;
+  const asking = controller(ask, () => "[]");
+  const cases = [
+    ["no_app", "Codex is not on this PC"],
+    ["signed_out", "You are not signed in to Codex"],
+    ["limit", "Your ChatGPT plan is used up for now"],
+    ["offline", "There is no internet"],
+  ] as const;
+  for (const [kind, says] of cases) {
+    now = status({ active });
+    ask.screen = "wait";
+    await asking.changed("library");
+    now = status({ unanswered: { app: "ChatGPT", kind } });
+    await asking.changed("library");
+    assert.equal(ask.screen, "share", kind);
+    assert.ok(renderAskSheet(ask, detail).includes(says), kind);
+    assert.deepEqual([ask.question, ask.scope, ask.hidden], ["test", "locked", ["Ate Liza"]], kind);
+  }
+
+  ask.screen = "wait";
+  now = status({ active });
+  await asking.changed("library");
+  const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 0, text: TEXT, read: true };
+  const answer = { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" };
+  now = status({ record: { keep_on_pc: false, shares: [sent], answer, found: [] } });
+  await asking.changed("library");
+  assert.equal(ask.screen, "findings");
+  assert.doesNotMatch(renderAskSheet(ask, detail), /Sharing stopped|sharing stopped/);
+});
+
 test("a word typed under Words to hide keeps the button off until it is entered", async () => {
   // Intent: TALA-62, the student hides words and they do not leave this PC.
   const ask = sharing();
@@ -553,7 +611,7 @@ test("an interview kept on this PC offers no AI app", () => {
   ask.screen = "apps";
   ask.status = status({ record: { keep_on_pc: true, shares: [], answer: null, found: [] } });
   const html = renderAskSheet(ask, detail);
-  for (const action of ["ask-claude", "ask-other"]) {
+  for (const action of ["ask-claude", "ask-chatgpt", "ask-antigravity", "ask-other"]) {
     assert.match(html, new RegExp(`data-action="${action}"[^>]*disabled`));
   }
 });

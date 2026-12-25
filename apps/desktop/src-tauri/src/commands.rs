@@ -2594,7 +2594,11 @@ fn count_ai_reads(dirs: &[PathBuf], counts: &mut NoteCounts) {
             .collect();
         counts.ai_interviews += usize::from(!read.is_empty());
         counts.ai_claude |= read.contains(&"Claude");
-        counts.ai_other |= read.iter().any(|app| *app != "Claude");
+        counts.ai_chatgpt |= read.contains(&"ChatGPT");
+        counts.ai_antigravity |= read.contains(&"Antigravity");
+        counts.ai_other |= read
+            .iter()
+            .any(|app| !["Claude", "ChatGPT", "Antigravity"].contains(app));
     }
 }
 

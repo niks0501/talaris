@@ -16,6 +16,8 @@ const prototype: ChapterNoteCounts = {
   outside_table: 0,
   ai_interviews: 0,
   ai_claude: false,
+  ai_chatgpt: false,
+  ai_antigravity: false,
   ai_other: false,
 };
 
@@ -40,6 +42,7 @@ test("an AI app that read an interview is named, and the quotes as heard", () =>
   );
   assert.match(read({ ai_interviews: 1, ai_other: true }), /Another AI app was also asked about text from one interview,/);
   assert.match(read({ ai_interviews: 3, ai_claude: true, ai_other: true }), /Claude and another AI app were also asked/);
+  assert.match(read({ ai_interviews: 2, ai_chatgpt: true, ai_antigravity: true }), /ChatGPT and Antigravity were also asked/);
 });
 
 /** Intent: TALA-50, "zero and one read correctly". */

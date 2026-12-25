@@ -9,9 +9,21 @@ use talaris_core::ask::{
     Answer, AskRecord, Finding, Hiding, ShareRecord, bounded_findings, peer_proof, share_tag,
 };
 
+use crate::inside::Failed;
+
 pub const SHARE_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
 const NOTHING: &str = "Nothing is shared.";
+
+/// Why an answer asked for inside Talaris did not come.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unanswered {
+    #[serde(skip)]
+    pub job_id: String,
+    pub app: String,
+    #[serde(flatten)]
+    pub why: Failed,
+}
 
 pub fn unix_ms() -> u64 {
     SystemTime::now()
@@ -122,6 +134,7 @@ pub struct ShareHub {
     listening: Mutex<bool>,
     /// The code the next share will take, so the sheet can show it beforehand.
     next: Mutex<Option<String>>,
+    unanswered: Mutex<Option<Unanswered>>,
     /// Told the interview whose record the reader changed.
     changed: OnceLock<Changed>,
     /// What is hidden in an interview now, My words included.
@@ -170,7 +183,39 @@ impl ShareHub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take_if(|code| *code == active.record_id);
+        self.fail(None);
         *self.lock() = Some(active);
+    }
+
+    /// Ends this share if it is still the one on, so that only a share that was
+    /// never stopped takes an answer. `settle` writes down what came of it
+    /// before anyone can see the share gone: a sheet that found it gone with no
+    /// answer yet would report it as stopped.
+    pub fn finish(&self, record_id: &str, settle: impl FnOnce(bool) -> Option<Unanswered>) -> bool {
+        let mut active = self.lock();
+        let on = active
+            .take_if(|a| a.record_id == record_id && !a.over() && !self.hides_more(a))
+            .is_some();
+        let unanswered = settle(on);
+        if on {
+            self.fail(unanswered);
+        }
+        on
+    }
+
+    pub fn fail(&self, unanswered: Option<Unanswered>) {
+        *self.unanswered.lock().unwrap_or_else(|e| e.into_inner()) = unanswered;
+    }
+
+    pub fn unanswered(&self, job_id: &str) -> Option<Unanswered> {
+        let unanswered = self.unanswered.lock().unwrap_or_else(|e| e.into_inner());
+        unanswered.clone().filter(|u| u.job_id == job_id)
+    }
+
+    pub fn notify(&self, job_id: &str) {
+        if let Some(notify) = self.changed.get() {
+            notify(job_id);
+        }
     }
 
     pub fn stop(&self) {
@@ -212,7 +257,8 @@ impl ShareHub {
                 || !a.job_dir.is_dir()
                 || AskRecord::load(&a.job_dir).map_or(true, |r| r.keep_on_pc)
         });
-        let Some(active) = slot.as_ref() else {
+        // A share a company's own program is answering is not the pipe's to read.
+        let Some(active) = slot.as_ref().filter(|a| a.app == "Claude") else {
             return (Reply::refused(NOTHING), None);
         };
         let job_id = active.job_id.clone();
@@ -530,6 +576,51 @@ mod tests {
             !heard.contains("Home is loud") && !heard.contains(r#""op":"read""#),
             "{heard}"
         );
+    }
+
+    /// Intent: TALA-64, only the company's own program answers its share, and
+    /// only one that was never stopped takes an answer.
+    #[test]
+    fn a_share_another_company_answers_is_closed_to_the_pipe_and_ends_once() {
+        let dir = tempfile::tempdir().unwrap();
+        share(dir.path());
+        let hub = ShareHub::default();
+        let mut on = active(dir.path(), Hiding::default());
+        on.app = "ChatGPT".into();
+        let read = json!({"op": "read", "share": share_tag("one")});
+
+        hub.start(on.clone());
+        assert_eq!(
+            hub.answer(&read.to_string()),
+            r#"{"ok":false,"message":"Nothing is shared."}"#
+        );
+        assert!(!hub.finish("older", |_| None));
+        assert!(hub.finish("one", |_| None));
+        assert!(!hub.finish("one", |_| None));
+
+        hub.start(on);
+        hub.stop();
+        assert!(!hub.finish("one", |_| None));
+    }
+
+    /// Intent: TALA-64, answers come back to the sheet: it must never find the
+    /// share ended before what came of it is written down.
+    #[test]
+    fn a_share_is_not_seen_ended_before_its_answer_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Arc::new(ShareHub::default());
+        hub.start(active(dir.path(), Hiding::default()));
+        let (seen, looked) = std::sync::mpsc::channel();
+        hub.finish("one", |_| {
+            let hub = hub.clone();
+            std::thread::spawn(move || seen.send(hub.current().is_none()));
+            assert!(
+                looked.recv_timeout(Duration::from_millis(500)).is_err(),
+                "the share was seen ended while its answer was being written"
+            );
+            None
+        });
+        assert_eq!(looked.recv_timeout(Duration::from_secs(5)), Ok(true));
     }
 
     /// Intent: text built before a name was hidden in My words must never

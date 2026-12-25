@@ -414,6 +414,8 @@ export interface ChapterNoteCounts {
   /** Interviews whose text an AI app read. */
   ai_interviews: number;
   ai_claude: boolean;
+  ai_chatgpt: boolean;
+  ai_antigravity: boolean;
   /** An AI reached by copy and paste. */
   ai_other: boolean;
 }
@@ -512,7 +514,9 @@ export interface CopyResultDto {
   text: string;
 }
 
-export type AskAppKind = "claude" | "other";
+export type AskAppKind = "claude" | "chatgpt" | "antigravity" | "other";
+/** Why an answer asked for inside Talaris did not come. */
+export type AskFailure = "signed_out" | "limit" | "offline" | "refused" | "no_quotes" | "stopped" | "other";
 export type AskQuestion = "missed" | "test" | "own";
 export type AskScope = "locked" | "picked" | "whole";
 
@@ -577,6 +581,11 @@ export interface AskStatusDto {
   findings: CheckedFindingDto[];
   active: { app: string; record_id: string; ends_unix_ms: number; job_id: string } | null;
   reader_added: boolean;
+  /** The apps set up to answer inside Talaris. */
+  set_up: AskAppKind[];
+  /** The apps whose program is on this PC. */
+  installed: AskAppKind[];
+  unanswered: { app: string; kind: AskFailure; resets_unix_ms?: number | null } | null;
 }
 
 export interface AskReaderDto {

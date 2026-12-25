@@ -7,6 +7,7 @@ mod ask_share;
 mod clipboard;
 mod commands;
 mod desktop_glass;
+mod inside;
 mod queue;
 mod second_listen;
 mod settings;
@@ -509,6 +510,8 @@ fn main() {
             ask_ai::ask_add_to_claude,
             ask_ai::ask_reader_added,
             ask_ai::ask_get_claude,
+            ask_ai::ask_get_program,
+            ask_ai::ask_use,
             commands::copy_privately,
             study::get_study,
             study::set_study_cue,

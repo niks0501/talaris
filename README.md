@@ -39,9 +39,12 @@ Designed for local speech recognition.
   `raw_transcript.json` is never edited.
 - Writes Word, Markdown, TXT, JSON, SRT and VTT files and coded quotes.
 - Shares text with an AI app only when you ask. Claude reads it through a small
-  desktop extension (`apps/claude-extension`) over a named pipe on this PC; any
-  other AI works by copy and paste. Talaris checks every quote that comes back,
-  and opens no network connection of its own.
+  desktop extension (`apps/claude-extension`) over a named pipe on this PC.
+  ChatGPT and Antigravity answer inside Talaris, which starts each company's own
+  program (`codex app-server`, `agy acp`) for one question, refuses what it asks
+  to do and stops it after the answer. Any other AI works by copy and paste.
+  Talaris checks every quote that comes back, and opens no network connection of
+  its own.
 
 The offline installer brings the speech files with it: `whisper-cli.exe` and two
 models, one for Fast and one for More accurate. A build you make yourself has
