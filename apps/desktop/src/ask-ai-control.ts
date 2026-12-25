@@ -239,7 +239,8 @@ export function askController(host: AskHost) {
         const target =
           id === "ask-pick" ? document.querySelector<HTMLElement>(".ask-pick input") : document.getElementById(id);
         const control = target?.matches("input, [tabindex]") ? target : target?.querySelector<HTMLElement>("button");
-        control?.scrollIntoView({ block: "nearest" });
+        // The floating player covers the foot of the page, so a passage tick goes to the middle.
+        control?.scrollIntoView({ block: id === "ask-pick" ? "center" : "nearest" });
         control?.focus();
         return;
       }
