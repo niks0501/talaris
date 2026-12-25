@@ -31,6 +31,7 @@ function controller(ask: AskState, words: () => string) {
     showProblem: () => {},
     toast: () => {},
     openPassage: () => {},
+    showTranscript: () => {},
   });
 }
 
@@ -244,6 +245,7 @@ test("a pressed quote opens its passage only if it is still the one that was che
     showProblem: () => {},
     toast: () => {},
     openPassage: (first, last) => opened.push([first, last]),
+    showTranscript: () => {},
   });
   const quote = () =>
     asking.action("ask-quote", { dataset: { finding: "0", quote: "0" } } as unknown as HTMLElement);
@@ -350,6 +352,7 @@ test("a send that fails brings its warning into view", async () => {
     showProblem: () => seen.push(renderAskSheet(ask, detail)),
     toast: () => {},
     openPassage: () => {},
+    showTranscript: () => {},
   });
   await asking.action("ask-go", { dataset: {} } as unknown as HTMLElement);
   assert.equal(seen.length, 1);
@@ -425,6 +428,7 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
     showProblem: () => {},
     toast: () => {},
     openPassage: (first) => opened.push(first),
+    showTranscript: () => {},
   });
   const checks: Array<{ pass: () => void; fail: () => void }> = [];
   api.askFound = () =>
@@ -552,4 +556,33 @@ test("an interview kept on this PC offers no AI app", () => {
   for (const action of ["ask-claude", "ask-other"]) {
     assert.match(html, new RegExp(`data-action="${action}"[^>]*disabled`));
   }
+});
+
+test("the missing passage link puts the passages on screen before it looks for a tick", async () => {
+  // Intent: TALA-62, "pick a passage" leads to the tick even while Study cues has the page.
+  const order: string[] = [];
+  const before = globalThis.document;
+  globalThis.document = {
+    querySelector: () => {
+      order.push("look");
+      return null;
+    },
+  } as unknown as Document;
+  try {
+    const asking = askController({
+      ask: sharing(),
+      detail: () => detail,
+      myWords: () => "[]",
+      render: () => {},
+      focusStep: () => {},
+      showProblem: () => {},
+      toast: () => {},
+      openPassage: () => {},
+      showTranscript: () => order.push("show"),
+    });
+    await asking.action("ask-fix-need", { dataset: { target: "ask-pick" } } as unknown as HTMLElement);
+  } finally {
+    globalThis.document = before;
+  }
+  assert.deepEqual(order, ["show", "look"]);
 });

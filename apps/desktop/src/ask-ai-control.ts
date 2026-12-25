@@ -18,6 +18,8 @@ export interface AskHost {
   toast: (message: string) => void;
   /** Puts the passage in hand, so it can be heard and quoted. */
   openPassage: (first: number, last: number) => void;
+  /** Puts the passages on screen, where their ticks are. */
+  showTranscript: () => void;
 }
 
 export function askController(host: AskHost) {
@@ -233,6 +235,7 @@ export function askController(host: AskHost) {
       }
       if (action === "ask-fix-need") {
         const id = el.dataset.target ?? "";
+        if (id === "ask-pick") host.showTranscript();
         const target =
           id === "ask-pick" ? document.querySelector<HTMLElement>(".ask-pick input") : document.getElementById(id);
         const control = target?.matches("input, [tabindex]") ? target : target?.querySelector<HTMLElement>("button");

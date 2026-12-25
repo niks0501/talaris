@@ -5,6 +5,8 @@ import {
   type ReviewUiState,
   highlightRestoreMeta,
   renderReviewHtml,
+  showPassages,
+  studyRedactions,
   speakerRoleIndex,
 } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
@@ -645,33 +647,54 @@ test("a paused interview with marks keeps the retry quiet beside Preview times",
   assert.doesNotMatch(renderReviewHtml({ ...snapshot, jobs: arrived }, ui), /data-action="transcribe-job"/);
 });
 
-/** Intent: a word hidden for one interview copy must not change what AI
- * excerpts hide, so the preview offers to unhide only its own words. */
-test("the Study cues preview lists only the words hidden for that interview", () => {
+/** Ask AI's sheet, set up for `jobId` with one hidden word, beside the Study cues preview. */
+function previewBesideAsk(jobId: string): ReviewUiState {
   const detail = sampleDetail();
-  const html = renderReviewHtml(
-    sampleSnapshot(),
-    baseUi({
-      view: "detail",
-      selectedJobId: detail.job_id,
-      detail,
-      studyHidden: new Map([
-        [detail.job_id, ["Barangay Uno"]],
-        ["another-interview", ["Mang Ben"]],
-      ]),
-      studyData: { contexts: [], times_text: "", cues: [], text: "", error: null },
-      study: {
-        mode: "preview",
-        shown: "",
-        stamp: "",
-        copyFailed: null,
-        textReady: false,
-        highlightId: null,
-        back: { selectedTurnIndex: null, selectedWordRange: null, showMarkedOnly: false, scrollTop: 0, playMs: 0 },
-      },
-    }),
-  );
+  return baseUi({
+    view: "detail",
+    selectedJobId: detail.job_id,
+    detail,
+    aiOpen: true,
+    ask: { ...createAskState(), jobId, hidden: ["Aling Rosa"], screen: "share", scope: "picked" },
+    studyHidden: new Map([
+      [detail.job_id, ["Barangay Uno"]],
+      ["another-interview", ["Mang Ben"]],
+    ]),
+    studyData: { contexts: [], times_text: "", cues: [], text: "", error: null },
+    study: {
+      mode: "preview",
+      shown: "",
+      stamp: "",
+      copyFailed: null,
+      textReady: false,
+      highlightId: null,
+      back: { selectedTurnIndex: null, selectedWordRange: null, showMarkedOnly: false, scrollTop: 0, playMs: 0 },
+    },
+  });
+}
 
-  assert.match(html, /aria-label="Stop hiding Barangay Uno"/);
-  assert.doesNotMatch(html, /Stop hiding (Aling Rosa|Mang Ben)/);
+/** Intent: words hidden from AI are masked in the Study cues copy of the same
+ * interview, while a Study cues word never changes what Ask AI shares. */
+test("Study cues masks Ask AI's hidden words without listing them as its own", () => {
+  const jobId = sampleDetail().job_id;
+  const ui = previewBesideAsk(jobId);
+
+  assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
+  assert.deepEqual(studyRedactions(previewBesideAsk("another-interview"), jobId), ["Barangay Uno"]);
+  assert.deepEqual(ui.ask.hidden, ["Aling Rosa"]);
+  // Only the preview: the sheet beside it offers to unhide its own word.
+  const preview = renderReviewHtml(sampleSnapshot(), { ...ui, aiOpen: false });
+  assert.match(preview, /aria-label="Stop hiding Barangay Uno"/);
+  assert.doesNotMatch(preview, /Stop hiding (Aling Rosa|Mang Ben)/);
+});
+
+/** Intent: TALA-62, a quote and a passage to share are found in the transcript,
+ * so both stay reachable while the Study cues preview is in its place. */
+test("going back to the passages from the Study cues preview shows the ticks Ask AI needs", () => {
+  const ui = previewBesideAsk(sampleDetail().job_id);
+  assert.doesNotMatch(renderReviewHtml(sampleSnapshot(), ui), /class="ask-pick"/);
+
+  assert.equal(showPassages(ui), true);
+  assert.match(renderReviewHtml(sampleSnapshot(), ui), /class="ask-pick"/);
+  assert.equal(showPassages(ui), false);
 });

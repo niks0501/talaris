@@ -377,6 +377,18 @@ export function studyMasks(ui: ReviewUiState, jobId: string): string[] {
   return ui.studyHidden?.get(jobId) ?? [];
 }
 
+/** Words hidden from Ask AI are hidden from Study cues of the same interview, never the other way round. */
+export function studyRedactions(ui: ReviewUiState, jobId: string): string[] {
+  return [...new Set([...(ui.ask.jobId === jobId ? ui.ask.hidden : []), ...studyMasks(ui, jobId)])];
+}
+
+/** The Study cues preview draws no passages, so whatever needs one goes back to them first. */
+export function showPassages(ui: ReviewUiState): boolean {
+  if (!ui.study || ui.study.mode === "list") return false;
+  ui.study.mode = "list";
+  return true;
+}
+
 function renderListPage(snapshot: AppSnapshotDto): string {
   const count = snapshot.jobs.length;
   const body =

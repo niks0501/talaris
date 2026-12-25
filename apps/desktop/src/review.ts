@@ -43,7 +43,9 @@ import {
   type ReviewUiState,
   highlightRestoreMeta,
   renderReviewHtml,
+  showPassages,
   studyMasks,
+  studyRedactions,
 } from "./review-view";
 import { STUDY_REFUSAL, studyDoneHint, type StudyUiState } from "./study-view";
 import { PRACTICE_JOB_ID, TIP_IDS, createPracticeDetail, withTipSeen } from "./practice";
@@ -589,7 +591,7 @@ function startPlaybackTicker(startMs: number, stopAfterMs?: number, passage = fa
 
 function render(): void {
   if (!snapshot) return;
-  heedLockedNames();
+  heedMasks();
   if (ui.study && ui.study.highlightTurn !== ui.selectedTurnIndex) ui.study.highlightId = null;
   const active = document.activeElement as HTMLElement | null;
   const focusId = active?.id || null;
@@ -669,7 +671,11 @@ const asking = askController({
   focusStep: () => document.getElementById("ask-title")?.focus(),
   showProblem: () => document.querySelector(".ask-sheet [role=alert]")?.scrollIntoView({ block: "nearest" }),
   toast: (message) => showToast({ message, iconName: "circle-check" }),
+  showTranscript: () => {
+    if (showPassages(ui)) render();
+  },
   openPassage: (first, last) => {
+    showPassages(ui);
     const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
     if (!turn) return;
     goToTurn(turn.index, { first, last: Math.min(last, turn.last_word) }).catch((e) => showError(String(e)));
@@ -1292,14 +1298,14 @@ function openFixEditorForTurn(turnIndex: number, preselectWord?: number): void {
 
 const STUDY_PLAY_FAILED = "This part could not be played. Check the sound file, then try again.";
 let studySeq = 0;
-let lockedNames = "";
+let heededMasks = "";
 
 /** Reloads mark times and cues. A newer call or another interview wins. */
 async function refreshStudy(): Promise<boolean> {
   const jobId = ui.detail?.job_id;
   if (!jobId || ui.isPractice) return false;
   const seq = ++studySeq;
-  const data = await api.getStudy(jobId, studyMasks(ui, jobId));
+  const data = await api.getStudy(jobId, studyRedactions(ui, jobId));
   if (seq !== studySeq || ui.detail?.job_id !== jobId) return false;
   ui.studyData = data;
   return true;
@@ -1326,13 +1332,17 @@ function studyMasksChanged(): void {
 }
 
 /**
- * My words can change in another window. Checked on every draw, so that no lines
- * built with the older locks are ever drawn again. Mark times hold no words.
+ * My words can change in another window, and Ask AI's hidden words beside the
+ * preview. Checked on every draw, so that no lines built with the older words
+ * are ever drawn again. Mark times hold no words.
  */
-function heedLockedNames(): void {
-  const names = JSON.stringify((snapshot?.settings.my_words ?? []).filter((w) => w.hidden).map((w) => w.text));
-  if (names === lockedNames) return;
-  lockedNames = names;
+function heedMasks(): void {
+  const masks = JSON.stringify([
+    (snapshot?.settings.my_words ?? []).filter((w) => w.hidden).map((w) => w.text),
+    ui.detail ? studyRedactions(ui, ui.detail.job_id) : [],
+  ]);
+  if (masks === heededMasks) return;
+  heededMasks = masks;
   if (ui.study?.mode !== "times") studyMasksChanged();
 }
 
@@ -1494,7 +1504,7 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
       study.mode === "times" ? "times" : "cues",
       study.shown,
       study.stamp,
-      studyMasks(ui, jobId),
+      studyRedactions(ui, jobId),
     );
     study.copyFailed = !res.ok && !res.changed ? STUDY_FAILED["study-copy"]! : null;
     if (res.changed) await refreshStudy();
