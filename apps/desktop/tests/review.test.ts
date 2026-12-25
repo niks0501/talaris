@@ -5,7 +5,6 @@ import {
   type ReviewUiState,
   highlightRestoreMeta,
   renderReviewHtml,
-  showPassages,
   studyRedactions,
   speakerRoleIndex,
 } from "../src/review-view.ts";
@@ -686,15 +685,4 @@ test("Study cues masks Ask AI's hidden words without listing them as its own", (
   const preview = renderReviewHtml(sampleSnapshot(), { ...ui, aiOpen: false });
   assert.match(preview, /aria-label="Stop hiding Barangay Uno"/);
   assert.doesNotMatch(preview, /Stop hiding (Aling Rosa|Mang Ben)/);
-});
-
-/** Intent: TALA-62, a quote and a passage to share are found in the transcript,
- * so both stay reachable while the Study cues preview is in its place. */
-test("going back to the passages from the Study cues preview shows the ticks Ask AI needs", () => {
-  const ui = previewBesideAsk(sampleDetail().job_id);
-  assert.doesNotMatch(renderReviewHtml(sampleSnapshot(), ui), /class="ask-pick"/);
-
-  assert.equal(showPassages(ui), true);
-  assert.match(renderReviewHtml(sampleSnapshot(), ui), /class="ask-pick"/);
-  assert.equal(showPassages(ui), false);
 });

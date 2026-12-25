@@ -43,7 +43,6 @@ import {
   type ReviewUiState,
   highlightRestoreMeta,
   renderReviewHtml,
-  showPassages,
   studyMasks,
   studyRedactions,
 } from "./review-view";
@@ -671,14 +670,13 @@ const asking = askController({
   focusStep: () => document.getElementById("ask-title")?.focus(),
   showProblem: () => document.querySelector(".ask-sheet [role=alert]")?.scrollIntoView({ block: "nearest" }),
   toast: (message) => showToast({ message, iconName: "circle-check" }),
-  showTranscript: () => {
-    if (showPassages(ui)) render();
-  },
+  showTranscript: () => showTranscript(),
   openPassage: (first, last) => {
-    showPassages(ui);
     const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
     if (!turn) return;
-    goToTurn(turn.index, { first, last: Math.min(last, turn.last_word) }).catch((e) => showError(String(e)));
+    showTranscript()
+      .then(() => goToTurn(turn.index, { first, last: Math.min(last, turn.last_word) }))
+      .catch((e) => showError(String(e)));
   },
 });
 
@@ -1426,6 +1424,11 @@ async function leaveStudy(): Promise<void> {
   ui.fixingBoundary = false;
   render();
   scrollReader(study.back.scrollTop);
+}
+
+/** The Study cues preview draws no passages and its list draws one, so whatever needs the transcript leaves first. */
+async function showTranscript(): Promise<void> {
+  while (ui.study && ui.detail) await leaveStudy();
 }
 
 async function hideStudyWord(term: string | null, removeIndex?: number): Promise<void> {

@@ -578,7 +578,10 @@ test("the missing passage link puts the passages on screen before it looks for a
       showProblem: () => {},
       toast: () => {},
       openPassage: () => {},
-      showTranscript: () => order.push("show"),
+      showTranscript: async () => {
+        await settled();
+        order.push("show");
+      },
     });
     await asking.action("ask-fix-need", { dataset: { target: "ask-pick" } } as unknown as HTMLElement);
   } finally {
