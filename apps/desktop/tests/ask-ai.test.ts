@@ -287,10 +287,9 @@ test("a text counts as read only when its end is in view", () => {
 test("a word hidden before the sheet has heard of the share still ends it", async () => {
   // Intent: TALA-62, hiding more ends sharing.
   const ask = sharing();
-  ask.app = "other";
   ask.share = share;
   ask.readToEnd = true;
-  ask.trainingOff.add("other");
+  ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
   api.askPreview = async () => share;
   api.askStart = async () => {};
@@ -308,6 +307,28 @@ test("a word hidden before the sheet has heard of the share still ends it", asyn
   await asking.hide({ value: "Liza" } as HTMLInputElement);
   assert.deepEqual(stopped, ["library"]);
   assert.match(renderAskSheet(ask, detail), /You hid more words, so sharing stopped\./);
+});
+
+test("hiding a word after a copy never says sharing stopped", async () => {
+  // Intent: TALA-63, the sheet says sharing stopped only when a share did.
+  const ask = sharing();
+  ask.app = "other";
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("other");
+  await tick(ask, "consent", true);
+  api.askPreview = async () => share;
+  api.askStart = async () => {};
+  // Another interview's share with Claude stays on beside the copy.
+  const elsewhere = { app: "Claude", record_id: "two", ends_unix_ms: 1, job_id: "market" };
+  api.askStatus = async () => status({ active: elsewhere });
+  api.askStop = async () => status({ active: elsewhere });
+  const asking = controller(ask, () => "[]");
+  const press = (action: string) => asking.action(action, { dataset: {} } as unknown as HTMLElement);
+  await press("ask-go");
+  await press("ask-other");
+  await asking.hide({ value: "Liza" } as HTMLInputElement);
+  assert.doesNotMatch(renderAskSheet(ask, detail), /sharing stopped/);
 });
 
 test("a word hidden while the share is being sent does not end on the waiting screen", async () => {

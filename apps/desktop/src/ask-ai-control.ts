@@ -73,7 +73,7 @@ export function askController(host: AskHost) {
   let latest = 0;
   /** The newest command, which makes what an older one would do next unwanted. */
   let commands = 0;
-  /** The interview last sent, which may be shared before any status says so. */
+  /** The interview last sent to Claude, which may be shared before any status says so. */
   let sent: string | null = null;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
@@ -239,11 +239,13 @@ export function askController(host: AskHost) {
         const agreed = { consent: true, training_off: true, read_to_end: ask.readToEnd };
         const job = ask.jobId!;
         const hidden = ask.hidden;
-        sent = job;
+        // Only Claude reads a share later; a copy is out of reach once made.
+        const live = ask.app === "claude";
+        if (live) sent = job;
         try {
           await api.askStart(job, ask.app, askRequest(ask), share.text, agreed);
         } catch (e) {
-          sent = null;
+          if (live) sent = null;
           if (ask.jobId !== job) return;
           failed(e);
           return preview();
