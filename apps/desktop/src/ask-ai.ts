@@ -30,6 +30,8 @@ export interface AskState {
   /** Ticked turns as "start-end", so an edit drops a tick rather than moving it. */
   picked: Set<string>;
   hidden: string[];
+  /** Each other interview's hidden words, kept until Talaris closes so they stay hidden there. */
+  hiddenElsewhere: Map<string, string[]>;
   /** Typed under Words to hide and not yet entered. */
   hideDraft: string;
   share: AskShareDto | null;
@@ -61,6 +63,7 @@ export function createAskState(): AskState {
     scope: "whole",
     picked: new Set(),
     hidden: [],
+    hiddenElsewhere: new Map(),
     hideDraft: "",
     share: null,
     shareError: "",
@@ -78,11 +81,17 @@ export function createAskState(): AskState {
   };
 }
 
-/** A new interview starts from nothing chosen; the ticks stay with what they were given for. */
+/** A new interview starts from nothing chosen; the ticks and hidden words stay with what they were given for. */
 export function forInterview(ask: AskState, jobId: string): void {
   if (ask.jobId === jobId) return;
-  const { consented, trainingOff } = ask;
-  Object.assign(ask, createAskState(), { consented, trainingOff, jobId });
+  const { consented, trainingOff, hiddenElsewhere } = ask;
+  if (ask.jobId) hiddenElsewhere.set(ask.jobId, ask.hidden);
+  const hidden = hiddenFor(ask, jobId);
+  Object.assign(ask, createAskState(), { consented, trainingOff, hiddenElsewhere, hidden, jobId });
+}
+
+export function hiddenFor(ask: AskState, jobId: string): string[] {
+  return jobId === ask.jobId ? ask.hidden : (ask.hiddenElsewhere.get(jobId) ?? []);
 }
 
 /** A participant's yes never stands for a teacher's, so each kind has its own tick. */

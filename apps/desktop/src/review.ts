@@ -2,7 +2,7 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { createAskState, forInterview } from "./ask-ai";
+import { createAskState, forInterview, hiddenFor } from "./ask-ai";
 import { askController } from "./ask-ai-control";
 import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
@@ -1337,7 +1337,8 @@ function studyMasksChanged(): void {
 function heedMasks(): void {
   const masks = JSON.stringify([
     (snapshot?.settings.my_words ?? []).filter((w) => w.hidden).map((w) => w.text),
-    ui.detail ? studyRedactions(ui, ui.detail.job_id) : [],
+    // Not the Study cues list: adding or removing there already reads the cues again.
+    ui.detail ? hiddenFor(ui.ask, ui.detail.job_id) : [],
   ]);
   if (masks === heededMasks) return;
   heededMasks = masks;

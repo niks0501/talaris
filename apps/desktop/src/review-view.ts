@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { renderAskSheet, type AskState } from "./ask-ai.ts";
+import { hiddenFor, renderAskSheet, type AskState } from "./ask-ai.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import {
   type OpenPair,
@@ -379,7 +379,7 @@ export function studyMasks(ui: ReviewUiState, jobId: string): string[] {
 
 /** Words hidden from Ask AI are hidden from Study cues of the same interview, never the other way round. */
 export function studyRedactions(ui: ReviewUiState, jobId: string): string[] {
-  return [...new Set([...(ui.ask.jobId === jobId ? ui.ask.hidden : []), ...studyMasks(ui, jobId)])];
+  return [...new Set([...hiddenFor(ui.ask, jobId), ...studyMasks(ui, jobId)])];
 }
 
 function renderListPage(snapshot: AppSnapshotDto): string {

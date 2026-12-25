@@ -681,6 +681,14 @@ test("Study cues masks Ask AI's hidden words without listing them as its own", (
   assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
   assert.deepEqual(studyRedactions(previewBesideAsk("another-interview"), jobId), ["Barangay Uno"]);
   assert.deepEqual(ui.ask.hidden, ["Aling Rosa"]);
+  // Ask AI moving to another interview neither unhides the word here nor shows it there.
+  forInterview(ui.ask, "another-interview");
+  assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
+  assert.deepEqual(studyRedactions(ui, "another-interview"), ["Mang Ben"]);
+  assert.deepEqual(ui.ask.hidden, []);
+  forInterview(ui.ask, jobId);
+  assert.deepEqual(ui.ask.hidden, ["Aling Rosa"]);
+  assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
   // Only the preview: the sheet beside it offers to unhide its own word.
   const preview = renderReviewHtml(sampleSnapshot(), { ...ui, aiOpen: false });
   assert.match(preview, /aria-label="Stop hiding Barangay Uno"/);
