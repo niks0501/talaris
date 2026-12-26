@@ -52,7 +52,14 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Probe) {
 # Starting it again while it runs brings the panel back.
 function Start-App {
   Start-Process "shell:AppsFolder\$($script:app.PackageFamilyName)!Talaris"
-  Wait-For "the app's window" 90 { (Invoke-App "get_snapshot").jobs_root } | Out-Null
+  try {
+    Wait-For "the app's window" 90 { (Invoke-App "get_snapshot").jobs_root } | Out-Null
+  } catch {
+    # Tells an app that never started from a window without its debugging port.
+    Get-CimInstance Win32_Process -Filter "Name='talaris-desktop.exe' OR Name='msedgewebview2.exe'" |
+      ForEach-Object { Write-Host "$($_.Name) $($_.ProcessId): $($_.CommandLine)" }
+    throw
+  }
 }
 
 function Stop-App {
@@ -99,7 +106,9 @@ function Install-Measured([string]$Path) {
 function Get-Words($Detail) { ($Detail.words | ForEach-Object { $_.text }) -join " " }
 
 # The port lets drive.mjs call the app's commands, as the window itself does.
-$webview = "HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+# The policy is machine-wide because WebView2 drops the current user's policy for
+# an elevated app, and everything on a hosted runner is elevated.
+$webview = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 New-Item -Path $webview -Force | Out-Null
 Set-ItemProperty -Path $webview -Name "talaris-desktop.exe" -Value "--remote-debugging-port=9333"
 
