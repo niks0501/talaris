@@ -8,7 +8,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::{Deserialize, Serialize};
 
@@ -93,10 +93,23 @@ impl SherpaOnnxDiarizer {
 fn path_from(dir: &Path, path: &Path) -> PathBuf {
     let base: Vec<Component> = dir.components().collect();
     let target: Vec<Component> = path.components().collect();
+    // The resource folder Tauri names starts `\\?\C:`, which is drive C too.
+    let drive = |part: &Component| match part {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                Some(letter.to_ascii_uppercase())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     let shared = base
         .iter()
         .zip(&target)
-        .take_while(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+        .take_while(|(a, b)| {
+            a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+                || drive(a).is_some_and(|letter| drive(b) == Some(letter))
+        })
         .count();
     // Another drive has no relative path.
     if shared == 0 {
@@ -134,7 +147,7 @@ fn parse_segments(output: &str) -> Vec<SpeakerSegment> {
 #[cfg(windows)]
 impl Diarizer for SherpaOnnxDiarizer {
     fn diarize(&self, audio_wav: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>> {
-        use std::fs::{self, File};
+        use std::io::{Read, Seek};
         use std::time::Duration;
 
         use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
@@ -170,11 +183,11 @@ impl Diarizer for SherpaOnnxDiarizer {
         ];
         let arguments: Vec<&std::ffi::OsStr> = arguments.iter().map(OsString::as_os_str).collect();
 
-        let output_path = dir.join("speakers.out");
-        let log_path = dir.join("speakers.log");
         let ran = (|| -> std::io::Result<Option<String>> {
-            let output = File::create(&output_path)?;
-            let log = File::create(&log_path)?;
+            // Unnamed files, so nothing of the worker's is ever among the
+            // interview's files.
+            let mut output = tempfile::tempfile()?;
+            let log = tempfile::tempfile()?;
             let process = Process::spawn(
                 &exe,
                 &arguments,
@@ -190,17 +203,16 @@ impl Diarizer for SherpaOnnxDiarizer {
                     return Ok(None);
                 }
                 if let Some(status) = process.wait(Duration::from_millis(200))? {
-                    return if status == 0 {
-                        fs::read_to_string(&output_path).map(Some)
-                    } else {
-                        Err(std::io::Error::other(format!("exit code {status}")))
-                    };
+                    if status != 0 {
+                        return Err(std::io::Error::other(format!("exit code {status}")));
+                    }
+                    let mut text = String::new();
+                    output.rewind()?;
+                    output.read_to_string(&mut text)?;
+                    return Ok(Some(text));
                 }
             }
         })();
-        // Neither is of any use afterwards.
-        let _ = fs::remove_file(&output_path);
-        let _ = fs::remove_file(&log_path);
         match ran.map_err(failed)? {
             Some(output) => Ok(parse_segments(&output)),
             None => Err(Error::Invalid("speaker worker was stopped".into())),
@@ -784,6 +796,12 @@ mod tests {
             Path::new(r"C:\Users\Peña\AppData\Local\Programs\Talaris\speaker\embedding.onnx");
         assert_eq!(
             path_from(dir, model),
+            Path::new(r"..\..\..\Programs\Talaris\speaker\embedding.onnx")
+        );
+        let as_tauri_names_it =
+            Path::new(r"\\?\C:\Users\Peña\AppData\Local\Programs\Talaris\speaker\embedding.onnx");
+        assert_eq!(
+            path_from(dir, as_tauri_names_it),
             Path::new(r"..\..\..\Programs\Talaris\speaker\embedding.onnx")
         );
         let other_drive = Path::new(r"D:\speaker\embedding.onnx");

@@ -69,6 +69,12 @@ impl Runner {
         self.changed.notify_all();
     }
 
+    /// Whether a window is being listened to. Interviews that only wait in line
+    /// may wait for hours, on a low battery say, so they do not count.
+    pub fn busy(&self) -> bool {
+        self.line().current.is_some()
+    }
+
     /// Stops the listen in hand, of one interview or of any, and waits for the
     /// recognizer to end. Its window is left waiting.
     pub fn stop(&self, job_id: Option<&str>) {

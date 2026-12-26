@@ -55,6 +55,12 @@ impl Guesser {
         self.changed.notify_all();
     }
 
+    /// Whether a guess is running or waiting its turn.
+    pub fn busy(&self) -> bool {
+        let line = self.line();
+        line.current.is_some() || !line.jobs.is_empty()
+    }
+
     /// Forgets an interview and waits for the worker to let go of its sound,
     /// which would otherwise stop it being deleted or replaced.
     pub fn stop(&self, job_id: &str) {
@@ -104,6 +110,7 @@ fn find_diarizer(app: &AppHandle, app_root: &Path) -> Option<SherpaOnnxDiarizer>
         candidates.push(resources.join("resources").join("speaker"));
     }
     candidates.into_iter().find_map(|dir| {
+        crate::storage::preflight_no_network(&dir).ok()?;
         let diarizer = SherpaOnnxDiarizer::new(
             dir.join("talaris-speaker.exe"),
             dir.join("segmentation.onnx"),

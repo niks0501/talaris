@@ -82,6 +82,8 @@ fn busy(state: &AppState) -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .is_some()
         || !state.queue.try_is_idle()
+        || state.speaker_guess.busy()
+        || state.second_listen.busy()
 }
 
 fn measure(
@@ -92,6 +94,7 @@ fn measure(
 ) -> Result<(), ()> {
     // Nothing under a locked app folder is changed, so no time could be kept.
     vault::check_writable(&state.app_root).map_err(|_| ())?;
+    storage::preflight_no_network(&state.app_root).map_err(|_| ())?;
     let bundled = storage::bundled_speech_dir();
     let damaged = state
         .bundled_check
