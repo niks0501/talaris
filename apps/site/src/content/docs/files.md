@@ -15,7 +15,9 @@ Choose **Open interviews folder** from the tray menu to see them.
 
 ## The Windows package
 
-If you installed Talaris from the Microsoft Store or as a Windows package, Windows may keep the Talaris folder somewhere else, inside the app’s own folder under %LOCALAPPDATA%\Packages. It does so unless the folder above was there before you installed. **Open interviews folder** opens the right one. The folder it shows is **jobs**; the folder above it is the Talaris folder that the steps on this page mean.
+If you installed Talaris from the Microsoft Store or as a Windows package, Windows may keep the Talaris folder somewhere else, inside the app’s own folder under %LOCALAPPDATA%\Packages. It does so unless %LOCALAPPDATA%\Talaris was there before you installed. A test package built from the source code never uses that folder: its folder is named Talaris.LocalTest.
+
+**Open interviews folder** opens a folder named jobs, wherever it is kept. The folder that jobs is in is the one this page calls the Talaris folder.
 
 Removing a packaged Talaris deletes a Talaris folder kept that way, with your interviews in it. Copy what you want to keep first.
 

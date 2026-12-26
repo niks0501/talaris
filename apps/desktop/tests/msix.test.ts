@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
-import { inventoryProblems, missingDlls, packageVersion, pinProblems, releaseNotes, upgradeVersion } from "../../../scripts/msix/checks.mjs";
+import { fillManifest, inventoryProblems, missingDlls, packageVersion, pinProblems, releaseNotes, upgradeVersion } from "../../../scripts/msix/checks.mjs";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { allowed } from "../../../scripts/msix/licences.mjs";
 
@@ -151,6 +151,18 @@ test("a version the Store refuses stops the package", (t) => {
   assert.throws(() => packageVersion(versioned(t, setVersion("0.9.0"))), /cannot be a Store version/);
 });
 
+// Intent: an unsigned test package never opens the interviews already on a PC.
+test("the unsigned test publisher goes only with the test identity name", () => {
+  const values = {
+    publisher: "CN=Talaris Local Test, OID.2.25.311729368913984317654407730594956997722=1",
+    publisherDisplayName: "Talaris Local Test",
+    version: "1.0.0.0",
+  };
+  const template = readFileSync(join(repo, "scripts", "msix", "AppxManifest.xml"), "utf8");
+  assert.match(fillManifest(template, { ...values, identityName: "Talaris.LocalTest" }), /Name="Talaris\.LocalTest"/);
+  assert.throws(() => fillManifest(template, { ...values, identityName: "Talaris.Other" }), /only with the identity name/);
+});
+
 test("only licences Talaris can ship under are accepted", () => {
   assert.equal(allowed("MIT OR Apache-2.0"), true);
   assert.equal(allowed("(MIT OR GPL-3.0-only) AND Unicode-3.0"), true);
@@ -160,9 +172,11 @@ test("only licences Talaris can ship under are accepted", () => {
 });
 
 test("a release the notes pass over is not made", () => {
-  const notes = readFileSync(join(repo, "scripts", "msix", "release-notes.md"), "utf8");
-  assert.match(releaseNotes(notes, "1.0.0.0"), /^The first packaged version/);
-  assert.throws(() => releaseNotes(notes, "1.0.1.0"), /says nothing about 1\.0\.1/);
+  const notes = "# Release notes\n\n## 1.0.1\n\nA later fix.\n\n## 1.0.0\n\nThe first one.\n\n## 0.9.0";
+  assert.equal(releaseNotes(notes, "1.0.0.0"), "The first one.");
+  for (const version of ["1.0.2.0", "0.9.0.0"]) {
+    assert.throws(() => releaseNotes(notes, version), /says nothing about/);
+  }
 });
 
 test("the upgrade to try is one build later and keeps the fourth part zero", () => {

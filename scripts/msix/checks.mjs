@@ -181,7 +181,7 @@ export function upgradeVersion(version) {
 export function releaseNotes(markdown, version) {
   const release = version.split(".").slice(0, 3).join(".");
   const section = markdown.split(/^## /m).find((part) => part.split(/\r?\n/)[0].trim() === release);
-  const notes = section?.slice(section.indexOf("\n") + 1).trim();
+  const notes = section?.split(/\r?\n/).slice(1).join("\n").trim();
   if (!notes) throw new Error(`release-notes.md says nothing about ${release}.`);
   return notes;
 }
@@ -191,6 +191,11 @@ export function fillManifest(template, values) {
     throw new Error(`Identity name ${values.identityName} is not 3 to 50 letters, digits, dots or dashes.`);
   }
   if (!values.publisher.startsWith("CN=")) throw new Error(`Publisher ${values.publisher} must start with CN=.`);
+  // The number Windows asks of an unsigned test package. Only under this name
+  // does the app keep to a folder of its own.
+  if (values.publisher.includes("OID.2.25.311729368913984317654407730594956997722=") && values.identityName !== "Talaris.LocalTest") {
+    throw new Error(`The unsigned test publisher goes only with the identity name Talaris.LocalTest, not ${values.identityName}.`);
+  }
   const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (!(key in values)) throw new Error(`The manifest asks for ${key}, which was not given.`);

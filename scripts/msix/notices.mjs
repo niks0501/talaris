@@ -53,6 +53,7 @@ function crates() {
     .map((id) => packages.get(id))
     .filter((p) => p.source)
     .map((p) => ({
+      crate: true,
       name: p.name,
       version: p.version,
       license: p.license,
@@ -84,14 +85,16 @@ function texts(dependency) {
   }));
   // A NOTICE file adds to a licence and does not stand for one.
   if (read.some((r) => r.text && !/^notice/i.test(r.file))) return read.map((r) => r.text);
-  const known = NO_FILE[`${dependency.name}@${dependency.version}`];
+  const known = dependency.crate && NO_FILE[`${dependency.name}@${dependency.version}`];
   if (!known || known[0] !== dependency.license) {
     throw new Error(
       `${dependency.name} ${dependency.version} (${dependency.license}) ships no licence text and is not listed in notices.mjs.`,
     );
   }
   const [, standard, copyright] = known;
-  return [...read.map((r) => r.text), copyright, readFileSync(join(here, "license-texts", `${standard}.txt`), "utf8").trim()];
+  const fallback = readFileSync(join(here, "license-texts", `${standard}.txt`), "utf8").trim();
+  if (!fallback) throw new Error(`license-texts/${standard}.txt is empty.`);
+  return [...read.map((r) => r.text), copyright, fallback];
 }
 
 // The notices promise these addresses, so each must give the very bytes built in.

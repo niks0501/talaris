@@ -6,19 +6,30 @@
 
 use std::path::{Path, PathBuf};
 
-/// The folder under `%LOCALAPPDATA%` that holds the interviews. A test package
-/// takes its own: Windows shows a packaged app the files already there, and
-/// starting up repairs and encrypts what it finds.
-pub fn data_folder() -> &'static str {
-    folder_for(family_name().as_deref())
+/// Where the interviews are kept: `TALARIS_DATA_DIR`, or `Talaris` under
+/// `%LOCALAPPDATA%`.
+pub fn data_root() -> PathBuf {
+    let set = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    root_for(
+        family_name().as_deref(),
+        set("TALARIS_DATA_DIR"),
+        set("LOCALAPPDATA"),
+    )
 }
 
-// The identity scripts/msix/package.mjs gives a package unless told otherwise.
-fn folder_for(family: Option<&str>) -> &'static str {
-    match family {
-        Some(family) if family.starts_with("Talaris.LocalTest_") => "Talaris.LocalTest",
-        _ => "Talaris",
+/// A test package takes a folder of its own and no other: Windows shows a
+/// packaged app the files already there, and starting up repairs and encrypts
+/// what it finds. `Talaris.LocalTest` is the identity
+/// scripts/msix/package.mjs gives a package unless told otherwise.
+fn root_for(family: Option<&str>, custom: Option<String>, local: Option<String>) -> PathBuf {
+    let test = family.is_some_and(|family| family.starts_with("Talaris.LocalTest_"));
+    if let Some(custom) = custom.filter(|_| !test) {
+        return PathBuf::from(custom);
     }
+    local
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(if test { "Talaris.LocalTest" } else { "Talaris" })
 }
 
 /// Where another program finds the folder Talaris knows as `dir`.
@@ -90,12 +101,27 @@ mod tests {
     // Intent: trying a test package never touches the interviews on this PC.
     #[test]
     fn only_a_test_package_takes_its_own_data_folder() {
-        assert_eq!(
-            folder_for(Some("Talaris.LocalTest_abc")),
-            "Talaris.LocalTest"
-        );
-        assert_eq!(folder_for(Some("12345Name.Talaris_abc")), "Talaris");
-        assert_eq!(folder_for(None), "Talaris");
+        let set = |v: &str| Some(v.to_string());
+        let test = Some("Talaris.LocalTest_abc");
+        for (local, parent) in [
+            (set("local"), PathBuf::from("local")),
+            (None, std::env::temp_dir()),
+        ] {
+            assert_eq!(
+                root_for(test, set("elsewhere"), local.clone()),
+                parent.join("Talaris.LocalTest")
+            );
+            for family in [None, Some("12345Name.Talaris_abc")] {
+                assert_eq!(
+                    root_for(family, None, local.clone()),
+                    parent.join("Talaris")
+                );
+                assert_eq!(
+                    root_for(family, set("elsewhere"), local.clone()),
+                    PathBuf::from("elsewhere")
+                );
+            }
+        }
     }
 
     // Intent: "Open interviews folder" in the installed package shows the

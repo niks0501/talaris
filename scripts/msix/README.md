@@ -30,7 +30,9 @@ a disposable identity that reserves no name. `--identity-name`, `--publisher` an
 `--publisher-display-name` take the values the Store gives a reserved app. The
 Store signs what is submitted to it, so nothing here signs a package or needs a
 certificate. Windows installs the unsigned test package only from an
-administrator prompt, with `Add-AppxPackage -AllowUnsigned`.
+administrator prompt, with `Add-AppxPackage -AllowUnsigned`. The publisher that
+allows this is accepted only with the name `Talaris.LocalTest`, whose package
+keeps to its own folder and ignores `TALARIS_DATA_DIR`.
 
 The version comes from `tauri.conf.json`, `src-tauri/Cargo.toml` and
 `package.json`, which must agree. Its first part is 1 or more and the package adds
@@ -79,7 +81,8 @@ and removes it. It needs administrator rights and changes the machine, so it run
 only in the **Release build** workflow, on a hosted runner that is thrown away.
 That proves a Windows Server machine, not a freshly set up Windows 11 PC.
 It records the installed size and the disk each install takes, at its peak and
-afterwards. The later version differs only in its number, so a real upgrade needs
-at least that much.
+afterwards. The disk figures are observed estimates: they are sampled from the
+whole drive, so other writes count in them and a short peak can be missed. The
+later version differs only in its number.
 
 Start the workflow by hand to keep the built package as an artifact.

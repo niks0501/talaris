@@ -58,17 +58,7 @@ pub struct JobSummaryDto {
 
 /// Default local app data directory outside cloud-synced folders: `%LOCALAPPDATA%\Talaris`.
 pub fn default_app_root() -> PathBuf {
-    if let Ok(custom) = std::env::var("TALARIS_DATA_DIR")
-        && !custom.trim().is_empty()
-    {
-        return PathBuf::from(custom);
-    }
-    if let Ok(local) = std::env::var("LOCALAPPDATA")
-        && !local.trim().is_empty()
-    {
-        return PathBuf::from(local).join(crate::packaged::data_folder());
-    }
-    std::env::temp_dir().join("Talaris")
+    crate::packaged::data_root()
 }
 
 pub fn jobs_root(app_root: &Path) -> PathBuf {

@@ -238,7 +238,8 @@ Stop-App
 $update = Install-Measured $Upgrade
 $script:app = $update.package
 $results.upgraded = "$($app.Version)"
-# The test upgrade differs only in its version, so a real one needs at least this.
+# Sampled from the whole drive: an observed estimate, with other writes in it
+# and short peaks possibly missed.
 $results.upgradeDisk = @{ installedBytes = $update.installedBytes; diskPeakBytes = $update.peakBytes; diskKeptBytes = $update.keptBytes }
 Start-App
 $again = Invoke-App "get_job_detail" @{ jobId = $pairJob }
