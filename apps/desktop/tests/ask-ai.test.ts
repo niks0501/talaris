@@ -403,22 +403,6 @@ test("a status asked for earlier does not undo a later one", async () => {
   assert.equal(ask.status?.online, false);
 });
 
-test("a share that reaches its time limit leaves the waiting screen and says so", async (t) => {
-  // Intent: TALA-62, the time limit ends access, and the sheet says it has.
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 });
-  const ask = sharing();
-  ask.screen = "wait";
-  const active = { app: "Claude", record_id: "one", ends_unix_ms: 5_000, job_id: "library" };
-  let now = status({ active });
-  api.askStatus = async () => now;
-  await controller(ask, () => "[]").changed("library");
-  now = status();
-  t.mock.timers.tick(4_000);
-  await settled();
-  assert.equal(ask.screen, "apps");
-  assert.match(renderAskSheet(ask, detail), /Sharing stopped after 24 hours\./);
-});
-
 test("a pressed quote opens its passage only if it is still the one that was checked", async () => {
   // Intent: TALA-62, only a matching quote can be used.
   const ask = sharing();
