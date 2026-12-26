@@ -570,6 +570,14 @@ test("first-open listening picker avoids guesses, model names, and sizes, and re
   assert.doesNotMatch(unmeasuredHtml, /Suggested for this PC/);
   assert.doesNotMatch(unmeasuredHtml, /ggml-|MB|GB|\bengine\b/i);
 
+  // DESIGN.md, Listening choice: a PC that could not be timed says so and
+  // never looks as if timing were still under way.
+  const untimedHtml = renderPanelHtml(makeSnapshot({ ...baseSnap, timing_failed: true }), makeUi());
+  assert.match(untimedHtml, /Talaris could not time this PC\. You can still pick\./);
+  assert.match(untimedHtml, /Not timed/);
+  assert.doesNotMatch(untimedHtml, /Timing this PC|Suggested for this PC/);
+  assert.match(untimedHtml, /data-action="pick-listening" data-choice="accurate"/);
+
   const slowPcSnap = makeSnapshot({
     ...baseSnap,
     settings: {

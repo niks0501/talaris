@@ -27,6 +27,8 @@ pub mod speaker;
 pub mod study_cues;
 pub mod theme_export;
 pub mod themes;
+#[cfg(windows)]
+pub mod timing;
 pub mod transcript;
 pub mod vault;
 #[cfg(windows)]

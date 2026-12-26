@@ -462,10 +462,13 @@ function renderListeningPage(
     </div>`;
   }
 
+  const notTimed = Boolean(snapshot.timing_failed);
   const subText =
     fastTime && accTime
       ? "Time for a 1-hour interview, tried on this PC just now."
-      : "Pick how Talaris listens. Time updates once this PC is measured.";
+      : notTimed
+        ? "Talaris could not time this PC. You can still pick."
+        : "Pick how Talaris listens. Time updates once this PC is measured.";
 
   const noticeHtml = snapshot.listening_notice
     ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(snapshot.listening_notice)}</span></div></div></div>`
@@ -475,7 +478,7 @@ function renderListeningPage(
     const isSuggested = suggested === choice;
     const isCurrent = !isFirstOpen && (s.listening_choice ?? "fast") === choice;
     const cls = isSuggested || isCurrent ? "listen-way is-rec" : "listen-way";
-    const minText = time ?? "Timing this PC";
+    const minText = time ?? (notTimed ? "Not timed" : "Timing this PC");
     const badge = isSuggested
       ? `<span class="listen-way-tag">Suggested for this PC</span>`
       : isCurrent

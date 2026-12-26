@@ -51,10 +51,12 @@ Designed for local speech recognition.
   open and you are online; Talaris turns off its update, configuration and
   proxy lookups.
 
-The offline installer brings the speech files with it: `whisper-cli.exe` and two
-models, one for Fast and one for More accurate. A build you make yourself has
-none of them until you run `scripts/prepare-bundled-speech.ps1`, which downloads
-and verifies them, or add your own in Settings. There is no public download yet.
+The offline installer brings the speech files with it: `whisper-cli.exe`, two
+models, one for Fast and one for More accurate, and the program and models that
+guess who is speaking. A build you make yourself has none of them until you run
+`scripts/prepare-bundled-speech.ps1`, which downloads and verifies them. Without
+it you can add your own engine and models in Settings, and speakers are not
+guessed. There is no public download yet.
 
 How to do each task in the app is written in the
 [docs pages](apps/site/src/content/docs), which the website shows with search.

@@ -156,6 +156,7 @@ export interface AppSnapshotDto {
   listening_notice?: string | null;
   damaged_model_files?: string[];
   timing_in_progress?: boolean;
+  timing_failed?: boolean;
 }
 
 export interface MarkDto {

@@ -493,6 +493,8 @@ function page(theme: "light" | "dark"): string {
       "Listening choice",
       `<div class="glass sheet sheet-demo">` +
         everyState((c, off) => `<button class="listen-way ${c === "is-hover" ? "is-rec " : ""}${c}" ${off}><b>Fast</b><span class="listen-way-min">30 min</span><span class="listen-way-desc">For regular laptops. Text comes soon.</span>${c === "is-hover" ? '<span class="listen-way-tag">Suggested for this PC</span>' : ""}</button>`) +
+        `<button class="listen-way"><b>Fast</b><span class="listen-way-min">Timing this PC</span><span class="listen-way-desc">While Talaris tries it.</span></button>` +
+        `<button class="listen-way"><b>Fast</b><span class="listen-way-min">Not timed</span><span class="listen-way-desc">When Talaris could not time this PC.</span></button>` +
         `</div>`,
     ),
     group(

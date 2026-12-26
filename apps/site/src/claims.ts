@@ -18,7 +18,7 @@ export const claims: Claim[] = [
   { text: "Saves your themes for Word and Excel", state: "checked", docs: "save", evidence: "crates/core/src/theme_export.rs and its tests" },
   { text: "Waits for the sound to end before you lock", state: "checked", docs: "check", evidence: "await_passage in apps/desktop/src-tauri/src/commands.rs marks a passage heard only when its sound reached the end" },
   { text: "Listens to your key moments twice", state: "checked", docs: "second-listen", evidence: "step in apps/desktop/src-tauri/src/second_listen.rs and plan_moments in crates/core/src/second_listen.rs" },
-  { text: "Guesses who is speaking", state: "not-yet", docs: "speakers", evidence: "the helper and its models are not in the installer" },
+  { text: "Guesses who is speaking", state: "checked", docs: "speakers", evidence: "guess in apps/desktop/src-tauri/src/speaker_guess.rs; scripts/prepare-bundled-speech.ps1 puts the helper and its models in the installer" },
   { text: "Follows class lectures and group meetings", state: "not-yet", docs: null, evidence: "not built" },
   { text: "Writes a methods note for Chapter 3", state: "checked", docs: "save", evidence: "chapterNoteText in apps/desktop/src/chapter-note.ts and its tests" },
 ];

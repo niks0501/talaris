@@ -7,13 +7,17 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+#[cfg(windows)]
+use crate::fsutil::path_from;
 use crate::transcript::{Review, SpeakerSource, Turn, Word};
+#[cfg(windows)]
+use crate::winjob::Process;
 
 pub const INTERVIEWER_LABEL: &str = "Interviewer";
 pub const SAMPLE_MAX_MS: u64 = 3_000;
@@ -48,7 +52,9 @@ pub struct VoiceSample {
 
 /// Offline speaker diarizer executed in a separate worker process.
 pub trait Diarizer: Send + Sync {
-    fn diarize(&self, audio_wav: &Path) -> Result<Vec<SpeakerSegment>>;
+    /// `stop` is asked while the worker runs; once true the worker is ended
+    /// and an error returned.
+    fn diarize(&self, audio_wav: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>>;
 }
 
 /// Local sherpa-onnx diarization worker backed by pyannote segmentation 3.0
@@ -82,13 +88,38 @@ impl SherpaOnnxDiarizer {
     }
 }
 
-#[derive(Deserialize)]
-struct WorkerOutput {
-    segments: Vec<SpeakerSegment>,
+/// Reads the `0.318 -- 2.225 speaker_00` lines among the worker's other output.
+fn parse_segments(output: &str) -> Vec<SpeakerSegment> {
+    let ms = |seconds: &str| {
+        let value: f64 = seconds.parse().ok()?;
+        (value >= 0.0).then(|| (value * 1000.0).round() as u64)
+    };
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let start_ms = ms(parts.next()?)?;
+            parts.next().filter(|p| *p == "--")?;
+            let end_ms = ms(parts.next()?)?;
+            let speaker = parts.next().filter(|p| p.starts_with("speaker_"))?;
+            Some(SpeakerSegment {
+                speaker: speaker.to_string(),
+                start_ms,
+                end_ms,
+                unsure: false,
+            })
+        })
+        .collect()
 }
 
+#[cfg(windows)]
 impl Diarizer for SherpaOnnxDiarizer {
-    fn diarize(&self, audio_wav: &Path) -> Result<Vec<SpeakerSegment>> {
+    fn diarize(&self, audio_wav: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>> {
+        use std::io::{Read, Seek};
+        use std::time::Duration;
+
+        use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
+
         if !self.is_ready() {
             return Err(Error::Invalid(
                 "speaker worker files are not installed".into(),
@@ -97,33 +128,63 @@ impl Diarizer for SherpaOnnxDiarizer {
         if !audio_wav.is_file() {
             return Err(Error::Invalid("audio file is missing".into()));
         }
-        let mut cmd = Command::new(&self.worker_exe);
-        cmd.arg("--segmentation")
-            .arg(&self.segmentation_model)
-            .arg("--embedding")
-            .arg(&self.embedding_model)
-            .arg("--num-threads")
-            .arg(self.threads.max(1).to_string())
-            .arg("--wav")
-            .arg(audio_wav);
+        let failed = |e: std::io::Error| Error::Invalid(format!("speaker worker failed: {e}"));
+        let wav = std::path::absolute(audio_wav).map_err(failed)?;
+        let (Some(dir), Some(name)) = (wav.parent(), wav.file_name()) else {
+            return Err(Error::Invalid("audio file has no folder".into()));
+        };
+        let exe = std::path::absolute(&self.worker_exe).map_err(failed)?;
+        let threads = self.threads.max(1);
+        let model = |option: &str, path: &Path| -> std::io::Result<OsString> {
+            let mut argument = OsString::from(option);
+            argument.push(path_from(dir, &std::path::absolute(path)?));
+            Ok(argument)
+        };
+        let arguments = [
+            // An interview is usually two people.
+            OsString::from("--clustering.num-clusters=2"),
+            model("--segmentation.pyannote-model=", &self.segmentation_model).map_err(failed)?,
+            model("--embedding.model=", &self.embedding_model).map_err(failed)?,
+            OsString::from(format!("--segmentation.num-threads={threads}")),
+            OsString::from(format!("--embedding.num-threads={threads}")),
+            name.to_os_string(),
+        ];
+        let arguments: Vec<&std::ffi::OsStr> = arguments.iter().map(OsString::as_os_str).collect();
 
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-            cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+        let ran = (|| -> std::io::Result<Option<String>> {
+            // Unnamed files, so nothing of the worker's is ever among the
+            // interview's files.
+            let mut output = tempfile::tempfile()?;
+            let log = tempfile::tempfile()?;
+            let process = Process::spawn(
+                &exe,
+                &arguments,
+                dir,
+                None,
+                Some(&output),
+                &log,
+                BELOW_NORMAL_PRIORITY_CLASS,
+            )?;
+            loop {
+                if stop() {
+                    process.terminate()?;
+                    return Ok(None);
+                }
+                if let Some(status) = process.wait(Duration::from_millis(200))? {
+                    if status != 0 {
+                        return Err(std::io::Error::other(format!("exit code {status}")));
+                    }
+                    let mut text = String::new();
+                    output.rewind()?;
+                    output.read_to_string(&mut text)?;
+                    return Ok(Some(text));
+                }
+            }
+        })();
+        match ran.map_err(failed)? {
+            Some(output) => Ok(parse_segments(&output)),
+            None => Err(Error::Invalid("speaker worker was stopped".into())),
         }
-
-        let output = cmd
-            .output()
-            .map_err(|e| Error::Invalid(format!("speaker worker failed to start: {e}")))?;
-        if !output.status.success() {
-            return Err(Error::Invalid("speaker worker did not complete".into()));
-        }
-        let parsed: WorkerOutput = serde_json::from_slice(&output.stdout)
-            .map_err(|e| Error::Invalid(format!("invalid speaker worker output: {e}")))?;
-        Ok(parsed.segments)
     }
 }
 
@@ -658,10 +719,38 @@ mod tests {
         assert_eq!(samples["Participant 1"].text, "Long talk");
     }
 
+    #[cfg(windows)]
     #[test]
     fn missing_worker_files_return_error_without_panicking() {
         let diarizer = SherpaOnnxDiarizer::new("nope.exe", "nope.onnx", "nope2.onnx");
         assert!(!diarizer.is_ready());
-        assert!(diarizer.diarize(Path::new("missing.wav")).is_err());
+        assert!(
+            diarizer
+                .diarize(Path::new("missing.wav"), &|| false)
+                .is_err()
+        );
+    }
+
+    /// Intent: speakers are guessed by the bundled program. The fixture is what
+    /// sherpa-onnx 2.0.4 printed for whisper.cpp's public-domain `jfk.wav`.
+    #[test]
+    fn reads_the_spans_among_the_workers_other_output() {
+        let output = "OfflineSpeakerDiarizationConfig(min_duration_on=0.3, min_duration_off=0.5)\n\
+                      Started\n\
+                      0.318 -- 2.225 speaker_00\n\
+                      9.970 -- 10.477 speaker_01\n";
+        let span = |speaker: &str, start_ms, end_ms| SpeakerSegment {
+            speaker: speaker.into(),
+            start_ms,
+            end_ms,
+            unsure: false,
+        };
+        assert_eq!(
+            parse_segments(output),
+            vec![
+                span("speaker_00", 318, 2_225),
+                span("speaker_01", 9_970, 10_477),
+            ]
+        );
     }
 }
