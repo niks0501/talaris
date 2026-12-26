@@ -9,6 +9,7 @@ mod commands;
 mod desktop_glass;
 mod first_timing;
 mod inside;
+mod panel_place;
 mod protection;
 mod queue;
 mod second_listen;
@@ -84,11 +85,19 @@ fn trim_idle_tray_memory() {
 #[cfg(not(windows))]
 fn trim_idle_tray_memory() {}
 
+/// Both panel builders start hidden, so it never appears anywhere else first.
+fn open_at_its_place(window: &tauri::WebviewWindow) {
+    // A panel that cannot be placed still has to open.
+    let _ = panel_place::place(window);
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
-        let _ = window.show();
+        // A minimized window reports a parking spot off screen instead of its frame.
         let _ = window.unminimize();
-        let _ = window.set_focus();
+        open_at_its_place(&window);
         return Ok(());
     }
     let want_glass = app
@@ -154,10 +163,12 @@ fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
     .always_on_top(false)
     .decorations(false)
     .transparent(true)
+    .visible(false)
     .initialization_script("window.__TALARIS_DESKTOP_GLASS__ = true;");
     let window = builder
         .build()
         .map_err(|e| format!("cannot open desktop-glass panel: {e}"))?;
+    open_at_its_place(&window);
     let hwnd = window
         .hwnd()
         .map_err(|e| format!("cannot read panel HWND: {e}"))?;
@@ -190,12 +201,14 @@ fn build_frosted_or_solid_panel(app: &AppHandle) -> Result<(), String> {
     .min_inner_size(372.0, 140.0)
     .resizable(false)
     .always_on_top(false)
-    .decorations(false);
+    .decorations(false)
+    .visible(false);
     #[cfg(windows)]
     let builder = frosted(builder);
-    builder
+    let window = builder
         .build()
         .map_err(|e| format!("cannot open compact panel: {e}"))?;
+    open_at_its_place(&window);
     Ok(())
 }
 
@@ -231,13 +244,11 @@ pub fn destroy_panel_window(app: &AppHandle) {
 }
 
 pub fn toggle_panel_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(PANEL_LABEL) {
-        if window.is_focused().unwrap_or(false) {
-            destroy_panel_window(app);
-        } else {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+    if app
+        .get_webview_window(PANEL_LABEL)
+        .is_some_and(|window| window.is_focused().unwrap_or(false))
+    {
+        destroy_panel_window(app);
     } else {
         let _ = show_panel_window(app);
     }
