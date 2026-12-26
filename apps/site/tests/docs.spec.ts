@@ -5,6 +5,7 @@
 // clean in both themes".
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { messages } from "../src/messages";
 import { expect, test } from "./test";
 
 const contents: Record<string, [slug: string, title: string][]> = {
@@ -93,7 +94,7 @@ test("a pressed key lights its row, and the finder lists every message before ty
   await expect(lit).toContainText("Shorter or longer quote");
 
   await page.goto("/docs/trouble/");
-  await expect(page.getByRole("main").getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveCount(12);
+  await expect(page.getByRole("main").getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveCount(messages.length);
 });
 
 test("the hard parts can be tried on their pages", async ({ page }) => {

@@ -58,6 +58,16 @@ struct VaultFile {
     dpapi_vmk: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovery: Option<Recovery>,
+    /// The recovery key itself, so it can be shown again. Only the vault key
+    /// opens it, and it is never copied into interview folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery_code: Option<SealedCode>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SealedCode {
+    salt: String,
+    sealed: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -325,6 +335,7 @@ fn unwrap(with: &[u8], info: &[u8], aad: &str, salt: &str, wrapped: &str) -> Opt
 
 const DEK_INFO: &[u8] = b"talaris:v1:dek";
 const RECOVERY_INFO: &[u8] = b"talaris:v1:recovery-vmk";
+const CODE_INFO: &[u8] = b"talaris:v1:recovery-code";
 const JSON_INFO: &str = "talaris:v1:json:";
 
 fn read_key_file<T: DeserializeOwned>(path: &Path) -> Result<T> {
@@ -394,6 +405,7 @@ fn create(path: &Path) -> Result<()> {
         vault_id: hex(&random::<16>()?),
         dpapi_vmk: hex(&dpapi::protect(vmk.as_ref())?),
         recovery: None,
+        recovery_code: None,
     };
     let mut temp = temp_sibling(path)?;
     temp.write_all(&key_file_bytes(path, &file)?).at(path)?;
@@ -636,16 +648,38 @@ pub fn has_recovery_key(root: &Path) -> bool {
     })
 }
 
-/// Makes a new recovery key, replacing any earlier one, and returns it. It is
-/// shown to the person and stored nowhere.
+fn seal_code(vmk: &Key, vault_id: &str, code: &str) -> Result<SealedCode> {
+    let salt = random::<SALT_LEN>()?;
+    let key = derive(vmk.as_ref(), &salt, CODE_INFO)?;
+    let sealed = encrypt_once(&key, code.as_bytes(), vault_id.as_bytes())?;
+    Ok(SealedCode {
+        salt: hex(&salt),
+        sealed: hex(&sealed),
+    })
+}
+
+/// The current recovery key, to show it again. `None` when none was made.
+pub fn recovery_code(root: &Path) -> Result<Option<Zeroizing<String>>> {
+    let vault = open_vault(root)?;
+    let file: VaultFile = read_key_file(&root.join(VAULT_FILE))?;
+    Ok(file.recovery_code.and_then(|code| {
+        let key = derive(vault.vmk.as_ref(), &unhex(&code.salt)?, CODE_INFO).ok()?;
+        let plain = decrypt_once(&key, &unhex(&code.sealed)?, file.vault_id.as_bytes())?;
+        Some(Zeroizing::new(std::str::from_utf8(&plain).ok()?.to_owned()))
+    }))
+}
+
+/// Makes a new recovery key, replacing any earlier one, and returns it.
 pub fn create_recovery_key(root: &Path) -> Result<Zeroizing<String>> {
     let vault = open_vault(root)?;
     let secret = Zeroizing::new(random::<SECRET_LEN>()?);
+    let code = format_key(&secret);
     let (salt, wrapped_vmk) = wrap(secret.as_ref(), RECOVERY_INFO, &vault.id, &vault.vmk)?;
     let recovery = Recovery { salt, wrapped_vmk };
     let path = root.join(VAULT_FILE);
     let mut file: VaultFile = read_key_file(&path)?;
     file.recovery = Some(recovery.clone());
+    file.recovery_code = Some(seal_code(&vault.vmk, &vault.id, &code)?);
     write_key_file(&path, &file)?;
     *vault.recovery.lock().unwrap_or_else(|e| e.into_inner()) = Some(recovery);
     for dir in job_folders(root) {
@@ -659,7 +693,7 @@ pub fn create_recovery_key(root: &Path) -> Result<Zeroizing<String>> {
             write_job_key(&vault, &dir, &dek)?;
         }
     }
-    Ok(format_key(&secret))
+    Ok(code)
 }
 
 /// The vault key kept under the recovery key, found in `vault.key` or, when
@@ -700,6 +734,7 @@ pub fn unlock_with_recovery(root: &Path, code: &str) -> Result<()> {
             vault_id: vault_id.clone(),
             dpapi_vmk: hex(&dpapi::protect(vmk.as_ref())?),
             recovery: Some(recovery.clone()),
+            recovery_code: Some(seal_code(&vmk, &vault_id, &format_key(&secret))?),
         };
         write_key_file(&path, &file)?;
         register(
@@ -735,4 +770,121 @@ pub fn unlock_with_recovery(root: &Path, code: &str) -> Result<()> {
         return Err(wrong());
     }
     Ok(())
+}
+
+/// Start fresh moves what cannot be opened into a folder of this name, so it is
+/// still there when the recovery key turns up.
+const SET_ASIDE: &str = "set-aside-";
+
+/// Whether a recovery key was ever made for anything saved in `root`, open or
+/// locked, set aside or not.
+pub fn recovery_possible(root: &Path) -> bool {
+    let vault = read_key_file::<VaultFile>(&root.join(VAULT_FILE));
+    vault.is_ok_and(|f| f.recovery.is_some())
+        || job_folders(root).iter().any(|dir| carries_recovery(dir))
+}
+
+fn carries_recovery(job_dir: &Path) -> bool {
+    read_key_file::<JobKeyFile>(&job_dir.join(JOB_KEY_FILE)).is_ok_and(|f| f.recovery.is_some())
+}
+
+/// Interview folders of an opened vault that its own key cannot open, such as
+/// ones copied from another PC.
+pub fn locked_jobs(root: &Path) -> Vec<PathBuf> {
+    if open_vault(root).is_err() {
+        return Vec::new();
+    }
+    job_folders(root)
+        .into_iter()
+        .filter(|dir| job_key(dir).is_err())
+        .collect()
+}
+
+fn set_aside_folders(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(SET_ASIDE))
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir() && !is_link_or_reparse(dir).unwrap_or(true))
+        .collect()
+}
+
+/// Interviews that were set aside and could still come back.
+pub fn set_aside_jobs(root: &Path) -> Vec<PathBuf> {
+    set_aside_folders(root)
+        .iter()
+        .flat_map(|aside| job_folders(aside))
+        .filter(|dir| dir.join(JOB_KEY_FILE).exists())
+        .collect()
+}
+
+/// Moves a locked vault's interviews and settings into their own folder and
+/// opens a new, empty vault. Nothing is deleted. `label` tells the folders
+/// apart, such as today's date.
+pub fn set_aside(root: &Path, label: &str) -> Result<PathBuf> {
+    if open_vault(root).is_ok() {
+        return Err(Error::Invalid("these interviews are not locked".into()));
+    }
+    let aside = (1..)
+        .map(|n| match n {
+            1 => root.join(format!("{SET_ASIDE}{label}")),
+            n => root.join(format!("{SET_ASIDE}{label}-{n}")),
+        })
+        .find(|dir| !dir.exists())
+        .unwrap_or_else(|| root.join(SET_ASIDE));
+    fs::create_dir(&aside).at(&aside)?;
+    // `vault.key` goes last: while it is here an interrupted move stays locked
+    // instead of passing for a new install.
+    let mut moved = Vec::new();
+    for name in [JOBS_DIR, SETTINGS_FILE, VAULT_FILE] {
+        let from = root.join(name);
+        if !from.exists() {
+            continue;
+        }
+        let to = aside.join(name);
+        if let Err(e) = fs::rename(&from, &to) {
+            for (from, to) in moved {
+                let _ = fs::rename(to, from);
+            }
+            let _ = fs::remove_dir(&aside);
+            return Err(e).at(&from);
+        }
+        moved.push((from, to));
+    }
+    match open(root)? {
+        Status::Ready => Ok(aside),
+        Status::Locked => Err(Error::Locked),
+    }
+}
+
+/// Moves back the set-aside interviews that `code` opens. They stay locked until
+/// `unlock_with_recovery` takes them in. Returns how many moved.
+pub fn bring_back(root: &Path, code: &str) -> Result<usize> {
+    let secret = parse_key(code)?;
+    let jobs = root.join(JOBS_DIR);
+    let mut moved = 0;
+    for dir in set_aside_jobs(root) {
+        let opens = read_key_file::<JobKeyFile>(&dir.join(JOB_KEY_FILE))
+            .ok()
+            .is_some_and(|file| {
+                file.recovery
+                    .as_ref()
+                    .and_then(|r| open_recovery(r, secret.as_ref(), &file.vault_id))
+                    .is_some()
+            });
+        let Some(name) = dir.file_name() else {
+            continue;
+        };
+        let to = jobs.join(name);
+        if !opens || to.exists() {
+            continue;
+        }
+        fs::create_dir_all(&jobs).at(&jobs)?;
+        fs::rename(&dir, &to).at(&dir)?;
+        moved += 1;
+    }
+    Ok(moved)
 }

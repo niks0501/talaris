@@ -4,6 +4,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { createAskState, forInterview, hiddenFor, markLine } from "./ask-ai";
 import { askController } from "./ask-ai-control";
+import { handleProtectionAction } from "./protection-actions";
+import { createProtectionUi } from "./protection-view";
 import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
 import { jobDisplayName } from "./panel-view";
@@ -112,6 +114,8 @@ const ui: ReviewUiState = {
   showMarkedOnly: false,
   aiOpen: false,
   helpOpen: false,
+  copyingJobId: null,
+  protection: createProtectionUi(),
   whoOpen: false,
   isPractice: false,
   fixWordsEnabled: true,
@@ -623,7 +627,10 @@ function render(): void {
   const prevScroll = root.querySelector<HTMLElement>(".rev-scroll")?.scrollTop ?? 0;
 
   const noteOpen = Boolean(ui.chapterNote) && ui.view !== "list";
-  root.classList.toggle("has-side", Boolean(noteOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
+  // One side sheet at a time: any other one takes the Copy sheet's place.
+  if (noteOpen || ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.view !== "detail") ui.copyingJobId = null;
+  const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
+  root.classList.toggle("has-side", Boolean(noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.innerHTML = renderReviewHtml(snapshot, ui, { light: logoLight, dark: logoDark });
 
   const nextScroll = root.querySelector<HTMLElement>(".rev-scroll");
@@ -1740,6 +1747,13 @@ async function pickNotesFolder(): Promise<void> {
 async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (!snapshot) return;
 
+  const protectionHandled = await handleProtectionAction(action, ui.protection!, {
+    render,
+    toast: (message) => showToast({ message, iconName: "circle-check" }),
+    fail: showError,
+  });
+  if (protectionHandled) return;
+
   if (action === "open-theme-table") {
     await openThemeTableView();
     return;
@@ -2593,10 +2607,29 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (action === "export-portable") {
     ui.menu = null;
     if (!ui.detail) return;
+    ui.aiOpen = false;
+    ui.helpOpen = false;
+    ui.matchAsideOpen = false;
+    ui.chapterNote = null;
+    ui.copyingJobId = ui.detail.job_id;
+    render();
+    root.querySelector<HTMLElement>('[data-action="copy-choose-folder"]')?.focus();
+    return;
+  }
+
+  if (action === "close-copy-sheet") {
+    ui.copyingJobId = null;
+    render();
+    return;
+  }
+
+  if (action === "copy-choose-folder") {
+    if (!ui.detail) return;
     const dest = await open({ directory: true });
     if (typeof dest !== "string") return;
     try {
       const msg = await api.exportPortableJob(ui.detail.job_id, dest);
+      ui.copyingJobId = null;
       showToast({ message: msg, iconName: "folder" });
     } catch (e) {
       showError(String(e));
@@ -3083,7 +3116,9 @@ root.addEventListener("dblclick", (ev) => {
 
 root.addEventListener("input", (ev) => {
   const target = ev.target as HTMLElement | null;
-  if (target?.id === "rev-fix-input") {
+  if (target?.dataset.field === "recovery-code") {
+    ui.protection!.code = (target as HTMLTextAreaElement).value;
+  } else if (target?.id === "rev-fix-input") {
     ui.fixDraftText = (target as HTMLTextAreaElement).value;
   } else if (target?.id === "tt-rename-input") {
     getThemeState().renameDraft = (target as HTMLInputElement).value;
@@ -3310,6 +3345,15 @@ async function refuseCurrentWordMatch(): Promise<void> {
 document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
 
+  // No review shortcut reaches an interview that is locked or being prepared.
+  if (snapshot?.protection?.locked || snapshot?.protection?.preparing) {
+    if (ev.key === "Enter" && target?.dataset.field === "recovery-code") {
+      ev.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="unlock-interviews"]')?.click();
+    }
+    return;
+  }
+
   if (ev.key !== "Escape" && target?.closest(".ask-sheet, .ask-pick")) {
     if (ev.key === "Enter" && target.id === "ask-hide") {
       ev.preventDefault();
@@ -3487,6 +3531,11 @@ document.addEventListener("keydown", (ev) => {
     }
     if (ui.helpOpen) {
       ui.helpOpen = false;
+      render();
+      return;
+    }
+    if (ui.copyingJobId) {
+      ui.copyingJobId = null;
       render();
       return;
     }

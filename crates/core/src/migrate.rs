@@ -270,9 +270,29 @@ fn seal_job(dir: &Path, has_audio: bool, json: &[PathBuf]) -> Result<()> {
     json.iter().try_for_each(|path| seal_file(path))
 }
 
+/// How far sealing the interviews an earlier version left plain has come.
+/// `percent` follows the size of the recordings, which is what takes the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    pub percent: u8,
+}
+
+/// The size of what a job folder has left to seal, or `None` when nothing.
+fn waiting(dir: &Path) -> Option<u64> {
+    let audio = fs::metadata(dir.join(AUDIO_FILE)).map(|m| m.len()).ok();
+    (audio.is_some() || !plain_json(dir).is_empty()).then(|| audio.unwrap_or(0).max(1))
+}
+
 /// Seals settings and every plain job folder of an opened vault. One damaged
 /// interview is reported and does not hold back the others.
 pub fn migrate(root: &Path) -> Report {
+    migrate_with(root, &mut |_| {})
+}
+
+/// `migrate`, telling `progress` before the first interview and after each.
+pub fn migrate_with(root: &Path, progress: &mut dyn FnMut(Progress)) -> Report {
     let mut report = Report::default();
     if vault::check_writable(root).is_err() {
         return report;
@@ -284,12 +304,30 @@ pub fn migrate(root: &Path) -> Report {
             Err(e) => report.errors.push((SETTINGS_FILE.into(), e.to_string())),
         }
     }
-    for dir in job_folders(root) {
-        match migrate_job(&dir) {
+    let jobs: Vec<_> = job_folders(root)
+        .into_iter()
+        .filter_map(|dir| waiting(&dir).map(|bytes| (dir, bytes)))
+        .collect();
+    let all: u64 = jobs.iter().map(|(_, bytes)| bytes).sum();
+    let mut sealed = 0;
+    let mut tell = |done: usize, sealed: u64| {
+        if !jobs.is_empty() {
+            progress(Progress {
+                done,
+                total: jobs.len(),
+                percent: (sealed * 100 / all.max(1)) as u8,
+            });
+        }
+    };
+    tell(0, 0);
+    for (n, (dir, bytes)) in jobs.iter().enumerate() {
+        match migrate_job(dir) {
             Ok(true) => report.sealed += 1,
             Ok(false) => {}
-            Err(e) => report.errors.push((name_of(&dir), e.to_string())),
+            Err(e) => report.errors.push((name_of(dir), e.to_string())),
         }
+        sealed += bytes;
+        tell(n + 1, sealed);
     }
     report
 }

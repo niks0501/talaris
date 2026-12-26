@@ -289,6 +289,11 @@ export const api = {
   onAskChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
     listen<string>("talaris://ask-changed", (event) => handler(event.payload)),
   copyPrivately: (text: string) => invoke<CopyResultDto>("copy_privately", { text }),
+  createRecoveryKey: () => invoke<string>("recovery_key_create"),
+  showRecoveryKey: () => invoke<string | null>("recovery_key_show"),
+  saveRecoveryKey: (path: string) => invoke<void>("recovery_key_save", { path }),
+  unlockWithRecoveryKey: (code: string) => invoke<void>("unlock_with_recovery_key", { code }),
+  startFresh: () => invoke<void>("start_fresh"),
 
   listModels: () => invoke<ModelInfoDto[]>("list_models"),
   importModel: (srcPath: string) => invoke<ModelInfoDto>("import_local_model", { srcPath }),

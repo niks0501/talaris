@@ -4685,3 +4685,70 @@ button.ask-quote:active {
   font: var(--type-detail-strong);
   cursor: pointer;
 }
+
+/* Protection: preparing, locked and the recovery key. */
+.gate-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font: var(--type-heading);
+  padding: var(--space-xs) var(--space-xs) var(--space-sm);
+  text-wrap: balance;
+}
+
+.gate-copy {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: 0 var(--space-xs) var(--space-gap);
+}
+
+.gate-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-gap);
+}
+
+.gate-progress {
+  display: flex;
+  justify-content: space-between;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: var(--space-sm) var(--space-xs) var(--space-gap);
+}
+
+.key-field {
+  padding: 0 var(--space-xs) var(--space-gap);
+}
+
+/* Two lines, so a whole key can be checked against the paper it came from. */
+.key-field textarea {
+  height: 54px;
+  padding: var(--space-sm) 12px;
+  resize: none;
+}
+
+.key-error {
+  font: var(--type-detail);
+  color: var(--danger);
+  padding: 0 var(--space-xs) var(--space-sm);
+}
+
+.recovery-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: var(--space-md);
+  margin-bottom: var(--space-sm);
+  font: var(--type-question-strong);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The same screens where Review's interviews would be. */
+.rev-gate {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 0 var(--space-md);
+}

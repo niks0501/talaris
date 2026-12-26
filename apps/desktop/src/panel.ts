@@ -13,7 +13,10 @@ import {
   type PanelToast,
   type PanelUiState,
   renderPanelHtml,
+  currentPanelView,
 } from "./panel-view";
+import { handleProtectionAction } from "./protection-actions";
+import { createProtectionUi } from "./protection-view";
 import { myWordsToText, parseMyWordsText } from "./my-words";
 import { PRACTICE_JOB_ID, TIP_IDS, withTipSeen } from "./practice";
 import {
@@ -74,7 +77,10 @@ const ui: PanelUiState = {
   voiceNotesOrderedByName: false,
   voiceNotesParticipantCode: "P01",
   voiceNoteFailures: [],
+  protection: createProtectionUi(),
 };
+
+const protectionUi = ui.protection!;
 
 let draggingNoteIndex: number | null = null;
 
@@ -132,6 +138,11 @@ function showToast(toast: PanelToast): void {
 
 function render(): void {
   if (!snapshot) return;
+  // The key is on screen only while its page is.
+  if (currentPanelView(ui) !== "recovery-key") {
+    protectionUi.shownKey = null;
+    protectionUi.confirmNewKey = false;
+  }
   const active = document.activeElement as HTMLElement | null;
   const focusKey = active?.dataset.action || active?.id || null;
   const prevScroll = root.querySelector<HTMLElement>(".sheet-inner")?.scrollTop ?? 0;
@@ -367,6 +378,15 @@ async function handleAction(el: HTMLElement): Promise<void> {
   }
 
   ui.menu = null;
+
+  const protectionHandled = await handleProtectionAction(action, protectionUi, {
+    render,
+    toast: (message) => showToast({ message, iconName: "circle-check" }),
+    fail: (message) => {
+      ui.problemMessage = message;
+    },
+  });
+  if (protectionHandled) return;
 
   if (action === "tab") {
     ui.tab = el.dataset.tab as PanelTab;
@@ -751,6 +771,14 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "go-recovery-key") {
+    protectionUi.code = "";
+    protectionUi.error = null;
+    ui.sub.push("recovery-key");
+    render();
+    return;
+  }
+
   if (action === "go-models" || action === "go-storage" || action === "go-help" || action === "go-listening" || action === "go-my-words") {
     const page: PanelSubpage =
       action === "go-models"
@@ -1075,6 +1103,10 @@ async function init(): Promise<void> {
 
   window.addEventListener("input", (event) => {
     const target = event.target as HTMLElement;
+    if (target instanceof HTMLTextAreaElement && target.dataset.field === "recovery-code") {
+      protectionUi.code = target.value;
+      return;
+    }
     if (target instanceof HTMLTextAreaElement && target.dataset.field === "my-words") {
       const start = target.selectionStart;
       const end = target.selectionEnd;
@@ -1150,6 +1182,12 @@ async function init(): Promise<void> {
         const next = event.key === "ArrowDown" ? (idx + 1) % items.length : (idx + items.length - 1) % items.length;
         items[next].focus();
       }
+      return;
+    }
+
+    if (event.key === "Enter" && target.dataset.field === "recovery-code") {
+      event.preventDefault();
+      root!.querySelector<HTMLElement>('[data-action="unlock-interviews"]')?.click();
       return;
     }
 

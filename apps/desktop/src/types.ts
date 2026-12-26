@@ -150,6 +150,7 @@ export interface AppSnapshotDto {
   models_root: string;
   jobs_root_sync_warning: string | null;
   last_error: string | null;
+  protection?: ProtectionDto;
   bundled_speech_ready?: boolean;
   bundled_both_ready?: boolean;
   engine_ready?: boolean;
@@ -157,6 +158,18 @@ export interface AppSnapshotDto {
   damaged_model_files?: string[];
   timing_in_progress?: boolean;
   timing_failed?: boolean;
+}
+
+export interface ProtectionDto {
+  locked: boolean;
+  /** Locked, and a recovery key was made that could open it. */
+  can_unlock: boolean;
+  recovery_key: boolean;
+  preparing: { done: number; total: number; percent: number } | null;
+  /** Saved items that could not be encrypted. */
+  unsealed: number;
+  locked_interviews: number;
+  set_aside_interviews: number;
 }
 
 export interface MarkDto {

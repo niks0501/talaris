@@ -9,6 +9,7 @@ mod commands;
 mod desktop_glass;
 mod first_timing;
 mod inside;
+mod protection;
 mod queue;
 mod second_listen;
 mod settings;
@@ -579,6 +580,11 @@ fn main() {
             ask_ai::ask_get_program,
             ask_ai::ask_use,
             commands::copy_privately,
+            protection::recovery_key_create,
+            protection::recovery_key_show,
+            protection::recovery_key_save,
+            protection::unlock_with_recovery_key,
+            protection::start_fresh,
             study::get_study,
             study::set_study_cue,
             study::remove_study_cue,
@@ -622,6 +628,7 @@ fn main() {
                 });
             }
             commands::spawn_bundled_verification(app.handle().clone());
+            protection::watch_preparing(app.handle().clone());
             build_tray(app.handle())?;
             if let Err(err) =
                 register_shortcuts_with_rollback(app.handle(), &initial_wake, &initial_mark, None)

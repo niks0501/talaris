@@ -5,6 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { readdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import { messages } from "../src/messages";
 import { expect, test } from "./test";
 
 const docsPages = readdirSync("src/content/docs").map((file) => `/docs/${file.replace(/\.md$/, "")}/`);
@@ -215,7 +216,7 @@ test.describe("with JavaScript off", () => {
 
     await page.goto("/support/");
     await expect(page.getByRole("searchbox")).toBeHidden();
-    await expect(page.getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveCount(12);
+    await expect(page.getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveCount(messages.length);
     await expect(page.getByRole("link", { name: "Open an issue on GitHub" })).toBeVisible();
   });
 });

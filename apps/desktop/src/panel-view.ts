@@ -9,6 +9,14 @@ import {
   type VoiceNoteFailure,
   totalVoiceNotesDurationMs,
 } from "./voice-notes.ts";
+import {
+  NO_PROTECTION,
+  createProtectionUi,
+  renderEncryptionStatus,
+  renderGate,
+  renderRecoveryKey,
+  type ProtectionUi,
+} from "./protection-view.ts";
 import type {
   AppSnapshotDto,
   ExportFormat,
@@ -30,7 +38,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes";
+export type PanelSubpage = "item" | "quotes" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes" | "recovery-key";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -79,6 +87,7 @@ export interface PanelUiState {
   myWordsText?: string;
   myWordsOverrides?: Record<string, boolean>;
   myWordsMode?: WordMatchMode;
+  protection?: ProtectionUi;
 }
 
 export const MIC_TEST_VOICE_THRESHOLD = 0.03;
@@ -988,6 +997,7 @@ function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const modelsPct = totalBytes > 0 ? Math.round((installedModelsBytes / totalBytes) * 100) : 0;
 
   return `${renderSheetHead("Storage", "back")}
+    ${renderEncryptionStatus(snapshot.protection ?? NO_PROTECTION)}
     <h2 class="big-stat">${escapeHtml(formatBytes(totalBytes))}</h2>
     <p class="big-sub">Everything Talaris keeps on this PC</p>
     <div class="plate plate-stack">
@@ -1011,6 +1021,11 @@ function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
         <span class="row-chevron">${icon("chevron-right")}</span>
       </button>
     </div>`;
+}
+
+function renderRecoveryKeyPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
+  return `${renderSheetHead("Recovery key", "back")}
+    ${renderRecoveryKey(snapshot.protection ?? NO_PROTECTION, ui.protection ?? createProtectionUi())}`;
 }
 
 function renderVoiceNotesPage(ui: PanelUiState): string {
@@ -1244,6 +1259,13 @@ export function renderPanelHtml(
   ui: PanelUiState,
   logos: PanelLogos = DEFAULT_LOGOS,
 ): string {
+  // A recording started from the tray keeps its island while older work is prepared.
+  const gate = snapshot.recording.active ? null : renderGate(snapshot.protection, ui.protection ?? createProtectionUi());
+  if (gate !== null) {
+    return `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
+      <div class="sheet-inner">${gate}</div>
+    </div>`;
+  }
   if (snapshot.recording.active) {
     return `${renderNotices(snapshot, ui)}${renderRecordingIsland(snapshot)}`;
   }
@@ -1271,6 +1293,7 @@ export function renderPanelHtml(
     else if (view === "storage") inner = renderStoragePage(snapshot, ui);
     else if (view === "help") inner = renderHelpPage(snapshot);
     else if (view === "voice-notes") inner = renderVoiceNotesPage(ui);
+    else if (view === "recovery-key") inner = renderRecoveryKeyPage(snapshot, ui);
 
     mainPiece = `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
       <div class="sheet-inner${footer ? " has-footer" : ""}">${inner}</div>

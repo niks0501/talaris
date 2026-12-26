@@ -21,6 +21,7 @@ export const messages: Message[] = [
   { title: "The audio could not be read", fix: `The recording is safe. Choose ${app("Go on")} to try again, or bring in another copy of the file.` },
   { title: "Sound file missing", fix: `You can still read the text, but you cannot replay or fix quotes. Choose ${app("Find sound file")}.` },
   { title: "Windows did not accept the copy", fix: `The text stays on screen. Press ${app("Try again")}, or select it and copy it yourself. A copy you make yourself can show in clipboard history.` },
+  { title: "Your interviews are locked", fix: `Windows can no longer open them, often after a reset. Nothing is deleted. Type your recovery key and choose ${app("Unlock")}. Without a key, ${app("Start fresh")} moves them aside and keeps them. Copies you saved elsewhere still open.` },
   { title: "Could not save", fix: `Check that there is room on the disk, then save again, or choose another folder. If Talaris says a file ${app("is open in Word")}, close it there and choose ${app("Try again")}.` },
   { title: "An interview was interrupted", fix: `Choose ${app("Recover it")}.` },
 ];

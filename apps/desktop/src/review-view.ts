@@ -38,6 +38,7 @@ import {
   progressRingSvg,
   voiceRibbonSvg,
 } from "./panel-view.ts";
+import { createProtectionUi, renderGate, type ProtectionUi } from "./protection-view.ts";
 import {
   type StudyUiState,
   renderStudyList,
@@ -117,6 +118,9 @@ export interface ReviewUiState {
   showMarkedOnly: boolean;
   aiOpen: boolean;
   helpOpen?: boolean;
+  /** The interview the Copy interview sheet is open for. */
+  copyingJobId?: string | null;
+  protection?: ProtectionUi;
   chapterNote?: { counts: ChapterNoteCounts; copyFailed: boolean } | null;
   whoOpen?: boolean;
   isPractice?: boolean;
@@ -1565,6 +1569,37 @@ function renderProofPackSheet(ui: ReviewUiState): string {
   </aside>`;
 }
 
+export function renderCopySheet(ui: ReviewUiState): string {
+  if (ui.view !== "detail" || !ui.detail || ui.copyingJobId !== ui.detail.job_id) return "";
+  return `<aside class="glass thick rev-side" aria-label="Copy interview to a folder">
+    <div class="rev-side-head">
+      <h2>${icon("copy")}<span>Copy interview</span></h2>
+      <button class="round round-sm" data-action="close-copy-sheet" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">
+      <div class="plate plate-stack">
+        <div class="warning">
+          ${icon("triangle-alert")}
+          <div class="grow">
+            <span class="row-title">The copy is not encrypted</span>
+            <span class="row-sub">Anyone who has the folder can play the recording and read the text. Keep it where your consent form allows.</span>
+          </div>
+        </div>
+      </div>
+      <p class="section-label">In the folder</p>
+      <div class="plate plate-stack">
+        <div class="row">${icon("audio-lines")}<div class="grow"><span class="row-title">The recording</span><span class="row-sub">Your participants\u2019 real voices</span></div></div>
+        <div class="row">${icon("message-square-text")}<div class="grow"><span class="row-title">The text</span><span class="row-sub">Transcript, quotes, notes and marks, with hidden names in full</span></div></div>
+      </div>
+      <p class="footnote">Ask AI history and study cues stay on this PC.</p>
+    </div>
+    <div class="rev-side-footer">
+      <span class="grow"></span>
+      <button class="btn btn-primary" data-action="copy-choose-folder">Choose folder</button>
+    </div>
+  </aside>`;
+}
+
 function renderChapterNoteSheet(ui: ReviewUiState): string {
   const note = ui.chapterNote;
   if (!note || ui.view === "list") return "";
@@ -1602,6 +1637,15 @@ export function renderReviewHtml(
   ui: ReviewUiState,
   logos: ReviewLogos = DEFAULT_LOGOS,
 ): string {
+  const gate = renderGate(snapshot.protection, ui.protection ?? createProtectionUi());
+  if (gate !== null) {
+    return `<div class="rev-scroll">
+      ${renderErrorBanner(ui)}
+      <div class="rev-gate">${gate}</div>
+    </div>
+    ${renderToast(ui)}`;
+  }
+
   const scrollClasses = ["rev-scroll"];
   if (ui.isListening) scrollClasses.push("is-listening");
 
@@ -1623,6 +1667,7 @@ export function renderReviewHtml(
     ${renderMatchAside(snapshot, ui)}
     ${renderProofPackSheet(ui)}
     ${renderChapterNoteSheet(ui)}
+    ${renderCopySheet(ui)}
     ${ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id ? renderAskSheet(ui.ask, ui.detail) : ""}
     ${renderHelpSheet(snapshot, ui)}
     ${renderMenu(snapshot, ui)}
