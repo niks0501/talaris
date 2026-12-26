@@ -14,6 +14,7 @@ import {
   renderLocked,
   renderPreparing,
   renderRecoveryKey,
+  renderRecoveryReminder,
 } from "./protection-view.ts";
 import { askButton, renderCopySheet, renderGuideHint, renderGuideSheet, type ReviewUiState } from "./review-view.ts";
 import { type StudyUiState, renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view";
@@ -361,6 +362,7 @@ function page(theme: "light" | "dark"): string {
       "Menu",
       `<div class="glass menu" role="menu"><button role="menuitem">${icon("copy")}Copy</button><button role="menuitem" class="is-hover">Hover</button><button role="menuitem" class="is-pressed">Pressed</button><button role="menuitem" class="is-focus">Focus</button><button role="menuitem" disabled>Disabled</button><hr /><button role="menuitem">${icon("trash-2")}Delete</button></div>`,
     ),
+    group("Recovery key reminder", onPage(renderRecoveryReminder())),
     group(
       "Encryption status",
       onPage(

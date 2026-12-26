@@ -13,6 +13,7 @@ import {
   renderPanelHtml,
   suggestedListeningChoice,
 } from "../src/panel-view.ts";
+import { NO_PROTECTION } from "../src/protection-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
 
 function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
@@ -635,4 +636,36 @@ test("Settings shows Listening row and Listening subpage displays verification o
   assert.match(listeningHtml, /Not enough free memory for More accurate right now/);
   assert.match(listeningHtml, /data-action="pick-listening" data-choice="fast"/);
   assert.match(listeningHtml, /data-action="pick-listening" data-choice="accurate"/);
+});
+
+/**
+ * Intent: someone with saved interviews and no recovery key is told once,
+ * calmly, that a Windows reset could lock them, with a way to make the key then.
+ */
+test("the recovery key reminder is owed only to saved interviews with no key, until Not now", () => {
+  const owed = makeSnapshot({ protection: NO_PROTECTION });
+  const settings = owed.settings;
+  const told = (snapshot: AppSnapshotDto, ui = makeUi()) =>
+    renderPanelHtml(snapshot, ui).includes('data-action="remind-make-key"');
+
+  assert.ok(told(owed));
+  assert.ok(told(owed, makeUi({ tab: "list" })));
+  assert.match(renderPanelHtml(owed, makeUi()), /data-action="dismiss-key-reminder"/);
+
+  assert.ok(!told(makeSnapshot({ protection: NO_PROTECTION, jobs: [] })));
+  assert.ok(!told(makeSnapshot({ protection: { ...NO_PROTECTION, recovery_key: true } })));
+  assert.ok(!told(makeSnapshot({ protection: NO_PROTECTION, settings: { ...settings, recovery_reminder_dismissed: true } })));
+});
+
+test("the recovery key reminder waits for other notices and for the task in hand", () => {
+  const owed = makeSnapshot({ protection: NO_PROTECTION });
+  const reminder = /data-action="remind-make-key"/;
+
+  assert.doesNotMatch(renderPanelHtml(owed, makeUi({ problemMessage: "The microphone stopped." })), reminder);
+  const saved = { ...owed, recording: { ...owed.recording, saved_banner: "INT-Market-02" } };
+  assert.doesNotMatch(renderPanelHtml(saved, makeUi()), reminder);
+  assert.match(renderPanelHtml(saved, makeUi({ savedDismissed: true })), reminder);
+  assert.doesNotMatch(renderPanelHtml(owed, makeUi({ tab: "set", sub: ["storage", "recovery-key"] })), reminder);
+  const recording = { ...owed, recording: { ...owed.recording, active: true, job_id: "job-1" } };
+  assert.doesNotMatch(renderPanelHtml(recording, makeUi()), reminder);
 });
