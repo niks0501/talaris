@@ -1,6 +1,9 @@
-//! ChatGPT and Antigravity answering inside Talaris, each through its company's
-//! own program. The program keeps the sign-in: Talaris starts it unchanged for
-//! one question, refuses whatever it asks to do, and stops it after the answer.
+//! Claude, ChatGPT and Antigravity answering inside Talaris, each through its
+//! company's own program. The program keeps the sign-in: Talaris starts it
+//! unchanged for one question, refuses whatever it asks to do, and stops it
+//! after the answer.
+
+mod claude;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +22,7 @@ const TICK: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Company {
+    Anthropic,
     OpenAi,
     Google,
 }
@@ -42,6 +46,14 @@ pub enum Failed {
     /// The program tried to do more than answer.
     Refused,
     NoQuotes,
+    /// Settings an organisation put on this PC would reach the text.
+    Managed,
+    /// Too old to be kept to answering.
+    Outdated,
+    /// Not the company's signed program.
+    Unverified,
+    /// More than the program reads; nothing was sent.
+    TooLong,
     /// The student stopped it.
     Stopped,
     Other,
@@ -119,6 +131,7 @@ pub fn ask(
     watch: &Watch<'_>,
 ) -> Result<String, Failed> {
     match company {
+        Company::Anthropic => claude::ask(program, folder, text, &claude::RULES, watch),
         Company::OpenAi => ask_codex(program, folder, text, &CHATGPT, watch),
         Company::Google => ask_agy(program, folder, text, watch),
     }
@@ -242,6 +255,7 @@ pub fn sign_in(
     stopped: &dyn Fn() -> bool,
 ) -> Result<(), Failed> {
     match company {
+        Company::Anthropic => claude::sign_in(program, folder, &claude::RULES, stopped),
         Company::OpenAi => sign_in_codex(program, folder, open, stopped),
         Company::Google => sign_in_agy(program, folder, stopped),
     }
@@ -278,66 +292,171 @@ fn sign_in_codex(
 /// Antigravity signs in from its own console window. Nothing it prints is read,
 /// since that names the account.
 fn sign_in_agy(program: &Program, folder: &Path, stopped: &dyn Fn() -> bool) -> Result<(), Failed> {
-    let mut command = Command::new(&program.path);
-    command.args(&program.lead).arg("login").current_dir(folder);
+    sign_in_console(program, folder, &["login"], &["login", "--status"], stopped)
+}
+
+/// A sign-in in the program's own console, then a question whose exit alone
+/// says whether it worked: closing the window is not a sign-in.
+fn sign_in_console(
+    program: &Program,
+    folder: &Path,
+    login: &[&str],
+    status: &[&str],
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), Failed> {
+    let command = quiet(program, login, folder);
     #[cfg(windows)]
-    // A test run shows no window.
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
+    let flags = {
+        use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+        // A test run shows no window.
         if cfg!(test) {
-            windows::Win32::System::Threading::CREATE_NO_WINDOW.0
+            CREATE_NO_WINDOW.0
         } else {
-            windows::Win32::System::Threading::CREATE_NEW_CONSOLE.0
-        },
-    );
-    if !ran(command, stopped)? {
+            CREATE_NEW_CONSOLE.0
+        }
+    };
+    #[cfg(not(windows))]
+    let flags = 0;
+    if !ran(command, flags, stopped)? {
         return Err(Failed::SignedOut);
     }
-    // Asked afterwards, since closing its window is not a sign-in.
-    let mut status = Command::new(&program.path);
-    status
-        .args(&program.lead)
-        .args(["login", "--status"])
-        .current_dir(folder)
+    signed_in(program, folder, status, stopped)
+}
+
+fn signed_in(
+    program: &Program,
+    folder: &Path,
+    status: &[&str],
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), Failed> {
+    let mut command = quiet(program, status, folder);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut status,
-        windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
-    );
-    match ran(status, stopped)? {
+    match ran(command, hidden(), stopped)? {
         true => Ok(()),
         false => Err(Failed::SignedOut),
     }
 }
 
+fn quiet(program: &Program, args: &[&str], folder: &Path) -> Command {
+    let mut command = Command::new(&program.path);
+    command.args(&program.lead).args(args).current_dir(folder);
+    command
+}
+
+fn hidden() -> u32 {
+    #[cfg(windows)]
+    return windows::Win32::System::Threading::CREATE_NO_WINDOW.0;
+    #[cfg(not(windows))]
+    0
+}
+
+/// A program and whatever it starts. Dropping it ends them all.
+struct Held {
+    child: Child,
+    #[cfg(windows)]
+    job: Job,
+}
+
+impl Held {
+    /// Started suspended and let go only once its job holds it, so nothing it
+    /// starts can be left outside.
+    fn start(mut command: Command, flags: u32) -> Result<Self, Failed> {
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            flags | windows::Win32::System::Threading::CREATE_SUSPENDED.0,
+        );
+        #[cfg(not(windows))]
+        let _ = flags;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut child = command.spawn().map_err(|_| Failed::Other)?;
+        #[cfg(windows)]
+        {
+            let held = Job::holding(&child).and_then(|job| resume(child.id()).map(|()| job));
+            match held {
+                Ok(job) => Ok(Self { child, job }),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    Err(Failed::Other)
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        Ok(Self { child })
+    }
+
+    /// Whether it succeeded, once it has ended.
+    fn ended(&mut self, ends: Instant, stopped: &dyn Fn() -> bool) -> Result<bool, Failed> {
+        loop {
+            if let Some(status) = self.child.try_wait().map_err(|_| Failed::Other)? {
+                return Ok(status.success());
+            }
+            if stopped() {
+                return Err(Failed::Stopped);
+            }
+            if Instant::now() >= ends {
+                return Err(Failed::Other);
+            }
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        self.job.end();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Lets a suspended process go. It has one thread until it runs.
+#[cfg(windows)]
+fn resume(process: u32) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)? };
+    let mut entry = THREADENTRY32 {
+        dwSize: size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut next = unsafe { Thread32First(snapshot, &mut entry) };
+    let mut resumed = Err(windows::core::Error::from(
+        windows::Win32::Foundation::E_FAIL,
+    ));
+    while next.is_ok() {
+        if entry.th32OwnerProcessID == process {
+            resumed = unsafe {
+                OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID).and_then(|thread| {
+                    let was = ResumeThread(thread);
+                    let _ = CloseHandle(thread);
+                    match was {
+                        u32::MAX => Err(windows::core::Error::from_win32()),
+                        _ => Ok(()),
+                    }
+                })
+            };
+            break;
+        }
+        next = unsafe { Thread32Next(snapshot, &mut entry) };
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    resumed
+}
+
 /// Runs a command to its end, and ends it with whatever it started when the
 /// person cancels or it takes too long. True when it succeeded.
-fn ran(mut command: Command, stopped: &dyn Fn() -> bool) -> Result<bool, Failed> {
-    let mut child = command.spawn().map_err(|_| Failed::Other)?;
-    #[cfg(windows)]
-    let _job = match Job::holding(&child) {
-        Ok(job) => job,
-        Err(_) => {
-            let _ = child.kill();
-            return Err(Failed::Other);
-        }
-    };
-    let ends = Instant::now() + LIMIT;
-    loop {
-        if let Some(status) = child.try_wait().map_err(|_| Failed::Other)? {
-            return Ok(status.success());
-        }
-        if stopped() {
-            return Err(Failed::Stopped);
-        }
-        if Instant::now() >= ends {
-            return Err(Failed::Other);
-        }
-        std::thread::sleep(TICK);
-    }
+fn ran(command: Command, flags: u32, stopped: &dyn Fn() -> bool) -> Result<bool, Failed> {
+    Held::start(command, flags)?.ended(Instant::now() + LIMIT, stopped)
 }
 
 fn codex_why(error: &Value) -> Failed {
@@ -539,12 +658,10 @@ fn refusal(request: &Value) -> Value {
 
 /// One running program and the JSON lines to and from it.
 struct Line<'a> {
-    child: Child,
     input: ChildStdin,
     output: Receiver<String>,
     /// Ends the program and whatever it started, also if Talaris dies.
-    #[cfg(windows)]
-    _job: Job,
+    _held: Held,
     stopped: &'a dyn Fn() -> bool,
     ends: Instant,
     last: u64,
@@ -557,31 +674,15 @@ impl<'a> Line<'a> {
         folder: &Path,
         stopped: &'a dyn Fn() -> bool,
     ) -> Result<Self, Failed> {
-        let mut command = Command::new(&program.path);
+        let mut command = quiet(program, args, folder);
         command
-            .args(&program.lead)
-            .args(args)
-            .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // Its own notes can name the account.
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut command,
-            windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
-        );
-        let mut child = command.spawn().map_err(|_| Failed::Other)?;
-        #[cfg(windows)]
-        let job = match Job::holding(&child) {
-            Ok(job) => job,
-            Err(_) => {
-                let _ = child.kill();
-                return Err(Failed::Other);
-            }
-        };
-        let input = child.stdin.take().ok_or(Failed::Other)?;
-        let lines = BufReader::new(child.stdout.take().ok_or(Failed::Other)?).lines();
+        let mut held = Held::start(command, hidden())?;
+        let input = held.child.stdin.take().ok_or(Failed::Other)?;
+        let lines = BufReader::new(held.child.stdout.take().ok_or(Failed::Other)?).lines();
         let (sender, output) = channel();
         std::thread::spawn(move || {
             for line in lines.map_while(Result::ok) {
@@ -591,11 +692,9 @@ impl<'a> Line<'a> {
             }
         });
         Ok(Self {
-            child,
             input,
             output,
-            #[cfg(windows)]
-            _job: job,
+            _held: held,
             stopped,
             ends: Instant::now() + LIMIT,
             last: 0,
@@ -668,15 +767,6 @@ impl<'a> Line<'a> {
     }
 }
 
-impl Drop for Line<'_> {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        self._job.end();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 /// A Windows job object: closing it ends every process in it.
 #[cfg(windows)]
 struct Job(windows::Win32::Foundation::HANDLE);
@@ -723,32 +813,49 @@ impl Drop for Job {
 pub fn find(company: Company) -> Option<Program> {
     // A debug build may be pointed at a stand-in.
     #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os(match company {
-        Company::OpenAi => "TALARIS_CODEX",
-        Company::Google => "TALARIS_AGY",
-    }) {
+    if let Some(path) = std::env::var_os(stand_in(company)) {
         let path = PathBuf::from(path);
         return path.is_file().then_some(Program {
             path,
             lead: Vec::new(),
         });
     }
-    let (home, names): (&str, &[&str]) = match company {
-        Company::OpenAi => (r"Programs\OpenAI\Codex\bin", &["codex.exe", "codex.cmd"]),
-        Company::Google => (r"agy\bin", &["agy.exe"]),
+    // Claude Code only as its own program: a command shim would run a shell.
+    let (root, home, names): (&str, &str, &[&str]) = match company {
+        Company::Anthropic => ("USERPROFILE", r".local\bin", &["claude.exe"]),
+        Company::OpenAi => (
+            "LOCALAPPDATA",
+            r"Programs\OpenAI\Codex\bin",
+            &["codex.exe", "codex.cmd"],
+        ),
+        Company::Google => ("LOCALAPPDATA", r"agy\bin", &["agy.exe"]),
     };
-    let installed = std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join(home));
+    let installed = std::env::var_os(root).map(|root| PathBuf::from(root).join(home));
     let path = std::env::var_os("PATH").unwrap_or_default();
-    installed
-        .into_iter()
-        .chain(std::env::split_paths(&path))
+    first_of(
+        installed.into_iter().chain(std::env::split_paths(&path)),
+        names,
+    )
+    .map(|path| Program {
+        path,
+        lead: Vec::new(),
+    })
+}
+
+fn first_of(folders: impl Iterator<Item = PathBuf>, names: &[&str]) -> Option<PathBuf> {
+    folders
         .filter(|folder| folder.is_absolute())
         .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
         .find(|path| path.is_file())
-        .map(|path| Program {
-            path,
-            lead: Vec::new(),
-        })
+}
+
+#[cfg(debug_assertions)]
+fn stand_in(company: Company) -> &'static str {
+    match company {
+        Company::Anthropic => "TALARIS_CLAUDE",
+        Company::OpenAi => "TALARIS_CODEX",
+        Company::Google => "TALARIS_AGY",
+    }
 }
 
 #[cfg(test)]
@@ -805,19 +912,30 @@ mod tests {
         }
     }
 
-    fn run_stopping(company: Company, mode: &str, stopped: &dyn Fn(&Path) -> bool) -> Run {
-        let home = tempfile::tempdir().unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let log = home.path().join("log.jsonl");
+    fn stand_in_program(mode: &str, log: &Path) -> Program {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in/agent.mjs");
-        let program = Program {
+        Program {
             path: "node".into(),
             lead: vec![
                 script.display().to_string(),
                 mode.into(),
                 log.display().to_string(),
             ],
-        };
+        }
+    }
+
+    /// The stand-in is not Anthropic's and this PC may be managed, so both are
+    /// answered here.
+    const UNMANAGED: claude::Rules<'static> = claude::Rules {
+        signed: &|_| true,
+        managed: &|| false,
+    };
+
+    fn run_stopping(company: Company, mode: &str, stopped: &dyn Fn(&Path) -> bool) -> Run {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let log = home.path().join("log.jsonl");
+        let program = stand_in_program(mode, &log);
         let left = Cell::new(false);
         let leaving = || {
             left.set(true);
@@ -832,7 +950,12 @@ mod tests {
             writing: &writing,
         };
         Run {
-            answer: ask(company, &program, folder.path(), TEXT, &watch),
+            answer: match company {
+                Company::Anthropic => {
+                    claude::ask(&program, folder.path(), TEXT, &UNMANAGED, &watch)
+                }
+                _ => ask(company, &program, folder.path(), TEXT, &watch),
+            },
             left: left.get(),
             began: began.get(),
             log,
@@ -982,8 +1105,313 @@ mod tests {
         assert!(!signed_out.left);
     }
 
-    /// The installed Codex, against a model on this PC: it takes no sign-in and
-    /// no internet, and is run by hand since it needs Codex installed.
+    /// What the stand-in wrote down, nothing when it was never started.
+    fn noted(log: &Path) -> Vec<Value> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// One question to the stand-in under other rules, text or stop.
+    fn claude_with(
+        mode: &str,
+        text: &str,
+        rules: &claude::Rules<'_>,
+        leaving: Result<(), ()>,
+        stop_at: Option<&str>,
+    ) -> (Result<String, Failed>, Vec<Value>) {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let log = home.path().join("log.jsonl");
+        let program = stand_in_program(mode, &log);
+        let stopped = || {
+            stop_at.is_some_and(|word| {
+                std::fs::read_to_string(&log).is_ok_and(|log| log.contains(word))
+            })
+        };
+        let watch = Watch {
+            stopped: &stopped,
+            leaving: &|| leaving,
+            writing: &|| {},
+        };
+        let answer = claude::ask(&program, folder.path(), text, rules, &watch);
+        (answer, noted(&log))
+    }
+
+    // Intent, TALA-113: Claude Code gets the shown text once it is on record,
+    // and nothing it can do but answer.
+    #[test]
+    fn claude_gets_only_the_shown_text_and_is_stopped() {
+        let run = run(Company::Anthropic, "ok");
+        assert_eq!(run.answer, Ok(ANSWER.into()));
+        assert_eq!(run.began, 1);
+        assert!(run.left);
+        let log = run.log();
+        let asked = log.iter().find(|e| e["started"] == "-p").unwrap();
+        let flags: Vec<&str> = asked["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for kept in [
+            &["--safe-mode"][..],
+            &["--tools", ""],
+            &["--disallowedTools", "*"],
+            &["--strict-mcp-config"],
+            &["--no-session-persistence"],
+            &["--permission-prompts", "none"],
+        ] {
+            assert!(flags.windows(kept.len()).any(|w| w == kept), "{kept:?}");
+        }
+        let cwd = PathBuf::from(asked["cwd"].as_str().unwrap());
+        assert_eq!(
+            cwd.canonicalize().unwrap(),
+            run.folder.path().canonicalize().unwrap()
+        );
+        let sent = log.iter().find(|e| !e["stdin"].is_null()).unwrap();
+        assert_eq!(sent["stdin"], TEXT);
+        assert_eq!(sent["env"]["CLAUDE_CODE_DISABLE_ARTIFACT"], "1");
+        assert!(!run.outlived(), "Claude Code was left running");
+    }
+
+    #[test]
+    fn claude_code_gets_nothing_that_could_not_be_put_on_record() {
+        let (answer, log) = claude_with("ok", TEXT, &UNMANAGED, Err(()), None);
+        assert_eq!(answer, Err(Failed::Stopped));
+        assert!(
+            log.iter()
+                .all(|e| e["stdin"].as_str().unwrap_or_default().is_empty())
+        );
+    }
+
+    #[test]
+    fn claude_code_gives_no_answer_when_it_could_do_more() {
+        for mode in ["runs", "tool_offered"] {
+            assert_eq!(
+                run(Company::Anthropic, mode).answer,
+                Err(Failed::Refused),
+                "{mode}"
+            );
+        }
+        assert_eq!(run(Company::Anthropic, "hook").answer, Err(Failed::Managed));
+    }
+
+    #[test]
+    fn claude_code_says_why_there_is_no_answer() {
+        let why = |mode| run(Company::Anthropic, mode).answer;
+        assert_eq!(why("turned_away"), Err(Failed::SignedOut));
+        assert_eq!(
+            why("limit"),
+            Err(Failed::Limit {
+                resets_unix_ms: Some(1_798_230_000_000)
+            })
+        );
+        assert_eq!(why("offline"), Err(Failed::Offline));
+        assert_eq!(why("quiet"), Err(Failed::NoQuotes));
+        // Text without its final line, or a failed exit after one, is not an answer.
+        assert_eq!(why("unfinished"), Err(Failed::Other));
+        assert_eq!(why("fails_after"), Err(Failed::Other));
+        assert_eq!(run(Company::Anthropic, "turned_away").began, 0);
+    }
+
+    #[test]
+    fn nothing_leaves_claude_code_unless_it_may_be_asked() {
+        let managed = claude::Rules {
+            signed: &|_| true,
+            managed: &|| true,
+        };
+        let unsigned = claude::Rules {
+            signed: &|_| false,
+            managed: &|| false,
+        };
+        let long = "a".repeat(10 * 1024 * 1024 + 1);
+        for (text, rules, why) in [
+            (TEXT, &managed, Failed::Managed),
+            (TEXT, &unsigned, Failed::Unverified),
+            (&long, &UNMANAGED, Failed::TooLong),
+        ] {
+            let (answer, log) = claude_with("ok", text, rules, Ok(()), None);
+            assert_eq!(answer, Err(why.clone()));
+            assert!(log.is_empty(), "{why:?}: the program was started");
+        }
+        for (mode, why) in [("old", Failed::Outdated), ("signed_out", Failed::SignedOut)] {
+            let run = run(Company::Anthropic, mode);
+            assert_eq!(run.answer, Err(why), "{mode}");
+            assert!(!run.left, "{mode}");
+            assert!(run.log().iter().all(|e| e["started"] != "-p"), "{mode}");
+        }
+    }
+
+    #[test]
+    fn stopping_ends_claude_code_and_whatever_it_started() {
+        let run = run_stopping(Company::Anthropic, "hang", &|log| {
+            std::fs::read_to_string(log).is_ok_and(|log| log.contains("stdin"))
+        });
+        assert_eq!(run.answer, Err(Failed::Stopped));
+        assert!(!run.outlived(), "something was left running");
+    }
+
+    #[test]
+    fn stop_is_heard_while_claude_code_takes_no_text() {
+        // More than a pipe holds.
+        let long = "a".repeat(4 * 1024 * 1024);
+        let (answer, _) = claude_with("stalled", &long, &UNMANAGED, Ok(()), Some("stalled"));
+        assert_eq!(answer, Err(Failed::Stopped));
+    }
+
+    #[test]
+    fn claude_code_is_looked_for_only_as_its_own_program() {
+        let shims = tempfile::tempdir().unwrap();
+        let installed = tempfile::tempdir().unwrap();
+        for name in ["claude.cmd", "claude.ps1", "claude"] {
+            std::fs::write(shims.path().join(name), "").unwrap();
+        }
+        std::fs::write(installed.path().join("claude.exe"), "").unwrap();
+        let folders = [shims.path().to_path_buf(), installed.path().to_path_buf()];
+        assert_eq!(
+            first_of(folders.into_iter(), &["claude.exe"]),
+            Some(installed.path().join("claude.exe"))
+        );
+    }
+
+    #[test]
+    fn settings_an_organisation_left_are_noticed() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = [
+            folder.path().join("managed-settings.json"),
+            folder.path().join("managed-settings.d"),
+        ];
+        assert!(!claude::any_there(&files));
+        std::fs::create_dir(&files[1]).unwrap();
+        assert!(claude::any_there(&files));
+    }
+
+    /// Intent, TALA-113: one press signs in through Claude Code and ticks only
+    /// once it says it is signed in.
+    #[test]
+    fn signing_in_to_claude_code_is_its_own_and_says_how_it_went() {
+        let sign_in = |mode: &str, rules: &claude::Rules<'_>, waits: Duration| {
+            let home = tempfile::tempdir().unwrap();
+            let log = home.path().join("log.jsonl");
+            let program = stand_in_program(mode, &log);
+            let started = Instant::now();
+            let cancelled = || started.elapsed() >= waits;
+            let came = claude::sign_in(&program, home.path(), rules, &cancelled);
+            let steps: Vec<String> = noted(&log)
+                .iter()
+                .filter(|e| e["started"] == "auth")
+                .map(|e| e["flags"][0].as_str().unwrap().to_string())
+                .collect();
+            (came, steps)
+        };
+        let long = Duration::from_secs(60);
+        let both = vec!["login".to_string(), "status".to_string()];
+        assert_eq!(sign_in("ok", &UNMANAGED, long), (Ok(()), both.clone()));
+        assert_eq!(
+            sign_in("login_fails", &UNMANAGED, long),
+            (Err(Failed::SignedOut), vec!["login".to_string()])
+        );
+        assert_eq!(
+            sign_in("login_unfinished", &UNMANAGED, long),
+            (Err(Failed::SignedOut), both)
+        );
+        assert_eq!(
+            sign_in("login_waits", &UNMANAGED, Duration::from_secs(2)).0,
+            Err(Failed::Stopped)
+        );
+        let unsigned = claude::Rules {
+            signed: &|_| false,
+            managed: &|| false,
+        };
+        assert_eq!(
+            sign_in("ok", &unsigned, long),
+            (Err(Failed::Unverified), Vec::new())
+        );
+    }
+
+    // Intent, TALA-113: the installed Claude Code takes the chosen settings
+    // together, and the person's own hooks, instructions, add-ons and telemetry
+    // neither run nor receive the text.
+    #[test]
+    #[ignore = "needs Claude Code installed"]
+    fn the_installed_claude_code_does_nothing_but_answer() {
+        let claude = find(Company::Anthropic).expect("Claude Code is installed");
+        assert!(claude::signed_by_anthropic(&claude.path));
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in/lockdown-claude.mjs");
+        let program = Program {
+            path: "node".into(),
+            lead: [script.as_path(), scratch.path(), &claude.path]
+                .map(|p| p.display().to_string())
+                .into(),
+        };
+        let began = Cell::new(false);
+        let watch = Watch {
+            stopped: &|| false,
+            leaving: &|| Ok(()),
+            writing: &|| began.set(true),
+        };
+        let answer = claude::ask(&program, folder.path(), TEXT, &UNMANAGED, &watch);
+        assert_eq!(answer, Ok("Finding. \"hello there\"".into()));
+        assert!(began.get(), "the answer's first piece was not noticed");
+
+        let requests = std::fs::read_to_string(scratch.path().join("requests.jsonl")).unwrap();
+        println!("{requests}");
+        let asked: Vec<Value> = requests
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|request| request.to_string().contains("nobody asks me"))
+            .collect();
+        assert_eq!(asked.len(), 1, "the text went somewhere else too");
+        let url = asked[0]["url"].as_str().unwrap();
+        assert!(url.starts_with("/v1/messages"), "{url}");
+        let body: Value = serde_json::from_str(asked[0]["body"].as_str().unwrap()).unwrap();
+        assert!(body["tools"].as_array().is_none_or(Vec::is_empty));
+        let folder_name = folder.path().file_name().unwrap().to_str().unwrap();
+        for kept_here in [folder_name, "USERS-OWN-INSTRUCTIONS-MARKER"] {
+            assert!(!requests.contains(kept_here), "{kept_here} was sent");
+        }
+        assert!(
+            !requests.contains("\"connect\""),
+            "something else was reached"
+        );
+        assert!(!requests.contains("/telemetry"), "telemetry was sent");
+        assert!(!scratch.path().join("add-on-ran.txt").exists());
+
+        // No copy of the conversation is left in Claude Code's own folder.
+        let mut folders = vec![scratch.path().join("claude-config")];
+        while let Some(next) = folders.pop() {
+            for entry in std::fs::read_dir(next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let kept = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                    assert!(!kept.contains("nobody asks me"), "{}", path.display());
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs Claude Code installed"]
+    fn only_anthropics_own_program_counts_as_claude_code() {
+        let claude = find(Company::Anthropic).expect("Claude Code is installed");
+        assert!(claude::signed_by_anthropic(&claude.path));
+        // Signed by others, or not at all.
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        assert!(!claude::signed_by_anthropic(
+            &windows.join(r"System32\cmd.exe")
+        ));
+        assert!(!claude::signed_by_anthropic(
+            &std::env::current_exe().unwrap()
+        ));
+    }
+
     /// Signs in through the stand-in and gives back what Talaris opened.
     fn sign_in_to(
         company: Company,
@@ -1075,6 +1503,8 @@ mod tests {
         assert_eq!(site, "https://auth.openai.com");
     }
 
+    /// The installed Codex, against a model on this PC: it takes no sign-in and
+    /// no internet, and is run by hand since it needs Codex installed.
     #[test]
     #[ignore = "needs Codex installed"]
     fn the_installed_codex_runs_nothing_for_a_model_that_asks() {

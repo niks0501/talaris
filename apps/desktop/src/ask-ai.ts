@@ -10,7 +10,6 @@ import type {
   AskAppKind,
   AskFailure,
   AskQuestion,
-  AskReaderDto,
   AskScope,
   AskShareDto,
   AskShareRequest,
@@ -57,7 +56,6 @@ export interface AskState {
   resetsAt: number | null;
   error: string;
   answer: string;
-  reader: AskReaderDto | null;
   shownTexts: Set<string>;
 }
 
@@ -88,7 +86,6 @@ export function createAskState(): AskState {
     resetsAt: null,
     error: "",
     answer: "",
-    reader: null,
     shownTexts: new Set(),
   };
 }
@@ -206,6 +203,15 @@ function signInControl(ask: AskState): string {
 
 /** The apps that answer inside Talaris, each through its company's own program. */
 const INSIDE = {
+  claude: {
+    program: "Claude Code",
+    maker: "Anthropic",
+    account: "Claude account",
+    use: "Use Claude",
+    ask: "Ask Claude",
+    row: "Answers here, through Claude Code on this PC.",
+    training: "In Claude: Settings, Privacy, Model improvement.",
+  },
   chatgpt: {
     program: "Codex",
     maker: "OpenAI",
@@ -227,7 +233,7 @@ const INSIDE = {
 } as const;
 
 function inside(app: AskAppKind) {
-  return app === "chatgpt" || app === "antigravity" ? INSIDE[app] : null;
+  return app === "other" ? null : INSIDE[app];
 }
 
 /** "Today, 2:14 PM", or the date before today. */
@@ -267,20 +273,24 @@ function warning(title: string, sub: string, button = ""): string {
 function insideProblem(ask: AskState): string | null {
   const own = inside(ask.app);
   if (!own) return null;
-  const failedSignIn = ask.status?.sign_in?.app === ask.app && ask.status.sign_in.failed;
+  const failedSignIn = ask.status?.sign_in?.app === ask.app ? ask.status.sign_in.failed : null;
   // Only where a sign-in is offered; over an answer it would be old news.
-  if (failedSignIn && (ask.screen === "setup" || ask.screen === "share")) {
+  const here = ask.screen === "setup" || ask.screen === "share" ? failedSignIn : null;
+  // A program that may not be asked says why, not that the sign-in failed.
+  const refused = here && ["outdated", "unverified"].includes(here.kind) ? here.kind : null;
+  if (here && !refused) {
     return warning(
       "The sign-in did not finish",
       "Press Sign in to try again.",
       ask.screen === "setup" ? "" : signInControl(ask),
     );
   }
-  if (!ask.problem || ask.problem === "busy") return null;
+  const what = refused ?? ask.problem;
+  if (!what || what === "busy") return null;
   const name = appName(ask.app);
   const again = `<button class="btn" data-action="ask-go">Try again</button>`;
   const kept = "Your choices are kept.";
-  switch (ask.problem) {
+  switch (what) {
     case "no_app":
       return warning(
         `${own.program} is not on this PC`,
@@ -288,7 +298,7 @@ function insideProblem(ask: AskState): string | null {
         `<button class="btn" data-action="ask-get-program">Get it from ${own.maker}</button>`,
       );
     case "offline":
-      // Unlike Claude's warning, no "Nothing left": the program may already have sent the text.
+      // No "Nothing left": the program may already have sent the text.
       return warning(
         "There is no internet",
         `Talaris works without it, but ${name} needs it. ${kept}`,
@@ -312,6 +322,29 @@ function insideProblem(ask: AskState): string | null {
       return warning(`${name} tried to do more than answer`, `Talaris stopped it. ${kept}`, again);
     case "no_quotes":
       return warning(`${name} sent no quotes to check`, "Ask again, or ask another AI app.", again);
+    case "managed":
+      return warning(
+        `Talaris cannot ask ${name} on this PC`,
+        `An organisation’s settings apply to ${own.program} here and could reach your text. Nothing left this PC.`,
+        `<button class="btn" data-action="ask-back">Ask another AI app</button>`,
+      );
+    case "outdated":
+      return warning(
+        `${own.program} is too old`,
+        "Update it, then ask again. Nothing left this PC.",
+        ask.screen === "setup" ? "" : again,
+      );
+    case "unverified":
+      return warning(
+        `This ${own.program} is not signed by ${own.maker}`,
+        `Get it again from ${own.maker}. Nothing left this PC.`,
+        `<button class="btn" data-action="ask-get-program">Get it from ${own.maker}</button>`,
+      );
+    case "too_long":
+      return warning(
+        `The text is too long for ${name}`,
+        "Pick fewer passages, then ask again. Nothing left this PC.",
+      );
     default:
       return warning(
         `${name} stopped before answering`,
@@ -336,20 +369,6 @@ function problem(ask: AskState): string {
   }
   const own = insideProblem(ask);
   if (own) return own;
-  if (ask.problem === "no_app") {
-    return warning(
-      "Claude is not on this PC",
-      "Get it once from Anthropic, sign in there, then come back.",
-      `<button class="btn" data-action="ask-get-claude">Get it from Anthropic</button>`,
-    );
-  }
-  if (ask.problem === "offline") {
-    return warning(
-      "There is no internet",
-      "Talaris works without it, but Claude needs it. Nothing left this PC.",
-      `<button class="btn" data-action="ask-go">Try again</button>`,
-    );
-  }
   return ask.error ? warning(ask.error, "") : "";
 }
 
@@ -366,8 +385,7 @@ function answeredBy(app: string): string {
 }
 
 function sharingWith(ask: AskState): string {
-  const app = ask.status?.active?.app ?? NAMES.claude;
-  return app === NAMES.claude ? "Claude can read the text you shared." : `${app} is answering.`;
+  return `${ask.status?.active?.app ?? NAMES.claude} is answering.`;
 }
 
 /** Every answer this interview has had, newest first. */
@@ -394,10 +412,12 @@ function draftPlate(ask: AskState): string {
   const changed = draft.changed || ask.hidden.some((term) => !draft.hidden.includes(term));
   const sub = changed
     ? "The words changed since you saved it, so it can no longer be sent."
-    : `For ${answeredBy(appName(draft.app))}, saved ${sharedAt(draft.at_unix_ms)}. Nothing has left this PC.`;
+    : draft.outdated
+      ? "It was saved for the Claude app, so it cannot be sent. Look at the text again and ask anew."
+      : `For ${answeredBy(appName(draft.app))}, saved ${sharedAt(draft.at_unix_ms)}. Nothing has left this PC.`;
   // A name typed there is meant to stay on this PC, and the saved text still holds it.
   const held = !ask.status?.online || Boolean(ask.hideDraft.trim());
-  const send = changed
+  const send = changed || draft.outdated
     ? ""
     : `<button class="btn" data-action="ask-send-draft"${held ? " disabled" : ""}>Send now</button>`;
   return `<div class="plate plate-stack ask-entry ask-draft">
@@ -428,7 +448,7 @@ function appsScreen(ask: AskState): string {
     ${answerRows(ask)}
     ${sharing}
     <div class="plate plate-stack">
-      ${appRow("ask-claude", "Claude", "Opens the Claude app. Findings come back here.", kept)}
+      ${appRow("ask-claude", "Claude", INSIDE.claude.row, kept)}
       ${appRow("ask-chatgpt", "ChatGPT", INSIDE.chatgpt.row, kept)}
       ${appRow("ask-antigravity", "Antigravity", INSIDE.antigravity.row, kept)}
       ${appRow("ask-other", "Another AI", "Copy the text, then paste the answer back.", kept)}
@@ -475,41 +495,19 @@ function insideSetup(ask: AskState, own: NonNullable<ReturnType<typeof inside>>)
       ${row(signed, signed ? "Signed in there" : "Sign in there", `${own.maker} keeps your sign-in. Talaris never sees it.`)}
     </div>
     <p class="my-words-quiet">Talaris starts it only when you ask, and shows every answer here.</p>
+    ${
+      ask.app === "claude"
+        ? `<p class="my-words-quiet">Claude Code bills the way it is set up, which may be API charges. Claude is for people 18 and older.</p>`
+        : ""
+    }
   </div>
   <div class="rev-side-footer">${footer}</div>`;
 }
 
 function setupScreen(ask: AskState): string {
   const own = inside(ask.app);
-  if (own) return insideSetup(ask, own);
-  const reader = ask.reader;
-  const list: [string, string][] = !reader
-    ? [
-        ["Press Add to Claude", "Talaris saves one small file, a reader for Claude."],
-        ["Install it in Claude", "You do this once on this PC."],
-        ["Come back here", "Then choose your question."],
-      ]
-    : reader.opened
-      ? [["Choose Install in Claude", "It adds a small reader named Talaris."], ["Come back here", "You do this once."]]
-      : [
-          ["In Claude, open Settings", "Then Extensions, then Advanced settings."],
-          ["Choose Install Extension", `Pick ${reader.name}. The folder it is in is now open.`],
-          ["Come back here", "You do this once."],
-        ];
-  const where = reader ? `<p class="my-words-quiet ask-path">${escapeHtml(reader.path)}</p>` : "";
-  const footer = reader
-    ? `<button class="btn btn-quiet" data-action="ask-add">Show the file again</button>
-       <button class="btn btn-primary" data-action="ask-added">Done, ask Claude</button>`
-    : `<span></span><button class="btn btn-primary" data-action="ask-add">Add to Claude</button>`;
-  return `${head("Set up Claude", true)}
-  <div class="rev-side-body">
-    <p class="my-words-quiet">Once per PC.</p>
-    ${problem(ask)}
-    ${steps(list)}
-    ${where}
-    <p class="my-words-quiet">Talaris never asks for your Claude password. Claude is for people 18 and older.</p>
-  </div>
-  <div class="rev-side-footer">${footer}</div>`;
+  // Another AI has nothing to set up.
+  return own ? insideSetup(ask, own) : appsScreen(ask);
 }
 
 const QUESTIONS: [AskQuestion, string, string][] = [
@@ -525,7 +523,6 @@ const SCOPES: [AskScope, string][] = [
 ];
 
 function shareScreen(ask: AskState): string {
-  const claude = ask.app === "claude";
   const company = inside(ask.app);
   const name = appName(ask.app);
   const lockedOnly = ask.app === "antigravity";
@@ -564,17 +561,15 @@ function shareScreen(ask: AskState): string {
       ? ["My teacher or school allows this", "An AI service may read this lecture."]
       : ["This person agreed in writing", "An AI service may read their words."];
   const need = askNeeds(ask);
-  const ready = claude ? "Sharing stops after 24 hours" : company ? "Sharing ends with the answer" : "Ready to copy";
+  const ready = company ? "Sharing ends with the answer" : "Ready to copy";
   const footer = need
     ? `<button type="button" class="btn-link" data-action="ask-fix-need" data-target="${need.id}">${escapeHtml(need.words)}</button>`
     : `<span>${ready}</span>`;
   const readable = lockedOnly
     ? `<p class="my-words-quiet" id="ask-scope">Only quotes you locked for your chapter. Google asks people not to give Antigravity anything confidential.</p>`
     : `<div class="mode-toggle" id="ask-scope" role="group" aria-label="What ${who} reads">${scopes}</div>`;
-  const whose = claude ? "Claude’s" : company ? `${name}’s` : "that AI’s";
-  const where = claude
-    ? "In Claude: Settings, Privacy, Model improvement."
-    : (company?.training ?? "Look for model training in its privacy settings.");
+  const whose = company ? `${name}’s` : "that AI’s";
+  const where = company?.training ?? "Look for model training in its privacy settings.";
   const other = ask.app === "other"
     ? `<button type="button" class="btn-link" data-action="ask-paste">I already have the answer</button>`
     : `<button type="button" class="btn-link" data-action="ask-setup">Set up ${name} again</button>`;
@@ -596,7 +591,7 @@ function shareScreen(ask: AskState): string {
     <div class="plate plate-stack"><div class="tags">${tags}<input id="ask-hide" type="text" data-ask="hide" value="${escapeHtml(ask.hideDraft)}" placeholder="Add a name" aria-label="Add a word to hide" /></div></div>
     <p class="section-label" id="ask-text-label">Exactly what leaves this PC</p>
     <div class="plate plate-stack"><div class="preview ask-text" id="ask-text" tabindex="0" role="region" aria-labelledby="ask-text-label">${escapeHtml(ask.share?.text ?? ask.shareError)}</div></div>
-    <p class="my-words-quiet">${claude ? "The first paragraph is typed into Claude; Claude reads the rest. " : ""}${passages}. Never the sound, the interview’s name or your notes.</p>
+    <p class="my-words-quiet">${passages}. Never the sound, the interview’s name or your notes.</p>
     <div class="plate plate-stack">
       <label class="row"><input type="checkbox" id="ask-consent" data-ask="consent"${ask.consented.has(consentKey(ask)) ? " checked" : ""} />
         <span class="grow"><span class="row-title">${allowed}</span><span class="row-sub">${allows}</span></span></label>
@@ -609,7 +604,7 @@ function shareScreen(ask: AskState): string {
   </div>
   <div class="rev-side-footer">
     ${footer}
-    <button class="btn btn-primary" data-action="ask-go"${need ? " disabled" : ""}>${claude ? "Open Claude" : company ? company.ask : "Copy"}</button>
+    <button class="btn btn-primary" data-action="ask-go"${need ? " disabled" : ""}>${company ? company.ask : "Copy"}</button>
   </div>`;
 }
 
@@ -625,28 +620,14 @@ function waitScreen(ask: AskState): string {
       ${step(stage !== "reading", "Writing findings")}
       ${step(stage === "checking", "Checking every quote on this PC")}
     </ul>`;
-  const stop = `<div class="rev-side-footer"><span>Sharing is on</span><button class="btn" data-action="ask-stop">Stop sharing</button></div>`;
-  if (inside(ask.app)) {
-    return `${head(`Asking ${appName(ask.app)}`, true)}
+  return `${head(`Asking ${appName(ask.app)}`, true)}
   <div class="rev-side-body">
     ${problem(ask)}
     ${progress}
     <p class="my-words-quiet">You can keep checking quotes meanwhile.</p>
     <button type="button" class="btn-link" data-action="ask-back">Ask another AI app</button>
   </div>
-  ${stop}`;
-  }
-  return `${head("Asking Claude", true)}
-  <div class="rev-side-body">
-    <p>Your question is waiting in Claude. Press Send there.</p>
-    ${problem(ask)}
-    ${progress}
-    <p class="my-words-quiet">You can keep checking quotes meanwhile. If Claude says your plan is used up for now, your question is kept: come back and open Claude again.</p>
-    <button type="button" class="btn-link" data-action="ask-reopen">Open Claude again</button>
-    <button type="button" class="btn-link" data-action="ask-back">Ask another AI app</button>
-    <button type="button" class="btn-link" data-action="ask-setup">Set up Claude again</button>
-  </div>
-  ${stop}`;
+  <div class="rev-side-footer"><span>Sharing is on</span><button class="btn" data-action="ask-stop">Stop sharing</button></div>`;
 }
 
 function pasteScreen(ask: AskState): string {
@@ -705,12 +686,6 @@ function findingsScreen(ask: AskState, detail: JobDetailDto): string {
   <div class="rev-side-footer"><span>${good} of ${pluralize(quotes.length, "quote")} ${good === 1 && quotes.length === 1 ? "matches" : "match"} word for word</span><button class="btn" data-action="ask-record">What left this PC</button></div>`;
 }
 
-function stopsItself(ask: AskState): string {
-  return ask.status?.active?.app === NAMES.claude
-    ? "It also stops by itself after 24 hours."
-    : "It also ends by itself with the answer.";
-}
-
 function recordScreen(ask: AskState): string {
   const shares = [...(ask.status?.record.shares ?? [])].reverse();
   const on = sharingHere(ask);
@@ -738,7 +713,7 @@ function recordScreen(ask: AskState): string {
     ${entries || `<p class="my-words-quiet">Nothing from this interview has left this PC.</p>`}
     <p class="section-label">If this person changes their mind</p>
     ${steps([
-      ["Stop sharing", on ? stopsItself(ask) : "Stopped. No AI app can read it now."],
+      ["Stop sharing", on ? "It also ends by itself with the answer." : "Stopped. No AI app can read it now."],
       ["Delete the chat in the AI app", "Talaris cannot take back what it already read."],
     ])}
   </div>

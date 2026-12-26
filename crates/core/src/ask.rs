@@ -9,11 +9,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::export::{REDACTED, clock, hidden_mask, speaker_names};
-use crate::fsutil::{FileLock, hex, read_json, write_json};
+use crate::fsutil::{FileLock, read_json, write_json};
 use crate::manifest::Manifest;
 use crate::my_words::MyWordEntry;
 use crate::speaker::INTERVIEWER_LABEL;
@@ -358,30 +357,6 @@ pub struct CheckedQuote {
 pub struct CheckedFinding {
     pub finding: String,
     pub quotes: Vec<CheckedQuote>,
-}
-
-/// The words typed into Claude for the person to send. `code` is the share's own
-/// secret: the reader asks only for that share, and only from a Talaris that
-/// proves it knows it.
-pub fn claude_prompt(code: &str, question: &str) -> String {
-    format!(
-        "Use Talaris to read share {code}. {question} Give up to 5 findings, each with \
-         word-for-word quotes, then save them to Talaris."
-    )
-}
-
-fn digest(of: &str) -> String {
-    hex(&Sha256::digest(of.as_bytes()))
-}
-
-/// Names a share in a request without sending its code.
-pub fn share_tag(code: &str) -> String {
-    digest(&format!("share:{code}"))
-}
-
-/// What shows the reader that the other end of the pipe knows the code.
-pub fn peer_proof(code: &str, nonce: &str) -> String {
-    digest(&format!("peer:{code}:{nonce}"))
 }
 
 const MAX_FINDINGS: usize = 20;
@@ -893,7 +868,7 @@ pub struct Answer {
     /// The words the student listed to hide in the text this answers.
     #[serde(default)]
     pub hidden: Vec<String>,
-    /// The share a reader saved this for.
+    /// The share this answer came for.
     #[serde(default)]
     pub share_id: Option<String>,
     #[serde(default)]
@@ -903,6 +878,9 @@ pub struct Answer {
 /// A question prepared without internet and not sent. Only a press sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
+    /// Absent, as 0, in a question saved before there was a version.
+    #[serde(default)]
+    pub version: u8,
     /// The AI app, by the sheet's own key.
     pub app: String,
     pub request: ShareRequest,

@@ -3,7 +3,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AskAppKind,
   AskPressedQuote,
-  AskReaderDto,
   AskShareDto,
   AskShareRequest,
   AskStatusDto,
@@ -274,14 +273,10 @@ export const api = {
     agreed: { consent: boolean; training_off: boolean; read_to_end: boolean },
   ) => invoke<void>("ask_start", { jobId, app, request, shown, agreed }),
   askStop: (jobId: string) => invoke<AskStatusDto>("ask_stop", { jobId }),
-  askReopen: (jobId: string) => invoke<void>("ask_reopen", { jobId }),
   askKeep: (jobId: string, keep: boolean) => invoke<AskStatusDto>("ask_keep", { jobId, keep }),
   askPaste: (jobId: string, answer: string) => invoke<AskStatusDto>("ask_paste", { jobId, answer }),
   askFound: (jobId: string, pressed: AskPressedQuote) =>
     invoke<AskStatusDto>("ask_found", { jobId, pressed }),
-  askReaderAdded: () => invoke<void>("ask_reader_added"),
-  askAddToClaude: () => invoke<AskReaderDto>("ask_add_to_claude"),
-  askGetClaude: () => invoke<void>("ask_get_claude"),
   askGetProgram: (app: AskAppKind) => invoke<void>("ask_get_program", { app }),
   askUse: (app: AskAppKind) => invoke<void>("ask_use", { app }),
   onOpenAsk: (handler: (jobId: string) => void): Promise<UnlistenFn> =>

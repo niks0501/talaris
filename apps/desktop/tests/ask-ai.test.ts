@@ -16,7 +16,6 @@ function status(over: Partial<AskStatusDto> = {}): AskStatusDto {
     record: { keep_on_pc: false, shares: [], answer: null, found: [] },
     findings: [],
     active: null,
-    reader_added: true,
     viewing: null,
     set_up: [],
     installed: [],
@@ -127,7 +126,7 @@ test("hiding one more word stops a share that is already on", async () => {
   // Intent: TALA-62, the student hides words and they do not leave this PC;
   // a share made before the word was hidden still holds it.
   const ask = sharing();
-  const active = { app: "Claude", record_id: "one", ends_unix_ms: 1, job_id: "library" };
+  const active = { app: "Claude", record_id: "one", job_id: "library" };
   ask.status = status({ active });
   api.askPreview = async () => share;
   const stopped: string[] = [];
@@ -155,11 +154,7 @@ test("a missing Claude or no internet says so, keeps every choice and sends on t
   api.askPreview = async () => share;
   api.askStatus = async () => status();
   const sent: unknown[] = [];
-  const reopened: string[] = [];
-  api.askReopen = async (job) => {
-    reopened.push(job);
-  };
-  for (const [failure, says] of [["no_app", "Claude is not on this PC"], ["offline", "There is no internet"]]) {
+  for (const [failure, says] of [["no_app", "Claude Code is not on this PC"], ["offline", "There is no internet"]]) {
     api.askStart = async () => Promise.reject(failure);
     await press(ask, "ask-go");
     await settled();
@@ -174,9 +169,6 @@ test("a missing Claude or no internet says so, keeps every choice and sends on t
   await press(ask, "ask-go");
   assert.deepEqual(sent, [{ app: "claude", question: "test", scope, hidden: ["Ate Liza"] }]);
   assert.equal(ask.screen, "wait");
-  await press(ask, "ask-reopen");
-  assert.deepEqual(reopened, ["library"]);
-  assert.equal(sent.length, 1, "opening Claude again shares nothing more");
 });
 
 test("Antigravity is offered the locked quotes only, and leaving it restores the question's own choice", async () => {
@@ -204,7 +196,7 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   chooseQuestion(ask, "test");
   ask.app = "chatgpt";
   ask.hidden = ["Ate Liza"];
-  const active = { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  const active = { app: "ChatGPT", record_id: "one", job_id: "library" };
   let now = status({ active });
   api.askStatus = async () => now;
   api.askPreview = async () => share;
@@ -240,7 +232,7 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
 test("a share still being answered is returned to under its own app's name", async () => {
   // Intent: TALA-64, the sheet shows ChatGPT's own wait, and why it failed.
   const ask = sharing();
-  const active = { app: "ChatGPT", record_id: "two", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  const active = { app: "ChatGPT", record_id: "two", job_id: "library" };
   let now = status({ active });
   api.askStatus = async () => now;
   api.askPreview = async () => share;
@@ -269,7 +261,7 @@ test("a failure seen from the app list is not blamed on hidden words, and Stop n
     answer: { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" },
     found: [],
   };
-  const active = { app: "ChatGPT", record_id: "two", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  const active = { app: "ChatGPT", record_id: "two", job_id: "library" };
   let now = status({ record, active });
   api.askStatus = async () => now;
   api.askStop = async () => status({ record });
@@ -297,7 +289,7 @@ test("a lecture stays a lecture, with its permission, until a company's program 
   ask.readToEnd = true;
   ask.trainingOff.add("chatgpt");
   await tick(ask, "consent", true);
-  const active = { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: "library" };
+  const active = { app: "ChatGPT", record_id: "one", job_id: "library" };
   let now = status({ active });
   api.askStart = async () => {};
   api.askPreview = async () => share;
@@ -316,6 +308,59 @@ test("a lecture stays a lecture, with its permission, until a company's program 
   await asking.changed("library");
   assert.equal(ask.screen, "findings");
   assert.equal(ask.kind, "interview");
+});
+
+test("Claude is set up like the other apps, and asked once its sign-in is made", async () => {
+  // Intent: TALA-113, Claude answers inside Talaris through Claude Code, set up
+  // with the same two rows as the others.
+  const ask = sharing();
+  ask.status = status({ installed: ["claude"] });
+  api.askStatus = async () => status({ installed: ["claude"], set_up: ["claude"] });
+  api.askPreview = async () => share;
+  await press(ask, "ask-claude");
+  const setup = renderAskSheet(ask, detail);
+  assert.match(setup, /Claude Code is on this PC/);
+  assert.match(setup, /data-action="ask-sign-in"/);
+  assert.match(setup, /may be API charges\. Claude is for people 18 and older\./);
+  ask.status = await api.askStatus("library", null);
+  await press(ask, "ask-claude");
+  assert.equal(ask.screen, "share");
+  assert.match(renderAskSheet(ask, detail), />Ask Claude<\/button>/);
+});
+
+test("a question saved for the Claude app can be discarded but not sent", () => {
+  // Intent: TALA-113, a draft made for the old way of asking needs a fresh look.
+  const ask = sharing();
+  const draft = { app: "claude" as const, at_unix_ms: 1, text: TEXT, hidden: [], changed: false, outdated: true };
+  ask.status = status({ draft });
+  const html = renderAskSheet(ask, detail);
+  assert.match(html, /saved for the Claude app, so it cannot be sent/);
+  assert.match(html, /data-action="ask-discard-draft"/);
+  assert.doesNotMatch(html, /data-action="ask-send-draft"/);
+});
+
+test("a Claude Code that Talaris will not send to says nothing left this PC", () => {
+  // Intent: TALA-113, when safety cannot be shown, no text is sent and the
+  // sheet says why.
+  const ask = sharing();
+  const cases = [
+    ["managed", "Talaris cannot ask Claude on this PC"],
+    ["outdated", "Claude Code is too old"],
+    ["unverified", "This Claude Code is not signed by Anthropic"],
+    ["too_long", "The text is too long for Claude"],
+  ] as const;
+  for (const [kind, says] of cases) {
+    ask.problem = kind;
+    const html = renderAskSheet(ask, detail);
+    assert.ok(html.includes(says), kind);
+    assert.match(html, /Nothing left this PC\./, kind);
+  }
+  // A sign-in refused for the program itself is not blamed on the sign-in.
+  ask.problem = null;
+  ask.status = status({ sign_in: { app: "claude", failed: { kind: "outdated" } } });
+  const html = renderAskSheet(ask, detail);
+  assert.match(html, /Claude Code is too old/);
+  assert.doesNotMatch(html, /The sign-in did not finish/);
 });
 
 test("Claude's wait screen leads back to the list of AI apps", () => {
@@ -352,10 +397,10 @@ test("a status asked for earlier does not undo a later one", async () => {
   const asking = controller(ask, () => "[]");
   const first = asking.changed("library");
   const second = asking.changed("library");
-  answers[1](status({ reader_added: false }));
-  answers[0](status({ reader_added: true }));
+  answers[1](status({ online: false }));
+  answers[0](status({ online: true }));
   await Promise.all([first, second]);
-  assert.equal(ask.status?.reader_added, false);
+  assert.equal(ask.status?.online, false);
 });
 
 test("a share that reaches its time limit leaves the waiting screen and says so", async (t) => {
@@ -474,7 +519,7 @@ test("findings saved while another interview was in view show on the way back", 
   api.askPreview = async () => share;
   api.askStatus = async () =>
     status({
-      active: { app: "Claude", record_id: "one", ends_unix_ms: 1, job_id: "library" },
+      active: { app: "Claude", record_id: "one", job_id: "library" },
       record: {
         keep_on_pc: false,
         shares: [],
@@ -525,7 +570,7 @@ test("hiding a word after a copy never says sharing stopped", async () => {
   api.askPreview = async () => share;
   api.askStart = async () => {};
   // Another interview's share with Claude stays on beside the copy.
-  const elsewhere = { app: "Claude", record_id: "two", ends_unix_ms: 1, job_id: "market" };
+  const elsewhere = { app: "Claude", record_id: "two", job_id: "market" };
   api.askStatus = async () => status({ active: elsewhere });
   api.askStop = async () => status({ active: elsewhere });
   const asking = controller(ask, () => "[]");
@@ -832,7 +877,7 @@ test("without internet the question is saved, and only Send now sends it", async
   const sends: string[] = [];
   api.askSendDraft = async (job) => {
     sends.push(job);
-    const active = { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: job, stage: "reading" as const };
+    const active = { app: "ChatGPT", record_id: "one", job_id: job, stage: "reading" as const };
     now = status({ ...PROGRAMS, active });
   };
   const asking = controller(ask, () => "[]");
@@ -964,7 +1009,7 @@ test("the wait ticks each step only once the answer has come that far", () => {
   const ticked = (stage: AskStage) => {
     ask.status = status({
       record: { keep_on_pc: false, shares: [sent], answer: null, found: [] },
-      active: { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: "library", stage },
+      active: { app: "ChatGPT", record_id: "one", job_id: "library", stage },
     });
     return renderAskSheet(ask, detail).match(/class="is-done"/g)?.length ?? 0;
   };

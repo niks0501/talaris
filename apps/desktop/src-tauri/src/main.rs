@@ -2,7 +2,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ask_ai;
-mod ask_pipe;
 mod ask_share;
 mod clipboard;
 mod commands;
@@ -600,13 +599,9 @@ fn main() {
             ask_ai::ask_sign_in,
             ask_ai::ask_cancel_sign_in,
             ask_ai::ask_stop,
-            ask_ai::ask_reopen,
             ask_ai::ask_keep,
             ask_ai::ask_paste,
             ask_ai::ask_found,
-            ask_ai::ask_add_to_claude,
-            ask_ai::ask_reader_added,
-            ask_ai::ask_get_claude,
             ask_ai::ask_get_program,
             ask_ai::ask_use,
             commands::copy_privately,
