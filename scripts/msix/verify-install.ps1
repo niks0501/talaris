@@ -205,7 +205,9 @@ $asking = ($results.explorerAskedFor -replace '"', '').TrimEnd()
 if (-not $asking.EndsWith(" $jobs", [StringComparison]::OrdinalIgnoreCase)) {
   throw "Explorer was not asked for the package's interviews folder: $asking"
 }
-$results.foldersThere = @(Get-ChildItem -LiteralPath $jobs -Directory -Name)
+# Not -Name: its strings carry the drive and provider, which Windows PowerShell
+# then writes into the results until it runs out of room.
+$results.foldersThere = @(Get-ChildItem -LiteralPath $jobs -Directory | ForEach-Object { $_.Name })
 foreach ($job in $singleJob, $pairJob) {
   if ($results.foldersThere -notcontains $job) { throw "$jobs does not hold the interview $job." }
 }
