@@ -146,6 +146,13 @@ impl Settings {
         read_json(&path).unwrap_or_default()
     }
 
+    /// The interface sends the settings it last read, which may be older than
+    /// a time measured since.
+    pub fn keep_measured(&mut self, current: &Settings) {
+        self.measured_fast_seconds_per_hour = current.measured_fast_seconds_per_hour;
+        self.measured_accurate_seconds_per_hour = current.measured_accurate_seconds_per_hour;
+    }
+
     pub fn save(&self, app_root: &Path) -> Result<(), String> {
         self.validate()?;
         preflight_no_network(app_root)?;
@@ -262,5 +269,24 @@ mod tests {
         assert!(loaded.my_words.is_empty());
         assert!(!loaded.my_words_setup_done);
         assert_eq!(loaded.word_match_mode, WordMatchMode::Auto);
+    }
+
+    /// Intent: the Listening choice page keeps showing this PC's measured time
+    /// after the student changes a setting.
+    #[test]
+    fn a_save_from_an_older_screen_keeps_the_measured_times() {
+        let current = Settings {
+            measured_fast_seconds_per_hour: Some(1_081),
+            measured_accurate_seconds_per_hour: Some(3_170),
+            ..Settings::default()
+        };
+        let mut sent = Settings {
+            language: "tl".into(),
+            ..Settings::default()
+        };
+        sent.keep_measured(&current);
+        assert_eq!(sent.measured_fast_seconds_per_hour, Some(1_081));
+        assert_eq!(sent.measured_accurate_seconds_per_hour, Some(3_170));
+        assert_eq!(sent.language, "tl");
     }
 }

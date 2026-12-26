@@ -3,6 +3,7 @@
     "active": true,
     "targets": ["nsis"],
     "resources": {
+      "resources/speaker/": "speaker/",
       "resources/speech/": "speech/",
       "resources/licenses/": "licenses/"
     }

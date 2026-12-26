@@ -7,8 +7,8 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use talaris_core::ask::AskRecord;
 use talaris_core::audio::{
-    VoiceNoteSender, export_wav, import_audio, join_voice_notes, probe_audio, samples_to_ms,
-    save_voice_notes, wav_len,
+    VoiceNoteSender, import_audio, join_voice_notes, probe_audio, samples_to_ms, save_voice_notes,
+    wav_len,
 };
 use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::checking::{QueueKind, is_covered, passage_extra_ms};
@@ -31,8 +31,8 @@ use talaris_core::recording::{
 };
 use talaris_core::second_listen::SecondListenWindowStatus;
 use talaris_core::speaker::{
-    Diarizer, SherpaOnnxDiarizer, apply_speaker_guess, has_guessed_speakers, speaker_samples,
-    swap_voices as core_swap_voices, turn_is_guessed, turn_is_unsure,
+    has_guessed_speakers, speaker_samples, swap_voices as core_swap_voices, turn_is_guessed,
+    turn_is_unsure,
 };
 use talaris_core::theme_export::{
     CLIP_PAD_MS, PROOF_PACK_FOLDER_NAME, SaveErrorKind, THEME_CSV_NAME, THEME_DOCX_NAME, WordsMode,
@@ -94,6 +94,7 @@ pub struct AppSnapshotDto {
     pub listening_notice: Option<String>,
     pub damaged_model_files: Vec<String>,
     pub timing_in_progress: bool,
+    pub timing_failed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -373,8 +374,9 @@ pub struct AppState {
     pub last_error: Mutex<Option<String>>,
     pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
     pub listening_notice: Mutex<Option<String>>,
-    pub timing_in_progress: std::sync::atomic::AtomicBool,
+    pub timing: crate::first_timing::Timing,
     pub second_listen: crate::second_listen::Runner,
+    pub speaker_guess: crate::speaker_guess::Guesser,
     pub quitting: std::sync::atomic::AtomicBool,
     /// What an AI app may read while a share is on.
     pub asks: Arc<crate::ask_share::ShareHub>,
@@ -500,8 +502,9 @@ impl AppState {
             _instance: startup.instance,
             bundled_check: Mutex::new(None),
             listening_notice: Mutex::new(None),
-            timing_in_progress: std::sync::atomic::AtomicBool::new(false),
+            timing: crate::first_timing::Timing::default(),
             second_listen: crate::second_listen::Runner::default(),
+            speaker_guess: crate::speaker_guess::Guesser::default(),
             quitting: std::sync::atomic::AtomicBool::new(false),
             asks: Arc::default(),
         }
@@ -671,8 +674,10 @@ impl AppState {
             .clone();
         let listening_notice = runtime_notice.or_else(|| check.and_then(|c| c.notice));
         let timing_in_progress = self
-            .timing_in_progress
+            .timing
+            .in_progress
             .load(std::sync::atomic::Ordering::SeqCst);
+        let timing_failed = self.timing.failed.load(std::sync::atomic::Ordering::SeqCst);
         AppSnapshotDto {
             settings,
             passage_extra_ms: passage_extra_ms(&check_times(&self.app_root)),
@@ -691,6 +696,7 @@ impl AppState {
             listening_notice,
             damaged_model_files,
             timing_in_progress,
+            timing_failed,
         }
     }
 
@@ -850,8 +856,8 @@ pub fn suggested_listening_choice(accurate_seconds_per_hour: Option<u32>) -> Lis
     }
 }
 
-/// Verifies bundled speech model checksums on a background thread during startup
-/// and emits updated state when finished.
+/// Verifies bundled speech model checksums on a background thread during startup,
+/// emits updated state, and then times this computer if it has not been.
 pub fn spawn_bundled_verification(app: AppHandle) {
     std::thread::spawn(move || {
         let Some(state) = app.try_state::<AppState>() else {
@@ -859,15 +865,15 @@ pub fn spawn_bundled_verification(app: AppHandle) {
         };
         let m_root = models_root(&state.app_root);
         let bundled = storage::bundled_speech_dir();
-        if bundled.is_none() {
-            return;
+        if bundled.is_some() {
+            let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
+            *state
+                .bundled_check
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(check);
+            state.emit_state(&app);
         }
-        let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
-        *state
-            .bundled_check
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(check);
-        state.emit_state(&app);
+        crate::first_timing::run(&app);
     });
 }
 
@@ -888,8 +894,8 @@ fn notify_cb(app: AppHandle) -> Arc<dyn Fn() + Send + Sync> {
 pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
     let app_for_guess = app.clone();
     state.queue.set_on_completed(Arc::new(move |job_id| {
-        spawn_speaker_guess(app_for_guess.clone(), job_id.to_string());
         if let Some(state) = app_for_guess.try_state::<AppState>() {
+            state.speaker_guess.wake(&app_for_guess, job_id);
             state.second_listen.wake(&app_for_guess, job_id);
         }
         if app.get_webview_window(crate::PANEL_LABEL).is_some() {
@@ -897,85 +903,6 @@ pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
         }
         send_windows_ready_notification();
     }));
-}
-
-fn find_speaker_diarizer(app: &AppHandle, app_root: &Path) -> Option<SherpaOnnxDiarizer> {
-    let mut candidates = vec![app_root.join("speaker")];
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("speaker"));
-        candidates.push(res_dir.join("resources").join("speaker"));
-    }
-    for dir in candidates {
-        let exe = if cfg!(windows) {
-            dir.join("talaris-speaker.exe")
-        } else {
-            dir.join("talaris-speaker")
-        };
-        let seg = dir.join("segmentation.onnx");
-        let emb = dir.join("embedding.onnx");
-        let diarizer = SherpaOnnxDiarizer::new(exe, seg, emb);
-        if diarizer.is_ready() {
-            return Some(diarizer);
-        }
-    }
-    None
-}
-
-/// Runs offline speaker guessing in a separate background thread after
-/// transcription completes. Any missing file or failure falls back silently
-/// to asking per quote with no error recorded or shown.
-pub fn spawn_speaker_guess(app: AppHandle, job_id: String) {
-    let _ = std::thread::Builder::new()
-        .name("talaris-speaker-worker".into())
-        .spawn(move || {
-            let Some(state) = app.try_state::<AppState>() else {
-                return;
-            };
-            let Some(diarizer) = find_speaker_diarizer(&app, &state.app_root) else {
-                return;
-            };
-            let Ok(j_root) = ensure_safe_jobs_root(&state.app_root) else {
-                return;
-            };
-            let Ok(dir) = resolve_job_dir(&j_root, &job_id) else {
-                return;
-            };
-            let audio = audio_path(&dir);
-            if !audio.is_file() {
-                return;
-            }
-            // The labeller takes only a path, so a sealed recording is opened
-            // into a private folder that is scrubbed when it is done.
-            let mut plain = None;
-            let wav = if audio.ends_with(SEALED_AUDIO_FILE) {
-                let Ok(scratch) = scratch::Scratch::new() else {
-                    return;
-                };
-                let wav = scratch.path().join(AUDIO_FILE);
-                if export_wav(&audio, &wav).is_err() {
-                    return;
-                }
-                plain = Some(scratch);
-                wav
-            } else {
-                audio
-            };
-            let segments = diarizer.diarize(&wav);
-            drop(plain);
-            let Ok(segments) = segments else {
-                return;
-            };
-            let Ok(mut review) = Review::load(&dir) else {
-                return;
-            };
-            if apply_speaker_guess(&mut review, &segments) == 0 {
-                return;
-            }
-            if review.save(&dir).is_ok() {
-                state.emit_job_changed(&app, &job_id);
-                state.emit_state(&app);
-            }
-        });
 }
 
 /// Takes no interview name: Windows can show a notification on the lock screen
@@ -1042,6 +969,7 @@ pub fn start_recording_inner(
         recorder,
     });
     state.second_listen.stop(None);
+    state.timing.stop();
     Ok(state.snapshot())
 }
 
@@ -1516,7 +1444,16 @@ pub fn save_settings(
         &settings.mark_shortcut,
         Some((&prev_wake, &prev_mark)),
     )?;
-    if let Err(save_err) = settings.save(&state.app_root) {
+    let saved = {
+        let mut current = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        settings.keep_measured(&current);
+        let saved = settings.save(&state.app_root);
+        if saved.is_ok() {
+            *current = settings.clone();
+        }
+        saved
+    };
+    if let Err(save_err) = saved {
         let rollback = crate::register_shortcuts_with_rollback(&app, &prev_wake, &prev_mark, None);
         return match rollback {
             Ok(()) => Err(save_err),
@@ -1524,7 +1461,6 @@ pub fn save_settings(
         };
     }
     state.queue.set_mode(settings.mode);
-    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
     // My words may now hide something a share still holds.
     state.asks.prune();
     state.clear_error(&app);
@@ -3102,6 +3038,7 @@ pub async fn replace_job_audio(
     src_path: String,
 ) -> Result<ReplaceAudioResultDto, String> {
     let _guard = state.try_reserve_job_op(&job_id, false)?;
+    state.speaker_guess.stop(&job_id);
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let old_duration_ms = Review::load(&dir)
@@ -3407,6 +3344,7 @@ pub fn delete_job(
     let _guard = state.try_reserve_job_op(&job_id, true)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     state.second_listen.stop(Some(&job_id));
+    state.speaker_guess.stop(&job_id);
     state.asks.stop_job(&job_id);
     storage::delete_job(&j_root, &job_id)?;
     state

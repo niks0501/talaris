@@ -1,6 +1,7 @@
 //! Speech recognition behind a trait, implemented by a `whisper-cli` sidecar.
 
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,26 @@ pub enum Mode {
     /// Below-normal priority and half the processors, so typing stays smooth.
     Quiet,
     Fast,
+}
+
+/// How long one clip took, and how much of that was reading the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipRun {
+    pub total: Duration,
+    pub load: Duration,
+}
+
+/// Reads `whisper_print_timings:     load time =  1716.14 ms`.
+fn parse_load_time(log: &str) -> Option<Duration> {
+    let milliseconds: f64 = log
+        .lines()
+        .find_map(|line| line.split_once("load time ="))?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    Duration::try_from_secs_f64(milliseconds / 1000.0).ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,14 +244,16 @@ mod sidecar {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::System::Threading::{
         BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
     };
     use zeroize::Zeroizing;
 
-    use super::{Control, Mode, Segment, TranscriptionEngine, parse_whisper_json};
+    use super::{
+        ClipRun, Control, Mode, Segment, TranscriptionEngine, parse_load_time, parse_whisper_json,
+    };
     use crate::error::{Error, IoContext, Result};
     use crate::fsutil::sha256_file;
     use crate::scratch::Scratch;
@@ -301,35 +324,82 @@ mod sidecar {
         }
 
         fn transcribe(&self, chunk_wav: &[u8], control: &Control) -> Result<Option<Vec<Segment>>> {
-            let scratch = Scratch::new()?;
-            if !self.files_only.load(Ordering::Relaxed) {
-                match self.run(&scratch, Input::Pipe(chunk_wav), control) {
-                    Ok(done) => return Ok(done),
-                    // An older recognizer cannot read the sound from a pipe.
-                    Err(Error::Engine(_)) => {}
-                    Err(other) => return Err(other),
-                }
-            }
-            scratch.write("chunk.wav", chunk_wav)?;
-            let done = self.run(&scratch, Input::File, control)?;
-            if done.is_some() {
-                self.files_only.store(true, Ordering::Relaxed);
-            }
-            Ok(done)
+            let ran = self.recognize(chunk_wav, control, false, None)?;
+            Ok(ran.map(|ran| ran.segments))
         }
     }
 
     /// Where the recognizer gets the sound from.
+    #[derive(Clone, Copy)]
     enum Input<'a> {
         Pipe(&'a [u8]),
         /// `chunk.wav` in the scratch folder.
         File,
     }
 
+    /// One finished `whisper-cli` process.
+    struct Ran {
+        segments: Vec<Segment>,
+        /// The end of its error output, which is where it prints its timings.
+        errors: String,
+        took: Duration,
+    }
+
     /// How much of the recognizer's error output a failure repeats.
     const ERROR_TAIL: usize = 600;
+    /// Room for the whole block of timings.
+    const TIMINGS_TAIL: usize = 8192;
 
     impl WhisperCli {
+        /// Runs one clip as a transcription would and reports how long the
+        /// process took. `None` means it was stopped.
+        pub fn time_clip(
+            &self,
+            clip_wav: &Path,
+            control: &Control,
+            limit: Duration,
+        ) -> Result<Option<ClipRun>> {
+            let clip = fs::read(clip_wav).at(clip_wav)?;
+            let Some(ran) = self.recognize(&clip, control, true, Some(limit))? else {
+                return Ok(None);
+            };
+            let load = parse_load_time(&ran.errors)
+                .ok_or_else(|| Error::Engine("recognition reported no timings".into()))?;
+            Ok(Some(ClipRun {
+                total: ran.took,
+                load,
+            }))
+        }
+
+        /// Hands the recognizer the sound through a pipe, or through a file
+        /// when it cannot read a pipe.
+        fn recognize(
+            &self,
+            chunk_wav: &[u8],
+            control: &Control,
+            timings: bool,
+            limit: Option<Duration>,
+        ) -> Result<Option<Ran>> {
+            let scratch = Scratch::new()?;
+            if !self.files_only.load(Ordering::Relaxed) {
+                let started = Instant::now();
+                match self.run(&scratch, Input::Pipe(chunk_wav), control, timings, limit) {
+                    Ok(done) => return Ok(done),
+                    // An older recognizer cannot read the sound from a pipe.
+                    // One that ran out of time would only do so again.
+                    Err(Error::Engine(_))
+                        if limit.is_none_or(|limit| started.elapsed() <= limit) => {}
+                    Err(other) => return Err(other),
+                }
+            }
+            scratch.write("chunk.wav", chunk_wav)?;
+            let done = self.run(&scratch, Input::File, control, timings, limit)?;
+            if done.is_some() {
+                self.files_only.store(true, Ordering::Relaxed);
+            }
+            Ok(done)
+        }
+
         /// One recognizer process in the private folder `scratch`, which also
         /// receives its transcript and is scrubbed by the caller.
         fn run(
@@ -337,7 +407,9 @@ mod sidecar {
             scratch: &Scratch,
             input: Input<'_>,
             control: &Control,
-        ) -> Result<Option<Vec<Segment>>> {
+            timings: bool,
+            limit: Option<Duration>,
+        ) -> Result<Option<Ran>> {
             let dir = scratch.path();
             let json = dir.join("whisper.json");
             if json.exists() {
@@ -365,8 +437,11 @@ mod sidecar {
                 "--output-json-full".as_ref(),
                 "--output-file".as_ref(),
                 "whisper".as_ref(),
-                "--no-prints".as_ref(),
             ];
+            // The timings are printed with everything else.
+            if !timings {
+                arguments.push("--no-prints".as_ref());
+            }
             if let Some(prompt) = self.prompt.as_deref() {
                 arguments.push("--prompt".as_ref());
                 arguments.push(prompt.as_ref());
@@ -380,11 +455,13 @@ mod sidecar {
                 }
                 Input::File => (None, None),
             };
+            let started = Instant::now();
             let process = Process::spawn(
                 &self.exe,
                 &arguments,
                 dir,
                 input_end.as_ref(),
+                None,
                 &errors_end,
                 priority,
             )
@@ -399,6 +476,7 @@ mod sidecar {
                 });
             }
             let tail = Arc::new(Mutex::new(Vec::new()));
+            let keep = if timings { TIMINGS_TAIL } else { ERROR_TAIL };
             let (closed, wait_closed) = mpsc::channel::<()>();
             thread::spawn({
                 let tail = tail.clone();
@@ -408,7 +486,7 @@ mod sidecar {
                     while let Ok(read @ 1..) = errors.read(&mut block) {
                         let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
                         tail.extend_from_slice(&block[..read]);
-                        let extra = tail.len().saturating_sub(ERROR_TAIL);
+                        let extra = tail.len().saturating_sub(keep);
                         tail.drain(..extra);
                     }
                 }
@@ -421,19 +499,32 @@ mod sidecar {
                 if let Some(status) = process.wait(Duration::from_millis(50)).at(&self.exe)? {
                     break status;
                 }
+                if limit.is_some_and(|limit| started.elapsed() > limit) {
+                    process.terminate().at(&self.exe)?;
+                    return Err(Error::Engine("recognition took too long".into()));
+                }
             };
+            let took = started.elapsed();
             // whisper-cli can exit successfully without having read the audio,
             // so a missing output counts as failure too.
-            if status != 0 || !json.is_file() {
+            let failed = status != 0 || !json.is_file();
+            if failed || timings {
                 let _ = wait_closed.recv_timeout(Duration::from_secs(1));
-                let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+            }
+            let errors = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if failed {
+                let last = &errors[errors.len().saturating_sub(ERROR_TAIL)..];
                 return Err(Error::Engine(format!(
                     "recognition failed (exit code {status}): {}",
-                    String::from_utf8_lossy(&tail).trim()
+                    String::from_utf8_lossy(last).trim()
                 )));
             }
             let output = Zeroizing::new(fs::read(&json).at(&json)?);
-            parse_whisper_json(&output).map(Some)
+            Ok(Some(Ran {
+                segments: parse_whisper_json(&output)?,
+                errors: String::from_utf8_lossy(&errors).into_owned(),
+                took,
+            }))
         }
     }
 
@@ -475,6 +566,16 @@ mod sidecar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intent: the time shown for one hour leaves the model load out of the
+    /// work of each window. The lines are what `whisper-cli` printed.
+    #[test]
+    fn the_load_time_is_read_from_whisper_cli_timings() {
+        let log = "whisper_print_timings:     load time =  1716.14 ms\n\
+                   whisper_print_timings:   encode time =  5648.93 ms /     1 runs\n";
+        assert_eq!(parse_load_time(log), Some(Duration::from_micros(1_716_140)));
+        assert_eq!(parse_load_time("error: failed to read the model"), None);
+    }
 
     /// Intent: unchanged wording with times. The fixture is what whisper.cpp's
     /// `whisper-cli` wrote for its public-domain `jfk.wav` sample with the

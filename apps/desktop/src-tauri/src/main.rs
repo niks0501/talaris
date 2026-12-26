@@ -7,10 +7,12 @@ mod ask_share;
 mod clipboard;
 mod commands;
 mod desktop_glass;
+mod first_timing;
 mod inside;
 mod queue;
 mod second_listen;
 mod settings;
+mod speaker_guess;
 mod storage;
 mod study;
 

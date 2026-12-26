@@ -14,6 +14,4 @@ To change one line, press its speaker’s name in the text and choose again.
 
 ## Guessing who is talking
 
-<!--soon-->
-
-Talaris can guess who is talking and mark a line it is unsure of. The files this needs are not in the installer yet, so today you set the speakers yourself.
+Talaris guesses who is talking after the text is ready, and marks a line it is unsure of. It guesses two voices, on this PC. Check them once, and add another person yourself if more than two spoke.

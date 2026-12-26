@@ -152,8 +152,8 @@ test("the recording picture marks a moment and lists it first, without using the
 test("the list says which claims were checked and which are not ready", async ({ page }) => {
   await page.goto("/");
   const rows = scene(page, "Proof").getByRole("listitem");
-  await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(8);
-  await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(2);
+  await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(9);
+  await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(1);
   // The app now counts a quote as heard only when its sound has ended.
   await expect(rows.filter({ hasText: "Waits for the sound to end" })).toContainText("Checked");
   // The app runs the second listen by itself, so neither the list nor its page may call it missing.

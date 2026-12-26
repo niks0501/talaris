@@ -35,6 +35,9 @@ apps/desktop/src-tauri/resources/
 # Public-domain speech used by the tests
 !crates/core/tests/fixtures/*
 
+# Public-domain speech the app times the computer with
+!crates/core/assets/*.flac
+
 # The website's sample clip, made by apps/site/voice/make-voice.py
 !apps/site/public/sample.*
 

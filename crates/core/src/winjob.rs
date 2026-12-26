@@ -95,14 +95,16 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// Runs `exe` in `dir` with no window and no standard output. It reads
-    /// `input`, or nothing, and its error output goes to `errors`.
+    /// Runs `exe` in `dir` with no window. It reads `input`, or nothing; its
+    /// standard output goes to `output`, or nowhere, and its error output to
+    /// `errors`.
     pub(crate) fn spawn(
         exe: &Path,
         arguments: &[&OsStr],
         dir: &Path,
         input: Option<&io::PipeReader>,
-        errors: &io::PipeWriter,
+        output: Option<&File>,
+        errors: &impl AsRawHandle,
         priority_class: u32,
     ) -> io::Result<Self> {
         let job = new_job(priority_class)?;
@@ -110,9 +112,10 @@ impl Process {
         // A handle may appear once in the list, so no input gets its own NUL.
         let no_input = File::open("NUL")?;
         let input = input.map_or_else(|| no_input.as_raw_handle(), AsRawHandle::as_raw_handle);
-        // Only these three are inherited, whatever else is inheritable.
-        let inherited: [HANDLE; 3] = [nul.as_raw_handle(), errors.as_raw_handle(), input];
-        for handle in inherited {
+        // Only these are inherited, whatever else is inheritable.
+        let mut inherited: Vec<HANDLE> = vec![nul.as_raw_handle(), errors.as_raw_handle(), input];
+        inherited.extend(output.map(AsRawHandle::as_raw_handle));
+        for &handle in &inherited {
             // SAFETY: the handle is open for the duration of the call.
             checked(unsafe {
                 SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
@@ -162,8 +165,9 @@ impl Process {
                 unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
             startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-            startup.StartupInfo.hStdInput = inherited[2];
-            startup.StartupInfo.hStdOutput = inherited[0];
+            startup.StartupInfo.hStdInput = input;
+            startup.StartupInfo.hStdOutput =
+                output.map_or(inherited[0], AsRawHandle::as_raw_handle);
             startup.StartupInfo.hStdError = inherited[1];
             startup.lpAttributeList = list;
             // SAFETY: the strings are terminated, `line` is writable as the call
