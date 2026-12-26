@@ -476,7 +476,12 @@ fn open_interviews(app_root: &Path) -> Startup {
 impl AppState {
     pub fn new(app_root: PathBuf) -> Self {
         let startup = open_interviews(&app_root);
-        let settings = Settings::load(&app_root);
+        // Nothing is read from a folder the app refuses to use.
+        let settings = if storage::preflight_no_network(&app_root).is_ok() {
+            Settings::load(&app_root)
+        } else {
+            Settings::default()
+        };
         let initial_mode = settings.mode;
         Self {
             app_root,
