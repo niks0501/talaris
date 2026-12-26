@@ -24,23 +24,20 @@ fn root() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("talaris-tmp"))
 }
 
-/// Creates the folder that holds the scratch folders, readable by its owner and
-/// Windows alone, which the files inside inherit.
+/// Calls `make` with attributes that let the owner and Windows alone in.
 #[cfg(windows)]
-fn create_private(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, LocalFree};
+pub(crate) fn with_owner_only<T>(
+    make: impl FnOnce(&windows_sys::Win32::Security::SECURITY_ATTRIBUTES) -> T,
+) -> std::io::Result<T> {
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
-    let sddl = wide("D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)".as_ref());
+    let sddl: Vec<u16> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)\0"
+        .encode_utf16()
+        .collect();
     let mut descriptor = std::ptr::null_mut();
     // SAFETY: the string is terminated and `descriptor` receives an allocation.
     let ok = unsafe {
@@ -59,16 +56,33 @@ fn create_private(path: &Path) -> std::io::Result<()> {
         lpSecurityDescriptor: descriptor,
         bInheritHandle: 0,
     };
-    let name = wide(path.as_os_str());
-    // SAFETY: the path is terminated and `attributes` outlives the call.
-    let made = unsafe { CreateDirectoryW(name.as_ptr(), &attributes) };
-    let error = std::io::Error::last_os_error();
+    let made = make(&attributes);
     // SAFETY: allocated by the conversion above.
     unsafe { LocalFree(descriptor) };
-    if made == 0 && error.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
-        return Err(error);
+    Ok(made)
+}
+
+/// Creates the folder that holds the scratch folders, readable by its owner and
+/// Windows alone, which the files inside inherit.
+#[cfg(windows)]
+fn create_private(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    Ok(())
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    with_owner_only(|attributes| {
+        // SAFETY: the path is terminated and `attributes` outlives the call.
+        let made = unsafe { CreateDirectoryW(name.as_ptr(), attributes) };
+        let error = std::io::Error::last_os_error();
+        if made == 0 && error.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+            return Err(error);
+        }
+        Ok(())
+    })?
 }
 
 #[cfg(not(windows))]

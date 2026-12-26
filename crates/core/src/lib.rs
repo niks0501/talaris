@@ -23,6 +23,8 @@ pub mod playback;
 pub mod recording;
 pub mod scratch;
 pub mod second_listen;
+#[cfg(windows)]
+mod soundpipe;
 pub mod speaker;
 pub mod study_cues;
 pub mod theme_export;

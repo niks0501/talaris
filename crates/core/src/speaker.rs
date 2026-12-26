@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 #[cfg(windows)]
 use crate::fsutil::path_from;
+#[cfg(windows)]
+use crate::soundpipe::SoundPipe;
 use crate::transcript::{Review, SpeakerSource, Turn, Word};
 #[cfg(windows)]
 use crate::winjob::Process;
@@ -52,9 +54,9 @@ pub struct VoiceSample {
 
 /// Offline speaker diarizer executed in a separate worker process.
 pub trait Diarizer: Send + Sync {
-    /// `stop` is asked while the worker runs; once true the worker is ended
-    /// and an error returned.
-    fn diarize(&self, audio_wav: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>>;
+    /// `audio` is a recording, plain or sealed. `stop` is asked while the
+    /// worker runs; once true the worker is ended and an error returned.
+    fn diarize(&self, audio: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>>;
 }
 
 /// Local sherpa-onnx diarization worker backed by pyannote segmentation 3.0
@@ -114,7 +116,7 @@ fn parse_segments(output: &str) -> Vec<SpeakerSegment> {
 
 #[cfg(windows)]
 impl Diarizer for SherpaOnnxDiarizer {
-    fn diarize(&self, audio_wav: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>> {
+    fn diarize(&self, audio: &Path, stop: &dyn Fn() -> bool) -> Result<Vec<SpeakerSegment>> {
         use std::io::{Read, Seek};
         use std::time::Duration;
 
@@ -125,14 +127,20 @@ impl Diarizer for SherpaOnnxDiarizer {
                 "speaker worker files are not installed".into(),
             ));
         }
-        if !audio_wav.is_file() {
+        if !audio.is_file() {
             return Err(Error::Invalid("audio file is missing".into()));
         }
         let failed = |e: std::io::Error| Error::Invalid(format!("speaker worker failed: {e}"));
-        let wav = std::path::absolute(audio_wav).map_err(failed)?;
-        let (Some(dir), Some(name)) = (wav.parent(), wav.file_name()) else {
+        let audio = std::path::absolute(audio).map_err(failed)?;
+        let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
             return Err(Error::Invalid("audio file has no folder".into()));
         };
+        // The worker takes only a path, so a sealed recording's names a pipe.
+        // Declared before the worker's process, to be dropped after it.
+        let pipe = crate::audio::is_sealed_audio(&audio)
+            .then(|| SoundPipe::open(&audio))
+            .transpose()?;
+        let input = pipe.as_ref().map_or(name, |pipe| pipe.path().as_os_str());
         let exe = std::path::absolute(&self.worker_exe).map_err(failed)?;
         let threads = self.threads.max(1);
         let model = |option: &str, path: &Path| -> std::io::Result<OsString> {
@@ -147,7 +155,7 @@ impl Diarizer for SherpaOnnxDiarizer {
             model("--embedding.model=", &self.embedding_model).map_err(failed)?,
             OsString::from(format!("--segmentation.num-threads={threads}")),
             OsString::from(format!("--embedding.num-threads={threads}")),
-            name.to_os_string(),
+            input.to_os_string(),
         ];
         let arguments: Vec<&std::ffi::OsStr> = arguments.iter().map(OsString::as_os_str).collect();
 
