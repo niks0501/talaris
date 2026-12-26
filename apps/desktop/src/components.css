@@ -3527,6 +3527,8 @@ button.rev-word:focus-visible {
 
 .my-words-mode {
   display: flex;
+  /* The toggle never shrinks, so without wrapping the label breaks word by word. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
