@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -290,4 +290,65 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
         }
     }
     Ok(())
+}
+
+/// `path` as named from `dir`, for a program run in `dir`. The speech and
+/// speaker programs read their arguments in the computer's ANSI code page, so a
+/// path holding other letters, such as a user folder, fails; going up from
+/// `dir` leaves the shared part of both paths out.
+pub(crate) fn path_from(dir: &Path, path: &Path) -> PathBuf {
+    let base: Vec<Component> = dir.components().collect();
+    let target: Vec<Component> = path.components().collect();
+    // The resource folder Tauri names starts `\\?\C:`, which is drive C too.
+    let drive = |part: &Component| match part {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                Some(letter.to_ascii_uppercase())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let shared = base
+        .iter()
+        .zip(&target)
+        .take_while(|(a, b)| {
+            a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+                || drive(a).is_some_and(|letter| drive(b) == Some(letter))
+        })
+        .count();
+    // Another drive has no relative path.
+    if shared == 0 {
+        return path.to_path_buf();
+    }
+    std::iter::repeat_n(Component::ParentDir, base.len() - shared)
+        .chain(target[shared..].iter().copied())
+        .collect()
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Intent: text and speakers come out for a student whose user folder has
+    /// letters outside English, which neither program can be handed.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_is_given_paths_without_the_shared_user_folder() {
+        let dir = Path::new(r"C:\Users\Peña\AppData\Local\Talaris\jobs\a1");
+        let model =
+            Path::new(r"C:\Users\Peña\AppData\Local\Programs\Talaris\speaker\embedding.onnx");
+        assert_eq!(
+            path_from(dir, model),
+            Path::new(r"..\..\..\Programs\Talaris\speaker\embedding.onnx")
+        );
+        let as_tauri_names_it =
+            Path::new(r"\\?\C:\Users\Peña\AppData\Local\Programs\Talaris\speaker\embedding.onnx");
+        assert_eq!(
+            path_from(dir, as_tauri_names_it),
+            Path::new(r"..\..\..\Programs\Talaris\speaker\embedding.onnx")
+        );
+        let other_drive = Path::new(r"D:\speaker\embedding.onnx");
+        assert_eq!(path_from(dir, other_drive), other_drive);
+    }
 }

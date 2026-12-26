@@ -255,7 +255,7 @@ mod sidecar {
         ClipRun, Control, Mode, Segment, TranscriptionEngine, parse_load_time, parse_whisper_json,
     };
     use crate::error::{Error, IoContext, Result};
-    use crate::fsutil::sha256_file;
+    use crate::fsutil::{path_from, sha256_file};
     use crate::scratch::Scratch;
     use crate::winjob::Process;
 
@@ -420,6 +420,7 @@ mod sidecar {
                 Mode::Quiet => BELOW_NORMAL_PRIORITY_CLASS,
                 Mode::Fast => NORMAL_PRIORITY_CLASS,
             };
+            let model = path_from(&std::path::absolute(dir).at(dir)?, &self.model);
             let thread_count = threads(mode, self.processors).to_string();
             let source: &OsStr = match input {
                 Input::Pipe(_) => "-".as_ref(),
@@ -427,7 +428,7 @@ mod sidecar {
             };
             let mut arguments: Vec<&OsStr> = vec![
                 "-m".as_ref(),
-                self.model.as_os_str(),
+                model.as_os_str(),
                 "-f".as_ref(),
                 source,
                 "-l".as_ref(),
