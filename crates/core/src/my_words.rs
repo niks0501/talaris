@@ -221,6 +221,16 @@ fn exact_key(s: &str) -> String {
         .collect()
 }
 
+/// Spelling comparison that keeps word breaks, so "Rosa linda" is still a
+/// mishearing of "Rosalinda" while case and punctuation are not.
+fn spelling_key(s: &str) -> String {
+    s.split_whitespace()
+        .map(exact_key)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Sound key tuned for Filipino/Taglish spelling differences:
 /// - expands `brgy` -> `barangay`
 /// - `k`, `c`, `q` -> `k`
@@ -322,6 +332,47 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// False when `span` holds a neighbour of the misheard words. The distance limit
+/// cannot tell: a long entry stays within it with a short word added.
+///
+/// A word after the name has to complete its sound exactly, or bring it closer
+/// by more than one sound, or "Dimaculang ang" would take the "ang". A word
+/// before it has to bring it closer, or tie by supplying the opening sound, as
+/// "ji" does in "ji kash" for "GCash".
+fn every_word_belongs(span: &[Word], span_sound: &str, entry_sound: &str) -> bool {
+    let distance = edit_distance(span_sound, entry_sound);
+    let opening = entry_sound.chars().next();
+    (1..span.len()).all(|cut| {
+        let without_last = sound_key(&joined_text(&span[..span.len() - cut]));
+        let without_first = sound_key(&joined_text(&span[cut..]));
+        let leading = edit_distance(&without_first, entry_sound);
+        let trailing = edit_distance(&without_last, entry_sound);
+        (trailing > distance + 1 || (distance == 0 && trailing > 0))
+            && (leading > distance
+                || (leading == distance
+                    && span_sound.chars().next() == opening
+                    && without_first.chars().next() != opening))
+    })
+}
+
+fn joined_text(words: &[Word]) -> String {
+    words
+        .iter()
+        .map(|w| w.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether any of words `first..=last` already sits in a right spelling of the
+/// entry. Swapping the entry in for part of one, such as "Liwayway" inside
+/// "Ate Liwayway", would write the rest twice.
+fn already_spelled(words: &[Word], first: usize, last: usize, entry_spelling: &str) -> bool {
+    (first.saturating_sub(MAX_MATCH_SPAN_WORDS - 1)..=last).any(|from| {
+        (from.max(first)..(from + MAX_MATCH_SPAN_WORDS).min(words.len()))
+            .any(|to| spelling_key(&joined_text(&words[from..=to])) == entry_spelling)
+    })
+}
+
 fn is_hyphenated_lookalike(span_text: &str, entry_text: &str) -> bool {
     let span_trimmed = span_text.trim();
     if !span_trimmed.contains('-') || entry_text.contains('-') {
@@ -381,13 +432,13 @@ pub fn find_word_matches(
         .iter()
         .filter_map(|e| {
             let trimmed = e.text.trim();
-            let ek = exact_key(trimmed);
+            let spelling = spelling_key(trimmed);
             let sk = sound_key(trimmed);
-            if ek.len() < 3 || sk.len() < 3 {
+            if exact_key(trimmed).len() < 3 || sk.len() < 3 {
                 return None;
             }
             let word_count = trimmed.split_whitespace().count();
-            Some((e, ek, sk, word_count))
+            Some((e, spelling, sk, word_count))
         })
         .collect();
 
@@ -414,11 +465,7 @@ pub fn find_word_matches(
             if span_overlaps_locked(first, last, locked_ranges) {
                 continue;
             }
-            let span_text = words[first..=last]
-                .iter()
-                .map(|w| w.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let span_text = joined_text(&words[first..=last]);
             let clean_span = span_text.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
             if clean_span.is_empty() {
                 continue;
@@ -432,11 +479,7 @@ pub fn find_word_matches(
             let start_ms = words[first].start_ms;
             let end_ms = words[last].end_ms;
 
-            for &(entry, ref entry_exact, ref entry_sound, entry_words) in &prepared {
-                // Already spelled identically.
-                if span_exact == *entry_exact {
-                    continue;
-                }
+            for &(entry, ref entry_spelling, ref entry_sound, entry_words) in &prepared {
                 // Avoid wild length mismatches.
                 let max_words = (entry_words + 2).min(MAX_MATCH_SPAN_WORDS);
                 if span_len > max_words {
@@ -454,6 +497,11 @@ pub fn find_word_matches(
                 }
                 let norm_dist = dist as f32 / max_len.max(1) as f32;
                 if norm_dist > 0.55 {
+                    continue;
+                }
+                if !every_word_belongs(&words[first..=last], &span_sound, entry_sound)
+                    || already_spelled(words, first, last, entry_spelling)
+                {
                     continue;
                 }
 
@@ -680,6 +728,54 @@ mod tests {
         }];
         let after_refuse = find_word_matches(&words, &entries, &[], &rejected);
         assert!(after_refuse.iter().all(|m| m.text != "nag-cash"));
+    }
+
+    /// Intent: a match covers only the words that were misheard, never a
+    /// neighbour, while a name the engine split into pieces still matches whole.
+    #[test]
+    fn a_match_never_takes_in_an_unrelated_neighbour() {
+        let found = |entry: &str, spoken: &str| {
+            let entries = [MyWordEntry {
+                text: entry.into(),
+                hidden: false,
+            }];
+            let words: Vec<Word> = spoken
+                .split(' ')
+                .zip(0u64..)
+                .map(|(text, i)| word(text, i * 200, (i + 1) * 200, 0))
+                .collect();
+            find_word_matches(&words, &entries, &[], &[])
+                .into_iter()
+                .map(|m| m.text)
+                .collect::<Vec<_>>()
+        };
+
+        for (entry, spoken) in [
+            ("Rosalinda", "Rosalinda my mother"),
+            ("Rosalinda", "my Rosalinda said"),
+            ("Rosalinda", "Rosalinda a teacher"),
+            ("Ate Liwayway", "Ate Liwayway ko"),
+        ] {
+            assert_eq!(found(entry, spoken), Vec::<String>::new(), "{spoken}");
+        }
+
+        for (entry, spoken, heard) in [
+            ("Rosalinda", "Rosalinde my mother", "Rosalinde"),
+            ("Rosalinda", "Rosalinde a teacher", "Rosalinde"),
+            ("Rosalinda", "Rosalin my mother", "Rosalin"),
+            ("Rosalinda", "Rosalin at home", "Rosalin"),
+            ("Rosalinda", "Rosalin sa kanto", "Rosalin"),
+            ("Rosalinda", "Rosalin da po", "Rosalin da"),
+            ("Dimaculangan", "Dimaculang ang sabi", "Dimaculang"),
+            ("Rosalinda", "Rosa linda my mother", "Rosa linda"),
+            ("Rosalinda", "Rosa linda", "Rosa linda"),
+            ("GCash", "sa kash tayo", "kash"),
+            ("GCash", "pwede ji kash po", "ji kash"),
+            ("GCash", "gee cash po", "gee cash"),
+            ("Ate Liwayway", "si ate lie way way po", "ate lie way way"),
+        ] {
+            assert_eq!(found(entry, spoken), [heard], "{spoken}");
+        }
     }
 
     /// Intent: Review keeps original text, preserves timestamps, refuses locked
