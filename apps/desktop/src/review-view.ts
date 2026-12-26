@@ -38,6 +38,7 @@ import {
   progressRingSvg,
   voiceRibbonSvg,
 } from "./panel-view.ts";
+import { guideFor } from "./guide.ts";
 import { createProtectionUi, renderGate, type ProtectionUi } from "./protection-view.ts";
 import {
   type StudyUiState,
@@ -121,6 +122,10 @@ export interface ReviewUiState {
   /** The interview the Copy interview sheet is open for. */
   copyingJobId?: string | null;
   protection?: ProtectionUi;
+  /** Set while the open sheet came from ?: the step shown, or All Help with a way back. */
+  guide?: { step: number; all: boolean } | null;
+  /** The one-time line under ?. */
+  guideHint?: boolean;
   chapterNote?: { counts: ChapterNoteCounts; copyFailed: boolean } | null;
   whoOpen?: boolean;
   isPractice?: boolean;
@@ -252,8 +257,13 @@ function turnOverlapsHighlight(turn: TurnDto, hl: HighlightDto): boolean {
   return hl.first <= turn.last_word && hl.last >= turn.first_word;
 }
 
+export function renderGuideHint(): string {
+  return `<span class="guide-hint" role="status"><span>Choose ? for a guide.</span><button class="round round-sm" data-action="dismiss-guide-hint" aria-label="Dismiss tip" title="Dismiss tip">${icon("x")}</button></span>`;
+}
+
 function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: ReviewLogos): string {
-  const helpButton = `<button class="round rev-cap-icon" data-action="toggle-help" aria-label="Help" title="Help" aria-pressed="${Boolean(ui.helpOpen)}">${icon("circle-help")}</button>`;
+  const roundHelp = `<button class="round rev-cap-icon" data-action="toggle-help" aria-label="Help" title="Help and guide" aria-pressed="${Boolean(ui.helpOpen)}">${icon("circle-help")}</button>`;
+  const helpButton = ui.guideHint ? `<span class="guide-anchor">${roundHelp}${renderGuideHint()}</span>` : roundHelp;
 
   if (ui.view === "list") {
     const showTable = canOpenThemeTable(snapshot);
@@ -1364,8 +1374,39 @@ function renderCopyFallback(ui: ReviewUiState): string {
   </div>`;
 }
 
+export function renderGuideSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
+  const guide = guideFor(snapshot, ui);
+  const at = Math.min(Math.max(0, ui.guide?.step ?? 0), guide.steps.length - 1);
+  const shown = guide.steps[at];
+  const sound = shown.sound ? voiceRibbonSvg("guide", 14, "ribbon guide-sound") : "";
+  const dots = guide.steps.map((_, i) => `<i${i === at ? ' class="is-now"' : ""}></i>`).join("");
+
+  return `<aside class="glass thick rev-side rev-guide" aria-label="Guide">
+    <div class="rev-side-head">
+      <h2>${guide.title}</h2>
+      <span class="guide-count">${at + 1} of ${guide.steps.length}</span>
+      <button class="round round-sm" data-action="guide-close" aria-label="Close" title="Close">${icon("x")}</button>
+    </div>
+    <div class="rev-side-body">
+      <div class="guide-step">
+        <div class="guide-art" aria-hidden="true">${sound}<span class="guide-sample">${icon(shown.icon)}<span>${shown.sample}</span></span>${sound}</div>
+        <h3 id="guide-title">${shown.title}</h3>
+        <p id="guide-text">${shown.text}</p>
+      </div>
+    </div>
+    <div class="guide-dots" aria-hidden="true">${dots}</div>
+    <div class="rev-side-footer guide-foot">
+      <button class="btn btn-quiet btn-sm" data-action="guide-all">All Help</button>
+      <span></span>
+      ${at > 0 ? `<button class="btn btn-sm" data-action="guide-back">Back</button>` : ""}
+      <button class="btn btn-primary" data-action="guide-next" aria-describedby="guide-title guide-text">${at === guide.steps.length - 1 ? "Done" : "Next"}</button>
+    </div>
+  </aside>`;
+}
+
 function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   if (!ui.helpOpen) return "";
+  if (ui.guide && !ui.guide.all) return renderGuideSheet(snapshot, ui);
   const nextLabel = ui.isPractice
     ? "Finish practice"
     : snapshot.jobs.length === 0
@@ -1390,7 +1431,7 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   return `<aside class="glass thick rev-side" aria-label="Help">
     <div class="rev-side-head">
       <h2>Help</h2>
-      <button class="round round-sm" data-action="toggle-help" aria-label="Close" title="Close">${icon("x")}</button>
+      <button class="round round-sm" data-action="guide-close" aria-label="Close" title="Close">${icon("x")}</button>
     </div>
     <div class="rev-side-body">
       <p class="section-label">Your next step</p>
@@ -1426,6 +1467,11 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
         <button class="btn btn-quiet" data-action="reset-tips">Show the tips again</button>
       </div>
     </div>
+    ${
+      ui.guide
+        ? `<div class="rev-side-footer"><button class="btn btn-sm" data-action="guide-return">${icon("chevron-left")}<span>Back to guide</span></button></div>`
+        : ""
+    }
   </aside>`;
 }
 
@@ -1648,6 +1694,7 @@ export function renderReviewHtml(
 
   const scrollClasses = ["rev-scroll"];
   if (ui.isListening) scrollClasses.push("is-listening");
+  if (ui.guideHint) scrollClasses.push("has-guide-hint");
 
   const pageBody =
     ui.view === "list"

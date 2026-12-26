@@ -15,9 +15,9 @@ import {
   renderPreparing,
   renderRecoveryKey,
 } from "./protection-view.ts";
-import { askButton, renderCopySheet, type ReviewUiState } from "./review-view.ts";
+import { askButton, renderCopySheet, renderGuideHint, renderGuideSheet, type ReviewUiState } from "./review-view.ts";
 import { type StudyUiState, renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view";
-import type { JobDetailDto, StudyDto } from "./types.ts";
+import type { AppSnapshotDto, JobDetailDto, StudyDto } from "./types.ts";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
 
@@ -238,6 +238,22 @@ const ribbon = `<svg class="ribbon" viewBox="0 0 120 44" preserveAspectRatio="no
   <path class="voice-0" d="M60 19v6M66 15v14"/>
   <path class="voice-2" d="M74 12v20M80 6v32M86 15v14M92 9v26M98 17v10"/>
   <path class="voice-1" d="M106 13v18M112 18v8M118 16v12"/></svg>`;
+
+/** Review's screen guide on each screen, each step shown once. */
+function guides(): string {
+  const snapshot = { jobs: [], queue: { status: "idle" } } as unknown as AppSnapshotDto;
+  const sheet = (step: number, ui: Partial<ReviewUiState>) =>
+    renderGuideSheet(snapshot, { ...ui, guide: { step, all: false } } as ReviewUiState)
+      .replace('class="glass thick rev-side rev-guide"', 'class="glass thick rev-side rev-guide" style="position:relative;inset:auto;width:372px;max-width:100%;height:430px"')
+      .replaceAll('id="guide-', `id="guide-${step}-${ui.view}-`);
+  const table = { rows: [{}], left_out_count: 0 };
+  return [
+    sheet(0, { view: "detail", detail: { ...sampleDetail, has_raw_transcript: true, has_audio: true } }),
+    sheet(1, { view: "list" }),
+    sheet(2, { view: "themes", themeTable: { table } as ReviewUiState["themeTable"] }),
+    sheet(0, { view: "detail", detail: { ...sampleDetail, has_audio: false } }),
+  ].join("");
+}
 
 function page(theme: "light" | "dark"): string {
   const logo = theme === "light" ? logoLight : logoDark;
@@ -701,6 +717,8 @@ function page(theme: "light" | "dark"): string {
       ),
     ),
     group("Study cues", onPage(studyStates())),
+    group("Screen guide", onPage(guides())),
+    group("Screen guide tip", onPage(`<span class="guide-anchor" style="margin:0 0 60px 200px"><button class="glass round rev-cap-icon" title="Help and guide" aria-label="Help">${icon("circle-help")}</button>${renderGuideHint()}</span>`)),
     group("Ask AI", onPage(askSheets(theme))),
     group(
       "Ask AI status",
