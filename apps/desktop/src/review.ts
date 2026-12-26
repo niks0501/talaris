@@ -116,6 +116,8 @@ const ui: ReviewUiState = {
   helpOpen: false,
   copyingJobId: null,
   protection: createProtectionUi(),
+  guide: null,
+  guideHint: false,
   whoOpen: false,
   isPractice: false,
   fixWordsEnabled: true,
@@ -593,9 +595,134 @@ function startPlaybackTicker(startMs: number, stopAfterMs?: number, passage = fa
   }, 80);
 }
 
+/** Which screen is in view; a guide or its hint belongs to one. */
+function screenInView(): string {
+  if (ui.view !== "detail") return ui.view;
+  return [ui.selectedJobId, ui.whoOpen ? "who" : "", ui.study?.mode ?? ""].join(" ");
+}
+
+function reviewGated(): boolean {
+  return Boolean(snapshot?.protection?.locked || snapshot?.protection?.preparing);
+}
+
+/** What the guide covered, to put back when it shuts. */
+let guideOpening: {
+  screen: string;
+  scrollTop: number;
+  aiOpen: boolean;
+  matchAsideOpen: boolean;
+  chapterNote: ReviewUiState["chapterNote"];
+  proofPackOpen: boolean;
+  copyingJobId: string | null;
+} | null = null;
+
+/** The screen the hint is showing on. */
+let hintScreen: string | null = null;
+/** A window opened on an interview, or on Ask AI, has not been seen until it gets there. */
+let reviewArrived = false;
+
+/** The hint is spent the moment it shows, so closing Review needs no last word. */
+function heedGuideHint(): void {
+  const covered = Boolean(
+    reviewGated() ||
+      ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.chapterNote || ui.menu || ui.deleteDialogOpen || ui.themeTable?.proofPackOpen,
+  );
+  if (ui.guideHint) {
+    ui.guideHint = !covered && screenInView() === hintScreen;
+    return;
+  }
+  if (!reviewArrived || covered || !snapshot || (snapshot.settings.tips_seen ?? []).includes(TIP_IDS.reviewGuide)) return;
+  ui.guideHint = true;
+  hintScreen = screenInView();
+  spendGuideHint();
+}
+
+function spendGuideHint(): void {
+  if (!snapshot || (snapshot.settings.tips_seen ?? []).includes(TIP_IDS.reviewGuide)) return;
+  snapshot.settings = withTipSeen(snapshot.settings, TIP_IDS.reviewGuide);
+  void api.saveSettings(snapshot.settings).catch(() => {});
+}
+
+/** A sheet opening or closing draws the page again; words not yet saved stay typed. */
+function renderKeepingDrafts(): void {
+  const fields = () => [
+    ...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input[type="text"]:not([data-ask]), textarea:not([readonly]):not([data-ask])',
+    ),
+  ];
+  const name = (el: HTMLElement) => el.id || el.dataset.whoLabel || "";
+  const drafts = new Map(
+    fields()
+      .filter((el) => name(el) && el.value !== el.defaultValue)
+      .map((el) => [name(el), el.value]),
+  );
+  render();
+  for (const el of fields()) el.value = drafts.get(name(el)) ?? el.value;
+}
+
+function focusAction(action: string): void {
+  root.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true });
+}
+
+function openGuide(): void {
+  guideOpening = {
+    screen: screenInView(),
+    scrollTop: root.querySelector<HTMLElement>(".rev-scroll")?.scrollTop ?? 0,
+    aiOpen: ui.aiOpen,
+    matchAsideOpen: Boolean(ui.matchAsideOpen),
+    chapterNote: ui.chapterNote,
+    proofPackOpen: Boolean(ui.themeTable?.proofPackOpen),
+    copyingJobId: ui.copyingJobId ?? null,
+  };
+  spendGuideHint();
+  ui.menu = null;
+  ui.chapterNote = null;
+  ui.aiOpen = false;
+  ui.matchAsideOpen = false;
+  ui.copyingJobId = null;
+  if (ui.themeTable) ui.themeTable.proofPackOpen = false;
+  ui.helpOpen = true;
+  ui.guide = { step: 0, all: false };
+  renderKeepingDrafts();
+  showGuideStep();
+}
+
+function showGuideStep(): void {
+  root.querySelector(".guide-step")?.classList.add("is-arriving");
+  focusAction("guide-next");
+}
+
+function closeHelp(): void {
+  const before = guideOpening;
+  guideOpening = null;
+  ui.helpOpen = false;
+  ui.guide = null;
+  ui.menu = null;
+  if (before) {
+    ui.aiOpen = before.aiOpen;
+    ui.matchAsideOpen = before.matchAsideOpen;
+    ui.chapterNote = before.chapterNote;
+    ui.copyingJobId = before.copyingJobId;
+    if (ui.themeTable) ui.themeTable.proofPackOpen = before.proofPackOpen;
+  }
+  renderKeepingDrafts();
+  const scroll = root.querySelector<HTMLElement>(".rev-scroll");
+  if (before && scroll) scroll.scrollTop = before.scrollTop;
+  focusAction("toggle-help");
+}
+
 function render(): void {
   if (!snapshot) return;
   heedMasks();
+  // The guide is about one screen, so leaving that screen shuts it.
+  if (ui.helpOpen && guideOpening && screenInView() !== guideOpening.screen) ui.helpOpen = false;
+  if (reviewGated()) ui.helpOpen = false;
+  // Anything else that shuts the sheet ends the guide, with nothing to put back.
+  if (!ui.helpOpen) {
+    ui.guide = null;
+    guideOpening = null;
+  }
+  heedGuideHint();
   if (ui.study && ui.study.highlightTurn !== ui.selectedTurnIndex) ui.study.highlightId = null;
   const active = document.activeElement as HTMLElement | null;
   const focusId = active?.id || null;
@@ -631,6 +758,7 @@ function render(): void {
   if (noteOpen || ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.view !== "detail") ui.copyingJobId = null;
   const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
   root.classList.toggle("has-side", Boolean(noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
+  root.classList.toggle("has-guide", Boolean(ui.helpOpen && ui.guide && !ui.guide.all));
   root.innerHTML = renderReviewHtml(snapshot, ui, { light: logoLight, dark: logoDark });
 
   const nextScroll = root.querySelector<HTMLElement>(".rev-scroll");
@@ -2112,15 +2240,32 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "toggle-help") {
-    ui.menu = null;
-    ui.chapterNote = null;
-    ui.helpOpen = !ui.helpOpen;
-    if (ui.helpOpen) {
-      ui.aiOpen = false;
-      ui.matchAsideOpen = false;
+  if (action === "toggle-help" || action === "guide-close") {
+    if (ui.helpOpen) closeHelp();
+    else openGuide();
+    return;
+  }
+
+  if (action === "dismiss-guide-hint") {
+    ui.guideHint = false;
+    renderKeepingDrafts();
+    focusAction("toggle-help");
+    return;
+  }
+
+  if (action.startsWith("guide-") && ui.guide) {
+    const { step } = ui.guide;
+    if (action === "guide-next" && step >= 2) {
+      closeHelp();
+      return;
     }
-    render();
+    ui.guide = {
+      step: action === "guide-next" ? step + 1 : action === "guide-back" ? Math.max(0, step - 1) : step,
+      all: action === "guide-all",
+    };
+    renderKeepingDrafts();
+    if (ui.guide.all) focusAction("guide-return");
+    else showGuideStep();
     return;
   }
 
@@ -3346,12 +3491,23 @@ document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
 
   // No review shortcut reaches an interview that is locked or being prepared.
-  if (snapshot?.protection?.locked || snapshot?.protection?.preparing) {
+  if (reviewGated()) {
     if (ev.key === "Enter" && target?.dataset.field === "recovery-code") {
       ev.preventDefault();
       root.querySelector<HTMLElement>('[data-action="unlock-interviews"]')?.click();
     }
     return;
+  }
+
+  // With the guide up, keys are its own: no passage plays, locks or moves behind it.
+  if (ui.helpOpen && ui.guide && !ui.menu && !ui.deleteDialogOpen) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeHelp();
+      return;
+    }
+    // A field clicked on the page behind still takes its own Enter.
+    if (!target?.matches("input, textarea")) return;
   }
 
   if (ev.key !== "Escape" && target?.closest(".ask-sheet, .ask-pick")) {
@@ -3773,9 +3929,9 @@ async function init(): Promise<void> {
   if (initialJob) {
     if (params.has("ask")) await openAsk(initialJob);
     else await selectJob(initialJob);
-  } else {
-    render();
   }
+  reviewArrived = true;
+  render();
 }
 
 applyAppearance();

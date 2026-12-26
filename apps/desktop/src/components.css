@@ -4752,3 +4752,153 @@ button.ask-quote:active {
   margin: 0 auto;
   padding: 0 var(--space-md);
 }
+
+/* Review's screen guide: ? opens it, and its one tip sits under ? on the first visit. */
+.guide-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.guide-hint {
+  position: absolute;
+  top: calc(100% + var(--space-md));
+  right: calc(0px - var(--space-xs));
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 2px 2px 2px 12px;
+  border-radius: var(--radius-field);
+  background: color-mix(in srgb, var(--highlight) 45%, var(--canvas));
+  box-shadow: var(--shadow-hairline);
+  color: var(--text);
+  font: var(--type-detail);
+  white-space: nowrap;
+}
+
+.guide-hint .round-sm {
+  --control: transparent;
+  width: 28px;
+  height: 28px;
+}
+
+.rev-scroll.has-guide-hint {
+  padding-top: 124px;
+}
+
+.rev-guide .rev-side-head h2 {
+  flex: 1;
+}
+
+.guide-count {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.guide-step {
+  display: grid;
+  gap: var(--space-gap);
+  padding: 0 var(--space-xs) var(--space-sm);
+}
+
+.guide-step.is-arriving {
+  animation: guide-arrive var(--move) var(--ease-move);
+}
+
+@keyframes guide-arrive {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+.guide-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  min-height: 96px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-plate);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+}
+
+.guide-sample {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  padding: 6px 18px;
+  border-radius: var(--radius-full);
+  background: var(--canvas);
+  box-shadow: var(--shadow-thumb);
+  color: var(--selected);
+  font: var(--type-body-strong);
+  text-align: center;
+}
+
+.guide-sample .icon {
+  flex: none;
+}
+
+.guide-sound {
+  flex: 0 1 64px;
+  min-width: 0;
+  height: 36px;
+}
+
+.guide-step h3 {
+  margin: 0;
+  font: var(--type-title);
+}
+
+.guide-step p {
+  margin: 0;
+  font: var(--type-question);
+  color: var(--text-secondary);
+}
+
+.guide-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.guide-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--line);
+}
+
+.guide-dots i.is-now {
+  width: 18px;
+  background: var(--selected);
+}
+
+.guide-foot > span {
+  flex: 1;
+}
+
+.guide-foot .btn-primary {
+  min-width: 88px;
+}
+
+/* Where the sheet is too short for both, the words matter more than the picture. */
+@media (max-height: 440px) {
+  .guide-art {
+    display: none;
+  }
+}
+
+/* The guide's Next is the one filled button while it is open. */
+.has-guide :is(.rev-scroll, .rev-bar) .btn-primary {
+  background: var(--control, var(--fill));
+  color: var(--text);
+}
+
+.has-guide .tt-page {
+  width: auto;
+  margin: 0 404px 0 0;
+}

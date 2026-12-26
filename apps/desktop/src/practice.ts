@@ -66,6 +66,7 @@ export const TIP_IDS = {
   reviewQuote: "review-quote",
   themeMoveQuote: "theme-move-quote",
   themeCombine: "theme-combine",
+  reviewGuide: "review-guide",
 } as const;
 
 export function isTipVisible(settings: Pick<SettingsDto, "tips_seen">, tipId: string): boolean {
