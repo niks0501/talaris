@@ -324,6 +324,7 @@ Space separates things before lines do. Gaps between glass pieces are 10, paddin
 
 - From top to bottom: a notice when something needs attention, one sheet, the latest interview, the dock.
 - The sheet is as tall as its page and grows or shrinks from the bottom. The dock never moves.
+- Talaris's own page heading is never cut: one too long for its line wraps onto a second. A name the person gave, such as an interview's, stays on one line and ends in an ellipsis.
 - The dock has Record, Interviews and Settings, and a separate round button that opens Review.
 - While recording, everything collapses into one island: time, level, Mark, Stop.
 - Empty desktop between the pieces stays clickable.

@@ -305,6 +305,11 @@ function page(theme: "light" | "dark"): string {
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
     group(
+      "Sheet heading",
+      `<div class="glass sheet sheet-demo"><div class="sheet-head"><h1>How should Talaris listen, and where should it keep the text?</h1></div></div>` +
+        `<div class="glass sheet sheet-demo"><div class="sheet-head"><button class="round" aria-label="Back" title="Back">${icon("chevron-left")}</button><h1 class="is-name">Interview with the market vendors, second visit</h1></div></div>`,
+    ),
+    group(
       "Voice notes sheet",
       `<div class="glass sheet sheet-demo">
         <div class="sheet-head"><h1>2 voice notes</h1><span class="badge">2:00</span></div>

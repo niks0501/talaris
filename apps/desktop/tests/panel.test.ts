@@ -302,6 +302,7 @@ test("the interview page offers Ask AI, and Review can be asked to open with its
   // Intent: TALA-62, Ask AI in Review replaces the panel's AI chat sheet.
   const html = renderPanelHtml(makeSnapshot(), makeUi({ tab: "list", sub: ["item"] }));
   assert.match(html, /<button class="tile" data-action="go-ai">.*Ask AI<\/button>/);
+  assert.match(html, /<h1 class="is-name">/);
 
   const calls: [string, unknown][] = [];
   const invoke = async (command: string, args: unknown) => void calls.push([command, args]);
@@ -560,6 +561,8 @@ test("first-open listening picker avoids guesses, model names, and sizes, and re
 
   const unmeasuredHtml = renderPanelHtml(baseSnap, makeUi());
   assert.match(unmeasuredHtml, /How should Talaris listen\?/);
+  // Only a heading marked as a name is cut with an ellipsis (DESIGN.md, Panel).
+  assert.match(unmeasuredHtml, /<h1>How should Talaris listen\?<\/h1>/);
   assert.match(unmeasuredHtml, /Timing this PC/);
   assert.doesNotMatch(unmeasuredHtml, /Suggested for this PC/);
   assert.doesNotMatch(unmeasuredHtml, /ggml-|MB|GB|\bengine\b/i);

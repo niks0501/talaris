@@ -400,10 +400,10 @@ function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
   </div>`;
 }
 
-function renderSheetHead(title: string, backAction?: string): string {
+function renderSheetHead(title: string, backAction?: string, isName = false): string {
   return `<div class="sheet-head">
     ${backAction ? `<button class="round" data-action="${backAction}" aria-label="Back" title="Back">${icon("chevron-left")}</button>` : ""}
-    <h1>${escapeHtml(title)}</h1>
+    <h1${isName ? ` class="is-name"` : ""}>${escapeHtml(title)}</h1>
   </div>`;
 }
 
@@ -698,7 +698,7 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const lastFmt = job.last_export_format ?? snapshot.settings.last_export_format;
   const ready = job.has_raw_transcript;
 
-  return `${renderSheetHead(jobDisplayName(job), "back")}
+  return `${renderSheetHead(jobDisplayName(job), "back", true)}
     <div class="sheet-ribbon">${voiceRibbonSvg(job.job_id, 48, "ribbon")}</div>
     ${ready ? renderSplitExportButton(lastFmt) : ""}
     ${
