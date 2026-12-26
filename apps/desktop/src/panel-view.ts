@@ -15,6 +15,8 @@ import {
   renderEncryptionStatus,
   renderGate,
   renderRecoveryKey,
+  needsRecoveryReminder,
+  renderRecoveryReminder,
   type ProtectionUi,
 } from "./protection-view.ts";
 import type {
@@ -1075,6 +1077,13 @@ function renderVoiceNotesPage(ui: PanelUiState): string {
     </div>`;
 }
 
+/** It can wait: not over a recording, a task in hand or the key's own page. */
+function showsRecoveryReminder(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {
+  const view = currentPanelView(ui);
+  if (snapshot.recording.active || ui.dropping || (view !== "rec" && view !== "list" && view !== "set")) return false;
+  return needsRecoveryReminder(snapshot.protection, snapshot.jobs.length, snapshot.settings.recovery_reminder_dismissed);
+}
+
 function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;
@@ -1141,6 +1150,8 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       <div class="notice-title">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}Saved</div>
       <p class="notice-copy">It is being transcribed in the background. You can go back to your work.</p>
     </div>`;
+  } else if (showsRecoveryReminder(snapshot, ui)) {
+    html += renderRecoveryReminder();
   }
 
   if (ui.toast) {
@@ -1168,7 +1179,7 @@ function renderLatestChip(snapshot: AppSnapshotDto, ui: PanelUiState, view: Pane
   }
 
   const latest = snapshot.jobs[0];
-  if (!latest) return "";
+  if (!latest || showsRecoveryReminder(snapshot, ui)) return "";
   const fmt = latest.last_export_format ?? snapshot.settings.last_export_format;
   const actionBtn = latest.has_raw_transcript
     ? `<button class="btn btn-sm" data-action="quick-export" data-job-id="${escapeHtml(latest.job_id)}" data-format="${fmt}">${escapeHtml(formatExportButtonLabel(fmt))}</button>`

@@ -97,6 +97,10 @@ pub struct Settings {
     pub table_shape: TableShape,
     #[serde(default = "default_second_listen_enabled")]
     pub second_listen_enabled: bool,
+    /// Apart from `tips_seen`, which "Show the tips again" empties: the recovery
+    /// key reminder is said once.
+    #[serde(default)]
+    pub recovery_reminder_dismissed: bool,
 }
 
 impl Default for Settings {
@@ -124,6 +128,7 @@ impl Default for Settings {
             word_match_mode: WordMatchMode::Auto,
             table_shape: TableShape::Auto,
             second_listen_enabled: true,
+            recovery_reminder_dismissed: false,
         }
     }
 }
@@ -269,6 +274,7 @@ mod tests {
         assert!(loaded.my_words.is_empty());
         assert!(!loaded.my_words_setup_done);
         assert_eq!(loaded.word_match_mode, WordMatchMode::Auto);
+        assert!(!loaded.recovery_reminder_dismissed);
     }
 
     /// Intent: the Listening choice page keeps showing this PC's measured time

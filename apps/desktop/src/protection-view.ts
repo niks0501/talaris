@@ -112,6 +112,27 @@ export function renderGate(protection: ProtectionDto | undefined, ui: Protection
   return null;
 }
 
+/** Whether this person is still owed word that a Windows reset could lock them. */
+export function needsRecoveryReminder(
+  protection: ProtectionDto | undefined,
+  savedInterviews: number,
+  dismissed: boolean | undefined,
+): boolean {
+  if (!protection || dismissed || savedInterviews === 0) return false;
+  return !protection.recovery_key && !protection.locked && !protection.preparing;
+}
+
+export function renderRecoveryReminder(): string {
+  return `<div class="glass notice" role="status" data-glass-piece="notice-recovery-key" data-glass-kind="notice">
+    <div class="notice-title">${icon("lock")}A Windows reset could lock your interviews</div>
+    <p class="notice-copy">A recovery key kept somewhere other than this PC opens them if that happens.</p>
+    <div class="actions notice-actions">
+      <button class="btn btn-sm btn-primary" data-action="remind-make-key">Make a recovery key</button>
+      <button class="btn btn-sm" data-action="dismiss-key-reminder">Not now</button>
+    </div>
+  </div>`;
+}
+
 function interviews(count: number): string {
   return `${count} ${count === 1 ? "interview" : "interviews"}`;
 }

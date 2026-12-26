@@ -63,6 +63,7 @@ export interface SettingsDto {
   word_match_mode?: WordMatchMode;
   table_shape?: TableShape;
   second_listen_enabled?: boolean;
+  recovery_reminder_dismissed?: boolean;
 }
 
 export interface InputDeviceInfoDto {

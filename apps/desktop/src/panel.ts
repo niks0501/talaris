@@ -771,6 +771,27 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "dismiss-key-reminder") {
+    await saveSettingsNow({ recovery_reminder_dismissed: true });
+    return;
+  }
+
+  if (action === "remind-make-key") {
+    // Under Storage, so Back shows where the key lives from now on.
+    ui.tab = "set";
+    ui.sub = ["storage", "recovery-key"];
+    protectionUi.code = "";
+    protectionUi.error = null;
+    await handleProtectionAction("make-recovery-key", protectionUi, {
+      render,
+      toast: (message) => showToast({ message, iconName: "circle-check" }),
+      fail: (message) => {
+        ui.problemMessage = message;
+      },
+    });
+    return;
+  }
+
   if (action === "go-recovery-key") {
     protectionUi.code = "";
     protectionUi.error = null;
