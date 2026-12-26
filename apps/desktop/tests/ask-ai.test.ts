@@ -855,6 +855,10 @@ test("without internet the question is saved, and only Send now sends it", async
   assert.match(renderAskSheet(ask, detail), /The words changed since you saved it/);
   ask.hidden = [];
 
+  ask.hideDraft = "Liza";
+  assert.equal(send()?.[1], " disabled", "a name not yet entered holds the saved text too");
+  ask.hideDraft = "";
+
   await asking.action("ask-send-draft", {} as HTMLElement);
   assert.deepEqual(sends, ["library"]);
   assert.equal(ask.screen, "wait");

@@ -395,9 +395,11 @@ function draftPlate(ask: AskState): string {
   const sub = changed
     ? "The words changed since you saved it, so it can no longer be sent."
     : `For ${answeredBy(appName(draft.app))}, saved ${sharedAt(draft.at_unix_ms)}. Nothing has left this PC.`;
+  // A name typed there is meant to stay on this PC, and the saved text still holds it.
+  const held = !ask.status?.online || Boolean(ask.hideDraft.trim());
   const send = changed
     ? ""
-    : `<button class="btn" data-action="ask-send-draft"${ask.status?.online ? "" : " disabled"}>Send now</button>`;
+    : `<button class="btn" data-action="ask-send-draft"${held ? " disabled" : ""}>Send now</button>`;
   return `<div class="plate plate-stack ask-entry ask-draft">
     <p class="row-title">Saved, not sent</p>
     <p class="row-sub">${escapeHtml(sub)}</p>
