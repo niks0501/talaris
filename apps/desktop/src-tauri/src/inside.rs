@@ -820,16 +820,7 @@ pub fn find(company: Company) -> Option<Program> {
             lead: Vec::new(),
         });
     }
-    // Claude Code only as its own program: a command shim would run a shell.
-    let (root, home, names): (&str, &str, &[&str]) = match company {
-        Company::Anthropic => ("USERPROFILE", r".local\bin", &["claude.exe"]),
-        Company::OpenAi => (
-            "LOCALAPPDATA",
-            r"Programs\OpenAI\Codex\bin",
-            &["codex.exe", "codex.cmd"],
-        ),
-        Company::Google => ("LOCALAPPDATA", r"agy\bin", &["agy.exe"]),
-    };
+    let (root, home, names) = installed_as(company);
     let installed = std::env::var_os(root).map(|root| PathBuf::from(root).join(home));
     let path = std::env::var_os("PATH").unwrap_or_default();
     first_of(
@@ -840,6 +831,20 @@ pub fn find(company: Company) -> Option<Program> {
         path,
         lead: Vec::new(),
     })
+}
+
+/// The folder the company's installer uses, and the names looked for. Claude
+/// Code only as its own program: a command shim would run a shell.
+fn installed_as(company: Company) -> (&'static str, &'static str, &'static [&'static str]) {
+    match company {
+        Company::Anthropic => ("USERPROFILE", r".local\bin", &["claude.exe"]),
+        Company::OpenAi => (
+            "LOCALAPPDATA",
+            r"Programs\OpenAI\Codex\bin",
+            &["codex.exe", "codex.cmd"],
+        ),
+        Company::Google => ("LOCALAPPDATA", r"agy\bin", &["agy.exe"]),
+    }
 }
 
 fn first_of(folders: impl Iterator<Item = PathBuf>, names: &[&str]) -> Option<PathBuf> {
@@ -1272,7 +1277,7 @@ mod tests {
         std::fs::write(installed.path().join("claude.exe"), "").unwrap();
         let folders = [shims.path().to_path_buf(), installed.path().to_path_buf()];
         assert_eq!(
-            first_of(folders.into_iter(), &["claude.exe"]),
+            first_of(folders.into_iter(), installed_as(Company::Anthropic).2),
             Some(installed.path().join("claude.exe"))
         );
     }

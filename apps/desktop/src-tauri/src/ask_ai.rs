@@ -451,6 +451,15 @@ fn answer_to(share: &ShareRecord, findings: Vec<ask::Finding>) -> Answer {
     }
 }
 
+/// An answer whose quotes cannot be checked is no answer.
+fn quotes_checked(dir: &Path, words: &[MyWordEntry], answer: Answer) -> Result<Answer, Failed> {
+    Review::load_hiding(dir, words)
+        .map_err(|e| e.to_string())
+        .and_then(|review| checked(&review, words, &answer))
+        .map(|_| answer)
+        .map_err(|_| Failed::Other)
+}
+
 /// Runs the company's program for one share, on a thread of its own, and keeps
 /// what comes back only if the share was never stopped.
 fn answer_inside(
@@ -512,11 +521,7 @@ fn answer_inside(
         hub.stage(job_id, &share.id, Stage::Checking);
         hub.notify(job_id);
         let words = current_my_words(&state);
-        Review::load_hiding(dir, &words)
-            .map_err(|e| e.to_string())
-            .and_then(|review| checked(&review, &words, &answer))
-            .map(|_| answer)
-            .map_err(|_| Failed::Other)
+        quotes_checked(dir, &words, answer)
     });
 
     hub.finish(job_id, &share.id, |on| {
@@ -893,6 +898,18 @@ mod tests {
         assert!(draft.text.contains("Ana says it is quiet at home"));
         assert_eq!(sends(), as_saved);
 
+        // One saved for the Claude app holds the same words, not the same yes.
+        let for_claude = |version| {
+            let draft = Draft {
+                app: "claude".into(),
+                version,
+                ..draft.clone()
+            };
+            draft_now(&state, &dir, &draft).map(|_| ())
+        };
+        assert_eq!(for_claude(0), Err("changed".into()));
+        assert_eq!(for_claude(DRAFT_VERSION), Ok(()));
+
         // A word corrected.
         let mut corrected = words.clone();
         corrected[4].text = "loud".into();
@@ -930,6 +947,33 @@ mod tests {
         assert!(AskRecord::load(&dir).unwrap().draft.is_some());
         record_keep(&dir, true).unwrap();
         assert!(AskRecord::load(&dir).unwrap().draft.is_none());
+    }
+
+    /// Intent: TALA-113, no answer is shown before every quote in it is checked.
+    #[test]
+    fn an_answer_is_dropped_when_its_quotes_cannot_be_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = Answer {
+            app: "Claude".into(),
+            at_unix_ms: 7,
+            findings: vec![Finding {
+                finding: "Quiet.".into(),
+                quotes: vec!["It is quiet".into()],
+            }],
+            hidden: Vec::new(),
+            share_id: None,
+            question: String::new(),
+        };
+        let came = || quotes_checked(dir.path(), &[], answer.clone()).map(|a| a.at_unix_ms);
+        // The interview's words cannot be read.
+        std::fs::write(dir.path().join("transcript.json"), "{").unwrap();
+        assert_eq!(came(), Err(Failed::Other));
+        std::fs::write(
+            dir.path().join("transcript.json"),
+            serde_json::to_string(&Review::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(came(), Ok(7));
     }
 
     /// Intent: TALA-62, only a matching quote can be used, and the AI app is
