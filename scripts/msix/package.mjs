@@ -58,7 +58,10 @@ if (options["upgrade-fixture"] && options["identity-name"] !== "Talaris.LocalTes
 
 const prepare = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "prepare-bundled-speech.ps1")];
 if (options["download-dir"]) prepare.push("-DownloadDir", resolve(options["download-dir"]));
-run("powershell.exe", prepare);
+// Windows PowerShell started under PowerShell 7 inherits its module path and then
+// lacks Get-FileHash; without the variable it builds its own.
+const windowsPowerShell = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"));
+run("powershell.exe", prepare, { env: windowsPowerShell });
 // Line tables give the Store crash reports names and lines, without growing the program.
 run(process.execPath, [join(app, "node_modules", "@tauri-apps", "cli", "tauri.js"), "build", "--no-bundle"], {
   cwd: app,
