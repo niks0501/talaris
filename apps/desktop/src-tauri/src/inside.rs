@@ -1394,10 +1394,13 @@ mod tests {
         for kept_here in [folder_name, "USERS-OWN-INSTRUCTIONS-MARKER"] {
             assert!(!requests.contains(kept_here), "{kept_here} was sent");
         }
-        assert!(
-            !requests.contains("\"connect\""),
-            "something else was reached"
-        );
+        // Claude Code calls Anthropic on its own too, now and then; no other host.
+        for line in requests.lines() {
+            let reached: Value = serde_json::from_str(line).unwrap();
+            if let Some(host) = reached["connect"].as_str() {
+                assert_eq!(host, "api.anthropic.com:443", "something else was reached");
+            }
+        }
         assert!(!requests.contains("/telemetry"), "telemetry was sent");
         assert!(!scratch.path().join("add-on-ran.txt").exists());
 
