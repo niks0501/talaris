@@ -7,7 +7,15 @@ import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
 import { renderListenRows } from "./panel-view.ts";
-import { askButton } from "./review-view.ts";
+import {
+  NO_PROTECTION,
+  createProtectionUi,
+  renderEncryptionStatus,
+  renderLocked,
+  renderPreparing,
+  renderRecoveryKey,
+} from "./protection-view.ts";
+import { askButton, renderCopySheet, type ReviewUiState } from "./review-view.ts";
 import { type StudyUiState, renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view";
 import type { JobDetailDto, StudyDto } from "./types.ts";
 
@@ -336,6 +344,46 @@ function page(theme: "light" | "dark"): string {
     group(
       "Menu",
       `<div class="glass menu" role="menu"><button role="menuitem">${icon("copy")}Copy</button><button role="menuitem" class="is-hover">Hover</button><button role="menuitem" class="is-pressed">Pressed</button><button role="menuitem" class="is-focus">Focus</button><button role="menuitem" disabled>Disabled</button><hr /><button role="menuitem">${icon("trash-2")}Delete</button></div>`,
+    ),
+    group(
+      "Encryption status",
+      onPage(
+        renderEncryptionStatus({ ...NO_PROTECTION, recovery_key: true }) +
+          renderEncryptionStatus({ ...NO_PROTECTION, unsealed: 1, locked_interviews: 2, set_aside_interviews: 1 }),
+      ),
+    ),
+    group(
+      "Recovery key page",
+      [
+        renderRecoveryKey(NO_PROTECTION, createProtectionUi()),
+        renderRecoveryKey({ ...NO_PROTECTION, recovery_key: true }, createProtectionUi()),
+        renderRecoveryKey(
+          { ...NO_PROTECTION, recovery_key: true },
+          { ...createProtectionUi(), shownKey: "0000-EXAM-PLE0-NOTA-REAL-KEY0-0000-0000-00" },
+        ),
+        renderRecoveryKey(
+          { ...NO_PROTECTION, set_aside_interviews: 2 },
+          { ...createProtectionUi(), code: "0000", error: "That recovery key is not right; check it and try again." },
+        ),
+      ]
+        .map((page) => `<div class="glass sheet"><div class="sheet-inner">${page}</div></div>`)
+        .join(""),
+    ),
+    group(
+      "Preparing sheet and locked screen",
+      [
+        renderPreparing({ ...NO_PROTECTION, preparing: { done: 3, total: 8, percent: 40 } }),
+        renderLocked({ ...NO_PROTECTION, locked: true, can_unlock: true }, createProtectionUi()),
+        renderLocked({ ...NO_PROTECTION, locked: true }, createProtectionUi()),
+        renderLocked({ ...NO_PROTECTION, locked: true }, { ...createProtectionUi(), confirmFresh: true }),
+      ]
+        .map((page) => `<div class="glass sheet"><div class="sheet-inner">${page}</div></div>`)
+        .join(""),
+    ),
+    group(
+      "Copy interview sheet",
+      renderCopySheet({ view: "detail", detail: { job_id: "a" }, copyingJobId: "a" } as ReviewUiState)
+        .replace('class="glass thick rev-side"', 'class="glass thick rev-side" style="position:relative;inset:auto;width:372px;max-width:100%"'),
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
     group(

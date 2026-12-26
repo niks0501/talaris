@@ -35,7 +35,10 @@ test("the privacy page stays at /privacy/ and answers what a person with recordi
   for (const name of ["What Talaris uses", "Where it is kept", "When something leaves your PC", "See it, copy it, delete it", "This website"])
     await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
   const main = page.getByRole("main");
-  await expect(main).toContainText("adds no password or encryption of its own today");
+  // Intent: students are told what is encrypted, what is not and what a Windows reset can cost.
+  await expect(main).toContainText("Talaris encrypts your saved interviews");
+  await expect(main).toContainText("Not everything is encrypted");
+  await expect(main.getByRole("heading", { level: 2, name: "If Windows is reset" })).toBeVisible();
   await expect(main).toContainText("We have not yet tested what removing the app does");
   await expect(main.getByRole("link", { name: "Read Vercel’s privacy notice" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" }).locator("[aria-current=page]")).toHaveText("Privacy");

@@ -49,6 +49,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::clipboard::{self, CopyResultDto};
 use crate::desktop_glass::{DesktopGlassController, GlassLayerStatus, GlassPiece};
+use crate::protection::{self, ProtectionDto};
 use crate::queue::{EngineFactory, QueueSnapshotDto, TranscriptionQueue};
 use crate::settings::{ListeningChoice, QueueMode, Settings};
 use crate::storage::{
@@ -88,6 +89,7 @@ pub struct AppSnapshotDto {
     pub models_root: String,
     pub jobs_root_sync_warning: Option<String>,
     pub last_error: Option<String>,
+    pub protection: ProtectionDto,
     pub bundled_speech_ready: bool,
     pub bundled_both_ready: bool,
     pub engine_ready: bool,
@@ -378,8 +380,9 @@ pub struct AppState {
     pub quitting: std::sync::atomic::AtomicBool,
     /// What an AI app may read while a share is on.
     pub asks: Arc<crate::ask_share::ShareHub>,
+    pub migration: protection::Migration,
     /// Held for as long as this copy of Talaris owns the app folder.
-    _instance: Option<InstanceLock>,
+    instance: Mutex<Option<InstanceLock>>,
 }
 
 /// Repairs every recording that never finished and lists what happened.
@@ -429,8 +432,9 @@ struct Startup {
     instance: Option<InstanceLock>,
 }
 
-/// Opens the vault, repairs interrupted recordings, then seals what is still
-/// plain. A locked vault changes nothing.
+/// Opens the vault and repairs interrupted recordings. A locked vault changes
+/// nothing. `instance` is set only when this copy may then encrypt what is still
+/// plain.
 fn open_interviews(app_root: &Path) -> Startup {
     let mut startup = Startup::default();
     if let Err(err) = storage::preflight_no_network(app_root) {
@@ -461,21 +465,48 @@ fn open_interviews(app_root: &Path) -> Startup {
             return startup;
         }
     }
-    if startup.instance.is_some() {
-        let report = migrate::migrate(app_root);
-        if !report.errors.is_empty() {
-            startup.error = Some(format!(
-                "Talaris could not encrypt {} saved item(s). They are left as they were.",
-                report.errors.len()
-            ));
-        }
-    }
     startup
+}
+
+/// Takes up the app folder again after it was unlocked or started fresh, as a
+/// restart would.
+pub fn reopen(app: &AppHandle, state: &AppState) {
+    let startup = open_interviews(&state.app_root);
+    let settings = Settings::load(&state.app_root);
+    let (wake, mark) = {
+        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        (s.wake_shortcut.clone(), s.mark_shortcut.clone())
+    };
+    let shortcuts = crate::register_shortcuts_with_rollback(
+        app,
+        &settings.wake_shortcut,
+        &settings.mark_shortcut,
+        Some((&wake, &mark)),
+    );
+    state.queue.set_mode(settings.mode);
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    *state.recovery.lock().unwrap_or_else(|e| e.into_inner()) = startup.recovery;
+    if startup.instance.is_some() && startup.error.is_none() {
+        state.migration.run(&state.app_root);
+    }
+    if let Some(instance) = startup.instance {
+        *state.instance.lock().unwrap_or_else(|e| e.into_inner()) = Some(instance);
+    }
+    *state.last_error.lock().unwrap_or_else(|e| e.into_inner()) = startup
+        .error
+        .or_else(|| shortcuts.err())
+        .or_else(|| state.migration.failure());
+    protection::watch_preparing(app.clone());
+    state.emit_state(app);
 }
 
 impl AppState {
     pub fn new(app_root: PathBuf) -> Self {
         let startup = open_interviews(&app_root);
+        let migration = protection::Migration::default();
+        if startup.instance.is_some() && startup.error.is_none() {
+            migration.run(&app_root);
+        }
         // Nothing is read from a folder the app refuses to use.
         let settings = if storage::preflight_no_network(&app_root).is_ok() {
             Settings::load(&app_root)
@@ -496,8 +527,9 @@ impl AppState {
             heard_at: Mutex::new(None),
             removed: Mutex::new(None),
             desktop_glass: Mutex::new(None),
-            last_error: Mutex::new(startup.error),
-            _instance: startup.instance,
+            last_error: Mutex::new(startup.error.or_else(|| migration.failure())),
+            migration,
+            instance: Mutex::new(startup.instance),
             bundled_check: Mutex::new(None),
             listening_notice: Mutex::new(None),
             timing_in_progress: std::sync::atomic::AtomicBool::new(false),
@@ -685,6 +717,7 @@ impl AppState {
             models_root: m_root.display().to_string(),
             jobs_root_sync_warning,
             last_error,
+            protection: protection::snapshot(&self.app_root, &self.migration),
             bundled_speech_ready,
             bundled_both_ready,
             engine_ready,
@@ -3391,8 +3424,14 @@ pub async fn export_portable_job(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let _keep = guard;
-        let out = storage::export_portable_job(&j_root, &job_id, Path::new(&dest_dir))?;
-        Ok(format!("Exported portable job folder to {}", out.display()))
+        let dest = Path::new(&dest_dir);
+        storage::export_portable_job(&j_root, &job_id, dest)?;
+        // A drive root has no name of its own.
+        let folder = dest
+            .file_name()
+            .map(|name| format!("the {} folder", name.to_string_lossy()))
+            .unwrap_or_else(|| "that drive".into());
+        Ok(format!("Copied to {folder}. The copy is not encrypted."))
     })
     .await
     .map_err(|e| format!("portable export failed: {e}"))?

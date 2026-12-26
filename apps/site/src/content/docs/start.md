@@ -17,6 +17,8 @@ lead: "Talaris records an interview, turns it into text on your own PC, and help
 
 > Talaris does its own work on your PC, with no internet after the download. Only [Ask AI](../ai-chat/) needs the internet, and it sends text out only when you ask.
 
+Talaris encrypts what it saves. A Windows reset can lose or lock your interviews, so make a recovery key and keep copies: see [Files and storage](../files/#if-windows-is-reset).
+
 ## Three words you will meet
 
 | Word | What it means |

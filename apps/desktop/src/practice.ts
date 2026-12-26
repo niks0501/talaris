@@ -20,7 +20,14 @@ const HELP_PRIVACY = [
     text: "The microphone is on only while you record or test it. Closing the panel does not stop a recording.",
   },
   { name: "Permission", text: "Ask everyone before you record them or share what they said." },
-  { name: "On this PC", text: "Sound and text stay in the Talaris folder. Talaris does not encrypt them." },
+  {
+    name: "On this PC",
+    text: "Talaris encrypts your interviews and My words. Files you save or copy elsewhere, and anything on the clipboard, are not encrypted.",
+  },
+  {
+    name: "If Windows is reset",
+    text: "A reset can erase your interviews or leave them locked. A recovery key, from Storage in Settings, opens locked ones. It cannot bring back erased ones, so keep copies too.",
+  },
   {
     name: "Sharing",
     text: "Sound and text leave only when you save, copy or ask an AI app. Proof clips carry real voices.",

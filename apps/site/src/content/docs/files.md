@@ -2,7 +2,7 @@
 title: "Files and storage"
 group: Help
 order: 20
-lead: "Your interviews are ordinary files in one folder, and they are yours."
+lead: "Your interviews are kept in one folder on your PC, encrypted, and they are yours."
 ---
 
 | What | Where |
@@ -13,7 +13,25 @@ lead: "Your interviews are ordinary files in one folder, and they are yours."
 
 Choose **Open interviews folder** from the tray menu to see them.
 
-Talaris does not encrypt these files. Anyone who uses your Windows account can open them, so lock your PC and turn on device encryption in Windows.
+Talaris encrypts your saved interviews, your settings and your **My words**, so their files do not open outside Talaris. Files you save or copy elsewhere, and anything on the clipboard, are not encrypted. Someone who uses your signed-in Windows account can still reach your interviews, so lock your PC.
+
+## If Windows is reset
+
+A reset, or a move to another PC or account, can erase the Talaris folder or leave it locked. Do two things before that happens:
+
+1. In **Settings** under **Storage**, choose **Recovery key**, then **Make a recovery key**. Keep it on paper or a USB drive, not on this PC.
+2. Copy the interviews you cannot lose to another drive, with **Copy interview to a folder** or your saved Word files.
+
+| What you have | What you get back | How |
+| --- | --- | --- |
+| Copies saved elsewhere | Everything in them | Open them. To put an interview back, close Talaris and paste its copied folder into the jobs folder |
+| The locked Talaris folder and your recovery key | Your interviews, settings and My words | Open Talaris, type the key and choose **Unlock** |
+| The locked Talaris folder, no key | Nothing for now | **Start fresh** moves it aside and keeps it, in case the key turns up |
+| No folder and no copy | Nothing | A recovery key cannot bring back erased files |
+
+For a new PC, close Talaris there, put your old **Talaris** folder in place of the new one, then open Talaris and unlock it with your key. If the new PC already has interviews, paste only the old interview folders into its jobs folder. **Storage** then shows them as locked, and the old key opens them.
+
+After **Start fresh**, **Storage** shows the interviews you set aside. Your recovery key brings them back. Settings and My words stay in the folder that was set aside.
 
 ## Delete an interview
 
@@ -21,4 +39,4 @@ In Review, under **More**, **Delete interview** removes its recording, its text 
 
 ## Make a copy
 
-**Copy interview to a folder** saves the sound and the text together. Keep that copy somewhere your consent form allows.
+**Copy interview to a folder** saves the sound and the text together. The copy is not encrypted, so anyone who has the folder can play and read it. Keep it somewhere your consent form allows.

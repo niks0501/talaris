@@ -17,7 +17,7 @@ use talaris_core::fsutil::{copy_dir_no_links, read_json, write_json};
 use talaris_core::job::{Outcome, transcribe_job};
 use talaris_core::manifest::Manifest;
 use talaris_core::marks::{append_mark, load_marks};
-use talaris_core::migrate::{migrate, sweep};
+use talaris_core::migrate::{migrate, migrate_with, sweep};
 use talaris_core::recording::{
     RecordingSession, audio_path, new_audio_path, recover_job, recover_unfinished,
 };
@@ -648,4 +648,115 @@ fn a_lost_vault_key_is_not_replaced_over_sealed_interviews() {
 
     assert_eq!(vault::open(&root).unwrap(), vault::Status::Locked);
     assert!(!root.join(vault::VAULT_FILE).exists());
+}
+
+#[test]
+fn the_recovery_key_can_be_shown_again_until_a_new_one_replaces_it() {
+    let (_tmp, root) = opened();
+    job(&root, "INT-1", &sound(10));
+    assert!(vault::recovery_code(&root).unwrap().is_none());
+
+    let first = vault::create_recovery_key(&root).unwrap();
+    assert_eq!(*vault::recovery_code(&root).unwrap().unwrap(), *first);
+    let second = vault::create_recovery_key(&root).unwrap();
+    assert_eq!(*vault::recovery_code(&root).unwrap().unwrap(), *second);
+
+    reset_windows(&root);
+    vault::open(&root).unwrap();
+    assert!(vault::recovery_code(&root).is_err());
+    vault::unlock_with_recovery(&root, &second).unwrap();
+    assert_eq!(*vault::recovery_code(&root).unwrap().unwrap(), *second);
+}
+
+#[test]
+fn starting_fresh_keeps_locked_interviews_until_the_recovery_key_brings_them_back() {
+    let (_tmp, root) = opened();
+    let samples = sound(35);
+    let settings = root.join("settings.json");
+    write_json(&settings, &serde_json::json!({ "my_words": [NAME] })).unwrap();
+    let dir = job(&root, "INT-1", &samples);
+    let code = vault::create_recovery_key(&root).unwrap();
+    reset_windows(&root);
+    assert_eq!(vault::open(&root).unwrap(), vault::Status::Locked);
+    assert!(vault::recovery_possible(&root));
+    let locked: Vec<_> = [
+        settings.clone(),
+        root.join(vault::VAULT_FILE),
+        dir.join(RAW_FILE),
+    ]
+    .iter()
+    .map(|path| fs::read(path).unwrap())
+    .collect();
+
+    let aside = vault::set_aside(&root, "2026-12-26").unwrap();
+
+    let kept: Vec<_> = [
+        aside.join("settings.json"),
+        aside.join(vault::VAULT_FILE),
+        aside.join("jobs").join("INT-1").join(RAW_FILE),
+    ]
+    .iter()
+    .map(|path| fs::read(path).unwrap())
+    .collect();
+    assert_eq!(kept, locked);
+    assert!(!dir.exists());
+    assert!(!settings.exists());
+    assert_eq!(vault::set_aside_jobs(&root).len(), 1);
+    assert!(vault::recovery_possible(&aside));
+
+    let (_other, other) = opened();
+    let not_ours = vault::create_recovery_key(&other).unwrap();
+    assert_eq!(vault::bring_back(&root, &not_ours).unwrap(), 0);
+    assert!(!dir.exists());
+
+    assert_eq!(vault::bring_back(&root, &code).unwrap(), 1);
+    assert_eq!(vault::locked_jobs(&root), std::slice::from_ref(&dir));
+    vault::unlock_with_recovery(&root, &code).unwrap();
+
+    assert!(vault::locked_jobs(&root).is_empty());
+    assert!(vault::set_aside_jobs(&root).is_empty());
+    assert_eq!(
+        read_json::<Transcript>(&dir.join(RAW_FILE)).unwrap(),
+        transcript()
+    );
+    assert_eq!(
+        read_samples(&audio_path(&dir), 0, u64::MAX).unwrap(),
+        samples
+    );
+}
+
+#[test]
+fn only_a_locked_vault_can_be_set_aside() {
+    let (_tmp, root) = opened();
+    let dir = job(&root, "INT-1", &sound(10));
+
+    assert!(vault::set_aside(&root, "2026-12-26").is_err());
+
+    assert!(dir.join(RAW_FILE).exists());
+    assert!(root.join(vault::VAULT_FILE).exists());
+}
+
+#[test]
+fn an_upgrade_says_how_far_it_has_come_by_the_size_of_each_recording() {
+    let (_tmp, root) = opened();
+    // Plain folders as version 0.4 left them: three times the sound in the second.
+    for (id, tenths) in [("INT-1", 10), ("INT-2", 30)] {
+        let dir = root.join("jobs").join(id);
+        fs::create_dir_all(&dir).unwrap();
+        Manifest::create(&dir, id).unwrap();
+        write_wav(&dir.join("audio.wav"), &sound(tenths)).unwrap();
+    }
+    let mut told = Vec::new();
+
+    migrate_with(&root, &mut |p| told.push((p.done, p.total, p.percent)));
+
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[0], (0, 2, 0));
+    assert_eq!(told[2], (2, 2, 100));
+    // Whichever comes first, the bar is a quarter or three quarters along.
+    assert!(matches!(told[1], (1, 2, 24 | 25 | 75)), "{:?}", told[1]);
+
+    let mut again = 0;
+    migrate_with(&root, &mut |_| again += 1);
+    assert_eq!(again, 0);
 }
