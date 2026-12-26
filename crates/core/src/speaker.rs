@@ -5,6 +5,7 @@
 //! student chose. When guessing fails or is unavailable, Talaris falls back
 //! silently to asking per quote.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,7 +13,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::transcript::{Review, SpeakerSource, Turn};
+use crate::transcript::{Review, SpeakerSource, Turn, Word};
 
 pub const INTERVIEWER_LABEL: &str = "Interviewer";
 pub const SAMPLE_MAX_MS: u64 = 3_000;
@@ -155,80 +156,99 @@ fn build_label_map(segments: &[SpeakerSegment]) -> BTreeMap<String, String> {
     map
 }
 
+/// The voice holding most of `heard`; `prefer` wins a tie, else the first label.
+fn dominant<'a>(heard: &BTreeMap<&'a str, u64>, prefer: &str) -> Option<(&'a str, u64)> {
+    heard
+        .iter()
+        .map(|(voice, ms)| (*voice, *ms))
+        .max_by_key(|&(voice, ms)| (ms, voice == prefer, Reverse(voice)))
+}
+
+/// Milliseconds each voice is heard from `start` to `end`.
+fn voices_heard<'a>(
+    spans: &[(&'a str, &SpeakerSegment)],
+    start: u64,
+    end: u64,
+) -> BTreeMap<&'a str, u64> {
+    let mut heard = BTreeMap::new();
+    for (voice, seg) in spans {
+        let ms = overlap_ms(start, end, seg.start_ms, seg.end_ms);
+        if ms > 0 {
+            *heard.entry(*voice).or_insert(0) += ms;
+        }
+    }
+    heard
+}
+
+/// The voice heard during `word`, or the nearest one when none was.
+fn word_voice<'a>(
+    spans: &[(&'a str, &SpeakerSegment)],
+    word: &Word,
+    phrase_voice: &'a str,
+) -> &'a str {
+    // The recognizer times some words with no length, which overlaps nothing.
+    let end = word.end_ms.max(word.start_ms + 1);
+    if let Some((voice, _)) = dominant(&voices_heard(spans, word.start_ms, end), phrase_voice) {
+        return voice;
+    }
+    spans
+        .iter()
+        .min_by_key(|(_, seg)| {
+            let early = seg.start_ms.saturating_sub(end);
+            early.max(word.start_ms.saturating_sub(seg.end_ms))
+        })
+        .map_or(phrase_voice, |(voice, _)| *voice)
+}
+
 /// Applies offline speaker guesses to `review` as soft guesses.
 ///
 /// Guarantees:
 /// - Never replaces a speaker the student chose (`SpeakerSource::Chosen` or any
 ///   pre-existing manual speaker label without `SpeakerSource::Guessed`).
 /// - Never locks a quote (`review.highlights` is untouched).
-/// - Marks a turn `speaker_unsure = true` when predicted coverage is below 15%
+/// - Gives each word the voice heard at its time, so a recognizer phrase holding
+///   two voices is split between them.
+/// - Marks a whole phrase `speaker_unsure = true` when it is split (the word
+///   times it is split by are estimates), when predicted coverage is below 15%,
 ///   or when the dominant speaker holds under 70% of covered speech time.
 /// - Returns the number of words updated.
 pub fn apply_speaker_guess(review: &mut Review, segments: &[SpeakerSegment]) -> usize {
-    if segments.is_empty() || review.words.is_empty() {
-        return 0;
-    }
     let label_map = build_label_map(segments);
-    if label_map.is_empty() {
-        return 0;
-    }
-
-    // Collect turn ranges first so we can mutate `review.words` cleanly.
-    let turn_ranges: Vec<(usize, usize, u64, u64)> = review
-        .turns()
-        .into_iter()
-        .map(|t| {
-            (
-                t.first,
-                t.first + t.words.len() - 1,
-                t.start_ms(),
-                t.end_ms(),
-            )
-        })
+    let labelled: Vec<(&str, &SpeakerSegment)> = segments
+        .iter()
+        .filter_map(|seg| Some((label_map.get(seg.speaker.trim())?.as_str(), seg)))
         .collect();
 
     let mut updated = 0usize;
-    for (first, last, turn_start, turn_end) in turn_ranges {
-        let turn_dur = turn_end.saturating_sub(turn_start);
-        let mut by_speaker: BTreeMap<String, u64> = BTreeMap::new();
-        let mut any_seg_unsure = false;
-
-        for seg in segments {
-            let Some(mapped) = label_map.get(seg.speaker.trim()) else {
-                continue;
-            };
-            let ov = overlap_ms(turn_start, turn_end, seg.start_ms, seg.end_ms);
-            if ov > 0 {
-                *by_speaker.entry(mapped.clone()).or_insert(0) += ov;
-                if seg.unsure {
-                    any_seg_unsure = true;
-                }
-            }
-        }
-
-        let total_covered: u64 = by_speaker.values().sum();
-        if total_covered == 0 {
-            continue;
-        }
-        let Some((best_speaker, best_ms)) = by_speaker
-            .into_iter()
-            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-        else {
+    for phrase in review.words.chunk_by_mut(|a, b| a.segment == b.segment) {
+        let start = phrase.first().map_or(0, |w| w.start_ms);
+        let end = phrase.last().map_or(0, |w| w.end_ms);
+        let spans: Vec<(&str, &SpeakerSegment)> = labelled
+            .iter()
+            .filter(|(_, seg)| overlap_ms(start, end, seg.start_ms, seg.end_ms) > 0)
+            .copied()
+            .collect();
+        let heard = voices_heard(&spans, start, end);
+        let Some((phrase_voice, phrase_ms)) = dominant(&heard, "") else {
             continue;
         };
+        let voices: Vec<&str> = phrase
+            .iter()
+            .map(|word| word_voice(&spans, word, phrase_voice))
+            .collect();
+        let total: u64 = heard.values().sum();
+        let split = voices.windows(2).any(|pair| pair[0] != pair[1]);
+        let low_coverage = (total as f64) / (end.saturating_sub(start) as f64) < MIN_COVERAGE_RATIO;
+        let low_dominance = (phrase_ms as f64) / (total as f64) < MIN_DOMINANT_SHARE;
+        let unsure = split || low_coverage || low_dominance || spans.iter().any(|(_, s)| s.unsure);
 
-        let low_coverage =
-            turn_dur > 0 && (total_covered as f64) / (turn_dur as f64) < MIN_COVERAGE_RATIO;
-        let low_dominance = (best_ms as f64) / (total_covered as f64) < MIN_DOMINANT_SHARE;
-        let unsure = any_seg_unsure || low_coverage || low_dominance;
-
-        for word in &mut review.words[first..=last] {
+        for (word, voice) in phrase.iter_mut().zip(voices) {
             let is_chosen = word.speaker_source == Some(SpeakerSource::Chosen)
                 || (word.speaker.is_some() && word.speaker_source != Some(SpeakerSource::Guessed));
             if is_chosen {
                 continue;
             }
-            word.speaker = Some(best_speaker.clone());
+            word.speaker = Some(voice.to_string());
             word.speaker_source = Some(SpeakerSource::Guessed);
             word.speaker_unsure = unsure;
             updated += 1;
@@ -352,7 +372,6 @@ pub fn speaker_samples(review: &Review) -> BTreeMap<String, VoiceSample> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::Word;
 
     fn w(text: &str, start_ms: u64, end_ms: u64, segment: u32) -> Word {
         Word {
@@ -435,6 +454,108 @@ mod tests {
 
         // Guessing never locks a quote.
         assert!(!review.highlights[hl].checked);
+    }
+
+    fn span(speaker: &str, start_ms: u64, end_ms: u64) -> SpeakerSegment {
+        SpeakerSegment {
+            speaker: speaker.into(),
+            start_ms,
+            end_ms,
+            unsure: false,
+        }
+    }
+
+    fn guessed(review: &Review) -> Vec<(&str, &str, bool)> {
+        review
+            .words
+            .iter()
+            .map(|w| {
+                let speaker = w.speaker.as_deref().unwrap_or("-");
+                (w.text.as_str(), speaker, w.speaker_unsure)
+            })
+            .collect()
+    }
+
+    /// Intent: a phrase the recognizer wrote across a change of voice is split
+    /// there, so neither person's words are quoted as the other's, and both
+    /// parts say the split is a guess.
+    #[test]
+    fn a_phrase_holding_two_voices_is_split_at_the_words() {
+        let mut review = Review {
+            words: vec![
+                w("Why", 0, 500, 0),
+                w("leave?", 500, 1_000, 0),
+                w("The", 1_100, 1_600, 0),
+                w("signal", 1_600, 2_400, 0),
+                w("dropped.", 2_400, 3_000, 0),
+                w("I", 4_000, 5_000, 1),
+            ],
+            ..Review::default()
+        };
+        let spans = [span("S0", 0, 1_050), span("S1", 1_050, 5_000)];
+        assert_eq!(apply_speaker_guess(&mut review, &spans), 6);
+        assert_eq!(
+            guessed(&review),
+            vec![
+                ("Why", "Interviewer", true),
+                ("leave?", "Interviewer", true),
+                ("The", "Participant 1", true),
+                ("signal", "Participant 1", true),
+                ("dropped.", "Participant 1", true),
+                ("I", "Participant 1", false),
+            ]
+        );
+        let turns: Vec<String> = review.turns().iter().map(Turn::text).collect();
+        assert_eq!(turns, ["Why leave?", "The signal dropped. I"]);
+    }
+
+    /// Intent: a word timed with no length, or where nobody was heard, still
+    /// goes to the voice heard there or nearest to it.
+    #[test]
+    fn a_word_without_overlap_takes_the_voice_at_or_nearest_its_time() {
+        let mut review = Review {
+            words: vec![
+                w("One", 0, 1_000, 0),
+                w("um", 1_100, 1_300, 0),
+                w("two", 1_700, 1_900, 0),
+                w("three", 2_000, 3_000, 0),
+                w("The", 4_000, 4_000, 1),
+                w("end.", 4_500, 5_000, 1),
+            ],
+            ..Review::default()
+        };
+        let spans = [span("S0", 0, 1_000), span("S1", 2_000, 5_000)];
+        apply_speaker_guess(&mut review, &spans);
+        assert_eq!(
+            guessed(&review),
+            vec![
+                ("One", "Interviewer", true),
+                ("um", "Interviewer", true),
+                ("two", "Participant 1", true),
+                ("three", "Participant 1", true),
+                ("The", "Participant 1", false),
+                ("end.", "Participant 1", false),
+            ]
+        );
+    }
+
+    /// Intent: the edge of the next voice reaching into a phrase does not split
+    /// it or make it doubtful.
+    #[test]
+    fn a_sliver_of_another_voice_leaves_the_phrase_whole() {
+        let mut review = Review {
+            words: vec![w("Yes", 0, 1_000, 0), w("sir.", 1_000, 2_000, 0)],
+            ..Review::default()
+        };
+        let spans = [span("S0", 0, 1_900), span("S1", 1_900, 4_000)];
+        apply_speaker_guess(&mut review, &spans);
+        assert_eq!(
+            guessed(&review),
+            vec![
+                ("Yes", "Interviewer", false),
+                ("sir.", "Interviewer", false)
+            ]
+        );
     }
 
     #[test]
