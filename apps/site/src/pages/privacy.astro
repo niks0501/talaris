@@ -29,7 +29,8 @@ const changed = "26 December 2026";
 
     <h2>Where it is kept</h2>
     <p>In one folder on your PC, <b class="path-name">%LOCALAPPDATA%\Talaris</b>. Each interview has its own folder there, with its sound and text. Your settings and My words are kept there too. So is each interview’s Ask AI history: what left this PC, the answers that came back, and a question you prepared without internet and have not sent yet. Talaris does not delete an interview on its own.</p>
-    <p>We have not yet tested what removing the app does to this folder, and it may remove your interviews with it. Copy the interviews you want to keep before you remove Talaris.</p>
+    <p>We have not yet tested what removing the app does to this folder, and it may remove your interviews with it.</p>
+    <p>If you installed Talaris from the Microsoft Store or as a Windows package, Windows may keep this folder inside the app’s own folder instead, under <b class="path-name">%LOCALAPPDATA%\Packages</b>, and removing Talaris then deletes it with your interviews. A test package built from the source code names its folder <b class="path-name">Talaris.LocalTest</b>. <b class="app">Open interviews folder</b> opens a folder named jobs: the folder that jobs is in is your Talaris folder. Copy the interviews you want to keep before you remove Talaris.</p>
     <p>Talaris encrypts your saved interviews, your settings and your <b class="app">My words</b> on this PC. A copy of the folder, or another Windows account, cannot open them without your recovery key. Someone who uses your signed-in Windows account, or a program running in it, can still reach them, so lock your PC.</p>
     <p>Not everything is encrypted:</p>
     <ul class="bullets">
@@ -67,7 +68,7 @@ const changed = "26 December 2026";
       <li><b>See it:</b> <b class="app">Open interviews folder</b>, in <b class="app">Settings</b> under <b class="app">Storage</b> or in the tray menu, shows the files of each interview.</li>
       <li><b>Copy it:</b> in Review, under <b class="app">More</b>, <b class="app">Copy interview to a folder</b> copies its sound and text, without encryption. It leaves out your Ask AI history, which stays on this PC.</li>
       <li><b>Delete it:</b> <b class="app">Delete interview</b>, under <b class="app">More</b>, removes that interview’s sound and text from Talaris and cannot be undone. Files you saved or copied elsewhere stay until you delete them too, and <b class="app">My words</b> keeps a name until you remove it.</li>
-      <li><b>Delete everything:</b> quit Talaris, then delete the <b>Talaris</b> folder named above.</li>
+      <li><b>Delete everything:</b> choose <b class="app">Open interviews folder</b>, which opens a folder named jobs. Quit Talaris, then delete the folder that jobs is in. It is named Talaris, or Talaris.LocalTest for a test package.</li>
     </ul>
 
     <h2>The people you record</h2>

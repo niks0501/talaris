@@ -9,6 +9,7 @@ mod commands;
 mod desktop_glass;
 mod first_timing;
 mod inside;
+mod packaged;
 mod panel_place;
 mod protection;
 mod queue;
