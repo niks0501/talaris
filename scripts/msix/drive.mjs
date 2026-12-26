@@ -25,6 +25,7 @@ async function connect(target) {
     const message = JSON.parse(event.data);
     waiting.get(message.id)?.(message);
   };
+  socket.onclose = () => waiting.forEach((answer) => answer({ closed: true }));
   return {
     send: (method, params = {}) =>
       new Promise((resolve) => {
@@ -44,9 +45,15 @@ const page = await connect(open[0]);
 const expression =
   `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})` +
   `.then((value) => JSON.stringify(value ?? null))`;
-const { result } = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+const { result, closed } = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
 page.close();
-if (result.exceptionDetails) {
+// hide_panel destroys the window that was asked, so its closing is the answer.
+if (closed && command === "hide_panel") {
+  console.log("null");
+} else if (!result) {
+  throw new Error(`The window did not answer ${command}.`);
+} else if (result.exceptionDetails) {
   throw new Error(`${command} failed: ${result.exceptionDetails.exception?.value ?? result.exceptionDetails.text}`);
+} else {
+  console.log(result.result.value);
 }
-console.log(result.result.value);
