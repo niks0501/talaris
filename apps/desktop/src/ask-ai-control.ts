@@ -94,6 +94,11 @@ export function askController(host: AskHost) {
   let latest = 0;
   /** The newest command, which makes what an older one would do next unwanted. */
   let commands = 0;
+  /**
+   * The app whose sign-in is being waited for. Kept here, since looking at
+   * another interview or app must not lose how the wait ended.
+   */
+  let waiting: AskAppKind | null = null;
   // Several interviews can be waiting at once, so each keeps its own.
   /** Interviews shared with an app, which may be on before any status says so. */
   const sent = new Set<string>();
@@ -119,14 +124,14 @@ export function askController(host: AskHost) {
   function apply(status: AskStatusDto, reading: boolean): void {
     const job = ask.jobId!;
     const before = sharingHere() ? ask.status!.active : null;
-    const signing = ask.status?.sign_in;
     ask.status = status;
     if (!status.active) sent.delete(job);
     // A wait for sign-in that ends on an app now set up ended well.
-    if (signing && !status.sign_in && status.set_up.includes(signing.app)) {
-      ask.signedIn.add(signing.app);
-      if (signing.app === ask.app && ask.screen === "setup" && ready(ask.app, status)) ask.screen = "share";
+    if (waiting && !status.sign_in && status.set_up.includes(waiting)) {
+      ask.signedIn.add(waiting);
+      if (waiting === ask.app && ask.screen === "setup" && ready(ask.app, status)) ask.screen = "share";
     }
+    waiting = status.sign_in && !status.sign_in.failed ? status.sign_in.app : null;
     ask.problem = null;
     ask.error = "";
     // An answer asked for inside Talaris ends its own share, with or without words.
@@ -259,12 +264,13 @@ export function askController(host: AskHost) {
 
     /** The reader read the share or saved findings. */
     async changed(jobId: string): Promise<void> {
-      if (jobId === ask.jobId) await refresh();
+      // A sign-in announces itself under the interview it was started from.
+      if (jobId === ask.jobId || waiting) await refresh();
     },
 
     /** The window came forward or the internet came or went; a timer does not run while the PC sleeps. */
     async resumed(): Promise<void> {
-      if (sharingHere() || ask.status?.draft || ask.status?.sign_in) await refresh();
+      if (sharingHere() || ask.status?.draft || waiting) await refresh();
     },
 
     async action(action: string, el: HTMLElement): Promise<void> {
@@ -299,11 +305,13 @@ export function askController(host: AskHost) {
         } catch (e) {
           return failed(e);
         }
+        // Noted before the status is read, as it may be over by then.
+        waiting = ask.app;
         return refresh();
       }
       if (action === "ask-cancel-sign-in") {
         // A wait given up is not one that ended well.
-        if (ask.status) ask.status.sign_in = null;
+        waiting = null;
         if (await run(api.askCancelSignIn)) render();
         return;
       }

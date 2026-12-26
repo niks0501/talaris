@@ -267,8 +267,14 @@ function warning(title: string, sub: string, button = ""): string {
 function insideProblem(ask: AskState): string | null {
   const own = inside(ask.app);
   if (!own) return null;
-  if (ask.status?.sign_in?.app === ask.app && ask.status.sign_in.failed) {
-    return warning("The sign-in did not finish", "Press Sign in to try again.");
+  const failedSignIn = ask.status?.sign_in?.app === ask.app && ask.status.sign_in.failed;
+  // Only where a sign-in is offered; over an answer it would be old news.
+  if (failedSignIn && (ask.screen === "setup" || ask.screen === "share")) {
+    return warning(
+      "The sign-in did not finish",
+      "Press Sign in to try again.",
+      ask.screen === "setup" ? "" : signInControl(ask),
+    );
   }
   if (!ask.problem || ask.problem === "busy") return null;
   const name = appName(ask.app);
@@ -447,8 +453,11 @@ function insideSetup(ask: AskState, own: NonNullable<ReturnType<typeof inside>>)
   const signed = ask.signedIn.has(ask.app) && Boolean(ask.status?.set_up.includes(ask.app));
   const row = (done: boolean, title: string, sub: string) =>
     `<div class="row">${icon(done ? "circle-check" : "circle-dashed")}<span class="grow"><span class="row-title">${escapeHtml(title)}</span><span class="row-sub">${escapeHtml(sub)}</span></span></div>`;
+  // While a sign-in is waited for, using the app would skip the wait.
   const footer = found
-    ? `${signed ? "<span></span>" : signInControl(ask)}<button class="btn btn-primary" data-action="ask-use">${own.use}</button>`
+    ? signingIn(ask)
+      ? signInControl(ask)
+      : `${signed ? "<span></span>" : signInControl(ask)}<button class="btn btn-primary" data-action="ask-use">${own.use}</button>`
     : `<button class="btn btn-quiet" data-action="ask-recheck">Check again</button>
        <button class="btn btn-primary" data-action="ask-get-program">Get it from ${own.maker}</button>`;
   return `${head(`Set up ${name}`, true)}

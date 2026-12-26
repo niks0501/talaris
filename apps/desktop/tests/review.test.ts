@@ -715,5 +715,8 @@ test("an interview's row and the Ask AI button say what is waiting on it", () =>
       baseUi({ view: "detail", selectedJobId: detail.job_id, detail, aiOpen }),
     );
   assert.match(bar(false), /data-action="toggle-ai" aria-label="3 findings ready"/);
+  // What it says is longer than "Ask AI", which the bar makes room for.
+  assert.match(bar(false), /aria-label="3 findings ready"[^>]* data-mark/);
+  assert.doesNotMatch(bar(true), /data-mark/);
   assert.match(bar(true), /data-action="toggle-ai" aria-label="Ask AI"/);
 });

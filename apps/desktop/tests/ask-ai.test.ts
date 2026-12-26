@@ -887,6 +887,8 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   await asking.action("ask-sign-in", {} as HTMLElement);
   assert.deepEqual(signIns, ["chatgpt"]);
   assert.match(renderAskSheet(ask, detail), /Waiting for you to sign in[\s\S]*ask-cancel-sign-in/);
+  // Using the app would skip the wait, so only Cancel stands beside it.
+  assert.doesNotMatch(renderAskSheet(ask, detail), /ask-use/);
 
   now = status(PROGRAMS);
   await asking.changed("library");
@@ -898,6 +900,55 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   now = status({ ...PROGRAMS, sign_in: { app: "chatgpt", failed: true } });
   await asking.changed("library");
   assert.match(renderAskSheet(ask, detail), /The sign-in did not finish/);
+  // On the question screen the warning carries the way to try again.
+  ask.screen = "share";
+  assert.match(
+    renderAskSheet(ask, detail),
+    /The sign-in did not finish[\s\S]*?data-action="ask-sign-in"[\s\S]*?Exactly what leaves this PC/,
+  );
+  ask.screen = "findings";
+  assert.doesNotMatch(renderAskSheet(ask, detail), /The sign-in did not finish/);
+});
+
+test("a sign-in that ends while another interview's news is in view is still known to have worked", async () => {
+  // Intent: TALA-81, sign-in is one click and nothing else is asked of the
+  // student, whatever they look at while it goes on.
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.screen = "setup";
+  let now = status({ installed: ["chatgpt"] });
+  api.askStatus = async () => now;
+  api.askPreview = async () => share;
+  api.askSignIn = async (_job, app) => {
+    now = status({ installed: ["chatgpt"], sign_in: { app, failed: false } });
+  };
+  const asking = controller(ask, () => "[]");
+  await asking.action("ask-sign-in", {} as HTMLElement);
+
+  now = status(PROGRAMS);
+  await asking.changed("the interview it was started from");
+  assert.equal(ask.screen, "share");
+  ask.screen = "setup";
+  assert.match(renderAskSheet(ask, detail), /Signed in there/);
+});
+
+test("a sign-in given up is not taken for one that worked", async () => {
+  // Intent: TALA-81, "Signed in there" only after a sign-in that succeeded.
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.screen = "setup";
+  // Set up before and since signed out, so the app is already in the list.
+  let now = status(PROGRAMS);
+  api.askStatus = async () => now;
+  api.askSignIn = async (_job, app) => {
+    now = status({ ...PROGRAMS, sign_in: { app, failed: false } });
+  };
+  api.askCancelSignIn = async () => status(PROGRAMS);
+  const asking = controller(ask, () => "[]");
+  await asking.action("ask-sign-in", {} as HTMLElement);
+  await asking.action("ask-cancel-sign-in", {} as HTMLElement);
+  assert.equal(ask.screen, "setup");
+  assert.doesNotMatch(renderAskSheet(ask, detail), /Signed in there/);
 });
 
 test("the wait ticks each step only once the answer has come that far", () => {

@@ -15,7 +15,7 @@ use talaris_core::my_words::MyWordEntry;
 use talaris_core::transcript::Review;
 use tauri::{AppHandle, Manager, State};
 
-use crate::ask_share::{Active, Stage, Unanswered, unix_ms};
+use crate::ask_share::{Active, Stage, Unanswered, next_id, unix_ms};
 use crate::commands::{AppState, current_my_words};
 use crate::inside::{self, Company, Failed, Program, Watch};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
@@ -44,6 +44,11 @@ struct SignIn {
 
 fn sign_in_slot() -> std::sync::MutexGuard<'static, Option<SignIn>> {
     SIGN_IN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A sign-in that failed is old news once the student goes on to anything else.
+fn forget_failed_sign_in() {
+    sign_in_slot().take_if(|s| s.failed);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -394,6 +399,7 @@ fn send(
         Some(company) => Some((company, inside::find(company).ok_or("no_app")?)),
         None => None,
     };
+    forget_failed_sign_in();
     let remember = || {
         // Only where the sheet opens next, so failing to write it loses nothing.
         let _ = std::fs::write(state.app_root.join(LAST_APP), app.slug());
@@ -407,7 +413,10 @@ fn send(
             at_unix_ms: unix_ms(),
         };
         AskRecord::update(&dir, |record| record.draft = Some(draft)).map_err(|e| e.to_string())?;
+        // The saved question takes the place of whatever stood here.
+        state.asks.stop_job(&job_id);
         remember();
+        state.asks.notify(&job_id);
         return Ok(());
     }
     if program.is_some() && !state.asks.has_room(&job_id) {
@@ -424,7 +433,7 @@ fn send(
     }
 
     // Recorded before anything can leave, and kept whenever it may have.
-    let at = unix_ms();
+    let at = next_id();
     let id = out.code.clone().unwrap_or_else(|| at.to_string());
     let share = ShareRecord {
         id: id.clone(),
@@ -525,7 +534,7 @@ fn answer_inside(
         Ok(())
     };
     let writing = || {
-        hub.stage(&share.id, Stage::Writing);
+        hub.stage(job_id, &share.id, Stage::Writing);
         hub.notify(job_id);
     };
     let watch = Watch {
@@ -542,20 +551,21 @@ fn answer_inside(
         });
     let _ = std::fs::remove_dir_all(&folder);
 
-    if let Ok(findings) = &answered {
-        hub.stage(&share.id, Stage::Checking);
+    // One answer, since its time names it in what was checked.
+    let answer = answered.as_ref().ok().map(|f| answer_to(share, f.clone()));
+    if let Some(answer) = &answer {
+        hub.stage(job_id, &share.id, Stage::Checking);
         hub.notify(job_id);
         // Checked before anything says they are ready; the sheet reuses this.
         let words = current_my_words(&state);
         if let Ok(review) = Review::load_hiding(dir, &words) {
-            let answer = answer_to(share, findings.clone());
-            let _ = checked(&review, &words, &answer);
+            let _ = checked(&review, &words, answer);
         }
     }
 
-    hub.finish(&share.id, |on| {
-        let saved = AskRecord::update(dir, |record| match &answered {
-            Ok(findings) if on => record.take_answer(answer_to(share, findings.clone())),
+    hub.finish(job_id, &share.id, |on| {
+        let saved = AskRecord::update(dir, |record| match &answer {
+            Some(answer) if on => record.take_answer(answer.clone()),
             // A share whose text never left is not one to remember.
             _ => record.shares.retain(|s| s.id != share.id || s.read),
         });
@@ -603,7 +613,7 @@ pub fn ask_sign_in(
         return Err("offline".into());
     }
     let marker = state.app_root.join(set_up_marker(app));
-    let id = unix_ms();
+    let id = next_id();
     *sign_in_slot() = Some(SignIn {
         id,
         app,
@@ -625,18 +635,24 @@ pub fn ask_sign_in(
             .map_err(|_| Failed::Other)
             .and_then(|()| inside::sign_in(company, &program, &folder, &page, &cancelled));
         let _ = std::fs::remove_dir_all(&folder);
+        let mut signed = false;
         {
             let mut slot = sign_in_slot();
             if let Some(waiting) = slot.as_mut().filter(|s| s.id == id) {
                 if came.is_ok() && std::fs::write(&marker, "").is_ok() {
                     *slot = None;
-                    handle.state::<AppState>().asks.signed_in(app.name());
+                    signed = true;
                 } else {
                     waiting.failed = true;
                 }
             }
         }
-        handle.state::<AppState>().asks.notify(&job_id);
+        // Told with the slot let go, since what is told reads it.
+        let state = handle.state::<AppState>();
+        if signed {
+            state.asks.signed_in(app.name());
+        }
+        state.asks.notify(&job_id);
     });
     Ok(())
 }
@@ -656,6 +672,7 @@ pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
     if app.company().is_none() {
         return Err("That app needs no setting up".into());
     }
+    forget_failed_sign_in();
     std::fs::write(state.app_root.join(set_up_marker(app)), "").map_err(|e| e.to_string())
 }
 
@@ -690,18 +707,24 @@ pub async fn ask_keep(
     keep: bool,
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
-    AskRecord::update(&dir, |record| {
-        record.keep_on_pc = keep;
-        if keep {
-            record.draft = None;
-        }
-    })
-    .map_err(|e| e.to_string())?;
+    record_keep(&dir, keep)?;
     if keep {
         state.asks.stop_job(&job_id);
         state.asks.notify(&job_id);
     }
     status(&state, &job_id, None)
+}
+
+/// An interview kept on this PC has no question waiting to leave it.
+fn record_keep(dir: &Path, keep: bool) -> Result<(), String> {
+    AskRecord::update(dir, |record| {
+        record.keep_on_pc = keep;
+        if keep {
+            record.draft = None;
+        }
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// An answer copied back from any AI.
@@ -1009,6 +1032,105 @@ mod tests {
     use talaris_core::transcript::Word;
 
     use super::*;
+
+    /// Intent: TALA-81, a question saved while offline is sent only while it is
+    /// still what the student saw: not after the words it holds change or are
+    /// hidden, and never once the interview is kept on this PC.
+    #[test]
+    fn a_saved_question_is_sent_only_while_it_stands_as_it_was_seen() {
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new(home.path().to_path_buf());
+        let dir = home.path().join("interview");
+        std::fs::create_dir(&dir).unwrap();
+        let words: Vec<Word> = "Ana says it is quiet at home"
+            .split(' ')
+            .enumerate()
+            .map(|(at, text)| Word {
+                text: text.into(),
+                start_ms: at as u64 * 500,
+                end_ms: at as u64 * 500 + 400,
+                segment: 0,
+                speaker: Some("P01".into()),
+                p: None,
+                speaker_source: None,
+                speaker_unsure: false,
+            })
+            .collect();
+        let write = |name: &str, value: serde_json::Value| {
+            std::fs::write(dir.join(name), value.to_string()).unwrap();
+        };
+        let save_review = |words: &[Word]| {
+            let review = Review {
+                words: words.to_vec(),
+                ..Review::default()
+            };
+            write("transcript.json", serde_json::to_value(&review).unwrap());
+        };
+        save_review(&words);
+        write(
+            "raw_transcript.json",
+            json!({"schema_version": 1, "model": "ggml-small.bin", "language": "en", "words": words}),
+        );
+        write(
+            "run_manifest.json",
+            json!({"interview_id": "INT-Library-01"}),
+        );
+
+        let request: ShareRequest = serde_json::from_value(json!({
+            "question": "missed", "own_question": "", "scope": "whole", "picked": [], "hidden": [],
+        }))
+        .unwrap();
+        let seen = outgoing(&state, &dir, AiApp::Chatgpt, &request).unwrap();
+        let draft = Draft {
+            app: "chatgpt".into(),
+            request,
+            text: seen.read,
+            hiding: Hiding::now(&dir, &[]).unwrap(),
+            at_unix_ms: 1,
+        };
+        let sends = || draft_now(&state, &dir, &draft).map(|(app, out)| (app, out.read));
+        let as_saved = Ok((AiApp::Chatgpt, draft.text.clone()));
+        assert!(draft.text.contains("Ana says it is quiet at home"));
+        assert_eq!(sends(), as_saved);
+
+        // A word corrected.
+        let mut corrected = words.clone();
+        corrected[4].text = "loud".into();
+        save_review(&corrected);
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        save_review(&words);
+        assert_eq!(sends(), as_saved);
+
+        // A name hidden in My words.
+        state.settings.lock().unwrap().my_words =
+            serde_json::from_value(json!([{"text": "Ana", "hidden": true}])).unwrap();
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        state.settings.lock().unwrap().my_words.clear();
+
+        // A name the text does not hold is still newly hidden since it was seen.
+        state.settings.lock().unwrap().my_words =
+            serde_json::from_value(json!([{"text": "Bea", "hidden": true}])).unwrap();
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        state.settings.lock().unwrap().my_words.clear();
+
+        // A word hidden in a quote.
+        let mut review = Review {
+            words: words.clone(),
+            ..Review::default()
+        };
+        review.highlights.push(
+            serde_json::from_value(json!({"first": 0, "last": 7, "checked": true, "hidden": [4]}))
+                .unwrap(),
+        );
+        write("transcript.json", serde_json::to_value(&review).unwrap());
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+
+        AskRecord::update(&dir, |r| r.draft = Some(draft.clone())).unwrap();
+        record_keep(&dir, false).unwrap();
+        assert!(AskRecord::load(&dir).unwrap().draft.is_some());
+        record_keep(&dir, true).unwrap();
+        assert!(AskRecord::load(&dir).unwrap().draft.is_none());
+    }
 
     /// Intent: TALA-62, only a matching quote can be used, and the AI app is
     /// credited with the passage the student pressed and no other.

@@ -64,6 +64,15 @@ pub fn unix_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// The time, moved on until no earlier call has returned it: shares, sign-ins
+/// and their folders are named by it, and two can start in one millisecond.
+pub fn next_id() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    *last = unix_ms().max(*last + 1);
+    *last
+}
+
 #[derive(Clone)]
 pub struct Active {
     pub job_id: String,
@@ -250,15 +259,15 @@ impl ShareHub {
     /// a sheet that found it gone with no answer yet would report it as stopped.
     pub fn finish(
         &self,
+        job_id: &str,
         record_id: &str,
         settle: impl FnOnce(bool) -> Result<usize, Unanswered>,
     ) -> bool {
         let mut active = self.lock();
-        let ended = active
-            .values()
-            .find(|a| a.record_id == record_id && !a.over() && !self.hides_more(a))
-            .map(|a| a.job_id.clone())
-            .and_then(|job| active.remove(&job));
+        let on = active
+            .get(job_id)
+            .is_some_and(|a| a.record_id == record_id && !a.over() && !self.hides_more(a));
+        let ended = if on { active.remove(job_id) } else { None };
         let came = settle(ended.is_some());
         let Some(ended) = ended else {
             return false;
@@ -281,8 +290,9 @@ impl ShareHub {
         true
     }
 
-    pub fn stage(&self, record_id: &str, stage: Stage) {
-        if let Some(a) = self.lock().values_mut().find(|a| a.record_id == record_id) {
+    pub fn stage(&self, job_id: &str, record_id: &str, stage: Stage) {
+        let mut active = self.lock();
+        if let Some(a) = active.get_mut(job_id).filter(|a| a.record_id == record_id) {
             a.stage = stage;
         }
     }
@@ -294,10 +304,18 @@ impl ShareHub {
 
     /// A sign-in worked, so a question turned away for want of one no longer says so.
     pub fn signed_in(&self, app: &str) {
-        self.unanswered
+        let cleared: Vec<String> = self
+            .unanswered
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, why| why.app != app || why.why != Failed::SignedOut);
+            .extract_if(|_, why| why.app == app && why.why == Failed::SignedOut)
+            .map(|(job, _)| job)
+            .collect();
+        self.done_lock()
+            .retain(|job, mark| mark.state != MarkState::Failed || !cleared.contains(job));
+        for job in &cleared {
+            self.notify(job);
+        }
     }
 
     /// The student has looked at what came for this interview.
@@ -347,7 +365,15 @@ impl ShareHub {
 
     /// Ends the shares that are over or now hold a word since hidden.
     pub fn prune(&self) {
-        self.lock().retain(|_, a| !a.over() && !self.hides_more(a));
+        let ended: Vec<String> = self
+            .lock()
+            .extract_if(|_, a| a.over() || self.hides_more(a))
+            .map(|(job, _)| job)
+            .collect();
+        // Told with the lock let go, since what is told reads the marks.
+        for job in &ended {
+            self.notify(job);
+        }
     }
 
     fn forget(&self, job_id: &str) {
@@ -744,13 +770,13 @@ mod tests {
             hub.answer(&read.to_string()),
             r#"{"ok":false,"message":"Nothing is shared."}"#
         );
-        assert!(!hub.finish("older", |_| Ok(1)));
-        assert!(hub.finish("one", |_| Ok(1)));
-        assert!(!hub.finish("one", |_| Ok(1)));
+        assert!(!hub.finish("job", "older", |_| Ok(1)));
+        assert!(hub.finish("job", "one", |_| Ok(1)));
+        assert!(!hub.finish("job", "one", |_| Ok(1)));
 
         hub.start(on);
         hub.stop_job("job");
-        assert!(!hub.finish("one", |_| Ok(1)));
+        assert!(!hub.finish("job", "one", |_| Ok(1)));
     }
 
     /// Intent: TALA-64, answers come back to the sheet: it must never find the
@@ -761,7 +787,7 @@ mod tests {
         let hub = Arc::new(ShareHub::default());
         hub.start(active(dir.path(), Hiding::default()));
         let (seen, looked) = std::sync::mpsc::channel();
-        hub.finish("one", |_| {
+        hub.finish("job", "one", |_| {
             let hub = hub.clone();
             std::thread::spawn(move || seen.send(hub.current("job").is_none()));
             assert!(
@@ -810,6 +836,9 @@ mod tests {
         let hub = ShareHub::default();
         let locked = my_words.clone();
         hub.on_hiding(move |dir| Hiding::now(dir, &locked.lock().unwrap()).ok());
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = told.clone();
+        hub.on_change(move |job| log.lock().unwrap().push(job.to_string()));
         let start = || {
             let hiding = Hiding::now(dir.path(), &my_words.lock().unwrap()).unwrap();
             hub.start(active(dir.path(), hiding));
@@ -830,6 +859,49 @@ mod tests {
         start();
         my_words.lock().unwrap().clear();
         assert!(hub.current("job").is_some());
+
+        // Ended as the name is hidden, the interview is told at once, so no
+        // row or button goes on saying it is being asked about.
+        hub.start(active(dir.path(), Hiding::default()));
+        *my_words.lock().unwrap() =
+            serde_json::from_value(json!([{"text": "quiet", "hidden": true}])).unwrap();
+        told.lock().unwrap().clear();
+        hub.prune();
+        assert_eq!(*told.lock().unwrap(), ["job"]);
+        assert!(hub.marks().is_empty());
+    }
+
+    /// Intent: TALA-81, after one-click sign-in a question turned away for want
+    /// of one no longer says it failed, and other failures still do.
+    #[test]
+    fn a_sign_in_clears_what_it_answers() {
+        let home = tempfile::tempdir().unwrap();
+        let hub = ShareHub::default();
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = told.clone();
+        hub.on_change(move |job| log.lock().unwrap().push(job.to_string()));
+        for (job, why) in [("a", Failed::SignedOut), ("b", Failed::Offline)] {
+            hub.start(shared(&home.path().join(job), job, job, "ChatGPT"));
+            let unanswered = Unanswered {
+                app: "ChatGPT".into(),
+                why,
+            };
+            assert!(hub.finish(job, job, |_| Err(unanswered)));
+        }
+
+        hub.signed_in("ChatGPT");
+
+        assert_eq!(hub.unanswered("a"), None);
+        assert_eq!(hub.marks().into_keys().collect::<Vec<_>>(), ["b"]);
+        assert_eq!(*told.lock().unwrap(), ["a"]);
+    }
+
+    /// Intent: TALA-81, two interviews asked at once never share a name, so
+    /// neither's answer or working folder is taken for the other's.
+    #[test]
+    fn no_two_ids_are_the_same() {
+        let ids: std::collections::HashSet<u64> = (0..1000).map(|_| next_id()).collect();
+        assert_eq!(ids.len(), 1000);
     }
 
     /// A share of its own for one interview, answered by `app`.
@@ -869,13 +941,16 @@ mod tests {
         hub.start(shared(&home.path().join("e"), "e", "e", "Claude"));
         assert!(!hub.has_room("d"));
 
-        assert!(hub.finish("a", |_| Ok(3)));
+        assert!(hub.finish("a", "a", |_| Ok(3)));
         let failed = Unanswered {
             app: "ChatGPT".into(),
             why: Failed::Offline,
         };
-        assert!(hub.finish("b", |_| Err(failed.clone())));
-        hub.stage("c", Stage::Writing);
+        assert!(hub.finish("b", "b", |_| Err(failed.clone())));
+        // Another interview's share of the same name is not this one's.
+        assert!(!hub.finish("d", "c", |_| Ok(1)));
+        hub.stage("d", "c", Stage::Checking);
+        hub.stage("c", "c", Stage::Writing);
         assert_eq!(hub.current("c").unwrap().stage, Stage::Writing);
         assert!(hub.has_room("d"));
 

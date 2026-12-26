@@ -2007,6 +2007,17 @@ mark {
   }
 }
 
+/* What Ask AI says while it waits or has findings is longer than its name. */
+@container (max-width: 1066px) {
+  .is-reading:has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
 /* The count takes room of its own, so beside it the labels give way sooner. */
 @container (max-width: 1300px) {
   .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn {
@@ -2014,6 +2025,16 @@ mark {
   }
 
   .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+@container (max-width: 1316px) {
+  .is-reading:has(.rev-queue):has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has(.rev-queue):has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn span {
     display: none;
   }
 }
@@ -4611,6 +4632,10 @@ button.ask-quote:active {
 .ask-draft > .actions {
   justify-content: flex-end;
   padding: var(--space-sm) var(--space-md);
+}
+
+.ask-sheet .rev-side-footer {
+  justify-content: space-between;
 }
 
 .ask-signing {
