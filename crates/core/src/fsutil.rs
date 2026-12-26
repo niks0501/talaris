@@ -257,7 +257,8 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
         if text.ends_with(".lock")
             // A key opens only on the PC that made it; the copy is plain.
             || text == crate::vault::JOB_KEY_FILE
-            || text.starts_with(&format!(".{}", crate::vault::JOB_KEY_FILE))
+            // Half-written files of a crash, sealed or not.
+            || text.ends_with(".partial")
             || text.ends_with(".scrub")
             // The sealed recording is the one that is copied.
             || (text == crate::recording::AUDIO_FILE

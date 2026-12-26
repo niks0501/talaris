@@ -26,8 +26,8 @@ Designed for local speech recognition.
   explicit delete). Closing or hiding a window destroys its WebView2 instance so
   the tray process stays lightweight.
 
-- Records the microphone to 16 kHz mono WAV, saved to disk about once a second,
-  and repairs an unfinished recording on the next start.
+- Records the microphone to 16 kHz mono sound, saved encrypted on this PC about
+  once a second, and repairs an unfinished recording on the next start.
 - Keeps bookmarks made during an interview in `marks.json`.
 - Study cues: replay from ten seconds before a mark, list locked passages as
   Revisit or Exam hint, and copy a masked preview privately. The list stays on

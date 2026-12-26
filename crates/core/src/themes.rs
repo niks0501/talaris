@@ -551,6 +551,7 @@ pub fn import_interview_folder(
 ) -> Result<ImportOutcome> {
     preflight_local_folder(src_dir)?;
     preflight_local_folder(jobs_root)?;
+    crate::vault::check_writable(jobs_root)?;
     let manifest_path = src_dir.join(MANIFEST_FILE);
     preflight_local_folder(&manifest_path)?;
     if !src_dir.is_dir() || !manifest_path.is_file() {

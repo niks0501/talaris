@@ -46,7 +46,11 @@ pub fn lock_instance(root: &Path) -> Option<InstanceLock> {
         .map(InstanceLock)
 }
 
+/// Nothing is listed through a link, which could lead outside Talaris's folders.
 fn entries(dir: &Path) -> Vec<PathBuf> {
+    if is_link_or_reparse(dir).unwrap_or(true) {
+        return Vec::new();
+    }
     fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -215,7 +219,13 @@ fn plain_json(dir: &Path) -> Vec<PathBuf> {
                 .fold(dir.to_path_buf(), |p, part| p.join(part))
         })
         .chain(chunks)
-        .filter(|path| is_plain(path) && !is_link_or_reparse(path).unwrap_or(true))
+        .filter(|path| {
+            is_plain(path)
+                && !is_link_or_reparse(path).unwrap_or(true)
+                && !path
+                    .parent()
+                    .is_none_or(|p| is_link_or_reparse(p).unwrap_or(true))
+        })
         .collect()
 }
 

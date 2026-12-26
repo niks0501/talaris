@@ -1231,6 +1231,7 @@ pub async fn import_audio_file(
     enqueue: bool,
 ) -> Result<AppSnapshotDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    vault::check_writable(&j_root).map_err(|e| e.to_string())?;
     let final_id = storage::next_job_id();
     // Hold the per-job reservation from before rename through optional enqueue so
     // portable export cannot see a newly renamed import as idle.
@@ -1304,6 +1305,7 @@ pub async fn import_voice_notes(
         return Err("no voice notes selected".into());
     }
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
+    vault::check_writable(&j_root).map_err(|e| e.to_string())?;
     let final_id = storage::next_job_id();
     let guard = state.try_reserve_job_op(&final_id, false)?;
     let task_id = final_id.clone();
@@ -3779,6 +3781,8 @@ mod tests {
         assert!(chosen.save(root).is_err());
         assert_eq!(fs::read(&settings).unwrap(), sealed);
         assert!(create_job_dir(&jobs_root(root), None).is_err());
+        assert!(storage::delete_job(&jobs_root(root), "job-1").is_err());
+        assert!(job.join(SEALED_AUDIO_FILE).is_file());
         assert_eq!(fs::read_dir(jobs_root(root)).unwrap().count(), 1);
     }
 

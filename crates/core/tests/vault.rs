@@ -22,6 +22,7 @@ use talaris_core::recording::{
     RecordingSession, audio_path, new_audio_path, recover_job, recover_unfinished,
 };
 use talaris_core::study_cues::{self, CueKind};
+use talaris_core::themes::import_interview_folder;
 use talaris_core::transcript::{RAW_FILE, Review, Transcript, Word};
 use talaris_core::{Error, vault};
 
@@ -444,6 +445,8 @@ fn a_copy_taken_out_is_plain_and_is_sealed_again_when_copied_back() {
     let (_tmp, root) = opened();
     let samples = sound(35);
     let dir = job(&root, "INT-1", &samples);
+    // Left by a crash, and sealed for another name.
+    fs::copy(dir.join(RAW_FILE), dir.join(".transcript.json12.partial")).unwrap();
     let outside = tempfile::tempdir().unwrap();
     let copy = outside.path().join("INT-1");
 
@@ -451,6 +454,7 @@ fn a_copy_taken_out_is_plain_and_is_sealed_again_when_copied_back() {
 
     assert!(!copy.join(vault::JOB_KEY_FILE).exists());
     assert!(!copy.join("audio.enc").exists());
+    assert!(!copy.join(".transcript.json12.partial").exists());
     let mut reader = hound::WavReader::open(copy.join("audio.wav")).unwrap();
     let copied: Vec<i16> = reader.samples().map(Result::unwrap).collect();
     assert_eq!(copied, samples);
@@ -476,8 +480,28 @@ fn after_a_windows_reset_nothing_is_overwritten_until_the_recovery_key_opens_it(
     assert_eq!(code.len(), 42);
     drop(RecordingSession::create(&root.join("jobs").join("INT-2"), 16_000).unwrap());
 
+    let outside = tempfile::tempdir().unwrap();
+    write_wav(&outside.path().join("in.wav"), &samples).unwrap();
+    let theirs = outside.path().join("INT-SRC");
+    fs::create_dir_all(&theirs).unwrap();
+    Manifest::create(&theirs, "INT-SRC").unwrap();
+    let plain = root.join("jobs").join("INT-PLAIN");
+    fs::create_dir_all(&plain).unwrap();
+
     reset_windows(&root);
     assert_eq!(vault::open(&root).unwrap(), vault::Status::Locked);
+    let folders = || fs::read_dir(root.join("jobs")).unwrap().count();
+    let before = folders();
+    assert!(matches!(
+        import_interview_folder(&theirs, &root.join("jobs"), &[], &[]),
+        Err(Error::Locked)
+    ));
+    assert!(matches!(
+        import_audio(&outside.path().join("in.wav"), &plain.join("audio.wav")),
+        Err(Error::Locked)
+    ));
+    assert_eq!(folders(), before);
+    assert!(!plain.join("audio.wav").exists());
     let kept: Vec<_> = files_under(&root)
         .into_iter()
         .map(|p| (fs::read(&p).unwrap_or_default(), p))
@@ -563,6 +587,57 @@ fn a_single_interview_folder_opens_on_another_pc_with_the_recovery_key() {
         read_json::<Transcript>(&moved.join(RAW_FILE)).unwrap(),
         transcript()
     );
+}
+
+#[test]
+fn another_pcs_recovery_key_does_not_take_over_a_locked_vault() {
+    let (_tmp, root) = opened();
+    job(&root, "INT-OURS", &sound(10));
+    let (_other, other) = opened();
+    let theirs = job(&other, "INT-THEIRS", &sound(10));
+    let code = vault::create_recovery_key(&other).unwrap();
+    let pasted = root.join("jobs").join("INT-THEIRS");
+    fs::create_dir_all(&pasted).unwrap();
+    for path in files_under(&theirs) {
+        fs::copy(&path, pasted.join(path.file_name().unwrap())).unwrap();
+    }
+    reset_windows(&root);
+    vault::open(&root).unwrap();
+    let ours = fs::read(root.join(vault::VAULT_FILE)).unwrap();
+
+    assert!(vault::unlock_with_recovery(&root, &code).is_err());
+
+    assert_eq!(fs::read(root.join(vault::VAULT_FILE)).unwrap(), ours);
+}
+
+#[test]
+fn starting_up_touches_nothing_behind_a_folder_link() {
+    let (_tmp, root) = opened();
+    let dir = job(&root, "INT-1", &sound(10));
+    let outside = tempfile::tempdir().unwrap();
+    let theirs = [".draft.partial", "cues.json"].map(|name| outside.path().join(name));
+    for path in &theirs {
+        fs::write(path, b"{\"mine\":true}").unwrap();
+    }
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(dir.join("study"))
+        .arg(outside.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+
+    sweep(&root);
+    migrate(&root);
+
+    for path in &theirs {
+        assert_eq!(
+            fs::read(path).unwrap(),
+            b"{\"mine\":true}",
+            "{}",
+            path.display()
+        );
+    }
 }
 
 #[test]

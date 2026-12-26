@@ -263,6 +263,7 @@ pub fn probe_audio(src: &Path) -> Result<u64> {
 }
 
 fn new_recording(dst: &Path, fill: impl FnOnce(&mut AudioWriter) -> Result<()>) -> Result<()> {
+    vault::check_writable(dst)?;
     if dst.exists() {
         return Err(Error::Invalid(format!("{} already exists", dst.display())));
     }

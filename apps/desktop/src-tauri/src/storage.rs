@@ -594,6 +594,7 @@ pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), String> {
     if is_link_or_reparse(&dir) {
         return Err("refused to delete a linked job folder".into());
     }
+    talaris_core::vault::check_writable(&dir).map_err(|e| e.to_string())?;
     let real_root = fs::canonicalize(jobs_root).map_err(|e| e.to_string())?;
     let real_dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
     if real_dir == real_root || !real_dir.starts_with(&real_root) {

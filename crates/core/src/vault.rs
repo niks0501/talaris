@@ -663,13 +663,18 @@ pub fn create_recovery_key(root: &Path) -> Result<Zeroizing<String>> {
 }
 
 /// The vault key kept under the recovery key, found in `vault.key` or, when
-/// that file is gone, in any interview.
+/// that file is gone, in any interview. A `vault.key` that still names its vault
+/// is only ever rebuilt as that vault: taking another's would leave this one's
+/// settings without a key.
 fn recover_vault(root: &Path, secret: &[u8]) -> Option<(String, Key, Recovery)> {
-    let from_vault = read_key_file::<VaultFile>(&root.join(VAULT_FILE))
-        .ok()
-        .and_then(|f| Some((f.vault_id, f.recovery?)));
+    let own = read_key_file::<VaultFile>(&root.join(VAULT_FILE)).ok();
+    let own_id = own.as_ref().map(|f| f.vault_id.clone());
+    let from_vault = own.and_then(|f| Some((f.vault_id, f.recovery?)));
     let from_jobs = job_folders(root).into_iter().filter_map(|dir| {
         let f: JobKeyFile = read_key_file(&dir.join(JOB_KEY_FILE)).ok()?;
+        if own_id.as_ref().is_some_and(|id| *id != f.vault_id) {
+            return None;
+        }
         Some((f.vault_id, f.recovery?))
     });
     from_vault

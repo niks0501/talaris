@@ -78,7 +78,15 @@ fn create_private(path: &Path) -> std::io::Result<()> {
 
 /// Overwrites a file with zeroes and removes it. On an SSD the old blocks may
 /// still exist, so this narrows what is left rather than guaranteeing erasure.
+/// A link is removed, never written through.
 pub(crate) fn scrub_file(path: &Path) {
+    let Ok(linked) = is_link_or_reparse(path) else {
+        return;
+    };
+    if linked {
+        let _ = fs::remove_dir(path).or_else(|_| fs::remove_file(path));
+        return;
+    }
     if let Ok(mut file) = File::options().write(true).open(path)
         && let Ok(len) = file.metadata().map(|m| m.len())
         && file.seek(SeekFrom::Start(0)).is_ok()
@@ -100,12 +108,7 @@ pub(crate) fn scrub_file(path: &Path) {
 /// Scrubs every file below `path` and removes it. A link is removed, never
 /// followed.
 pub(crate) fn scrub_tree(path: &Path) {
-    let Ok(linked) = is_link_or_reparse(path) else {
-        return;
-    };
-    if linked {
-        let _ = fs::remove_dir(path).or_else(|_| fs::remove_file(path));
-    } else if path.is_dir() {
+    if !is_link_or_reparse(path).unwrap_or(true) && path.is_dir() {
         for entry in fs::read_dir(path).into_iter().flatten().flatten() {
             scrub_tree(&entry.path());
         }
