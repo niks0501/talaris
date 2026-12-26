@@ -27,7 +27,7 @@ const HELP_PRIVACY = [
   },
   {
     name: "Deleting",
-    text: "Delete interview, under More in Review, removes it. Delete copies you made yourself.",
+    text: "Delete interview, under More in Review, removes it. Delete your copies, and the name from My words.",
   },
   {
     name: "Liquid glass",
@@ -47,7 +47,7 @@ export function renderHelpPrivacy(): string {
   ).join("");
   return `<p class="section-label">Privacy</p>
     <div class="plate plate-stack">${rows}</div>
-    <div class="welcome-actions">
+    <div class="welcome-actions help-links">
       <button class="btn" data-action="open-web-page" data-page="privacy">Open Privacy page</button>
       <button class="btn" data-action="open-web-page" data-page="support">Open Support page</button>
     </div>`;

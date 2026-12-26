@@ -521,6 +521,18 @@ impl AppState {
         })
     }
 
+    /// Read from the live state, never from a snapshot: one taken before an error
+    /// was cleared or a recording changed would put the old tray back.
+    pub fn tray_status(&self) -> TrayStatus {
+        let recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        let error = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
+        tray_status(recording, error.as_deref())
+    }
+
     /// Non-blocking check used before trimming tray memory when the last window closes.
     /// Returns false if any lock is contended or background work is active.
     pub fn try_is_idle(&self) -> bool {
@@ -538,12 +550,7 @@ impl AppState {
 
     pub fn clear_error(&self, app: &AppHandle) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let recording = self
-            .recording
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some();
-        crate::show_tray_status(app, tray_status(recording, None));
+        crate::sync_tray(app);
     }
 
     pub fn snapshot(&self) -> AppSnapshotDto {
@@ -702,10 +709,7 @@ impl AppState {
 
     pub fn emit_snapshot(&self, app: &AppHandle, snap: &AppSnapshotDto) {
         let _ = app.emit("talaris://state", snap);
-        crate::show_tray_status(
-            app,
-            tray_status(snap.recording.active, snap.last_error.as_deref()),
-        );
+        crate::sync_tray(app);
     }
 
     pub fn emit_state(&self, app: &AppHandle) {
@@ -1135,7 +1139,9 @@ pub fn stop_recording(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AppSnapshotDto, String> {
-    let snap = stop_recording_inner(&state, Some(&app))?;
+    // A failed stop has still let go of the recorder, so the tray and the panel
+    // are told either way.
+    let snap = stop_recording_inner(&state, Some(&app)).inspect_err(|_| state.emit_state(&app))?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
 }

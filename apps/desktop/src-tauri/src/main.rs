@@ -42,7 +42,7 @@ struct TrayRecording {
 
 /// State is emitted from worker threads, so the tray is only touched on the
 /// main thread and the caller never waits for it.
-pub fn show_tray_status(app: &AppHandle, status: commands::TrayStatus) {
+pub fn sync_tray(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.tray_by_id(TRAY_ID) else {
@@ -51,6 +51,10 @@ pub fn show_tray_status(app: &AppHandle, status: commands::TrayStatus) {
         let Some(recording) = handle.try_state::<TrayRecording>() else {
             return;
         };
+        let Some(state) = handle.try_state::<AppState>() else {
+            return;
+        };
+        let status = state.tray_status();
         let mut shown = recording.shown.lock().unwrap_or_else(|e| e.into_inner());
         if shown.as_ref() != Some(&status) {
             let _ = tray.set_tooltip(Some(&status.tooltip));
@@ -263,9 +267,9 @@ fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String>
             && let Some(state) = app.try_state::<AppState>()
         {
             match commands::mark_moment_inner(&state) {
-                Ok(snap) => {
+                Ok(_) => {
                     state.clear_error(app);
-                    state.emit_snapshot(app, &snap);
+                    state.emit_state(app);
                 }
                 Err(err) => state.record_error(app, format!("Mark failed: {err}")),
             }
@@ -339,9 +343,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                         commands::start_recording_inner(&state, None)
                     };
                     match result {
-                        Ok(snap) => {
+                        Ok(_) => {
                             state.clear_error(app);
-                            state.emit_snapshot(app, &snap);
+                            state.emit_state(app);
                         }
                         Err(err) => state.record_error(app, err),
                     }
@@ -350,9 +354,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "mark" => {
                 if let Some(state) = app.try_state::<AppState>() {
                     match commands::mark_moment_inner(&state) {
-                        Ok(snap) => {
+                        Ok(_) => {
                             state.clear_error(app);
-                            state.emit_snapshot(app, &snap);
+                            state.emit_state(app);
                         }
                         Err(err) => state.record_error(app, format!("Mark failed: {err}")),
                     }

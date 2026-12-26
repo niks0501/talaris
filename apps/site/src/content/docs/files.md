@@ -17,7 +17,7 @@ Talaris does not encrypt these files. Anyone who uses your Windows account can o
 
 ## Delete an interview
 
-In Review, under **More**, **Delete interview** removes its recording, its text and its quotes. It cannot be undone.
+In Review, under **More**, **Delete interview** removes its recording, its text and its quotes. It cannot be undone. A name you typed in **My words** stays there until you remove it.
 
 ## Make a copy
 
