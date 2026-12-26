@@ -56,7 +56,6 @@ pub struct JobSummaryDto {
     pub ask: Option<crate::ask_share::Mark>,
 }
 
-/// Default local app data directory outside cloud-synced folders: `%LOCALAPPDATA%\Talaris`.
 pub fn default_app_root() -> PathBuf {
     crate::packaged::data_root()
 }

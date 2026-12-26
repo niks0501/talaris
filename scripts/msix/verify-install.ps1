@@ -209,10 +209,11 @@ try {
 } catch {
   # A hosted runner may have no desktop to open a window on.
 }
-# "not observed" is no proof either way: only the request above was seen.
+# "not observed" leaves opening the folder unproven, a gap and never a pass: the
+# request above shows only what Explorer was asked for.
 $results.explorerWindow = if ($shown) { $shown } else { "not observed" }
 if ($shown -and $shown -ne $jobs) { throw "Explorer opened $shown instead of $jobs." }
-if (-not $shown) { Write-Host "::warning::No Explorer window could be read on this machine." }
+if (-not $shown) { Write-Host "::warning::Open interviews folder is not proved: no Explorer window could be read on this machine." }
 Save-Results
 
 Note "Notification"

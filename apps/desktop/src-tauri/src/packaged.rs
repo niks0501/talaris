@@ -6,8 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// Where the interviews are kept: `TALARIS_DATA_DIR`, or `Talaris` under
-/// `%LOCALAPPDATA%`.
 pub fn data_root() -> PathBuf {
     let set = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     root_for(
