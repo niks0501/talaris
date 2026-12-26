@@ -12,7 +12,7 @@ use talaris_core::audio::{samples_to_ms, wav_len};
 use talaris_core::engine::{Control, Mode, Stop, WhisperCli, whisper_language};
 use talaris_core::marks::{DEFAULT_UNCLEAR_THRESHOLD, load_marks};
 use talaris_core::models::LARGE_V3_TURBO_Q5_0;
-use talaris_core::recording::AUDIO_FILE;
+use talaris_core::recording::audio_path;
 use talaris_core::second_listen::{
     ListenProof, SecondListenState, hold, listen_next, load_second_listen, next_pending_window,
     save_second_listen,
@@ -243,7 +243,7 @@ fn step(
             }
         };
         if !listen.moments_planned {
-            let audio = wav_len(&dir.join(AUDIO_FILE)).map(samples_to_ms);
+            let audio = wav_len(&audio_path(&dir)).map(samples_to_ms);
             let (Ok(review), Ok(duration_ms)) = (Review::load(&dir), audio) else {
                 return Step::Idle;
             };

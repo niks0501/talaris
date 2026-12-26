@@ -17,15 +17,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::audio::{
-    VOICE_NOTES_FILE, load_voice_notes, ms_to_samples, read_samples, samples_to_ms, wav_len,
+    VOICE_NOTES_FILE, is_sealed_audio, load_voice_notes, ms_to_samples, read_samples,
+    samples_to_ms, wav_len,
 };
 use crate::error::{Error, IoContext, Result};
 use crate::export::{clock, redact_words};
-use crate::fsutil::{is_link_or_reparse, read_json, sha256_file, write_json};
+use crate::fsutil::{is_link_or_reparse, read_json, sha256_plain, write_json};
 use crate::manifest::Manifest;
 use crate::marks::load_marks;
 use crate::my_words::MyWordEntry;
-use crate::recording::AUDIO_FILE;
+use crate::recording::audio_path;
 use crate::second_listen::{
     SecondListenDecision, SecondListenOutcome, SecondListenWindow, load_second_listen,
 };
@@ -165,9 +166,17 @@ fn save(job_dir: &Path, file: &CuesFile) -> Result<()> {
 }
 
 fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
-    let meta = fs::metadata(job_dir.join(AUDIO_FILE)).ok()?;
+    let path = audio_path(job_dir);
+    let meta = fs::metadata(&path).ok()?;
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some((meta.len(), modified.as_nanos()))
+    // A sealed recording counts as long as its WAV file, so sealing one leaves
+    // every cue current.
+    let len = if is_sealed_audio(&path) {
+        44 + wav_len(&path).ok()? * 2
+    } else {
+        meta.len()
+    };
+    Some((len, modified.as_nanos()))
 }
 
 /// Feeds the samples of `start_ms..end_ms` into `hash`: another recording can
@@ -175,7 +184,7 @@ fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
 /// so it never passes for the sound that was played.
 fn add_sound(hash: &mut Sha256, job_dir: &Path, start_ms: u64, end_ms: u64) -> Result<()> {
     let samples = read_samples(
-        &job_dir.join(AUDIO_FILE),
+        &audio_path(job_dir),
         ms_to_samples(start_ms),
         ms_to_samples(end_ms),
     )?;
@@ -222,7 +231,7 @@ impl Source {
             .map(|w| w.against(&review))
             .collect();
         Ok(Self {
-            raw_hash: sha256_file(&job_dir.join(RAW_FILE))?,
+            raw_hash: sha256_plain(&job_dir.join(RAW_FILE))?,
             manifest: Manifest::load(job_dir)?,
             review,
             undecided,
@@ -335,7 +344,7 @@ pub fn listening(job_dir: &Path, review: &Review, first: usize, last: usize) -> 
     let end_ms = words.iter().map(|w| w.end_ms).max().unwrap_or_default();
     listened(
         job_dir,
-        &sha256_file(&job_dir.join(RAW_FILE))?,
+        &sha256_plain(&job_dir.join(RAW_FILE))?,
         review,
         &Manifest::load(job_dir)?,
         start_ms,
@@ -430,7 +439,7 @@ fn others(job_dir: &Path, cues: Vec<Cue>, highlight: &str) -> Result<Vec<Cue>> {
         return Ok(cues);
     }
     let review = Review::load(job_dir)?;
-    let raw_hash = sha256_file(&job_dir.join(RAW_FILE))?;
+    let raw_hash = sha256_plain(&job_dir.join(RAW_FILE))?;
     // Links that no longer resolve are forgotten at the next write, not on read,
     // so taking a quote back and undoing it keeps its cue.
     Ok(cues
@@ -447,7 +456,7 @@ fn others(job_dir: &Path, cues: Vec<Cue>, highlight: &str) -> Result<Vec<Cue>> {
 /// have been played to its end as it reads and sounds now.
 pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
     let total = samples_to_ms(
-        wav_len(&job_dir.join(AUDIO_FILE))
+        wav_len(&audio_path(job_dir))
             .map_err(|_| Error::Invalid("the sound file is missing".into()))?,
     );
     let source = Source::load(job_dir)?;
@@ -518,7 +527,7 @@ pub fn restore(job_dir: &Path, cue: Cue) -> Result<()> {
 /// One replay window per mark, kept inside the sound and inside the voice note
 /// that was playing at the tap. Without a sound file there is nothing to replay.
 pub fn mark_contexts(job_dir: &Path) -> Result<Vec<MarkContext>> {
-    let audio = job_dir.join(AUDIO_FILE);
+    let audio = audio_path(job_dir);
     if !audio.is_file() {
         return Ok(Vec::new());
     }

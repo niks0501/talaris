@@ -3,12 +3,12 @@
 use std::fs;
 use std::path::Path;
 
-use crate::audio::{ms_to_samples, read_samples, samples_to_ms, wav_len, write_wav};
+use crate::audio::{audio_sha256, ms_to_samples, read_samples, samples_to_ms, wav_bytes, wav_len};
 use crate::engine::{Control, Segment, Stop, TranscriptionEngine};
 use crate::error::{Error, IoContext, Result};
-use crate::fsutil::{FileLock, read_json, sha256_file_unless, write_json};
+use crate::fsutil::{FileLock, read_json, write_json};
 use crate::manifest::{Manifest, Transcription, plan_chunks};
-use crate::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
+use crate::recording::{RecordingState, RecordingStatus, STATE_FILE, audio_path};
 use crate::transcript::{RAW_FILE, Transcript, merge_chunks};
 
 const CHUNK_DIR: &str = "chunks";
@@ -21,7 +21,7 @@ pub enum Outcome {
 }
 
 /// Transcribes, or resumes transcribing, the job. `progress` receives the number
-/// of finished chunks and the total. The job needs a manifest and `audio.wav`.
+/// of finished chunks and the total. The job needs a manifest and a recording.
 pub fn transcribe_job(
     job_dir: &Path,
     engine: &dyn TranscriptionEngine,
@@ -38,10 +38,10 @@ pub fn transcribe_job(
             "the recording is not finished; recover it first".into(),
         ));
     }
-    let audio = job_dir.join(AUDIO_FILE);
+    let audio = audio_path(job_dir);
     let total = wav_len(&audio)?;
     let stop_asked = || control.stop_requested().is_some();
-    let Some(audio_sha256) = sha256_file_unless(&audio, &stop_asked)? else {
+    let Some(audio_sha256) = audio_sha256(&audio, &stop_asked)? else {
         return stopped(job_dir, control.stop_requested().unwrap_or(Stop::Pause));
     };
     let manifest = Manifest::load(job_dir)?;
@@ -84,17 +84,13 @@ pub fn transcribe_job(
             progress(index + 1, count);
             continue;
         }
-        let wav = chunk_dir.join("chunk.wav");
         // The last chunk takes the samples a whole number of milliseconds would cut off.
         let end = if index + 1 == count {
             total
         } else {
             ms_to_samples(chunk.end_ms)
         };
-        write_wav(
-            &wav,
-            &read_samples(&audio, ms_to_samples(chunk.start_ms), end)?,
-        )?;
+        let wav = wav_bytes(&read_samples(&audio, ms_to_samples(chunk.start_ms), end)?)?;
         let Some(segments) = engine.transcribe(&wav, control)? else {
             let stop = control.stop_requested().unwrap_or(Stop::Pause);
             return stopped(job_dir, stop);
@@ -124,8 +120,8 @@ fn result_name(index: usize) -> String {
     format!("chunk-{index:04}.json")
 }
 
-/// Removes the copy of the audio, the recognizer's files and the results of the
-/// `chunks` planned. Anything else in the folder is left there.
+/// Removes the results of the `chunks` planned, and the copy of the audio and
+/// recognizer files an earlier version left. Anything else is left there.
 fn clear_scratch(chunk_dir: &Path, chunks: usize) -> Result<()> {
     let working = ["chunk.wav", "whisper.json", "whisper.log"].map(String::from);
     for name in working.into_iter().chain((0..chunks).map(result_name)) {
@@ -144,13 +140,7 @@ fn stopped(job_dir: &Path, stop: Stop) -> Result<Outcome> {
     // Nothing in that folder is ours until a transcription has been recorded.
     let recorded = Manifest::load(job_dir)?.transcription;
     match stop {
-        Stop::Pause => {
-            let wav = chunk_dir.join("chunk.wav");
-            if recorded.is_some() && wav.exists() {
-                fs::remove_file(&wav).at(&wav)?;
-            }
-            Ok(Outcome::Paused)
-        }
+        Stop::Pause => Ok(Outcome::Paused),
         Stop::Cancel => {
             if let Some(transcription) = recorded {
                 clear_scratch(&chunk_dir, transcription.chunks.len())?;

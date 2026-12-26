@@ -7,7 +7,8 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use talaris_core::ask::AskRecord;
 use talaris_core::audio::{
-    VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
+    VoiceNoteSender, export_wav, import_audio, join_voice_notes, probe_audio, samples_to_ms,
+    save_voice_notes, wav_len,
 };
 use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::checking::{QueueKind, is_covered, passage_extra_ms};
@@ -19,13 +20,14 @@ use talaris_core::marks::{
     DEFAULT_UNCLEAR_THRESHOLD, KeyMomentSource, Mark, ResumeTarget, append_mark, is_inaudible_word,
     key_moments, load_marks, resume_point,
 };
+use talaris_core::migrate::{self, InstanceLock};
 use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::my_words::MyWordEntry;
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
     AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult, RecordingState,
-    RecordingStatus, STATE_FILE, list_input_devices as core_list_input_devices, recover_job,
-    test_input_device,
+    RecordingStatus, SEALED_AUDIO_FILE, STATE_FILE, audio_path,
+    list_input_devices as core_list_input_devices, new_audio_path, recover_job, test_input_device,
 };
 use talaris_core::second_listen::SecondListenWindowStatus;
 use talaris_core::speaker::{
@@ -42,6 +44,7 @@ use talaris_core::themes::{
     move_quote, rename_theme, suggest_labels as core_suggest_labels,
 };
 use talaris_core::transcript::{Highlight, RAW_FILE, Review};
+use talaris_core::{scratch, vault};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::clipboard::{self, CopyResultDto};
@@ -375,73 +378,112 @@ pub struct AppState {
     pub quitting: std::sync::atomic::AtomicBool,
     /// What an AI app may read while a share is on.
     pub asks: Arc<crate::ask_share::ShareHub>,
+    /// Held for as long as this copy of Talaris owns the app folder.
+    _instance: Option<InstanceLock>,
+}
+
+/// Repairs every recording that never finished and lists what happened.
+fn recover_recordings(safe_root: &Path) -> Vec<RecoveryItemDto> {
+    let mut recovery_items = Vec::new();
+    let Ok(entries) = fs::read_dir(safe_root) else {
+        return recovery_items;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let dir = entry.path();
+        let job_id = entry.file_name().to_string_lossy().to_string();
+        // Filter symlinks/reparse points BEFORE calling recover_job so
+        // external files can never be repaired through a junction.
+        if job_id.starts_with('.')
+            || storage::is_link_or_reparse(&dir)
+            || !dir.is_dir()
+            || resolve_job_dir(safe_root, &job_id).is_err()
+            || [STATE_FILE, AUDIO_FILE, SEALED_AUDIO_FILE]
+                .iter()
+                .any(|name| storage::is_link_or_reparse(&dir.join(name)))
+        {
+            continue;
+        }
+        let (duration_ms, error) = match recover_job(&dir) {
+            Ok(None) => continue,
+            Ok(Some(ms)) => (Some(ms), None),
+            Err(_) => (None, Some("recording could not be recovered".into())),
+        };
+        let interview_id = Manifest::load(&dir)
+            .map(|m| m.interview_id)
+            .unwrap_or_else(|_| job_id.clone());
+        recovery_items.push(RecoveryItemDto {
+            job_id,
+            interview_id,
+            duration_ms,
+            error,
+        });
+    }
+    recovery_items
+}
+
+/// What opening the saved interviews found.
+#[derive(Default)]
+struct Startup {
+    error: Option<String>,
+    recovery: Vec<RecoveryItemDto>,
+    instance: Option<InstanceLock>,
+}
+
+/// Opens the vault, repairs interrupted recordings, then seals what is still
+/// plain. A locked vault changes nothing.
+fn open_interviews(app_root: &Path) -> Startup {
+    let mut startup = Startup::default();
+    if let Err(err) = storage::preflight_no_network(app_root) {
+        startup.error = Some(err);
+        return startup;
+    }
+    scratch::set_root(app_root.join("tmp"));
+    match vault::open(app_root) {
+        Ok(vault::Status::Ready) => {}
+        Ok(vault::Status::Locked) => {
+            startup.error = Some(talaris_core::Error::Locked.to_string());
+            return startup;
+        }
+        Err(err) => {
+            startup.error = Some(err.to_string());
+            return startup;
+        }
+    }
+    // A second copy of Talaris must not sweep what the first is using.
+    startup.instance = migrate::lock_instance(app_root);
+    if startup.instance.is_some() {
+        migrate::sweep(app_root);
+    }
+    match ensure_safe_jobs_root(app_root) {
+        Ok(safe_root) => startup.recovery = recover_recordings(&safe_root),
+        Err(err) => {
+            startup.error = Some(err);
+            return startup;
+        }
+    }
+    if startup.instance.is_some() {
+        let report = migrate::migrate(app_root);
+        if !report.errors.is_empty() {
+            startup.error = Some(format!(
+                "Talaris could not encrypt {} saved item(s). They are left as they were.",
+                report.errors.len()
+            ));
+        }
+    }
+    startup
 }
 
 impl AppState {
     pub fn new(app_root: PathBuf) -> Self {
-        let mut startup_error = storage::preflight_no_network(&app_root).err();
-        let settings = if startup_error.is_none() {
-            Settings::load(&app_root)
-        } else {
-            Settings::default()
-        };
+        let startup = open_interviews(&app_root);
+        let settings = Settings::load(&app_root);
         let initial_mode = settings.mode;
-        let mut recovery_items = Vec::new();
-        if startup_error.is_none() {
-            match ensure_safe_jobs_root(&app_root) {
-                Ok(safe_root) => {
-                    if let Ok(entries) = fs::read_dir(&safe_root) {
-                        for entry in entries.filter_map(Result::ok) {
-                            let dir = entry.path();
-                            let job_id = entry.file_name().to_string_lossy().to_string();
-                            // Filter symlinks/reparse points BEFORE calling recover_job so
-                            // external files can never be repaired through a junction.
-                            if job_id.starts_with('.')
-                                || storage::is_link_or_reparse(&dir)
-                                || !dir.is_dir()
-                                || resolve_job_dir(&safe_root, &job_id).is_err()
-                                || storage::is_link_or_reparse(&dir.join(STATE_FILE))
-                                || storage::is_link_or_reparse(&dir.join(AUDIO_FILE))
-                            {
-                                continue;
-                            }
-                            let Ok(maybe_ms) = recover_job(&dir) else {
-                                let interview_id = Manifest::load(&dir)
-                                    .map(|m| m.interview_id)
-                                    .unwrap_or_else(|_| job_id.clone());
-                                recovery_items.push(RecoveryItemDto {
-                                    job_id,
-                                    interview_id,
-                                    duration_ms: None,
-                                    error: Some("recording could not be recovered".into()),
-                                });
-                                continue;
-                            };
-                            if let Some(ms) = maybe_ms {
-                                let interview_id = Manifest::load(&dir)
-                                    .map(|m| m.interview_id)
-                                    .unwrap_or_else(|_| job_id.clone());
-                                recovery_items.push(RecoveryItemDto {
-                                    job_id,
-                                    interview_id,
-                                    duration_ms: Some(ms),
-                                    error: None,
-                                });
-                            }
-                        }
-                    }
-                }
-                Err(err) => {
-                    startup_error = Some(err);
-                }
-            }
-        }
         Self {
             app_root,
             settings: Mutex::new(settings),
             recording: Mutex::new(None),
             saved_banner: Mutex::new(None),
-            recovery: Mutex::new(recovery_items),
+            recovery: Mutex::new(startup.recovery),
             queue: TranscriptionQueue::new(initial_mode),
             active_exports: Arc::new(Mutex::new(HashSet::new())),
             playback: Mutex::new(None),
@@ -449,7 +491,8 @@ impl AppState {
             heard_at: Mutex::new(None),
             removed: Mutex::new(None),
             desktop_glass: Mutex::new(None),
-            last_error: Mutex::new(startup_error),
+            last_error: Mutex::new(startup.error),
+            _instance: startup.instance,
             bundled_check: Mutex::new(None),
             listening_notice: Mutex::new(None),
             timing_in_progress: std::sync::atomic::AtomicBool::new(false),
@@ -892,11 +935,29 @@ pub fn spawn_speaker_guess(app: AppHandle, job_id: String) {
             let Ok(dir) = resolve_job_dir(&j_root, &job_id) else {
                 return;
             };
-            let wav = dir.join(AUDIO_FILE);
-            if !wav.is_file() {
+            let audio = audio_path(&dir);
+            if !audio.is_file() {
                 return;
             }
-            let Ok(segments) = diarizer.diarize(&wav) else {
+            // The labeller takes only a path, so a sealed recording is opened
+            // into a private folder that is scrubbed when it is done.
+            let mut plain = None;
+            let wav = if audio.ends_with(SEALED_AUDIO_FILE) {
+                let Ok(scratch) = scratch::Scratch::new() else {
+                    return;
+                };
+                let wav = scratch.path().join(AUDIO_FILE);
+                if export_wav(&audio, &wav).is_err() {
+                    return;
+                }
+                plain = Some(scratch);
+                wav
+            } else {
+                audio
+            };
+            let segments = diarizer.diarize(&wav);
+            drop(plain);
+            let Ok(segments) = segments else {
                 return;
             };
             let Ok(mut review) = Review::load(&dir) else {
@@ -1181,7 +1242,7 @@ pub async fn import_audio_file(
         let result = (|| -> Result<(), String> {
             let neutral = storage::neutral_interview_id_for(&task_id);
             Manifest::create(&stage_dir, &neutral).map_err(|e| e.to_string())?;
-            import_audio(&src, &stage_dir.join(AUDIO_FILE)).map_err(|e| e.to_string())?;
+            import_audio(&src, &new_audio_path(&stage_dir)).map_err(|e| e.to_string())?;
             fs::rename(&stage_dir, &final_dir).map_err(|e| e.to_string())?;
             Ok(())
         })();
@@ -1253,21 +1314,16 @@ pub async fn import_voice_notes(
             let mut failures: Vec<VoiceNoteFailureDto> = Vec::new();
 
             // Check each note individually first so one bad note never blocks the others.
-            for (idx, item) in notes.into_iter().enumerate() {
+            for item in notes {
                 let src = PathBuf::from(&item.path);
                 let file_name = src
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or(&item.path)
                     .to_string();
-                let probe_wav = stage_dir.join(format!(".probe-{idx}.wav"));
-                match import_audio(&src, &probe_wav) {
-                    Ok(_) => {
-                        let _ = fs::remove_file(&probe_wav);
-                        valid.push((src, item.sender));
-                    }
+                match probe_audio(&src) {
+                    Ok(_) => valid.push((src, item.sender)),
                     Err(err) => {
-                        let _ = fs::remove_file(&probe_wav);
                         failures.push(VoiceNoteFailureDto {
                             file_name,
                             reason: err.to_string(),
@@ -1284,7 +1340,7 @@ pub async fn import_voice_notes(
             let result = (|| -> Result<usize, String> {
                 let neutral = storage::neutral_interview_id_for(&task_id);
                 Manifest::create(&stage_dir, &neutral).map_err(|e| e.to_string())?;
-                let entries = join_voice_notes(&valid, &stage_dir.join(AUDIO_FILE))
+                let entries = join_voice_notes(&valid, &new_audio_path(&stage_dir))
                     .map_err(|e| e.to_string())?;
                 save_voice_notes(&stage_dir, &entries).map_err(|e| e.to_string())?;
                 let count = entries.len();
@@ -1347,7 +1403,7 @@ pub fn enqueue_transcription(
     {
         return Err("the recording is still active; stop or recover it first".into());
     }
-    if !dir.join(AUDIO_FILE).is_file() {
+    if !audio_path(&dir).is_file() {
         return Err("this job has no audio file to transcribe".into());
     }
     state.queue.enqueue(
@@ -1494,7 +1550,7 @@ fn build_job_detail_with_words(
 ) -> Result<JobDetailDto, String> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let audio_path = dir.join(AUDIO_FILE);
+    let audio_path = audio_path(&dir);
     let has_audio = audio_path.is_file();
     let duration_ms = has_audio
         .then(|| wav_len(&audio_path).ok().map(samples_to_ms))
@@ -1809,7 +1865,7 @@ fn listen_to_quote(state: &AppState, dir: &Path, review: &Review, first: usize, 
         settings.second_listen_enabled
             && settings.listening_choice != crate::settings::ListeningChoice::Accurate
     };
-    let Ok(duration_ms) = wav_len(&dir.join(AUDIO_FILE)).map(samples_to_ms) else {
+    let Ok(duration_ms) = wav_len(&audio_path(dir)).map(samples_to_ms) else {
         return;
     };
     let _held = hold(&state.second_listen.file);
@@ -1943,7 +1999,7 @@ pub fn play_word_match(
     end_ms: u64,
 ) -> Result<(), String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let span = end_ms.saturating_sub(start_ms);
     let pad = 2_000u64.saturating_sub(span) / 2;
@@ -2033,7 +2089,7 @@ pub fn move_words(
 /// A new lock or check says the words match the sound, so the file there now
 /// must still hold them, however long ago they were heard.
 fn require_sound(review: &Review, job_dir: &Path, first: usize, last: usize) -> Result<(), String> {
-    let total = wav_len(&job_dir.join(AUDIO_FILE))
+    let total = wav_len(&audio_path(job_dir))
         .map_err(|_| "The sound for this passage is missing.".to_string())?;
     review
         .passage_window(first, last, samples_to_ms(total))
@@ -2467,7 +2523,7 @@ fn load_all_jobs_with_data(
         let Ok(review) = Review::load_hiding(&dir, my_words) else {
             continue;
         };
-        let has_audio = dir.join(AUDIO_FILE).is_file();
+        let has_audio = audio_path(&dir).is_file();
         out.push((job_id, dir, has_audio, InterviewData { manifest, review }));
     }
     out
@@ -2839,7 +2895,7 @@ pub fn play_range(
     end_ms: u64,
 ) -> Result<(), String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let clamped_end = end_ms.min(total_ms);
     let clamped_start = start_ms.min(clamped_end);
@@ -2871,7 +2927,7 @@ pub fn play_passage(
 ) -> Result<u64, String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let window = review
         .passage_window(first, last, total_ms)
@@ -3048,7 +3104,12 @@ pub async fn replace_job_audio(
     let src = PathBuf::from(src_path);
     let dir_clone = dir.clone();
     let new_duration_ms = tauri::async_runtime::spawn_blocking(move || {
-        import_audio(&src, &dir_clone.join(AUDIO_FILE)).map_err(|e| e.to_string())
+        // Importing never overwrites, whichever form the recording takes.
+        let existing = audio_path(&dir_clone);
+        if existing.exists() {
+            return Err(format!("{} already exists", existing.display()));
+        }
+        import_audio(&src, &new_audio_path(&dir_clone)).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("failed to replace audio: {e}"))??;
@@ -3124,7 +3185,7 @@ pub fn play_voice_sample(
     let sample = samples
         .get(&speaker)
         .ok_or_else(|| "no sample available for that voice".to_string())?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let clamped_end = sample.end_ms.min(total_ms);
     let clamped_start = sample.start_ms.min(clamped_end);
@@ -3140,7 +3201,7 @@ pub fn play_voice_sample(
 #[tauri::command]
 pub fn play_from(state: State<'_, AppState>, job_id: String, start_ms: u64) -> Result<(), String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let window = playback::full_window(start_ms, total_ms);
     let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
@@ -3151,7 +3212,7 @@ pub fn play_from(state: State<'_, AppState>, job_id: String, start_ms: u64) -> R
 #[tauri::command]
 pub fn replay_mark(state: State<'_, AppState>, job_id: String, mark_ms: u64) -> Result<(), String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let window = playback::mark_window(mark_ms, total_ms);
     let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
@@ -3166,7 +3227,7 @@ pub fn replay_boundary(
     turn: usize,
 ) -> Result<(), String> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let wav = dir.join(AUDIO_FILE);
+    let wav = audio_path(&dir);
     let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
     let at = Review::load(&dir)
         .map_err(|e| e.to_string())?
@@ -3519,7 +3580,7 @@ pub async fn export_defense_proof_pack(
         let mut interviews = Vec::with_capacity(loaded.len());
         for (_job_id, dir, has_audio, data) in loaded {
             if has_audio {
-                audio_paths.insert(data.manifest.interview_id.clone(), dir.join(AUDIO_FILE));
+                audio_paths.insert(data.manifest.interview_id.clone(), audio_path(&dir));
             }
             interviews.push(data);
         }
@@ -3671,6 +3732,49 @@ mod tests {
             .expect("site settings name the site address");
         assert_eq!(web_page_url(WebPage::Privacy), format!("{site}/privacy/"));
         assert_eq!(web_page_url(WebPage::Support), format!("{site}/support/"));
+    }
+
+    /// Intent, from the approved encryption plan: starting Talaris seals what an
+    /// earlier version saved, keeping the student's settings; after a Windows
+    /// reset it says why and changes nothing.
+    #[test]
+    fn starting_seals_saved_data_and_changes_nothing_when_it_cannot_open_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let settings = root.join("settings.json");
+        let chosen = Settings {
+            notes_folder: "D:\\Thesis notes".into(),
+            ..Settings::default()
+        };
+        chosen.save(root).unwrap();
+        let job = root.join("jobs").join("job-1");
+        fs::create_dir_all(&job).unwrap();
+        Manifest::create(&job, "INT-1").unwrap();
+        write_wav(&job.join(AUDIO_FILE), &vec![0; 16_000]).unwrap();
+        assert!(fs::read(&settings).unwrap().starts_with(b"{"));
+
+        let state = AppState::new(root.to_path_buf());
+
+        assert_eq!(*state.last_error.lock().unwrap(), None);
+        assert_eq!(*state.settings.lock().unwrap(), chosen);
+        assert!(!job.join(AUDIO_FILE).exists());
+        assert!(job.join(SEALED_AUDIO_FILE).is_file());
+        assert!(!fs::read(&settings).unwrap().starts_with(b"{"));
+        drop(state);
+
+        // What a reset leaves: a vault key the sign-in cannot open.
+        fs::write(root.join(vault::VAULT_FILE), b"{}").unwrap();
+        let sealed = fs::read(&settings).unwrap();
+        let state = AppState::new(root.to_path_buf());
+
+        assert_eq!(
+            *state.last_error.lock().unwrap(),
+            Some(talaris_core::Error::Locked.to_string())
+        );
+        assert!(chosen.save(root).is_err());
+        assert_eq!(fs::read(&settings).unwrap(), sealed);
+        assert!(create_job_dir(&jobs_root(root), None).is_err());
+        assert_eq!(fs::read_dir(jobs_root(root)).unwrap().count(), 1);
     }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.

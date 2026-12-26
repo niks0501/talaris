@@ -605,6 +605,9 @@ pub fn import_interview_folder(
         return Ok(outcome);
     }
     fs::rename(&staged_job, &dest_dir).at(&dest_dir)?;
+    // A folder left plain here is sealed at the next start, which says why if it
+    // still cannot be.
+    let _ = crate::migrate::migrate_job(&dest_dir);
     Ok(ImportOutcome::Imported {
         dest_dir,
         interview_id: staged_manifest.interview_id,

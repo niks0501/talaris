@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
+use crate::audio::{WAV_SPEC, is_sealed_audio, read_samples, wav_len};
 use crate::error::{Error, IoContext, Result};
 use crate::export::{checked_passage, clock};
 use crate::fsutil::{publish, temp_sibling, write_atomic};
@@ -559,11 +560,15 @@ pub fn write_quote_clip(
     end_ms: u64,
     hidden_spans_ms: &[(u64, u64)],
 ) -> Result<u64> {
-    let mut reader = hound::WavReader::open(src_wav).at(src_wav)?;
-    let spec = reader.spec();
+    let sealed = is_sealed_audio(src_wav);
+    let (spec, total_samples) = if sealed {
+        (WAV_SPEC, wav_len(src_wav)?)
+    } else {
+        let reader = hound::WavReader::open(src_wav).at(src_wav)?;
+        (reader.spec(), u64::from(reader.len()))
+    };
     let channels = u64::from(spec.channels.max(1));
     let rate = u64::from(spec.sample_rate.max(1));
-    let total_samples = u64::from(reader.len());
     let total_frames = total_samples / channels;
 
     let clip_start_ms = start_ms.saturating_sub(CLIP_PAD_MS);
@@ -576,11 +581,16 @@ pub fn write_quote_clip(
     {
         let mut writer =
             hound::WavWriter::new(temp.as_file().try_clone().at(dest_wav)?, spec).at(dest_wav)?;
-        reader
-            .seek((start_frame * channels).min(u32::MAX as u64) as u32)
-            .at(src_wav)?;
-
-        let mut samples = reader.samples::<i16>();
+        let mut samples: Box<dyn Iterator<Item = hound::Result<i16>>> = if sealed {
+            let end = start_frame + frame_count;
+            Box::new(read_samples(src_wav, start_frame, end)?.into_iter().map(Ok))
+        } else {
+            let mut reader = hound::WavReader::open(src_wav).at(src_wav)?;
+            reader
+                .seek((start_frame * channels).min(u32::MAX as u64) as u32)
+                .at(src_wav)?;
+            Box::new(reader.into_samples::<i16>())
+        };
         for rel_frame in 0..frame_count {
             let abs_frame = start_frame + rel_frame;
             let frame_ms = abs_frame.saturating_mul(1000) / rate;

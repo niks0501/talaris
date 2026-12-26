@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use talaris_core::engine::Mode;
 use talaris_core::export::ExportFormat;
-use talaris_core::fsutil::{read_json, write_json};
+use talaris_core::fsutil::{read_json, read_plain, write_json};
 use talaris_core::my_words::{MyWordEntry, WordMatchMode, normalize_my_words};
 
 pub const SETTINGS_FILE: &str = "settings.json";
@@ -150,7 +150,13 @@ impl Settings {
         self.validate()?;
         preflight_no_network(app_root)?;
         std::fs::create_dir_all(app_root).map_err(|e| format!("{}: {e}", app_root.display()))?;
-        write_json(&Self::path(app_root), self).map_err(|e| e.to_string())
+        let path = Self::path(app_root);
+        // Settings that cannot be opened hold words that must not be replaced
+        // by the defaults loaded in their place.
+        if path.exists() {
+            read_plain(&path).map_err(|e| e.to_string())?;
+        }
+        write_json(&path, self).map_err(|e| e.to_string())
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -209,6 +215,24 @@ mod tests {
         settings.mark_shortcut = DEFAULT_MARK_SHORTCUT.to_string();
         settings.language = "   ".to_string();
         assert!(settings.validate().is_err());
+    }
+
+    /// Intent, from the approved encryption plan: settings that cannot be
+    /// decrypted are never replaced by the defaults.
+    #[test]
+    fn damaged_settings_are_not_overwritten_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        talaris_core::vault::open(dir.path()).unwrap();
+        Settings::default().save(dir.path()).unwrap();
+        let path = Settings::path(dir.path());
+        let mut bytes = std::fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+
+        let loaded = Settings::load(dir.path());
+
+        assert!(loaded.save(dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 
     /// Intent: older settings.json files without mic_setup_done or tips_seen open with defaults.

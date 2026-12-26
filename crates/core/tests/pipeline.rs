@@ -55,7 +55,7 @@ impl TranscriptionEngine for FakeEngine {
 
     fn transcribe(
         &self,
-        _: &Path,
+        _: &[u8],
         control: &Control,
     ) -> talaris_core::Result<Option<Vec<Segment>>> {
         *self.calls.borrow_mut() += 1;

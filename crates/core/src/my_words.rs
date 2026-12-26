@@ -766,7 +766,6 @@ mod tests {
         use crate::engine::{Control, Mode, Segment, TimedWord, TranscriptionEngine};
         use crate::job::{Outcome, transcribe_job};
         use crate::manifest::Manifest;
-        use std::path::Path;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         struct FakeEngine {
@@ -786,7 +785,7 @@ mod tests {
             }
             fn transcribe(
                 &self,
-                _wav: &Path,
+                _wav: &[u8],
                 control: &Control,
             ) -> crate::error::Result<Option<Vec<Segment>>> {
                 let n = self.calls.fetch_add(1, Ordering::SeqCst);

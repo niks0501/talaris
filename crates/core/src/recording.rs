@@ -2,7 +2,7 @@
 //! in the `recording` state is repaired on the next start.
 
 use std::fs::{self, File};
-use std::io::{BufWriter, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,16 +13,37 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 use serde::{Deserialize, Serialize};
 
-use crate::audio::{Resampler16k, WAV_SPEC, downmix, samples_to_ms, to_i16};
+use crate::audio::{AudioWriter, Resampler16k, WAV_SPEC, downmix, samples_to_ms, to_i16};
 use crate::error::{Error, IoContext, Result};
 use crate::fsutil::{FileLock, read_json, unix_ms, write_json};
+use crate::{framed, vault};
 
 pub const AUDIO_FILE: &str = "audio.wav";
+pub const SEALED_AUDIO_FILE: &str = "audio.enc";
 pub const STATE_FILE: &str = "recording.state.json";
 pub const MIC_TEST_DURATION_MS: u64 = 4_000;
 pub const MIC_TEST_VOICE_THRESHOLD: f32 = 0.03;
-const LOCK_FILE: &str = "recording.lock";
+pub(crate) const RECORDING_LOCK: &str = "recording.lock";
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+
+/// The job's recording: the sealed one once there is one.
+pub fn audio_path(job_dir: &Path) -> PathBuf {
+    let sealed = job_dir.join(SEALED_AUDIO_FILE);
+    if sealed.exists() {
+        sealed
+    } else {
+        job_dir.join(AUDIO_FILE)
+    }
+}
+
+/// Where a job without a recording yet gets one: sealed when the folder has a key.
+pub fn new_audio_path(job_dir: &Path) -> PathBuf {
+    job_dir.join(if job_dir.join(vault::JOB_KEY_FILE).exists() {
+        SEALED_AUDIO_FILE
+    } else {
+        AUDIO_FILE
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputDeviceInfo {
@@ -191,8 +212,7 @@ pub struct RecordingState {
 /// One recording being written. Feed it mono audio at the rate given to `create`.
 pub struct RecordingSession {
     dir: PathBuf,
-    writer: hound::WavWriter<BufWriter<File>>,
-    disk: File,
+    writer: AudioWriter,
     resampler: Resampler16k,
     scratch: Vec<f32>,
     samples: Arc<AtomicU64>,
@@ -206,23 +226,27 @@ impl RecordingSession {
     pub fn create(dir: &Path, input_rate: u32) -> Result<Self> {
         fs::create_dir_all(dir).at(dir)?;
         let resampler = Resampler16k::new(input_rate)?;
-        let lock = FileLock::try_acquire(&dir.join(LOCK_FILE))?
+        vault::protect_job(dir)?;
+        let lock = FileLock::try_acquire(&dir.join(RECORDING_LOCK))?
             .ok_or_else(|| Error::Invalid("this folder is already being recorded".into()))?;
-        let path = dir.join(AUDIO_FILE);
+        if audio_path(dir).exists() {
+            return Err(Error::Invalid(format!(
+                "{} already holds audio",
+                dir.display()
+            )));
+        }
+        let path = new_audio_path(dir);
         let file = File::create_new(&path).at(&path)?;
-        let disk = file.try_clone().at(&path)?;
         let state = RecordingState {
             status: RecordingStatus::Recording,
             started_unix_ms: unix_ms(),
             duration_ms: 0,
         };
         write_json(&dir.join(STATE_FILE), &state)?;
-        let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(&path)?;
-        writer.flush().at(&path)?;
+        let writer = AudioWriter::create(file, &path, true)?;
         Ok(Self {
             dir: dir.to_path_buf(),
             writer,
-            disk,
             resampler,
             scratch: Vec::new(),
             samples: Arc::new(AtomicU64::new(0)),
@@ -247,19 +271,15 @@ impl RecordingSession {
     }
 
     fn write_scratch(&mut self) -> Result<()> {
-        let path = self.dir.join(AUDIO_FILE);
-        for &sample in &self.scratch {
-            self.writer.write_sample(to_i16(sample)).at(&path)?;
-        }
+        let samples: Vec<i16> = self.scratch.iter().map(|&s| to_i16(s)).collect();
+        self.writer.push(&samples)?;
         self.samples
             .fetch_add(self.scratch.len() as u64, Ordering::Relaxed);
         Ok(())
     }
 
     fn flush(&mut self) -> Result<()> {
-        let path = self.dir.join(AUDIO_FILE);
-        self.writer.flush().at(&path)?;
-        self.disk.sync_data().at(&path)?;
+        self.writer.flush()?;
         self.last_flush = Instant::now();
         Ok(())
     }
@@ -268,9 +288,7 @@ impl RecordingSession {
         self.scratch.clear();
         self.resampler.finish(&mut self.scratch)?;
         self.write_scratch()?;
-        let path = self.dir.join(AUDIO_FILE);
-        self.writer.finalize().at(&path)?;
-        self.disk.sync_data().at(&path)?;
+        self.writer.finish()?;
         self.state.status = RecordingStatus::Finished;
         self.state.duration_ms = samples_to_ms(self.samples.load(Ordering::Relaxed));
         write_json(&self.dir.join(STATE_FILE), &self.state)?;
@@ -474,7 +492,8 @@ pub fn recover_job(dir: &Path) -> Result<Option<u64>> {
     if !state_path.exists() {
         return Ok(None);
     }
-    let Some(_lock) = FileLock::try_acquire(&dir.join(LOCK_FILE))? else {
+    vault::check_writable(dir)?;
+    let Some(_lock) = FileLock::try_acquire(&dir.join(RECORDING_LOCK))? else {
         return Ok(None);
     };
     // Read under the lock: a recording may have finished a moment ago.
@@ -482,7 +501,12 @@ pub fn recover_job(dir: &Path) -> Result<Option<u64>> {
     if state.status != RecordingStatus::Recording {
         return Ok(None);
     }
-    let samples = repair_wav_header(&dir.join(AUDIO_FILE))?;
+    let audio = audio_path(dir);
+    let samples = if audio.ends_with(SEALED_AUDIO_FILE) {
+        framed::recover(&audio)?
+    } else {
+        repair_wav_header(&audio)?
+    };
     state.status = RecordingStatus::Recovered;
     state.duration_ms = samples_to_ms(samples);
     write_json(&state_path, &state)?;

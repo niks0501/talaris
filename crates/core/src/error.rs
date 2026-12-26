@@ -20,6 +20,10 @@ pub enum Error {
     Engine(String),
     #[error("{0}")]
     Invalid(String),
+    #[error(
+        "Your saved interviews are locked on this PC. Talaris changes nothing until they are unlocked."
+    )]
+    Locked,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
