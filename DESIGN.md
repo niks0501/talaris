@@ -326,7 +326,10 @@ Space separates things before lines do. Gaps between glass pieces are 10, paddin
 - The sheet is as tall as its page and grows or shrinks from the bottom. The dock never moves.
 - Talaris's own page heading is never cut: one too long for its line wraps onto a second. A name the person gave, such as an interview's, stays on one line and ends in an ellipsis.
 - The dock has Record, Interviews and Settings, and a separate round button that opens Review.
-- While recording, everything collapses into one island: time, level, Mark, Stop.
+- While recording, everything collapses into one island: time, level, Mark, Stop. In a narrow window, or past an hour on the clock, the island gives up its own padding before anything in it gets smaller, and wraps only when the clock, Mark and Stop still do not fit.
+- Words Talaris wrote itself in a row are never cut: a shortcut's button moves under its name, and a long value, such as a device or folder name, ends in an ellipsis.
+- A menu opens on the side of its button with more room, stays inside the window and scrolls when it is longer than that room. A long device name in it wraps. Closing the menu returns focus to its button.
+- A large Windows text size zooms the panel. A row's button then moves under its words, and the Review button gets smaller so the dock stays inside the window.
 - Empty desktop between the pieces stays clickable.
 
 **Review.** 1100 × 740, minimum 760 × 520. An interview is a page: a 600px reading column with quotes in the margin. There is no sidebar and no details pane.

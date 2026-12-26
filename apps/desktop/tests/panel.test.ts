@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../src/api.ts";
-import { clampCornerRadius } from "../src/panel-geometry.ts";
+import { clampCornerRadius, placeMenu } from "../src/panel-geometry.ts";
 import {
   type PanelUiState,
   classifyMicTest,
@@ -133,7 +133,6 @@ function makeUi(overrides: Partial<PanelUiState> = {}): PanelUiState {
     micTestMessage: null,
     dropping: false,
     menu: null,
-    menuStyle: "",
     toast: null,
     problemMessage: null,
     savedDismissed: false,
@@ -668,4 +667,43 @@ test("the recovery key reminder waits for other notices and for the task in hand
   assert.doesNotMatch(renderPanelHtml(owed, makeUi({ tab: "set", sub: ["storage", "recovery-key"] })), reminder);
   const recording = { ...owed, recording: { ...owed.recording, active: true, job_id: "job-1" } };
   assert.doesNotMatch(renderPanelHtml(recording, makeUi()), reminder);
+});
+
+// Intent: the tray panel's menus stay inside the window (DESIGN.md, Layout, Panel).
+// Buttons and menu sizes are readings taken from the panel in WebView2.
+const exportMenu = { width: 220, height: 242 };
+const insideWindow = (place: ReturnType<typeof placeMenu>, menu: typeof exportMenu, view: typeof exportMenu) => {
+  const height = Math.min(menu.height, place.maxHeight);
+  const width = Math.min(menu.width, view.width - 16);
+  assert.ok(place.top >= 8 && place.top + height <= view.height - 8, `top ${place.top}, height ${height}`);
+  assert.ok(place.left >= 8 && place.left + width <= view.width - 8, `left ${place.left}, width ${width}`);
+};
+
+test("a panel menu keeps its place above a low button at the panel's own size", () => {
+  const place = placeMenu({ top: 552, bottom: 604, right: 344 }, exportMenu, { width: 372, height: 620 });
+  assert.deepEqual({ left: place.left, top: place.top, opensUp: place.opensUp }, { left: 124, top: 302, opensUp: true });
+});
+
+test("a panel menu takes the side with more room and scrolls rather than leave a short window", () => {
+  const view = { width: 320, height: 420 };
+  const place = placeMenu({ top: 150, bottom: 202, right: 292 }, exportMenu, view);
+  assert.equal(place.opensUp, false);
+  assert.equal(place.maxHeight, 202);
+  insideWindow(place, exportMenu, view);
+});
+
+test("a panel menu covers its button when neither side can show it", () => {
+  const view = { width: 320, height: 420 };
+  const devices = { width: 306, height: 252 };
+  const place = placeMenu({ top: 196, bottom: 248, right: 292 }, devices, view);
+  insideWindow(place, devices, view);
+  const short = placeMenu({ top: 100, bottom: 152, right: 292 }, devices, { width: 320, height: 220 });
+  insideWindow(short, devices, { width: 320, height: 220 });
+  assert.ok(short.maxHeight >= 132, `only ${short.maxHeight} to choose from`);
+});
+
+test("a panel menu wider than the room left of its button moves right to stay in the window", () => {
+  const view = { width: 372, height: 620 };
+  const devices = { width: 356, height: 186 };
+  insideWindow(placeMenu({ top: 214, bottom: 266, right: 344 }, devices, view), devices, view);
 });

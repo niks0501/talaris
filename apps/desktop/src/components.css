@@ -329,11 +329,19 @@ textarea {
 
 .island {
   display: flex;
+  /* The last resort, after the padding has run out. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-sm);
   min-height: 80px;
   padding: 12px 12px 12px 26px;
   border-radius: var(--radius-full);
+}
+
+/* The clock's column is never narrower than the clock, whose length changes while recording. */
+.island > .grow {
+  flex: 1 0 auto;
 }
 
 .island .timer {
@@ -394,6 +402,35 @@ textarea {
 .mark {
   height: 56px;
   padding: 0 20px;
+}
+
+/* In the island, Mark's side padding is two spacers that shrink before the row wraps.
+   Its grow factor outweighs the clock column's, so free space restores them first. */
+.island .mark {
+  flex: 1000 0 min-content;
+  /* The fixed width is for a WebView without calc-size(). */
+  max-width: 99px;
+  max-width: calc-size(min-content, size + 28px);
+  gap: 0;
+  padding: 0 6px;
+}
+
+.island .mark::before,
+.island .mark::after {
+  content: "";
+  flex: 1 1 0;
+  max-width: 14px;
+}
+
+.island .mark .icon {
+  margin-right: var(--space-sm);
+}
+
+@media (max-width: 360px) {
+  .island {
+    gap: var(--space-xs);
+    padding-left: var(--space-md);
+  }
 }
 
 /* ---------- Dock and segmented controls ---------- */
@@ -1547,10 +1584,101 @@ mark {
 }
 
 .row-chevron {
+  display: grid;
+  place-items: center;
   width: 16px;
   height: 16px;
   color: var(--text-secondary);
   flex: none;
+}
+
+.row-chevron > .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* A plain label is Talaris's own and stays whole; the value beside it gives way. */
+.row > .grow:not(:has(*)):has(+ .row-value) {
+  flex: 1 0 auto;
+}
+
+.row > .row-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A row's own button moves under its words when the longest of them no longer fits beside it. */
+.panel-shell .row:not(.shortcut-row, :has(.is-name)):has(> .btn) {
+  flex-wrap: wrap;
+}
+
+.panel-shell .row:not(.shortcut-row, :has(.is-name)):has(> .btn) > .grow {
+  flex: 1 1 min-content;
+  min-width: min-content;
+}
+
+.panel-shell .row:has(> .btn) > .btn {
+  margin-left: auto;
+}
+
+.panel-shell .split > .btn:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+}
+
+/* A large Windows text size zooms the page, which leaves the panel this narrow. */
+@media (max-width: 300px) {
+  .panel-shell .dock {
+    gap: var(--space-xs);
+  }
+
+  .panel-shell .dock .dock-review {
+    width: 48px;
+    height: 48px;
+    align-self: center;
+  }
+
+  .panel-shell .tabs {
+    min-width: 0;
+  }
+
+  /* By label length, so the longest one is not cut. */
+  .panel-shell .tab {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  .panel-shell .sheet-inner .btn:not(.btn-sm) {
+    height: auto;
+    min-height: 40px;
+    white-space: normal;
+  }
+}
+
+.shortcut-row {
+  flex-wrap: wrap;
+}
+
+.shortcut-row > .grow {
+  flex: 1 0 auto;
+}
+
+/* In the panel only a name the person gave is cut to one line. */
+.panel-shell .row-title:not(.is-name) {
+  white-space: normal;
+}
+
+/* An error sentence takes the row's width without widening the label beside the button. */
+.shortcut-row .row-error {
+  width: 0;
+  min-width: 100%;
+}
+
+.shortcut-row > .btn {
+  margin-left: auto;
 }
 
 .row-title {
@@ -1656,6 +1784,29 @@ mark {
   position: absolute;
   z-index: 30;
   border-radius: var(--radius-menu);
+}
+
+.panel-menu:not(.rev-menu) {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - var(--space-md));
+}
+
+/* The list scrolls, not the menu, so the glass rim stays put. */
+.panel-menu:not(.rev-menu) .panel-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Unlike the sheet, a short menu has to show that there is more below. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-secondary) transparent;
+}
+
+.panel-menu:not(.rev-menu) button {
+  padding-block: var(--space-xs);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .panel-menu button small {

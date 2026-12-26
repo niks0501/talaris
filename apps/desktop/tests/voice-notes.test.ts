@@ -78,7 +78,6 @@ function makeUi(overrides: Partial<PanelUiState> = {}): PanelUiState {
     micTestMessage: null,
     dropping: false,
     menu: null,
-    menuStyle: "",
     toast: null,
     problemMessage: null,
     savedDismissed: false,

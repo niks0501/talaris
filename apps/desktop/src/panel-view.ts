@@ -75,7 +75,6 @@ export interface PanelUiState {
   stoppedPart?: StoppedPartState | null;
   dropping: boolean;
   menu: PanelMenuKind;
-  menuStyle: string;
   toast: PanelToast | null;
   problemMessage: string | null;
   savedDismissed: boolean;
@@ -394,7 +393,7 @@ function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
     return `<div class="row">
       <span class="danger-icon">${icon("triangle-alert")}</span>
       <div class="grow">
-        <span class="row-title">${escapeHtml(title)}</span>
+        <span class="row-title is-name">${escapeHtml(title)}</span>
         <span class="row-sub">${escapeHtml(statusLine)}</span>
       </div>
       <button class="btn btn-sm btn-primary" data-action="queue-resume">Go on</button>
@@ -404,7 +403,7 @@ function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
   return `<div class="row">
     ${progressRingSvg(pct)}
     <div class="grow">
-      <span class="row-title">${escapeHtml(title)}</span>
+      <span class="row-title is-name">${escapeHtml(title)}</span>
       <span class="row-sub mono">${escapeHtml(statusLine)}</span>
     </div>
     <button class="round round-sm" data-action="${isPaused ? "queue-resume" : "queue-pause"}" aria-label="${isPaused ? "Resume transcription" : "Pause transcription"}" title="${isPaused ? "Resume transcription" : "Pause transcription"}">${icon(isPaused ? "play" : "pause")}</button>
@@ -680,7 +679,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
         (job) => `<button class="row" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
           ${voiceRibbonSvg(job.job_id, 12, "ribbon row-ribbon")}
           <div class="grow">
-            <span class="row-title">${escapeHtml(jobDisplayName(job))}</span>
+            <span class="row-title is-name">${escapeHtml(jobDisplayName(job))}</span>
             <span class="row-sub">${escapeHtml(jobStatusText(job, snapshot))}</span>
             ${markRow(job.ask, "row-sub")}
           </div>
@@ -834,14 +833,14 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
     </div>
     <p class="section-label">Shortcuts</p>
     <div class="plate plate-stack">
-      <div class="row">
+      <div class="row shortcut-row">
         <div class="grow">
           <span class="row-title">Show or hide Talaris</span>
           ${wakeError}
         </div>
         <button class="btn btn-sm" data-action="capture-shortcut" data-which="wake">${escapeHtml(ui.capturingShortcut === "wake" ? "Press keys" : s.wake_shortcut)}</button>
       </div>
-      <div class="row">
+      <div class="row shortcut-row">
         <div class="grow">
           <span class="row-title">Mark a moment</span>
           ${markError}
@@ -1228,7 +1227,7 @@ function renderMenu(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       .join("");
   }
 
-  return `<div class="glass thick menu panel-menu" role="menu" data-glass-piece="menu-${ui.menu}" data-glass-kind="menu" style="${ui.menuStyle}">${body}</div>`;
+  return `<div class="glass thick menu panel-menu" role="menu" data-glass-piece="menu-${ui.menu}" data-glass-kind="menu"><div class="panel-menu-list">${body}</div></div>`;
 }
 
 function renderRecordingIsland(snapshot: AppSnapshotDto): string {
