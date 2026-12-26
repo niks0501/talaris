@@ -117,9 +117,31 @@ pub fn reopen_panel_window(app: &AppHandle) -> Result<(), String> {
     show_panel_window(app)
 }
 
+/// Keeps wry's defaults (including autoplay for quote playback) and turns off
+/// WebView2's update, config and proxy lookups. WebView2's browser process can
+/// still contact Microsoft outside Chromium's NetworkService.
+#[cfg(windows)]
+const WEBVIEW2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-networking --disable-component-update --no-proxy-server --disable-sync --no-pings --disable-domain-reliability --disable-client-side-phishing-detection";
+
+#[cfg(windows)]
+fn apply_webview_args<'a, R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder.additional_browser_args(WEBVIEW2_BROWSER_ARGS)
+}
+
+#[cfg(not(windows))]
+fn apply_webview_args<'a, R: tauri::Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder
+}
+
 #[cfg(windows)]
 fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
-    let builder = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
+    let builder = apply_webview_args(
+        WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into())),
+    )
         .title("Talaris")
         .inner_size(372.0, 620.0)
         .min_inner_size(372.0, 140.0)
@@ -153,7 +175,9 @@ fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
 fn build_frosted_or_solid_panel(app: &AppHandle) -> Result<(), String> {
     // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
     // title bar is hidden. DWM frosts no window that lacks those frame styles.
-    let builder = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into()))
+    let builder = apply_webview_args(
+        WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into())),
+    )
         .title("Talaris")
         .inner_size(372.0, 620.0)
         .min_inner_size(372.0, 140.0)
@@ -237,7 +261,11 @@ pub fn show_review_window(
         Some(id) => format!("review.html?job={id}"),
         None => "review.html".to_string(),
     };
-    WebviewWindowBuilder::new(app, REVIEW_LABEL, WebviewUrl::App(url.into()))
+    apply_webview_args(WebviewWindowBuilder::new(
+        app,
+        REVIEW_LABEL,
+        WebviewUrl::App(url.into()),
+    ))
         .title("Talaris Review")
         .inner_size(1100.0, 740.0)
         .min_inner_size(760.0, 520.0)

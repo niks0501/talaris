@@ -46,7 +46,10 @@ Designed for local speech recognition.
   and Sign in starts the company's own sign-in. Any other AI works by copy and
   paste. A question asked without internet is kept and sent only when you press
   Send now. Talaris checks every quote that comes back, keeps each answer beside
-  its interview, and opens no network connection of its own.
+  its interview, and opens no network connection of its own. On Windows,
+  Microsoft's WebView2 runtime may still contact Microsoft while a window is
+  open and you are online; Talaris turns off its update, configuration and
+  proxy lookups.
 
 The offline installer brings the speech files with it: `whisper-cli.exe` and two
 models, one for Fast and one for More accurate. A build you make yourself has

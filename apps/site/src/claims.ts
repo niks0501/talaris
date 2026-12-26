@@ -11,7 +11,7 @@ export interface Claim {
 }
 
 export const claims: Claim[] = [
-  { text: "Works with no internet after the download", state: "checked", docs: "files", evidence: "tauri.conf.json sets connect-src 'none'; neither Cargo.toml has a web client" },
+  { text: "Works with no internet after the download", state: "checked", docs: "files", evidence: "tauri.conf.json sets connect-src 'none'; neither Cargo.toml has a web client; WebView2 browser process may still contact Microsoft when online" },
   { text: "Hears Filipino, English and Taglish", state: "checked", docs: "listening", evidence: "whisper_language in crates/core/src/engine.rs" },
   { text: "Keeps a recording when the PC turns off", state: "checked", docs: "record", evidence: "recover_unfinished in crates/core/src/recording.rs and its tests" },
   { text: "Asks you to hear a quote before you lock it", state: "checked", docs: "check", evidence: "soundsRight in apps/desktop/src/review.ts" },
