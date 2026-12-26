@@ -1,6 +1,6 @@
-//! Short-lived plain files for programs that only take a path. Each use gets its
+//! Short-lived folders for programs that write plain files. Each use gets its
 //! own folder, scrubbed when it is dropped; what a crash leaves is swept at the
-//! next start.
+//! next start. Recorded sound never goes here.
 
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom, Write};
@@ -153,24 +153,6 @@ impl Scratch {
 
     pub fn path(&self) -> &Path {
         &self.dir
-    }
-
-    /// Writes a file Windows is told not to flush to disk if it can avoid it.
-    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
-        let path = self.dir.join(name);
-        let mut options = File::options();
-        options.write(true).create_new(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
-            options.attributes(FILE_ATTRIBUTE_TEMPORARY);
-        }
-        options
-            .open(&path)
-            .and_then(|mut file| file.write_all(bytes))
-            .at(&path)?;
-        Ok(path)
     }
 }
 

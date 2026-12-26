@@ -56,7 +56,9 @@ models, one for Fast and one for More accurate, and the program and models that
 guess who is speaking. A build you make yourself has none of them until you run
 `scripts/prepare-bundled-speech.ps1`, which downloads and verifies them. Without
 it you can add your own engine and models in Settings, and speakers are not
-guessed. There is no public download yet.
+guessed. An engine you add has to read the sound from its input, as
+`whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
+There is no public download yet.
 
 How to do each task in the app is written in the
 [docs pages](apps/site/src/content/docs), which the website shows with search.

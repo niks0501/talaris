@@ -241,7 +241,6 @@ mod sidecar {
     use std::fs;
     use std::io::{Read, Write};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -270,8 +269,6 @@ mod sidecar {
         language: String,
         prompt: Option<String>,
         processors: usize,
-        /// Set once this recognizer is found to need a file.
-        files_only: AtomicBool,
     }
 
     impl WhisperCli {
@@ -292,7 +289,6 @@ mod sidecar {
                 language: crate::engine::whisper_language(language).to_string(),
                 prompt: None,
                 processors: thread::available_parallelism().map_or(2, |n| n.get()),
-                files_only: AtomicBool::new(false),
             })
         }
 
@@ -329,14 +325,6 @@ mod sidecar {
         }
     }
 
-    /// Where the recognizer gets the sound from.
-    #[derive(Clone, Copy)]
-    enum Input<'a> {
-        Pipe(&'a [u8]),
-        /// `chunk.wav` in the scratch folder.
-        File,
-    }
-
     /// One finished `whisper-cli` process.
     struct Ran {
         segments: Vec<Segment>,
@@ -371,8 +359,9 @@ mod sidecar {
             }))
         }
 
-        /// Hands the recognizer the sound through a pipe, or through a file
-        /// when it cannot read a pipe.
+        /// One recognizer process, given the sound on its input only: a file
+        /// of it would stay behind, unencrypted, after a force-close. One that
+        /// cannot read its input is refused.
         fn recognize(
             &self,
             chunk_wav: &[u8],
@@ -380,41 +369,11 @@ mod sidecar {
             timings: bool,
             limit: Option<Duration>,
         ) -> Result<Option<Ran>> {
+            // The private folder the process starts in and writes its
+            // transcript to.
             let scratch = Scratch::new()?;
-            if !self.files_only.load(Ordering::Relaxed) {
-                let started = Instant::now();
-                match self.run(&scratch, Input::Pipe(chunk_wav), control, timings, limit) {
-                    Ok(done) => return Ok(done),
-                    // An older recognizer cannot read the sound from a pipe.
-                    // One that ran out of time would only do so again.
-                    Err(Error::Engine(_))
-                        if limit.is_none_or(|limit| started.elapsed() <= limit) => {}
-                    Err(other) => return Err(other),
-                }
-            }
-            scratch.write("chunk.wav", chunk_wav)?;
-            let done = self.run(&scratch, Input::File, control, timings, limit)?;
-            if done.is_some() {
-                self.files_only.store(true, Ordering::Relaxed);
-            }
-            Ok(done)
-        }
-
-        /// One recognizer process in the private folder `scratch`, which also
-        /// receives its transcript and is scrubbed by the caller.
-        fn run(
-            &self,
-            scratch: &Scratch,
-            input: Input<'_>,
-            control: &Control,
-            timings: bool,
-            limit: Option<Duration>,
-        ) -> Result<Option<Ran>> {
             let dir = scratch.path();
             let json = dir.join("whisper.json");
-            if json.exists() {
-                fs::remove_file(&json).at(&json)?;
-            }
             let mode = control.mode();
             let priority = match mode {
                 Mode::Quiet => BELOW_NORMAL_PRIORITY_CLASS,
@@ -422,15 +381,11 @@ mod sidecar {
             };
             let model = path_from(&std::path::absolute(dir).at(dir)?, &self.model);
             let thread_count = threads(mode, self.processors).to_string();
-            let source: &OsStr = match input {
-                Input::Pipe(_) => "-".as_ref(),
-                Input::File => "chunk.wav".as_ref(),
-            };
             let mut arguments: Vec<&OsStr> = vec![
                 "-m".as_ref(),
                 model.as_os_str(),
                 "-f".as_ref(),
-                source,
+                "-".as_ref(),
                 "-l".as_ref(),
                 self.language.as_ref(),
                 "-t".as_ref(),
@@ -449,19 +404,14 @@ mod sidecar {
                 arguments.push("--carry-initial-prompt".as_ref());
             }
             let (mut errors, errors_end) = std::io::pipe().at(&self.exe)?;
-            let (input_end, feed) = match input {
-                Input::Pipe(sound) => {
-                    let (reader, writer) = std::io::pipe().at(&self.exe)?;
-                    (Some(reader), Some((writer, Zeroizing::new(sound.to_vec()))))
-                }
-                Input::File => (None, None),
-            };
+            let (input_end, mut writer) = std::io::pipe().at(&self.exe)?;
+            let sound = Zeroizing::new(chunk_wav.to_vec());
             let started = Instant::now();
             let process = Process::spawn(
                 &self.exe,
                 &arguments,
                 dir,
-                input_end.as_ref(),
+                Some(&input_end),
                 None,
                 &errors_end,
                 priority,
@@ -471,11 +421,9 @@ mod sidecar {
             drop((input_end, errors_end));
             // Neither thread is joined: a process started elsewhere at the same
             // moment can inherit a pipe end and hold it open.
-            if let Some((mut writer, sound)) = feed {
-                thread::spawn(move || {
-                    let _ = writer.write_all(&sound);
-                });
-            }
+            thread::spawn(move || {
+                let _ = writer.write_all(&sound);
+            });
             let tail = Arc::new(Mutex::new(Vec::new()));
             let keep = if timings { TIMINGS_TAIL } else { ERROR_TAIL };
             let (closed, wait_closed) = mpsc::channel::<()>();
