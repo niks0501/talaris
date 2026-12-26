@@ -2552,6 +2552,11 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "open-web-page") {
+    await api.openWebPage(el.dataset.page as "privacy" | "support").catch((e) => showError(String(e)));
+    return;
+  }
+
   if (action === "open-folder") {
     ui.menu = null;
     await api.openJobFolder().catch((e) => showError(String(e)));

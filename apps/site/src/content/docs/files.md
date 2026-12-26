@@ -13,6 +13,8 @@ lead: "Your interviews are ordinary files in one folder, and they are yours."
 
 Choose **Open interviews folder** from the tray menu to see them.
 
+Talaris does not encrypt these files. Anyone who uses your Windows account can open them, so lock your PC and turn on device encryption in Windows.
+
 ## Delete an interview
 
 In Review, under **More**, **Delete interview** removes its recording, its text and its quotes. It cannot be undone.

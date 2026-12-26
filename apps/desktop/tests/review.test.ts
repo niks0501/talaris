@@ -415,6 +415,9 @@ test("Practice interview shows practice notice, no export controls, and Help she
   assert.match(helpHtml, /Where things are/);
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
+  // The user's ask: Help links to the live Privacy and Support pages.
+  assert.match(helpHtml, /data-action="open-web-page" data-page="privacy"/);
+  assert.match(helpHtml, /data-action="open-web-page" data-page="support"/);
 });
 
 test("api.restoreHighlight invokes Tauri with the full quote metadata payload", async () => {

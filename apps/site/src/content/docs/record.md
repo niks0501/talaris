@@ -11,6 +11,8 @@ lead: "One red button starts it. A small bar stays on top while you talk."
 2. Watch the level move while someone speaks.
 3. Press the red square to stop. Talaris saves the sound and starts on the text.
 
+Closing the panel does not stop a recording. Rest the pointer on the tray icon and it says that Talaris is recording; right-click it to choose **Stop recording**.
+
 To give the interview a name, open it in Review, choose **More**, then **Rename interview**.
 
 ## Test the microphone first
