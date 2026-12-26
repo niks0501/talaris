@@ -139,17 +139,19 @@ fn apply_webview_args<'a, R: tauri::Runtime, M: Manager<R>>(
 
 #[cfg(windows)]
 fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
-    let builder = apply_webview_args(
-        WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into())),
-    )
-        .title("Talaris")
-        .inner_size(372.0, 620.0)
-        .min_inner_size(372.0, 140.0)
-        .resizable(false)
-        .always_on_top(false)
-        .decorations(false)
-        .transparent(true)
-        .initialization_script("window.__TALARIS_DESKTOP_GLASS__ = true;");
+    let builder = apply_webview_args(WebviewWindowBuilder::new(
+        app,
+        PANEL_LABEL,
+        WebviewUrl::App("index.html".into()),
+    ))
+    .title("Talaris")
+    .inner_size(372.0, 620.0)
+    .min_inner_size(372.0, 140.0)
+    .resizable(false)
+    .always_on_top(false)
+    .decorations(false)
+    .transparent(true)
+    .initialization_script("window.__TALARIS_DESKTOP_GLASS__ = true;");
     let window = builder
         .build()
         .map_err(|e| format!("cannot open desktop-glass panel: {e}"))?;
@@ -175,15 +177,17 @@ fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
 fn build_frosted_or_solid_panel(app: &AppHandle) -> Result<(), String> {
     // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
     // title bar is hidden. DWM frosts no window that lacks those frame styles.
-    let builder = apply_webview_args(
-        WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("index.html".into())),
-    )
-        .title("Talaris")
-        .inner_size(372.0, 620.0)
-        .min_inner_size(372.0, 140.0)
-        .resizable(false)
-        .always_on_top(false)
-        .decorations(false);
+    let builder = apply_webview_args(WebviewWindowBuilder::new(
+        app,
+        PANEL_LABEL,
+        WebviewUrl::App("index.html".into()),
+    ))
+    .title("Talaris")
+    .inner_size(372.0, 620.0)
+    .min_inner_size(372.0, 140.0)
+    .resizable(false)
+    .always_on_top(false)
+    .decorations(false);
     #[cfg(windows)]
     let builder = frosted(builder);
     builder
@@ -266,12 +270,12 @@ pub fn show_review_window(
         REVIEW_LABEL,
         WebviewUrl::App(url.into()),
     ))
-        .title("Talaris Review")
-        .inner_size(1100.0, 740.0)
-        .min_inner_size(760.0, 520.0)
-        .resizable(true)
-        .build()
-        .map_err(|e| format!("cannot open review window: {e}"))?;
+    .title("Talaris Review")
+    .inner_size(1100.0, 740.0)
+    .min_inner_size(760.0, 520.0)
+    .resizable(true)
+    .build()
+    .map_err(|e| format!("cannot open review window: {e}"))?;
     Ok(())
 }
 
