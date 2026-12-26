@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { get } from "node:https";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allowed } from "./licences.mjs";
@@ -98,11 +99,27 @@ function texts(dependency) {
 }
 
 // The notices promise these addresses, so each must give the very bytes built in.
+// Not fetch: it marks each request as a browser's cross-origin one, which GitLab
+// refuses for an archive it has not cached.
+const download = (address) =>
+  new Promise((resolve, reject) => {
+    get(address, { headers: { "user-agent": "talaris-release-build" } }, (response) => {
+      const { statusCode: status, headers } = response;
+      if (status >= 300 && status < 400 && headers.location) {
+        response.resume();
+        return resolve(download(new URL(headers.location, address).href));
+      }
+      const hash = createHash("sha256");
+      response.on("error", reject);
+      response.on("data", (chunk) => hash.update(chunk));
+      response.on("end", () => resolve({ status, sha256: hash.digest("hex") }));
+    }).on("error", reject);
+  });
+
 async function checkSource({ name, version, source, sha256 }) {
-  const response = await fetch(source, { headers: { "user-agent": "talaris-release-build" } });
-  if (!response.ok) throw new Error(`The source of ${name} ${version} is not at ${source}: ${response.status}`);
-  const got = createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
-  if (got !== sha256) throw new Error(`The source at ${source} is not the ${name} ${version} that was built.`);
+  const got = await download(source);
+  if (got.status !== 200) throw new Error(`The source of ${name} ${version} is not at ${source}: ${got.status}`);
+  if (got.sha256 !== sha256) throw new Error(`The source at ${source} is not the ${name} ${version} that was built.`);
 }
 
 const dependencies = [...crates(), ...npmPackages()].sort((a, b) => a.name.localeCompare(b.name));
