@@ -4679,11 +4679,6 @@ input[type="radio"]:checked {
   user-select: text;
 }
 
-.ask-path {
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
 .ask-steps {
   list-style: none;
   margin: 0 0 var(--space-gap);

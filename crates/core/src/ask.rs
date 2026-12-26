@@ -9,11 +9,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::export::{REDACTED, clock, hidden_mask, speaker_names};
-use crate::fsutil::{FileLock, hex, read_json, write_json};
+use crate::fsutil::{FileLock, read_json, write_json};
 use crate::manifest::Manifest;
 use crate::my_words::MyWordEntry;
 use crate::speaker::INTERVIEWER_LABEL;
@@ -360,30 +359,6 @@ pub struct CheckedFinding {
     pub quotes: Vec<CheckedQuote>,
 }
 
-/// The words typed into Claude for the person to send. `code` is the share's own
-/// secret: the reader asks only for that share, and only from a Talaris that
-/// proves it knows it.
-pub fn claude_prompt(code: &str, question: &str) -> String {
-    format!(
-        "Use Talaris to read share {code}. {question} Give up to 5 findings, each with \
-         word-for-word quotes, then save them to Talaris."
-    )
-}
-
-fn digest(of: &str) -> String {
-    hex(&Sha256::digest(of.as_bytes()))
-}
-
-/// Names a share in a request without sending its code.
-pub fn share_tag(code: &str) -> String {
-    digest(&format!("share:{code}"))
-}
-
-/// What shows the reader that the other end of the pipe knows the code.
-pub fn peer_proof(code: &str, nonce: &str) -> String {
-    digest(&format!("peer:{code}:{nonce}"))
-}
-
 const MAX_FINDINGS: usize = 20;
 const MAX_QUOTES: usize = 10;
 const MAX_CHARS: usize = 2_000;
@@ -643,40 +618,6 @@ fn read_findings<'a>(blocks: impl Iterator<Item = &'a str>) -> Result<Vec<Findin
     Ok(findings)
 }
 
-/// What an AI app saved, with any quote it wrote into the finding itself so that
-/// one is checked too.
-pub fn bounded_findings(findings: Vec<Finding>) -> Result<Vec<Finding>> {
-    let findings: Vec<Finding> = findings
-        .into_iter()
-        .map(|f| {
-            let mut quotes: Vec<String> = f
-                .quotes
-                .iter()
-                .map(|q| {
-                    unmarked(q)
-                        .trim()
-                        .trim_matches(['"', '“', '”'])
-                        .trim()
-                        .to_string()
-                })
-                .filter(|q| !q.is_empty())
-                .collect();
-            let finding = unmarked(&f.finding);
-            for (_, _, quote) in quoted(&finding).spans {
-                if !quotes.contains(&quote) {
-                    quotes.push(quote);
-                }
-            }
-            Finding {
-                finding: finding.trim().to_string(),
-                quotes,
-            }
-        })
-        .collect();
-    within_limits(&findings)?;
-    Ok(findings)
-}
-
 /// One comparable word and the transcript words it stands for.
 struct Token {
     text: String,
@@ -875,8 +816,8 @@ pub struct ShareRecord {
     /// The words the student listed to hide in it.
     #[serde(default)]
     pub terms: Vec<String>,
-    /// Set when an AI app is known to have had it: the reader read it, or an
-    /// answer to the copied text was brought back.
+    /// Set when an AI app is known to have had it: its program was handed it,
+    /// or an answer to the copied text was brought back.
     #[serde(default)]
     pub read: bool,
     /// The question as it reads in `text`.
@@ -893,7 +834,7 @@ pub struct Answer {
     /// The words the student listed to hide in the text this answers.
     #[serde(default)]
     pub hidden: Vec<String>,
-    /// The share a reader saved this for.
+    /// The share this answer came for.
     #[serde(default)]
     pub share_id: Option<String>,
     #[serde(default)]
@@ -903,6 +844,9 @@ pub struct Answer {
 /// A question prepared without internet and not sent. Only a press sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
+    /// Absent, as 0, in a question saved before there was a version.
+    #[serde(default)]
+    pub version: u8,
     /// The AI app, by the sheet's own key.
     pub app: String,
     pub request: ShareRequest,
@@ -942,8 +886,8 @@ pub struct AskRecord {
 }
 
 impl AskRecord {
-    /// Keeps the answer this one takes the place of. A reader that saves again
-    /// for the same share corrects its own answer, which is not a second one.
+    /// Keeps the answer this one takes the place of. Another answer for the
+    /// same share corrects the first, which is not a second one.
     pub fn take_answer(&mut self, answer: Answer) {
         if let Some(old) = self.answer.replace(answer) {
             let new = self.answer.as_ref().and_then(|a| a.share_id.as_ref());
@@ -1364,13 +1308,13 @@ mod tests {
             finding: "x".into(),
             quotes: vec!["a".repeat(length); quotes],
         };
-        assert!(bounded_findings(vec![finding(10, 2_000); 20]).is_ok());
+        assert!(within_limits(&vec![finding(10, 2_000); 20]).is_ok());
         for over in [
             vec![finding(11, 1)],
             vec![finding(1, 2_001)],
             vec![finding(1, 1); 21],
         ] {
-            assert!(bounded_findings(over).is_err());
+            assert!(within_limits(&over).is_err());
         }
         // TALA-72: a long list reads by its paragraphs instead of being refused.
         let listed = format!("{}- \"a b\" holds.", "- A point.\n".repeat(20));
@@ -1443,7 +1387,7 @@ mod tests {
         };
         let record = AskRecord::update(dir.path(), |record| {
             record.take_answer(answer(6, Some("two")));
-            // The reader saved again for the same share.
+            // Answered again for the same share.
             record.take_answer(answer(7, Some("two")));
             // Two pasted answers name no share, and both are kept.
             record.take_answer(answer(8, None));

@@ -1,6 +1,8 @@
-// A stand-in for `codex app-server` and `agy acp` in tests, so that none needs a
-// plan, a sign-in or the internet: node agent.mjs <mode> <log> app-server|acp|login
-// Message shapes are those of codex-cli 0.179.0 and Antigravity's ACP page.
+// A stand-in for `codex app-server`, `agy acp` and `claude` in tests, so that
+// none needs a plan, a sign-in or the internet:
+// node agent.mjs <mode> <log> app-server|acp|login|--version|auth|-p
+// Message shapes are those of codex-cli 0.179.0, Antigravity's ACP page and
+// Claude Code 2.1.358.
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -73,9 +75,7 @@ function codex({ id, method, params }) {
   }
   if (mode === "runs") return item({ type: "commandExecution", command: "whoami" });
   if (mode === "hang") {
-    // Something the program started, which has to end with it. Detached, or Node
-    // would end it itself and hide whether Talaris does.
-    spawn(process.execPath, ["-e", "setTimeout(() => require('fs').appendFileSync(process.argv[1], '{\"outlived\":true}\\n'), 1500)", log], { stdio: "ignore", detached: true }).unref();
+    leaveBehind();
     return void setInterval(() => {}, 1000);
   }
   if (mode === "asks") {
@@ -134,6 +134,93 @@ function agy({ id, method }) {
   finish();
 }
 
+/** Something the program started, which has to end with it. Detached, or Node
+ *  would end it itself and hide whether Talaris does. */
+function leaveBehind() {
+  const later = "setTimeout(() => require('fs').appendFileSync(process.argv[1], '{\"outlived\":true}\\n'), 1500)";
+  spawn(process.execPath, ["-e", later, log], { stdio: "ignore", detached: true }).unref();
+}
+
+/** Left running with the given ends of this program's pipes, and long enough
+ *  that waiting for it shows. */
+function keepOpen(stdio) {
+  spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio, detached: true }).unref();
+}
+
+function claude(text) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => name.startsWith("CLAUDE_CODE_DISABLE_")),
+  );
+  note({ stdin: text, env });
+
+  const system = (subtype, rest) => send({ type: "system", subtype, ...rest });
+  const stream = (event) => send({ type: "stream_event", event });
+  const block = (value) => stream({ type: "content_block_start", content_block: value });
+  const delta = (words) => stream({ type: "content_block_delta", delta: { type: "text_delta", text: words } });
+  const says = (words, rest) => send({ type: "assistant", message: { content: [{ type: "text", text: words }] }, ...rest });
+  const result = (rest) => send({ type: "result", subtype: "success", is_error: false, permission_denials: [], ...rest });
+  const failed = (error, rest) => {
+    says("API Error", { error });
+    result({ is_error: true, result: "API Error", ...rest });
+    process.exitCode = 1;
+  };
+
+  if (mode === "hook") return system("hook_started", {});
+  system("init", { tools: mode === "tool_offered" ? ["Bash"] : [], mcp_servers: [] });
+  if (mode === "runs") return block({ type: "tool_use", name: "Bash" });
+  // Ends in "success" all the same, as Claude Code does.
+  if (mode === "turned_away") return failed("authentication_failed", { api_error_status: 401 });
+  if (mode === "limit") {
+    send({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1798230000 } });
+    return failed("rate_limit", { api_error_status: 429 });
+  }
+  if (mode === "offline") {
+    return void setInterval(() => system("api_retry", { error_status: null, error: "unknown" }), 100);
+  }
+  if (mode === "quiet") return result({ result: "" });
+  if (mode === "hang") {
+    leaveBehind();
+    note({ left: true });
+    return void setInterval(() => {}, 1000);
+  }
+  block({ type: "text", text: "" });
+  delta(ANSWER.slice(0, 20));
+  delta(ANSWER.slice(20));
+  says(ANSWER);
+  if (mode === "unfinished") return;
+  result({ result: ANSWER });
+  if (mode === "fails_after") process.exitCode = 1;
+  leaveBehind();
+}
+
+// `claude --version`, `claude auth login|status` and `claude -p`.
+if (program === "--version") {
+  if (mode === "holds_output") keepOpen("inherit");
+  process.stdout.write(`${mode === "old" ? "2.1.258" : "2.1.259"} (Claude Code)\n`);
+} else if (program === "auth") {
+  const status = flags[0] === "status";
+  if (mode === "login_waits" && !status) setInterval(() => {}, 1000);
+  else {
+    const out = mode === "login_fails" || (status && ["login_unfinished", "signed_out"].includes(mode));
+    process.exit(out ? 1 : 0);
+  }
+} else if (program === "-p") {
+  if (mode === "holds_input") {
+    // Ends well without taking its input, which what it left still holds.
+    keepOpen(["inherit", "ignore", "ignore"]);
+    process.exit(0);
+  }
+  // Takes none of what it is sent.
+  else if (mode === "stalled") {
+    note({ stalled: true });
+    setInterval(() => {}, 1000);
+  } else {
+    let text = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (part) => (text += part)).on("end", () => claude(text));
+  }
+}
+
 // `agy login` and `agy login --status` say how they went by their exit alone.
 if (program === "login") {
   const status = flags.includes("--status");
@@ -141,12 +228,14 @@ if (program === "login") {
   else process.exit(mode === "login_fails" || (status && mode === "login_unfinished") ? 1 : 0);
 }
 
-createInterface({ input: process.stdin }).on("line", (line) => {
-  const message = JSON.parse(line);
-  note({ got: message });
-  if (!message.method) {
-    if (--waiting === 0) after();
-    return;
-  }
-  (program === "acp" ? agy : codex)(message);
-});
+if (program === "app-server" || program === "acp") {
+  createInterface({ input: process.stdin }).on("line", (line) => {
+    const message = JSON.parse(line);
+    note({ got: message });
+    if (!message.method) {
+      if (--waiting === 0) after();
+      return;
+    }
+    (program === "acp" ? agy : codex)(message);
+  });
+}

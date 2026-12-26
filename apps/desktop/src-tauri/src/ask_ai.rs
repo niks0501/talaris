@@ -1,7 +1,6 @@
 //! Ask AI's commands: preview, share, stop, check an answer and keep the record.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -20,13 +19,13 @@ use crate::commands::{AppState, current_my_words};
 use crate::inside::{self, Company, Failed, Program, Watch};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 
-/// Installed through Claude's own screens; Talaris writes nothing of Claude's.
-const EXTENSION_FILE: &str = "Talaris.mcpb";
-const READER_ADDED: &str = "claude-reader-added";
 /// The app last asked on this PC, where the sheet opens next.
 const LAST_APP: &str = "ask-ai-last";
 /// The apps answering inside Talaris, each set up once on a PC.
-const INSIDE: [AiApp; 2] = [AiApp::Chatgpt, AiApp::Antigravity];
+const INSIDE: [AiApp; 3] = [AiApp::Claude, AiApp::Chatgpt, AiApp::Antigravity];
+/// Raised when what a saved question agreed to changes: one saved for the Claude
+/// app holds the same words as one for Claude Code, but not the same consent.
+const DRAFT_VERSION: u8 = 1;
 
 /// The last quotes checked, keyed on everything a verdict depends on, so asking
 /// for the status again costs no matching.
@@ -35,11 +34,11 @@ static CHECKED: Mutex<Option<(u64, Vec<CheckedFinding>)>> = Mutex::new(None);
 /// The one sign-in being waited for, or the one that just failed.
 static SIGN_IN: Mutex<Option<SignIn>> = Mutex::new(None);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SignIn {
     id: u64,
     app: AiApp,
-    failed: bool,
+    failed: Option<Failed>,
 }
 
 fn sign_in_slot() -> std::sync::MutexGuard<'static, Option<SignIn>> {
@@ -48,7 +47,7 @@ fn sign_in_slot() -> std::sync::MutexGuard<'static, Option<SignIn>> {
 
 /// A sign-in that failed is old news once the student goes on to anything else.
 fn forget_failed_sign_in() {
-    sign_in_slot().take_if(|s| s.failed);
+    sign_in_slot().take_if(|s| s.failed.is_some());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -79,9 +78,10 @@ impl AiApp {
     /// Whose program answers inside Talaris, for the apps that do.
     fn company(self) -> Option<Company> {
         match self {
+            Self::Claude => Some(Company::Anthropic),
             Self::Chatgpt => Some(Company::OpenAi),
             Self::Antigravity => Some(Company::Google),
-            Self::Claude | Self::Other => None,
+            Self::Other => None,
         }
     }
 
@@ -103,7 +103,6 @@ fn set_up_marker(app: AiApp) -> String {
 pub struct ActiveDto {
     app: String,
     record_id: String,
-    ends_unix_ms: u64,
     job_id: String,
     stage: Stage,
 }
@@ -118,12 +117,14 @@ pub struct DraftDto {
     hidden: Vec<String>,
     /// The words or what is hidden changed, so it can no longer be sent.
     changed: bool,
+    /// Saved for a way of asking that is gone, so it needs a fresh look.
+    outdated: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SignInDto {
     app: &'static str,
-    failed: bool,
+    failed: Option<Failed>,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,7 +135,6 @@ pub struct AskStatusDto {
     viewing: Option<u64>,
     /// This interview's share.
     active: Option<ActiveDto>,
-    reader_added: bool,
     /// The apps set up to answer inside Talaris.
     set_up: Vec<&'static str>,
     /// The apps whose program is on this PC.
@@ -183,7 +183,17 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
     let mut record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
     let draft = match record.draft.take() {
         Some(draft) => Some(DraftDto {
-            changed: draft_now(state, &dir, &draft).is_err(),
+            // Its words alone: one too old to send is told apart by `outdated`.
+            changed: draft_now(
+                state,
+                &dir,
+                &Draft {
+                    version: DRAFT_VERSION,
+                    ..draft.clone()
+                },
+            )
+            .is_err(),
+            outdated: outdated(&draft),
             app: draft.app,
             at_unix_ms: draft.at_unix_ms,
             text: draft.text,
@@ -208,11 +218,9 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
         active: active.map(|a| ActiveDto {
             app: a.app,
             record_id: a.record_id,
-            ends_unix_ms: a.ends_unix_ms,
             job_id: a.job_id,
             stage: a.stage,
         }),
-        reader_added: state.app_root.join(READER_ADDED).is_file(),
         set_up: INSIDE
             .into_iter()
             .filter(|app| state.app_root.join(set_up_marker(*app)).is_file())
@@ -225,9 +233,9 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
             .collect(),
         unanswered,
         draft,
-        sign_in: sign_in_slot().map(|s| SignInDto {
+        sign_in: sign_in_slot().as_ref().map(|s| SignInDto {
             app: s.app.slug(),
-            failed: s.failed,
+            failed: s.failed.clone(),
         }),
         last_app: std::fs::read_to_string(state.app_root.join(LAST_APP))
             .ok()
@@ -238,60 +246,37 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
     })
 }
 
+fn outdated(draft: &Draft) -> bool {
+    draft.app == AiApp::Claude.slug() && draft.version < DRAFT_VERSION
+}
+
 /// What sending this draft would put out, only while it is still what the
 /// student saw when it was saved.
-fn draft_now(state: &AppState, dir: &Path, draft: &Draft) -> Result<(AiApp, Outgoing), String> {
+fn draft_now(state: &AppState, dir: &Path, draft: &Draft) -> Result<(AiApp, Share), String> {
     let changed = "changed".to_string();
     let app = AiApp::from_slug(&draft.app).ok_or_else(|| changed.clone())?;
     let hiding = Hiding::now(dir, &current_my_words(state)).map_err(|e| e.to_string())?;
     let out = outgoing(state, dir, app, &draft.request).map_err(|_| changed.clone())?;
-    if out.read != draft.text || hiding.adds_to(&draft.hiding) {
+    if outdated(draft) || out.text != draft.text || hiding.adds_to(&draft.hiding) {
         return Err(changed);
     }
     Ok((app, out))
 }
 
 /// Everything one send would put out, as the sheet shows it.
-struct Outgoing {
-    /// `text` is every word that leaves: the typed prompt first, for Claude.
-    shown: Share,
-    prompt: String,
-    /// What the reader is given, or what is copied.
-    read: String,
-    /// Claude's share is named by the code in its prompt.
-    code: Option<String>,
-}
-
 fn outgoing(
     state: &AppState,
     dir: &Path,
     app: AiApp,
     request: &ShareRequest,
-) -> Result<Outgoing, String> {
+) -> Result<Share, String> {
     let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
     // Google asks for nothing confidential, so Antigravity reads locked quotes only.
     let build = match app {
         AiApp::Antigravity => ask::build_locked_share,
         _ => ask::build_share,
     };
-    let mut shown =
-        build(&load_review(state, dir)?, &manifest, request).map_err(|e| e.to_string())?;
-    let read = shown.text.clone();
-    let (prompt, code) = match app {
-        AiApp::Claude => {
-            let code = state.asks.next_code()?;
-            let prompt = ask::claude_prompt(&code, &shown.question);
-            shown.text = format!("{prompt}\n\n{read}");
-            (prompt, Some(code))
-        }
-        AiApp::Chatgpt | AiApp::Antigravity | AiApp::Other => (String::new(), None),
-    };
-    Ok(Outgoing {
-        shown,
-        prompt,
-        read,
-        code,
-    })
+    build(&load_review(state, dir)?, &manifest, request).map_err(|e| e.to_string())
 }
 
 // Async commands run off the thread that draws, since checking quotes can take a while.
@@ -311,7 +296,7 @@ pub async fn ask_preview(
     app: AiApp,
     request: ShareRequest,
 ) -> Result<Share, String> {
-    Ok(outgoing(&state, &job_dir(&state, &job_id)?, app, &request)?.shown)
+    outgoing(&state, &job_dir(&state, &job_id)?, app, &request)
 }
 
 /// What the student ticked before the button came on.
@@ -342,7 +327,7 @@ pub fn ask_start(
     // Taken before the text is built, so a name hidden in between ends the share.
     let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
     let out = outgoing(&state, &dir, app, &request)?;
-    if out.shown.text != shown {
+    if out.text != shown {
         return Err("The text changed. Read it again.".into());
     }
     send(&handle, &state, job_id, app, request, out, hiding)
@@ -385,15 +370,12 @@ fn send(
     job_id: String,
     app: AiApp,
     request: ShareRequest,
-    out: Outgoing,
+    out: Share,
     hiding: Hiding,
 ) -> Result<(), String> {
     let dir = job_dir(state, &job_id)?;
     if AskRecord::load(&dir).map_err(|e| e.to_string())?.keep_on_pc {
         return Err("This interview stays on this PC".into());
-    }
-    if app == AiApp::Claude && !claude_installed() {
-        return Err("no_app".into());
     }
     let program = match app.company() {
         Some(company) => Some((company, inside::find(company).ok_or("no_app")?)),
@@ -408,7 +390,8 @@ fn send(
         let draft = Draft {
             app: app.slug().into(),
             request,
-            text: out.read,
+            text: out.text,
+            version: DRAFT_VERSION,
             hiding,
             at_unix_ms: unix_ms(),
         };
@@ -422,30 +405,20 @@ fn send(
     if program.is_some() && !state.asks.has_room(&job_id) {
         return Err("busy".into());
     }
-    if app == AiApp::Claude {
-        state
-            .asks
-            .listen(&crate::ask_pipe::pipe_name())
-            .map_err(|_| {
-                "Claude cannot reach Talaris. Close any other copy of Talaris and try again."
-                    .to_string()
-            })?;
-    }
 
     // Recorded before anything can leave, and kept whenever it may have.
     let at = next_id();
-    let id = out.code.clone().unwrap_or_else(|| at.to_string());
     let share = ShareRecord {
-        id: id.clone(),
+        id: at.to_string(),
         app: app.name().into(),
         at_unix_ms: at,
         scope: request.scope,
-        passages: out.shown.passages,
-        hidden: out.shown.hidden,
-        text: out.shown.text.clone(),
+        passages: out.passages,
+        hidden: out.hidden,
+        text: out.text.clone(),
         terms: request.hidden.clone(),
         read: false,
-        question: out.shown.question.clone(),
+        question: out.question.clone(),
     };
     AskRecord::update(&dir, |record| {
         record.shares.push(share.clone());
@@ -453,37 +426,18 @@ fn send(
     })
     .map_err(|e| e.to_string())?;
 
-    if app == AiApp::Claude {
-        state.asks.start(Active::new(
-            &job_id,
-            &dir,
-            &share,
-            &out.prompt,
-            &out.read,
-            hiding,
-        ));
-        if let Err(error) = open(&claude_link(&out.prompt)) {
-            state.asks.stop_job(&job_id);
-            let _ = AskRecord::update(&dir, |record| {
-                record.shares.retain(|s| s.id != id || s.read);
-            });
-            return Err(error);
+    if let Some((company, program)) = program {
+        // Another send may have taken the last place since it was looked at.
+        if !state.asks.start(Active::new(&job_id, &dir, &share, hiding)) {
+            let _ = AskRecord::update(&dir, |record| record.shares.retain(|s| s.id != share.id));
+            return Err("busy".into());
         }
-    } else if let Some((company, program)) = program {
-        state.asks.start(Active::new(
-            &job_id,
-            &dir,
-            &share,
-            &out.prompt,
-            &out.read,
-            hiding,
-        ));
         let (handle, job_id) = (handle.clone(), job_id.clone());
         std::thread::spawn(move || {
             answer_inside(&handle, &job_id, &dir, &share, company, &program);
         });
     } else {
-        let copied = crate::clipboard::copy_privately(&out.read);
+        let copied = crate::clipboard::copy_privately(&share.text);
         if !copied.ok {
             return Err(copied.message);
         }
@@ -506,6 +460,15 @@ fn answer_to(share: &ShareRecord, findings: Vec<ask::Finding>) -> Answer {
     }
 }
 
+/// An answer whose quotes cannot be checked is no answer.
+fn quotes_checked(dir: &Path, words: &[MyWordEntry], answer: Answer) -> Result<Answer, Failed> {
+    Review::load_hiding(dir, words)
+        .map_err(|e| e.to_string())
+        .and_then(|review| checked(&review, words, &answer))
+        .map(|_| answer)
+        .map_err(|_| Failed::Other)
+}
+
 /// Runs the company's program for one share, on a thread of its own, and keeps
 /// what comes back only if the share was never stopped.
 fn answer_inside(
@@ -524,12 +487,21 @@ fn answer_inside(
         if stopped() {
             return Err(());
         }
+        // The record has to name the text before the text goes.
+        let mut recorded = false;
         AskRecord::update(dir, |record| {
+            if record.keep_on_pc {
+                return;
+            }
             if let Some(s) = record.shares.iter_mut().find(|s| s.id == share.id) {
                 s.read = true;
+                recorded = true;
             }
         })
         .map_err(|_| ())?;
+        if !recorded {
+            return Err(());
+        }
         hub.notify(job_id);
         Ok(())
     };
@@ -551,26 +523,28 @@ fn answer_inside(
         });
     let _ = std::fs::remove_dir_all(&folder);
 
-    // One answer, since its time names it in what was checked.
-    let answer = answered.as_ref().ok().map(|f| answer_to(share, f.clone()));
-    if let Some(answer) = &answer {
+    // One answer, since its time names it in what was checked. Quotes are checked
+    // before anything says they are ready, and the sheet reuses the check.
+    let answered = answered.and_then(|findings| {
+        let answer = answer_to(share, findings);
         hub.stage(job_id, &share.id, Stage::Checking);
         hub.notify(job_id);
-        // Checked before anything says they are ready; the sheet reuses this.
         let words = current_my_words(&state);
-        if let Ok(review) = Review::load_hiding(dir, &words) {
-            let _ = checked(&review, &words, answer);
-        }
-    }
+        quotes_checked(dir, &words, answer)
+    });
 
     hub.finish(job_id, &share.id, |on| {
-        let saved = AskRecord::update(dir, |record| match &answer {
-            Some(answer) if on => record.take_answer(answer.clone()),
+        let mut taken = 0;
+        let saved = AskRecord::update(dir, |record| match &answered {
+            Ok(answer) if on && !record.keep_on_pc => {
+                taken = answer.findings.len();
+                record.take_answer(answer.clone());
+            }
             // A share whose text never left is not one to remember.
             _ => record.shares.retain(|s| s.id != share.id || s.read),
         });
         let why = match &answered {
-            Ok(findings) if saved.is_ok() => return Ok(findings.len()),
+            Ok(_) if saved.is_ok() && taken > 0 => return Ok(taken),
             Ok(_) => Failed::Other,
             Err(why) => why.clone(),
         };
@@ -617,12 +591,12 @@ pub fn ask_sign_in(
     *sign_in_slot() = Some(SignIn {
         id,
         app,
-        failed: false,
+        failed: None,
     });
     std::thread::spawn(move || {
         let folder = std::env::temp_dir().join(format!("talaris-sign-in-{id}"));
         // Another press or Cancel takes the place of this wait.
-        let cancelled = || sign_in_slot().is_none_or(|s| s.id != id);
+        let cancelled = || sign_in_slot().as_ref().is_none_or(|s| s.id != id);
         let page = |page: &str| {
             // A debug build pointed at a stand-in has no page to show.
             #[cfg(debug_assertions)]
@@ -639,11 +613,12 @@ pub fn ask_sign_in(
         {
             let mut slot = sign_in_slot();
             if let Some(waiting) = slot.as_mut().filter(|s| s.id == id) {
-                if came.is_ok() && std::fs::write(&marker, "").is_ok() {
-                    *slot = None;
-                    signed = true;
-                } else {
-                    waiting.failed = true;
+                match came.and_then(|()| std::fs::write(&marker, "").map_err(|_| Failed::Other)) {
+                    Ok(()) => {
+                        *slot = None;
+                        signed = true;
+                    }
+                    Err(why) => waiting.failed = Some(why),
                 }
             }
         }
@@ -680,24 +655,12 @@ pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
 #[tauri::command]
 pub fn ask_get_program(app: AiApp) -> Result<(), String> {
     let page = match app.company() {
+        Some(Company::Anthropic) => "https://code.claude.com/docs/en/setup",
         Some(Company::OpenAi) => "https://developers.openai.com/codex/cli",
         Some(Company::Google) => "https://antigravity.google/download",
         None => return Err("That app has no program to get".into()),
     };
     open(page).map_err(|_| "The page did not open".into())
-}
-
-/// Opens Claude on the question again, while its share is still on.
-#[tauri::command]
-pub fn ask_reopen(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
-    let active = state.asks.current(&job_id).ok_or("Nothing is shared")?;
-    open(&claude_link(&active.prompt))
-}
-
-/// Claude's own download page, in the student's browser.
-#[tauri::command]
-pub fn ask_get_claude() -> Result<(), String> {
-    open("https://claude.com/download")
 }
 
 #[tauri::command]
@@ -835,154 +798,6 @@ pub async fn ask_found(
     status(&state, &job_id, Some(pressed.answered_at_unix_ms))
 }
 
-#[derive(Debug, Serialize)]
-pub struct ReaderDto {
-    /// Claude was handed the file itself.
-    opened: bool,
-    path: String,
-    name: String,
-}
-
-/// Puts the reader's file where the student can give it to Claude.
-#[tauri::command]
-pub fn ask_add_to_claude(app: AppHandle, state: State<'_, AppState>) -> Result<ReaderDto, String> {
-    if !claude_installed() {
-        return Err("no_app".into());
-    }
-    // A test run keeps the file with its own data.
-    let folder = match std::env::var_os("TALARIS_DATA_DIR") {
-        Some(_) => state.app_root.clone(),
-        None => app.path().download_dir().map_err(|e| e.to_string())?,
-    };
-    let path = write_extension(&folder)?;
-    let opened = opens_extensions() && open(&path.to_string_lossy()).is_ok();
-    if !opened {
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(ReaderDto {
-        opened,
-        name: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into(),
-        path: path.display().to_string(),
-    })
-}
-
-/// The person says Claude has the reader; only they can know.
-#[tauri::command]
-pub fn ask_reader_added(state: State<'_, AppState>) -> Result<(), String> {
-    std::fs::write(state.app_root.join(READER_ADDED), b"").map_err(|e| e.to_string())
-}
-
-/// Puts the reader in `folder` without writing over any file there, and gives
-/// back the one already saved when it is the same.
-pub fn write_extension(folder: &Path) -> Result<PathBuf, String> {
-    let bytes = extension()?;
-    for number in 1..100 {
-        let name = match number {
-            1 => EXTENSION_FILE.to_string(),
-            n => EXTENSION_FILE.replace('.', &format!(" ({n}).")),
-        };
-        let path = folder.join(name);
-        let failed = |e: std::io::Error| format!("{}: {e}", path.display());
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => {
-                file.write_all(&bytes).map_err(failed)?;
-                return Ok(path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if std::fs::read(&path).is_ok_and(|there| there == bytes) {
-                    return Ok(path);
-                }
-            }
-            Err(e) => return Err(failed(e)),
-        }
-    }
-    Err(format!(
-        "No free name for {EXTENSION_FILE} in {}",
-        folder.display()
-    ))
-}
-
-fn extension() -> Result<Vec<u8>, String> {
-    let files = [
-        (
-            "manifest.json",
-            include_str!("../../../claude-extension/manifest.json"),
-        ),
-        (
-            "server/index.js",
-            include_str!("../../../claude-extension/server/index.js"),
-        ),
-    ];
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, content) in files {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .map_err(|e| e.to_string())?;
-        zip.write_all(content.as_bytes())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
-}
-
-/// The published link that opens a new chat with the prompt typed in. The
-/// student presses Send.
-fn claude_link(prompt: &str) -> String {
-    let mut link = String::from("claude://claude.ai/new?q=");
-    for byte in prompt.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            link.push(byte as char);
-        } else {
-            link.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    link
-}
-
-/// What Windows would run for a link scheme or a file type.
-fn associated(of: &str, protocol: bool) -> Option<String> {
-    use windows::Win32::UI::Shell::{
-        ASSOCF_IS_PROTOCOL, ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW,
-    };
-    use windows::core::{HSTRING, PWSTR};
-
-    let flags = if protocol {
-        ASSOCF_IS_PROTOCOL
-    } else {
-        ASSOCF_NONE
-    };
-    let of = HSTRING::from(of);
-    let mut buffer = [0u16; 512];
-    let mut length = buffer.len() as u32;
-    unsafe {
-        AssocQueryStringW(
-            flags,
-            ASSOCSTR_FRIENDLYAPPNAME,
-            &of,
-            None,
-            Some(PWSTR(buffer.as_mut_ptr())),
-            &mut length,
-        )
-    }
-    .is_ok()
-    .then(|| String::from_utf16_lossy(&buffer[..(length as usize).saturating_sub(1)]))
-}
-
-fn claude_installed() -> bool {
-    associated("claude", true).is_some()
-}
-
-/// Whether double-clicking the extension file would reach Claude. Without a
-/// handler Windows answers with its own "Open with" picker.
-fn opens_extensions() -> bool {
-    associated(".mcpb", false).is_some_and(|name| name.contains("Claude"))
-}
-
 /// Windows' own reading of its connection. Talaris opens none to find out.
 fn online() -> bool {
     // A debug build can be told it is offline, to try the draft without
@@ -1019,14 +834,12 @@ fn open(target: &str) -> Result<(), String> {
     if result.0 as isize > 32 {
         Ok(())
     } else {
-        Err("Claude did not open".into())
+        Err("It did not open".into())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
-
     use serde_json::json;
     use talaris_core::ask::Finding;
     use talaris_core::transcript::Word;
@@ -1040,7 +853,9 @@ mod tests {
     fn a_saved_question_is_sent_only_while_it_stands_as_it_was_seen() {
         let home = tempfile::tempdir().unwrap();
         let state = AppState::new(home.path().to_path_buf());
-        let dir = home.path().join("interview");
+        let dir = ensure_safe_jobs_root(home.path())
+            .unwrap()
+            .join("interview");
         std::fs::create_dir(&dir).unwrap();
         let words: Vec<Word> = "Ana says it is quiet at home"
             .split(' ')
@@ -1084,14 +899,39 @@ mod tests {
         let draft = Draft {
             app: "chatgpt".into(),
             request,
-            text: seen.read,
+            text: seen.text,
+            version: DRAFT_VERSION,
             hiding: Hiding::now(&dir, &[]).unwrap(),
             at_unix_ms: 1,
         };
-        let sends = || draft_now(&state, &dir, &draft).map(|(app, out)| (app, out.read));
+        let sends = || draft_now(&state, &dir, &draft).map(|(app, out)| (app, out.text));
         let as_saved = Ok((AiApp::Chatgpt, draft.text.clone()));
         assert!(draft.text.contains("Ana says it is quiet at home"));
         assert_eq!(sends(), as_saved);
+
+        // One saved for the Claude app holds the same words, not the same yes.
+        let for_claude = |version| {
+            let draft = Draft {
+                app: "claude".into(),
+                version,
+                ..draft.clone()
+            };
+            draft_now(&state, &dir, &draft).map(|_| ())
+        };
+        assert_eq!(for_claude(0), Err("changed".into()));
+        assert_eq!(for_claude(DRAFT_VERSION), Ok(()));
+        // The sheet says why: it was saved for the app, not that its words changed.
+        AskRecord::update(&dir, |r| {
+            r.draft = Some(Draft {
+                app: "claude".into(),
+                version: 0,
+                ..draft.clone()
+            })
+        })
+        .unwrap();
+        let job = dir.file_name().unwrap().to_str().unwrap();
+        let shown = status(&state, job, None).unwrap().draft.unwrap();
+        assert_eq!((shown.outdated, shown.changed), (true, false));
 
         // A word corrected.
         let mut corrected = words.clone();
@@ -1130,6 +970,33 @@ mod tests {
         assert!(AskRecord::load(&dir).unwrap().draft.is_some());
         record_keep(&dir, true).unwrap();
         assert!(AskRecord::load(&dir).unwrap().draft.is_none());
+    }
+
+    /// Intent: TALA-113, no answer is shown before every quote in it is checked.
+    #[test]
+    fn an_answer_is_dropped_when_its_quotes_cannot_be_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = Answer {
+            app: "Claude".into(),
+            at_unix_ms: 7,
+            findings: vec![Finding {
+                finding: "Quiet.".into(),
+                quotes: vec!["It is quiet".into()],
+            }],
+            hidden: Vec::new(),
+            share_id: None,
+            question: String::new(),
+        };
+        let came = || quotes_checked(dir.path(), &[], answer.clone()).map(|a| a.at_unix_ms);
+        // The interview's words cannot be read.
+        std::fs::write(dir.path().join("transcript.json"), "{").unwrap();
+        assert_eq!(came(), Err(Failed::Other));
+        std::fs::write(
+            dir.path().join("transcript.json"),
+            serde_json::to_string(&Review::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(came(), Ok(7));
     }
 
     /// Intent: TALA-62, only a matching quote can be used, and the AI app is
@@ -1208,37 +1075,6 @@ mod tests {
                 end_ms: 1400,
                 app: "Claude".into()
             }]
-        );
-    }
-
-    /// Intent: TALA-62, Claude gets one small reader that opens in its own app
-    /// through its published link, with the question already typed.
-    #[test]
-    fn the_extension_and_the_link_are_what_claude_takes() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(EXTENSION_FILE), "the student's own file").unwrap();
-        let path = write_extension(dir.path()).unwrap();
-        // Nothing is written over, and showing it again makes no second copy.
-        assert_eq!(path, dir.path().join("Talaris (2).mcpb"));
-        assert_eq!(write_extension(dir.path()).unwrap(), path);
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(EXTENSION_FILE)).unwrap(),
-            "the student's own file"
-        );
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
-        let mut manifest = String::new();
-        zip.by_name("manifest.json")
-            .unwrap()
-            .read_to_string(&mut manifest)
-            .unwrap();
-        let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-        let entry = manifest["server"]["entry_point"].as_str().unwrap();
-        assert!(zip.by_name(entry).is_ok());
-        assert_eq!(
-            claude_link(&ask::claude_prompt("7f3a", "50% & more?")),
-            "claude://claude.ai/new?q=Use%20Talaris%20to%20read%20share%207f3a.%2050%25%20%26%20more%3F\
-             %20Give%20up%20to%205%20findings%2C%20each%20with%20word-for-word%20quotes%2C%20then%20save\
-             %20them%20to%20Talaris."
         );
     }
 }

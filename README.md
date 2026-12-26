@@ -38,11 +38,13 @@ Designed for local speech recognition.
 - Lets you label speakers and move words between them; the recognizer's
   `raw_transcript.json` is never edited.
 - Writes Word, Markdown, TXT, JSON, SRT and VTT files and coded quotes.
-- Shares text with an AI app only when you ask. Claude reads it through a small
-  desktop extension (`apps/claude-extension`) over a named pipe on this PC.
-  ChatGPT and Antigravity answer inside Talaris, which starts each company's own
-  program (`codex app-server`, `agy acp`) for one question, refuses what it asks
-  to do and stops it after the answer. Up to three interviews can wait at once,
+- Shares text with an AI app only when you ask. Claude, ChatGPT and
+  Antigravity answer inside Talaris, which starts each company's own program
+  (`claude -p`, `codex app-server`, `agy acp`) for one question, refuses what it
+  asks to do and stops it after the answer. Claude Code must be Anthropic's
+  signed program; Talaris reads none of its credentials, and sends it nothing on
+  a PC with an organisation's Claude Code settings. It bills the way it is set
+  up, which may be API charges. Up to three interviews can wait at once,
   and Sign in starts the company's own sign-in. Any other AI works by copy and
   paste. A question asked without internet is kept and sent only when you press
   Send now. Talaris checks every quote that comes back, keeps each answer beside

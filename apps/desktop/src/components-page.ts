@@ -128,10 +128,9 @@ function askSheets(theme: string): string {
         },
       ],
       viewing: 0,
-      active: { app: "Claude", record_id: "one", ends_unix_ms: 0, job_id: "sample", stage: "reading" },
-      reader_added: true,
-      set_up: ["chatgpt", "antigravity"],
-      installed: ["chatgpt", "antigravity"],
+      active: { app: "Claude", record_id: "one", job_id: "sample", stage: "reading" },
+      set_up: ["claude", "chatgpt", "antigravity"],
+      installed: ["claude", "chatgpt", "antigravity"],
       unanswered: null,
       draft: null,
       sign_in: null,
@@ -206,7 +205,7 @@ function askSheets(theme: string): string {
     show((ask) => {
       ask.screen = "setup";
       ask.app = "chatgpt";
-      ask.status!.sign_in = { app: "chatgpt", failed: false };
+      ask.status!.sign_in = { app: "chatgpt", failed: null };
     }),
     show((ask) => {
       ask.screen = "wait";
@@ -217,19 +216,30 @@ function askSheets(theme: string): string {
       ask.screen = "share";
       ask.app = "chatgpt";
       ask.status!.active = null;
-      ask.status!.draft = { app: "chatgpt", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: false };
+      ask.status!.draft = { app: "chatgpt", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: false, outdated: false };
     }),
     show((ask) => {
       ask.screen = "share";
       ask.app = "chatgpt";
       ask.status!.active = null;
-      ask.status!.draft = { app: "chatgpt", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: true };
+      ask.status!.draft = { app: "chatgpt", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: true, outdated: false };
     }),
     show((ask) => {
       ask.screen = "share";
       ask.app = "chatgpt";
       ask.problem = "busy";
     }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.status!.active = null;
+      ask.status!.draft = { app: "claude", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: false, outdated: true };
+    }),
+    ...(["managed", "outdated", "unverified", "too_long"] as const).map((problem) =>
+      show((ask) => {
+        ask.screen = "share";
+        ask.problem = problem;
+      }),
+    ),
   ].join("");
 }
 
