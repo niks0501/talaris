@@ -1,0 +1,10 @@
+Microsoft Visual C++ Runtime
+
+msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll and vcomp140.dll are
+Copyright (c) Microsoft Corporation. They are the unmodified files of the
+Visual C++ Redistributable, shipped beside the programs that load them as
+"Distributable Code" under the Microsoft Software License Terms for Microsoft
+Visual Studio. They are not covered by the licence of Talaris.
+
+Terms: https://visualstudio.microsoft.com/license-terms/
+Distributable files: https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution

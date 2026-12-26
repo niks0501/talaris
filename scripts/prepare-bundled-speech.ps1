@@ -1,140 +1,117 @@
 <#
 .SYNOPSIS
-Downloads and verifies whisper-cli.exe (with DLLs), ggml-small.bin,
-ggml-large-v3-turbo-q5_0.bin, the speaker guessing helper with its two models,
-and licence notices for the offline installer.
+Downloads the pinned speech files and licence notices that the Windows installers
+carry, and verifies each one.
 
 .DESCRIPTION
-Neither the binaries nor the model weights are committed to the repository.
-They are placed under apps/desktop/src-tauri/resources/ (gitignored) and bundled
-when building with:
-  npx tauri build --config src-tauri/tauri.conf.bundle.json
+Neither the binaries nor the model weights are committed to the repository. Every
+download is named with its SHA-256 in scripts/release-inputs.json; a file that
+does not match stops the run. The result is placed under
+apps/desktop/src-tauri/resources/ (gitignored), which is emptied first so a file
+from an earlier run cannot ride along.
+
+.PARAMETER DownloadDir
+Keeps the downloads here and reuses the ones that still match their pin.
 #>
-param(
-  [Parameter(Mandatory = $true)]
-  [string]$WhisperArchiveUrl,
-  [Parameter(Mandatory = $true)]
-  [string]$WhisperArchiveSha256,
-  [string]$ModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
-  [string]$ModelSha256 = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
-  [long]$ModelSize = 487601967,
-  [string]$AccurateModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-  [string]$AccurateModelSha256 = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-  [long]$AccurateModelSize = 574041195,
-  [string]$EngineLicenseUrl = "https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/LICENSE",
-  [string]$ModelLicenseUrl = "https://raw.githubusercontent.com/openai/whisper/main/LICENSE",
-  [string]$SpeakerArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
-  [string]$SpeakerArchiveSha256 = "156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8",
-  [string]$SegmentationArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-  [string]$SegmentationArchiveSha256 = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
-  [string]$EmbeddingUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
-  [string]$EmbeddingSha256 = "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"
-)
+param([string]$DownloadDir)
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 redraws a progress bar per chunk, which makes a large download crawl.
+$ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$resourcesDir = Join-Path $repoRoot "apps\desktop\src-tauri\resources"
+$tauriDir = Join-Path $repoRoot "apps\desktop\src-tauri"
+$resourcesDir = Join-Path $tauriDir "resources"
 $speechDir = Join-Path $resourcesDir "speech"
 $speakerDir = Join-Path $resourcesDir "speaker"
 $licensesDir = Join-Path $resourcesDir "licenses"
-$tempDir = Join-Path $resourcesDir "_download"
+$inputs = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "release-inputs.json") | ConvertFrom-Json
 
-New-Item -ItemType Directory -Force -Path $speechDir, $speakerDir, $licensesDir, $tempDir | Out-Null
-
-function Assert-Sha256([string]$Path, [string]$Expected) {
-  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
-  $want = $Expected.Trim().ToLowerInvariant()
-  if ($actual -ne $want) {
-    throw "SHA-256 mismatch for $Path. Expected $want, got $actual."
+$keep = [bool]$DownloadDir
+if (-not $keep) { $DownloadDir = Join-Path $resourcesDir "_download" }
+if (Test-Path -LiteralPath $resourcesDir) {
+  foreach ($dir in $speechDir, $speakerDir, $licensesDir) {
+    if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
   }
 }
-
-$archivePath = Join-Path $tempDir "whisper-bin-x64.zip"
-Write-Host "Downloading whisper.cpp Windows archive..."
-Invoke-WebRequest -Uri $WhisperArchiveUrl -OutFile $archivePath
-Assert-Sha256 -Path $archivePath -Expected $WhisperArchiveSha256
-
-$extractDir = Join-Path $tempDir "extract"
-if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
-Expand-Archive -Path $archivePath -DestinationPath $extractDir -Force
-
-$exe = Get-ChildItem -Path $extractDir -Recurse -Filter "whisper-cli.exe" | Select-Object -First 1
-if (-not $exe) {
-  throw "whisper-cli.exe was not found in the downloaded archive."
-}
-
-Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $speechDir "whisper-cli.exe") -Force
-Get-ChildItem -Path $exe.DirectoryName -Filter "*.dll" | ForEach-Object {
-  Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $speechDir $_.Name) -Force
-}
-
-$modelPath = Join-Path $speechDir "ggml-small.bin"
-Write-Host "Downloading ggml-small.bin ($ModelSize bytes)..."
-Invoke-WebRequest -Uri $ModelUrl -OutFile $modelPath
-$actualSize = (Get-Item -LiteralPath $modelPath).Length
-if ($actualSize -ne $ModelSize) {
-  Remove-Item -LiteralPath $modelPath -Force
-  throw "Model size mismatch. Expected $ModelSize bytes, got $actualSize."
-}
-Assert-Sha256 -Path $modelPath -Expected $ModelSha256
-
-$accurateModelPath = Join-Path $speechDir "ggml-large-v3-turbo-q5_0.bin"
-Write-Host "Downloading ggml-large-v3-turbo-q5_0.bin ($AccurateModelSize bytes)..."
-Invoke-WebRequest -Uri $AccurateModelUrl -OutFile $accurateModelPath
-$actualAccurateSize = (Get-Item -LiteralPath $accurateModelPath).Length
-if ($actualAccurateSize -ne $AccurateModelSize) {
-  Remove-Item -LiteralPath $accurateModelPath -Force
-  throw "Accurate model size mismatch. Expected $AccurateModelSize bytes, got $actualAccurateSize."
-}
-Assert-Sha256 -Path $accurateModelPath -Expected $AccurateModelSha256
+New-Item -ItemType Directory -Force -Path $speechDir, $speakerDir, $licensesDir, $DownloadDir | Out-Null
+$DownloadDir = (Resolve-Path -LiteralPath $DownloadDir).Path
+$unpacked = Join-Path $DownloadDir "unpacked"
+if (Test-Path -LiteralPath $unpacked) { Remove-Item -Recurse -Force -LiteralPath $unpacked }
 
 function Get-Verified([string]$Url, [string]$Sha256, [string]$Name) {
-  $path = Join-Path $tempDir $Name
-  Write-Host "Downloading $Name..."
-  Invoke-WebRequest -Uri $Url -OutFile $path
-  Assert-Sha256 -Path $path -Expected $Sha256
+  if ($Sha256 -notmatch '^[0-9a-f]{64}$') { throw "No pinned SHA-256 for $Name." }
+  $path = Join-Path $DownloadDir $Name
+  if (-not (Test-Path -LiteralPath $path) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $Sha256) {
+    Write-Host "Downloading $Name..."
+    Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $path
+  }
+  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+  if ($actual -ne $Sha256) {
+    Remove-Item -Force -LiteralPath $path
+    throw "SHA-256 mismatch for $Name from $Url. Expected $Sha256, got $actual."
+  }
   return $path
 }
 
-function Expand-TarBz2([string]$Archive, [string]$Name) {
-  $dir = Join-Path $tempDir $Name
-  if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-  New-Item -ItemType Directory -Path $dir | Out-Null
-  # Windows' own tar reads bzip2; a GNU tar on PATH would take "C:" for a host.
-  & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $Archive -C $dir
-  if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive." }
+function Expand-Pinned($Pin, [string]$Name) {
+  $archive = Get-Verified $Pin.url $Pin.sha256 $Name
+  $dir = Join-Path $unpacked $Name
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  # Windows' own tar reads zip and bzip2; a GNU tar on PATH would take "C:" for a host.
+  & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $archive -C $dir
+  if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Name." }
   return $dir
 }
 
-$sherpa = Expand-TarBz2 (Get-Verified $SpeakerArchiveUrl $SpeakerArchiveSha256 "speaker-helper.tar.bz2") "speaker-helper"
-$sherpaBin = (Get-ChildItem -Path $sherpa -Recurse -Filter "sherpa-onnx-offline-speaker-diarization.exe" | Select-Object -First 1).DirectoryName
-if (-not $sherpaBin) { throw "The speaker helper was not found in the downloaded archive." }
-Copy-Item -LiteralPath (Join-Path $sherpaBin "sherpa-onnx-offline-speaker-diarization.exe") -Destination (Join-Path $speakerDir "talaris-speaker.exe") -Force
-Copy-Item -LiteralPath (Join-Path $sherpaBin "onnxruntime.dll") -Destination (Join-Path $speakerDir "onnxruntime.dll") -Force
+# Takes only the files named, so a program added to a later download cannot ship unnoticed.
+function Copy-Named([string]$From, [string[]]$Names, [string]$To) {
+  foreach ($name in $Names) {
+    $found = @(Get-ChildItem -LiteralPath $From -Recurse -File -Filter $name | Where-Object { $_.FullName -notmatch 'debug_nonredist' })
+    if ($found.Count -eq 0) { throw "$name is missing from the download." }
+    $found | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $To $_.Name) -Force }
+  }
+}
 
-$segmentation = Expand-TarBz2 (Get-Verified $SegmentationArchiveUrl $SegmentationArchiveSha256 "segmentation.tar.bz2") "segmentation"
-$segmentationModel = Get-ChildItem -Path $segmentation -Recurse -Filter "model.onnx" | Select-Object -First 1
-if (-not $segmentationModel) { throw "The speaker segmentation model was not found in the downloaded archive." }
-Copy-Item -LiteralPath $segmentationModel.FullName -Destination (Join-Path $speakerDir "segmentation.onnx") -Force
-Copy-Item -LiteralPath (Join-Path $segmentationModel.DirectoryName "LICENSE") -Destination (Join-Path $licensesDir "PYANNOTE-SEGMENTATION-LICENSE.txt") -Force
+$engine = Expand-Pinned $inputs.engine "whisper-bin-x64.zip"
+Copy-Named $engine $inputs.engine.files $speechDir
 
-$embedding = Get-Verified $EmbeddingUrl $EmbeddingSha256 "embedding.onnx"
+$vc = Expand-Pinned $inputs.vcRuntime "vc-runtime.vsix"
+Copy-Named $vc $inputs.vcRuntime.files $speechDir
+
+foreach ($model in $inputs.models) {
+  $path = Get-Verified $model.url $model.sha256 $model.file
+  if ((Get-Item -LiteralPath $path).Length -ne $model.size) { throw "$($model.file) is not $($model.size) bytes." }
+  Copy-Item -LiteralPath $path -Destination (Join-Path $speechDir $model.file) -Force
+}
+
+$sherpa = Expand-Pinned $inputs.speaker "speaker-helper.tar.bz2"
+$program = Get-ChildItem -LiteralPath $sherpa -Recurse -Filter "sherpa-onnx-offline-speaker-diarization.exe" | Select-Object -First 1
+if (-not $program) { throw "The speaker helper is missing from the download." }
+Copy-Item -LiteralPath $program.FullName -Destination (Join-Path $speakerDir "talaris-speaker.exe") -Force
+Copy-Item -LiteralPath (Join-Path $program.DirectoryName "onnxruntime.dll") -Destination $speakerDir -Force
+
+$segmentation = Expand-Pinned $inputs.segmentation "segmentation.tar.bz2"
+$model = Get-ChildItem -LiteralPath $segmentation -Recurse -Filter "model.onnx" | Select-Object -First 1
+if (-not $model) { throw "The speaker segmentation model is missing from the download." }
+Copy-Item -LiteralPath $model.FullName -Destination (Join-Path $speakerDir "segmentation.onnx") -Force
+Copy-Item -LiteralPath (Join-Path $model.DirectoryName "LICENSE") -Destination (Join-Path $licensesDir "PYANNOTE-SEGMENTATION-LICENSE.txt") -Force
+
+$embedding = Get-Verified $inputs.embedding.url $inputs.embedding.sha256 "embedding.onnx"
 Copy-Item -LiteralPath $embedding -Destination (Join-Path $speakerDir "embedding.onnx") -Force
 
-Write-Host "Downloading licence notices..."
-# The speaker notices are pinned to the versions of the files above.
-$speakerNotices = @{
-  "SHERPA-ONNX-LICENSE.txt" = "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE"
-  "ONNXRUNTIME-LICENSE.txt" = "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/LICENSE"
-  "ONNXRUNTIME-THIRD-PARTY-NOTICES.txt" = "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt"
-  "CAMPPLUS-MODEL-LICENSE.txt" = "https://raw.githubusercontent.com/modelscope/3D-Speaker/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE"
+foreach ($notice in $inputs.notices) {
+  $path = Get-Verified $notice.url $notice.sha256 $notice.file
+  Copy-Item -LiteralPath $path -Destination (Join-Path $licensesDir $notice.file) -Force
 }
-foreach ($notice in $speakerNotices.GetEnumerator()) {
-  Invoke-WebRequest -Uri $notice.Value -OutFile (Join-Path $licensesDir $notice.Key)
-}
-Invoke-WebRequest -Uri $EngineLicenseUrl -OutFile (Join-Path $licensesDir "WHISPER-CPP-LICENSE.txt")
-Invoke-WebRequest -Uri $ModelLicenseUrl -OutFile (Join-Path $licensesDir "WHISPER-MODEL-LICENSE.txt")
+Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $licensesDir "TALARIS-LICENSE.txt") -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "apps\desktop\public\lucide-license.txt") -Destination (Join-Path $licensesDir "LUCIDE-LICENSE.txt") -Force
+Copy-Item -LiteralPath (Join-Path $tauriDir "licenses\VC-RUNTIME-NOTICE.txt") -Destination $licensesDir -Force
 
-Remove-Item -Recurse -Force $tempDir
+# Needs the app's npm packages (npm ci) and the Rust toolchain.
+& node (Join-Path $PSScriptRoot "msix\notices.mjs") (Join-Path $licensesDir "THIRD-PARTY-NOTICES.txt")
+if ($LASTEXITCODE -ne 0) { throw "Could not write the third-party notices." }
+
+if (Test-Path -LiteralPath $unpacked) { Remove-Item -Recurse -Force -LiteralPath $unpacked }
+if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }
 Write-Host "Verified offline speech resources ready in $resourcesDir"

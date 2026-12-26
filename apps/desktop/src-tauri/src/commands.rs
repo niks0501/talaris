@@ -947,6 +947,10 @@ fn send_windows_ready_notification() {
         let body = "A transcript is ready to read.";
         let escaped_title = title.replace('\'', "''");
         let escaped_body = body.replace('\'', "''").replace(['\r', '\n'], " ");
+        // Windows drops a packaged app's notification under any name but its own.
+        let app_id = crate::packaged::app_user_model_id()
+            .unwrap_or_else(|| "Talaris".into())
+            .replace('\'', "''");
         let script = format!(
             "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
              $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
@@ -954,7 +958,7 @@ fn send_windows_ready_notification() {
              $texts.Item(0).AppendChild($xml.CreateTextNode('{escaped_title}')) > $null; \
              $texts.Item(1).AppendChild($xml.CreateTextNode('{escaped_body}')) > $null; \
              $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Talaris').Show($toast)"
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)"
         );
         let _ = std::process::Command::new("powershell.exe")
             .args([
@@ -3672,7 +3676,7 @@ pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
-            .arg(dir)
+            .arg(crate::packaged::as_seen_outside(dir))
             .spawn()
             .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
         Ok(())
