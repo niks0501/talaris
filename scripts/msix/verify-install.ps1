@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-Installs the signed test package, uses it, upgrades it and removes it.
+Installs the unsigned test package, uses it, upgrades it and removes it.
 
 .DESCRIPTION
-For a disposable Windows machine only: it needs administrator rights, trusts the
-package's throwaway certificate, turns on process auditing and leaves speech and
-interview files behind if it stops early. The release workflow runs it on a
+For a disposable Windows machine only: it needs administrator rights, which
+installing an unsigned package takes, turns on process auditing and leaves speech
+and interview files behind if it stops early. The release workflow runs it on a
 hosted runner.
 #>
 param(
@@ -49,13 +49,6 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Probe) {
   }
 }
 
-function Install-Package([string]$Path) {
-  $certificate = [System.IO.Path]::ChangeExtension((Resolve-Path -LiteralPath $Path).Path, ".cer")
-  Import-Certificate -FilePath $certificate -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-  Add-AppxPackage -Path (Resolve-Path -LiteralPath $Path).Path
-  return Get-AppxPackage -Name "Talaris.LocalTest"
-}
-
 # Starting it again while it runs brings the panel back.
 function Start-App {
   Start-Process "shell:AppsFolder\$($script:app.PackageFamilyName)!Talaris"
@@ -79,6 +72,28 @@ function Wait-Transcript([string]$JobId) {
     $job.has_raw_transcript
   } | Out-Null
   return Invoke-App "get_job_detail" @{ jobId = $JobId }
+}
+
+function Get-FreeBytes { (Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free }
+
+# Installs while watching the disk, for the most room taken at any moment.
+function Install-Measured([string]$Path) {
+  $free = Get-FreeBytes
+  $lowest = $free
+  $job = Start-Job { param($p) $ErrorActionPreference = "Stop"; Add-AppxPackage -Path $p -AllowUnsigned } -ArgumentList (Resolve-Path -LiteralPath $Path).Path
+  while ($job.State -eq "Running") {
+    $lowest = [Math]::Min($lowest, (Get-FreeBytes))
+    Start-Sleep -Milliseconds 200
+  }
+  Receive-Job $job -Wait -AutoRemoveJob
+  $installed = Get-AppxPackage -Name "Talaris.LocalTest"
+  if (-not $installed) { throw "The package is not installed." }
+  return @{
+    package = $installed
+    peakBytes = $free - [Math]::Min($lowest, (Get-FreeBytes))
+    keptBytes = $free - (Get-FreeBytes)
+    installedBytes = (Get-ChildItem -LiteralPath $installed.InstallLocation -Recurse -File | Measure-Object Length -Sum).Sum
+  }
 }
 
 function Get-Words($Detail) { ($Detail.words | ForEach-Object { $_.text }) -join " " }
@@ -111,19 +126,38 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 }
 $voices.Dispose()
 
+# Stands for the interviews of someone who already runs Talaris on this PC.
 $outside = Join-Path $env:LOCALAPPDATA "Talaris"
-if (Test-Path -LiteralPath $outside) { throw "$outside exists before the install; this machine is not clean." }
+$unpackaged = Join-Path $env:LOCALAPPDATA "Talaris.LocalTest"
+foreach ($folder in $outside, $unpackaged) {
+  if (Test-Path -LiteralPath $folder) { throw "$folder exists before the install; this machine is not clean." }
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $outside "jobs\earlier") | Out-Null
+Set-Content -LiteralPath (Join-Path $outside "jobs\earlier\notes.txt") -Value "An interview from before the package."
+function Get-Outside {
+  @(Get-ChildItem -LiteralPath $outside -Recurse -File | Sort-Object FullName |
+    ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "; "
+}
+$fixture = Get-Outside
+function Assert-OutsideUntouched([string]$When) {
+  if ((Get-Outside) -cne $fixture) { throw "$When changed the files under $outside." }
+  if (Test-Path -LiteralPath $unpackaged) { throw "$When wrote to $unpackaged, outside the package." }
+}
 
 Note "Install"
-$script:app = Install-Package $Package
-$inside = Join-Path $env:LOCALAPPDATA "Packages\$($app.PackageFamilyName)\LocalCache\Local\Talaris"
-$results.installed = @{ version = "$($app.Version)"; family = $app.PackageFamilyName }
+$install = Install-Measured $Package
+$script:app = $install.package
+$inside = Join-Path $env:LOCALAPPDATA "Packages\$($app.PackageFamilyName)\LocalCache\Local\Talaris.LocalTest"
+$results.installed = @{
+  version = "$($app.Version)"; family = $app.PackageFamilyName
+  installedBytes = $install.installedBytes; diskPeakBytes = $install.peakBytes; diskKeptBytes = $install.keptBytes
+}
 Save-Results
 Start-App
 $snapshot = Invoke-App "get_snapshot"
 $results.bundledSpeechReady = $snapshot.bundled_speech_ready
 $results.bundledBothReady = $snapshot.bundled_both_ready
-if (-not $snapshot.bundled_speech_ready) { throw "The installed app does not find its speech files." }
+if (-not ($snapshot.bundled_speech_ready -and $snapshot.bundled_both_ready)) { throw "The installed app does not find both models." }
 
 Note "Transcribe"
 $singleJob = Import-Recording $single
@@ -141,8 +175,8 @@ $results.speakers = @($named.speakers)
 $results.turns = @($named.turns | ForEach-Object { "$($_.speaker): $($_.text)" })
 $words = Get-Words $named
 $results.dataInPackageFolder = Test-Path -LiteralPath $inside
-$results.dataAtUsualPath = Test-Path -LiteralPath $outside
 if (-not $results.dataInPackageFolder) { throw "No interview files under $inside." }
+Assert-OutsideUntouched "Using the installed app"
 Save-Results
 
 Note "Open interviews folder"
@@ -157,20 +191,28 @@ $results.explorerAskedFor = Wait-For "Explorer to be started" 30 {
     ForEach-Object { ([xml]$_.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq "CommandLine" } | ForEach-Object { $_."#text" } } |
     Where-Object { $_ -match "explorer" -and $_ -match "Talaris" } | Select-Object -First 1
 }
-if ($results.explorerAskedFor -notmatch [regex]::Escape("$inside\")) {
-  throw "Explorer was asked for a folder outside the package's files: $($results.explorerAskedFor)"
+$jobs = Join-Path $inside "jobs"
+$asking = ($results.explorerAskedFor -replace '"', '').TrimEnd()
+if (-not $asking.EndsWith(" $jobs", [StringComparison]::OrdinalIgnoreCase)) {
+  throw "Explorer was not asked for the package's interviews folder: $asking"
+}
+$results.foldersThere = @(Get-ChildItem -LiteralPath $jobs -Directory -Name)
+foreach ($job in $singleJob, $pairJob) {
+  if ($results.foldersThere -notcontains $job) { throw "$jobs does not hold the interview $job." }
 }
 $shell = New-Object -ComObject Shell.Application
+$shown = $null
 try {
-  $results.explorerShows = Wait-For "an Explorer window" 30 {
-    $shell.Windows() | ForEach-Object { $_.Document.Folder.Self.Path } | Where-Object { $_ -like "$inside*" } | Select-Object -First 1
+  $shown = Wait-For "an Explorer window" 30 {
+    $shell.Windows() | ForEach-Object { $_.Document.Folder.Self.Path } | Where-Object { $_ } | Select-Object -First 1
   }
-  $results.foldersShown = @(Get-ChildItem -LiteralPath $results.explorerShows -Name)
 } catch {
   # A hosted runner may have no desktop to open a window on.
-  $results.explorerShows = $null
-  Write-Host "::warning::No Explorer window could be read on this machine."
 }
+# "not observed" is no proof either way: only the request above was seen.
+$results.explorerWindow = if ($shown) { $shown } else { "not observed" }
+if ($shown -and $shown -ne $jobs) { throw "Explorer opened $shown instead of $jobs." }
+if (-not $shown) { Write-Host "::warning::No Explorer window could be read on this machine." }
 Save-Results
 
 Note "Notification"
@@ -193,8 +235,11 @@ Save-Results
 
 Note "Upgrade"
 Stop-App
-$script:app = Install-Package $Upgrade
+$update = Install-Measured $Upgrade
+$script:app = $update.package
 $results.upgraded = "$($app.Version)"
+# The test upgrade differs only in its version, so a real one needs at least this.
+$results.upgradeDisk = @{ installedBytes = $update.installedBytes; diskPeakBytes = $update.peakBytes; diskKeptBytes = $update.keptBytes }
 Start-App
 $again = Invoke-App "get_job_detail" @{ jobId = $pairJob }
 $results.sameTranscriptAfterUpgrade = (Get-Words $again) -ceq $words
@@ -207,5 +252,7 @@ Stop-App
 Remove-AppxPackage -Package $app.PackageFullName
 Wait-For "the package folder to go" 60 { -not (Test-Path -LiteralPath $inside) } | Out-Null
 $results.dataRemovedByUninstall = $true
+Assert-OutsideUntouched "Upgrading and uninstalling"
+$results.outsideFilesUnchanged = $true
 Save-Results
 $results | ConvertTo-Json -Depth 8

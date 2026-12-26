@@ -7,7 +7,15 @@
       "whisper.dll",
       "ggml.dll",
       "ggml-base.dll",
-      "ggml-cpu-*.dll"
+      "ggml-cpu-alderlake.dll",
+      "ggml-cpu-cannonlake.dll",
+      "ggml-cpu-cascadelake.dll",
+      "ggml-cpu-haswell.dll",
+      "ggml-cpu-icelake.dll",
+      "ggml-cpu-sandybridge.dll",
+      "ggml-cpu-skylakex.dll",
+      "ggml-cpu-sse42.dll",
+      "ggml-cpu-x64.dll"
     ]
   },
   "models": [
@@ -46,6 +54,15 @@
       "vcomp140.dll"
     ]
   },
+  "coveredSource": [
+    {
+      "name": "Eigen",
+      "version": "5.0.1",
+      "inside": "the speaker program",
+      "url": "https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz",
+      "sha256": "e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec"
+    }
+  ],
   "notices": [
     {
       "file": "WHISPER-CPP-LICENSE.txt",
@@ -141,6 +158,14 @@
   "components": [
     {
       "files": [
+        "Assets/StoreLogo.png",
+        "Assets/Square150x150Logo.png",
+        "Assets/Square44x44Logo.png"
+      ],
+      "notices": []
+    },
+    {
+      "files": [
         "talaris-desktop.exe"
       ],
       "notices": [
@@ -178,7 +203,15 @@
         "speech/whisper.dll",
         "speech/ggml.dll",
         "speech/ggml-base.dll",
-        "speech/ggml-cpu-*.dll"
+        "speech/ggml-cpu-alderlake.dll",
+        "speech/ggml-cpu-cannonlake.dll",
+        "speech/ggml-cpu-cascadelake.dll",
+        "speech/ggml-cpu-haswell.dll",
+        "speech/ggml-cpu-icelake.dll",
+        "speech/ggml-cpu-sandybridge.dll",
+        "speech/ggml-cpu-skylakex.dll",
+        "speech/ggml-cpu-sse42.dll",
+        "speech/ggml-cpu-x64.dll"
       ],
       "notices": [
         "WHISPER-CPP-LICENSE.txt"

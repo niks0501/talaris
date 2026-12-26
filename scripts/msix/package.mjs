@@ -1,14 +1,14 @@
 // Builds the Windows 11 x64 MSIX from the Tauri release build and the pinned
 // speech files. Uploads nothing and needs no account.
 //
-//   node scripts/msix/package.mjs [--sign] [--skip-build] [--download-dir <dir>] [--out <dir>]
-//     [--version <a.b.c.0>] [--identity-name <n>] [--publisher <CN=...>] [--publisher-display-name <n>]
+//   node scripts/msix/package.mjs [--upgrade-fixture] [--download-dir <dir>] [--out <dir>]
+//     [--identity-name <n>] [--publisher <CN=...>] [--publisher-display-name <n>]
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { fillManifest, layoutProblems, listFiles, packageVersion, peImports, sha256 } from "./checks.mjs";
+import { fillManifest, layoutProblems, listFiles, packageVersion, peImports, releaseNotes, sha256, upgradeVersion } from "./checks.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -17,14 +17,15 @@ const resources = join(app, "src-tauri", "resources");
 
 const { values: options } = parseArgs({
   options: {
-    sign: { type: "boolean", default: false },
-    "skip-build": { type: "boolean", default: false },
+    // A second package of the same files, one version up, to try an upgrade with.
+    "upgrade-fixture": { type: "boolean", default: false },
     "download-dir": { type: "string" },
     out: { type: "string", default: join(root, "target", "msix") },
-    version: { type: "string" },
     // A disposable identity: it belongs to no account and reserves no name.
     "identity-name": { type: "string", default: "Talaris.LocalTest" },
-    publisher: { type: "string", default: "CN=Talaris Local Test" },
+    // Nothing here signs a package: the Store signs what is submitted to it. The
+    // number after the name is the one Windows asks of an unsigned test package.
+    publisher: { type: "string", default: "CN=Talaris Local Test, OID.2.25.311729368913984317654407730594956997722=1" },
     "publisher-display-name": { type: "string", default: "Talaris Local Test" },
   },
 });
@@ -41,29 +42,34 @@ function sdkTool(name) {
 }
 
 const inputs = JSON.parse(readFileSync(join(root, "scripts", "release-inputs.json"), "utf8"));
-const releaseVersion = packageVersion(root);
-const version = options.version ?? releaseVersion;
-const manifest = fillManifest(readFileSync(join(here, "AppxManifest.xml"), "utf8"), {
-  identityName: options["identity-name"],
-  publisher: options.publisher,
-  publisherDisplayName: options["publisher-display-name"],
-  version,
-});
-
-if (!options["skip-build"]) {
-  const prepare = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "prepare-bundled-speech.ps1")];
-  if (options["download-dir"]) prepare.push("-DownloadDir", resolve(options["download-dir"]));
-  run("powershell.exe", prepare);
-  // Line tables give the Store crash reports names and lines, without growing the program.
-  run(process.execPath, [join(app, "node_modules", "@tauri-apps", "cli", "tauri.js"), "build", "--no-bundle"], {
-    cwd: app,
-    env: { ...process.env, CARGO_PROFILE_RELEASE_DEBUG: "line-tables-only", CARGO_PROFILE_RELEASE_STRIP: "none" },
+const version = packageVersion(root);
+const notes = releaseNotes(readFileSync(join(here, "release-notes.md"), "utf8"), version);
+const manifestFor = (packaged) =>
+  fillManifest(readFileSync(join(here, "AppxManifest.xml"), "utf8"), {
+    identityName: options["identity-name"],
+    publisher: options.publisher,
+    publisherDisplayName: options["publisher-display-name"],
+    version: packaged,
   });
+const manifest = manifestFor(version);
+if (options["upgrade-fixture"] && options["identity-name"] !== "Talaris.LocalTest") {
+  throw new Error("--upgrade-fixture is only for the test identity.");
 }
 
+const prepare = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "prepare-bundled-speech.ps1")];
+if (options["download-dir"]) prepare.push("-DownloadDir", resolve(options["download-dir"]));
+run("powershell.exe", prepare);
+// Line tables give the Store crash reports names and lines, without growing the program.
+run(process.execPath, [join(app, "node_modules", "@tauri-apps", "cli", "tauri.js"), "build", "--no-bundle"], {
+  cwd: app,
+  env: { ...process.env, CARGO_PROFILE_RELEASE_DEBUG: "line-tables-only", CARGO_PROFILE_RELEASE_STRIP: "none" },
+});
+
 const out = resolve(options.out);
-const layout = join(out, "layout");
-rmSync(layout, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+// Folders of this run's own: --out may hold other things.
+const stage = mkdtempSync(join(out, "stage-"));
+const layout = join(stage, "layout");
 mkdirSync(join(layout, "Assets"), { recursive: true });
 
 const target = join(root, "target", "release");
@@ -76,8 +82,7 @@ for (const name of peImports(join(layout, "talaris-desktop.exe"))) {
   if (inputs.vcRuntime.files.includes(name)) cpSync(join(resources, "speech", name), join(layout, name));
 }
 
-const icons = join(out, "icons");
-rmSync(icons, { recursive: true, force: true });
+const icons = join(stage, "icons");
 run(process.execPath, [
   join(app, "node_modules", "@tauri-apps", "cli", "tauri.js"),
   "icon", join(app, "src-tauri", "icons", "icon.png"), "-o", icons,
@@ -90,23 +95,19 @@ writeFileSync(join(layout, "AppxManifest.xml"), manifest);
 const problems = layoutProblems(layout, inputs);
 if (problems.length) throw new Error(`The package was not made:\n  ${problems.join("\n  ")}`);
 
+const pack = (folder, packaged) => {
+  const msix = join(folder, `Talaris_${packaged}_x64.msix`);
+  run(sdkTool("makeappx.exe"), ["pack", "/o", "/h", "SHA256", "/d", layout, "/p", msix], { stdio: ["ignore", "ignore", "inherit"] });
+  return msix;
+};
 const name = `Talaris_${version}_x64`;
-const msix = join(out, `${name}.msix`);
-run(sdkTool("makeappx.exe"), ["pack", "/o", "/h", "SHA256", "/d", layout, "/p", msix], { stdio: ["ignore", "ignore", "inherit"] });
+const msix = pack(out, version);
 
 const symbols = join(out, `${name}.appxsym`);
 rmSync(symbols, { force: true });
 run(join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-cf", `${symbols}.zip`, "-C", target, "talaris_desktop.pdb"]);
 cpSync(`${symbols}.zip`, symbols);
 rmSync(`${symbols}.zip`);
-
-const certificate = join(out, `${name}.cer`);
-if (options.sign) {
-  run("powershell.exe", [
-    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(here, "sign.ps1"),
-    "-Package", msix, "-Publisher", options.publisher, "-SignTool", sdkTool("signtool.exe"), "-Certificate", certificate,
-  ]);
-}
 
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 const files = listFiles(layout).map((path) => ({
@@ -119,13 +120,22 @@ const report = {
   uncommittedChanges: git("status", "--porcelain") !== "",
   version,
   identity: { name: options["identity-name"], publisher: options.publisher },
-  signed: options.sign ? "disposable test certificate" : "unsigned",
+  signed: false,
   inputsSha256: sha256(join(root, "scripts", "release-inputs.json")),
   package: { file: `${name}.msix`, bytes: statSync(msix).size, sha256: sha256(msix) },
   symbols: { file: `${name}.appxsym`, bytes: statSync(symbols).size, sha256: sha256(symbols) },
-  installedBytes: files.reduce((sum, f) => sum + f.bytes, 0),
+  // The files' own sizes. What Windows takes on disk is measured by verify-install.ps1.
+  unpackedBytes: files.reduce((sum, f) => sum + f.bytes, 0),
+  releaseNotes: notes,
   files,
 };
+if (options["upgrade-fixture"]) {
+  const next = upgradeVersion(version);
+  writeFileSync(join(layout, "AppxManifest.xml"), manifestFor(next));
+  mkdirSync(join(out, "upgrade"), { recursive: true });
+  pack(join(out, "upgrade"), next);
+}
+rmSync(stage, { recursive: true, force: true });
 writeFileSync(join(out, `${name}.report.json`), `${JSON.stringify(report, null, 2)}\n`);
 
 const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
@@ -135,7 +145,7 @@ const summary = [
   "| | Size | SHA-256 |",
   "| --- | --- | --- |",
   `| Download | ${mb(report.package.bytes)} | \`${report.package.sha256}\` |`,
-  `| Installed files | ${mb(report.installedBytes)} | |`,
+  `| Files unpacked | ${mb(report.unpackedBytes)} | |`,
   `| Symbols | ${mb(report.symbols.bytes)} | \`${report.symbols.sha256}\` |`,
   "",
 ].join("\n");

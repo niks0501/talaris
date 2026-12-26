@@ -40,19 +40,12 @@ jobs:
           path: target/release-downloads
           key: release-inputs-${{ hashFiles('scripts/release-inputs.json') }}
       - name: Build the package
-        run: node scripts/msix/package.mjs --sign --download-dir target/release-downloads
-      - name: Build a later version to upgrade to
-        shell: pwsh
-        run: |
-          $next = (Get-Content -Raw apps/desktop/src-tauri/tauri.conf.json | ConvertFrom-Json).version -split '\.'
-          $next[2] = [int]$next[2] + 1
-          node scripts/msix/package.mjs --sign --skip-build --out target/msix-upgrade --version "$($next -join '.').0"
-          if ($LASTEXITCODE -ne 0) { throw "Could not build the later version." }
+        run: node scripts/msix/package.mjs --upgrade-fixture --download-dir target/release-downloads
       - name: Install, upgrade and uninstall
         shell: powershell
         run: |
           $package = (Get-Item target/msix/*.msix).FullName
-          $upgrade = (Get-Item target/msix-upgrade/*.msix).FullName
+          $upgrade = (Get-Item target/msix/upgrade/*.msix).FullName
           scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade
       - uses: actions/upload-artifact@v4
         if: always()
@@ -64,13 +57,11 @@ jobs:
             target/msix/verify/results.json
           if-no-files-found: warn
       # The package itself is kept only when someone asks for a build: it is
-      # over a gigabyte and signed with a certificate made for this run.
+      # over a gigabyte.
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
           name: msix-package
-          path: |
-            target/msix/*.msix
-            target/msix/*.cer
+          path: target/msix/*.msix
           compression-level: 0
           if-no-files-found: error

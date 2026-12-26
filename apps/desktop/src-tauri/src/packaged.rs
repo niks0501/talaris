@@ -6,6 +6,21 @@
 
 use std::path::{Path, PathBuf};
 
+/// The folder under `%LOCALAPPDATA%` that holds the interviews. A test package
+/// takes its own: Windows shows a packaged app the files already there, and
+/// starting up repairs and encrypts what it finds.
+pub fn data_folder() -> &'static str {
+    folder_for(family_name().as_deref())
+}
+
+// The identity scripts/msix/package.mjs gives a package unless told otherwise.
+fn folder_for(family: Option<&str>) -> &'static str {
+    match family {
+        Some(family) if family.starts_with("Talaris.LocalTest_") => "Talaris.LocalTest",
+        _ => "Talaris",
+    }
+}
+
 /// Where another program finds the folder Talaris knows as `dir`.
 pub fn as_seen_outside(dir: &Path) -> PathBuf {
     match (family_name(), std::env::var_os("LOCALAPPDATA")) {
@@ -71,6 +86,17 @@ fn family_name() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Intent: trying a test package never touches the interviews on this PC.
+    #[test]
+    fn only_a_test_package_takes_its_own_data_folder() {
+        assert_eq!(
+            folder_for(Some("Talaris.LocalTest_abc")),
+            "Talaris.LocalTest"
+        );
+        assert_eq!(folder_for(Some("12345Name.Talaris_abc")), "Talaris");
+        assert_eq!(folder_for(None), "Talaris");
+    }
 
     // Intent: "Open interviews folder" in the installed package shows the
     // interviews, which Windows keeps under the package's folder.

@@ -13,6 +13,12 @@ lead: "Your interviews are kept in one folder on your PC, encrypted, and they ar
 
 Choose **Open interviews folder** from the tray menu to see them.
 
+## The Windows package
+
+If you installed Talaris from the Microsoft Store or as a Windows package, Windows may keep the Talaris folder somewhere else, inside the app’s own folder under %LOCALAPPDATA%\Packages. It does so unless the folder above was there before you installed. **Open interviews folder** opens the right one. The folder it shows is **jobs**; the folder above it is the Talaris folder that the steps on this page mean.
+
+Removing a packaged Talaris deletes a Talaris folder kept that way, with your interviews in it. Copy what you want to keep first.
+
 Talaris encrypts your saved interviews, your settings and your **My words**, so their files do not open outside Talaris. Files you save or copy elsewhere, and anything on the clipboard, are not encrypted. Someone who uses your signed-in Windows account can still reach your interviews, so lock your PC.
 
 ## If Windows is reset

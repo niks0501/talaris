@@ -92,16 +92,15 @@ export function missingDlls(dir, files) {
     });
 }
 
-const matches = (pattern, file) =>
-  new RegExp(`^${pattern.replace(/[.]/g, "\\.").replace(/\*/g, "[^/]*")}$`, "i").test(file);
+const matches = (listed, file) => listed.toLowerCase() === file.toLowerCase();
 
 /** Every file must be one the inputs list, with its licence notice in the package. */
 export function inventoryProblems(files, components) {
   const problems = [];
   const have = new Set(files);
-  const ownFiles = (f) => f === "AppxManifest.xml" || f.startsWith("Assets/") || f.startsWith("licenses/");
+  const notices = new Set(components.flatMap((c) => c.notices.map((n) => `licenses/${n}`)));
   for (const file of files) {
-    if (ownFiles(file)) continue;
+    if (file === "AppxManifest.xml" || notices.has(file)) continue;
     if (!components.some((c) => c.files.some((p) => matches(p, file)))) {
       problems.push(`${file} has no listed licence`);
     }
@@ -169,6 +168,22 @@ export function packageVersion(repoRoot) {
     throw new Error(`Version ${version} cannot be a Store version: use major.minor.patch with a major of 1 or more.`);
   }
   return `${version}.0`;
+}
+
+/** The same release one build later, to try an upgrade with. */
+export function upgradeVersion(version) {
+  const parts = version.split(".").map(Number);
+  parts[2] += 1;
+  return parts.join(".");
+}
+
+/** What the release notes say about this version; a release they pass over is not made. */
+export function releaseNotes(markdown, version) {
+  const release = version.split(".").slice(0, 3).join(".");
+  const section = markdown.split(/^## /m).find((part) => part.split(/\r?\n/)[0].trim() === release);
+  const notes = section?.slice(section.indexOf("\n") + 1).trim();
+  if (!notes) throw new Error(`release-notes.md says nothing about ${release}.`);
+  return notes;
 }
 
 export function fillManifest(template, values) {

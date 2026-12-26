@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
-import { inventoryProblems, missingDlls, packageVersion, pinProblems } from "../../../scripts/msix/checks.mjs";
+import { inventoryProblems, missingDlls, packageVersion, pinProblems, releaseNotes, upgradeVersion } from "../../../scripts/msix/checks.mjs";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { allowed } from "../../../scripts/msix/licences.mjs";
 
@@ -62,18 +62,66 @@ test("a shipped file whose bytes differ from the pin stops the package", (t) => 
   ]);
 });
 
-test("a program whose Visual C++ runtime is not beside it stops the package", { skip: process.platform !== "win32" }, (t) => {
+/**
+ * A Windows program that holds nothing but its import table, so these tests do
+ * not depend on what is installed where they run. The staged package's own
+ * programs are checked by every build.
+ */
+function program(imports: string[]): Buffer {
+  const bytes = Buffer.alloc(0x600);
+  const pe = 0x40;
+  const optional = pe + 24;
+  const section = optional + 240;
+  const address = 0x1000;
+  const raw = 0x400;
+  bytes.writeUInt32LE(pe, 0x3c);
+  bytes.write("PE", pe);
+  bytes.writeUInt16LE(1, pe + 6); // sections
+  bytes.writeUInt16LE(240, pe + 20); // optional header size
+  bytes.writeUInt16LE(0x20b, optional); // 64-bit
+  bytes.writeUInt32LE(address, optional + 112 + 8); // directory 1: imports
+  bytes.writeUInt32LE(0x200, section + 8);
+  bytes.writeUInt32LE(address, section + 12);
+  bytes.writeUInt32LE(0x200, section + 16);
+  bytes.writeUInt32LE(raw, section + 20);
+  let name = (imports.length + 1) * 20;
+  imports.forEach((dll, i) => {
+    bytes.writeUInt32LE(address + name, raw + i * 20 + 12);
+    bytes.write(dll, raw + name);
+    name += dll.length + 1;
+  });
+  return bytes;
+}
+
+test("a program whose Visual C++ runtime is not beside it stops the package", (t) => {
   const dir = scratch(t);
-  // Windows' own copy of the C++ runtime, which itself needs the C runtime.
-  const system = join(process.env.SystemRoot!, "System32");
-  copyFileSync(join(system, "msvcp140.dll"), join(dir, "msvcp140.dll"));
+  writeFileSync(join(dir, "whisper.dll"), program(["KERNEL32.dll", "VCRUNTIME140.dll"]));
+  assert.deepEqual(missingDlls(dir, ["whisper.dll"]), ["whisper.dll needs vcruntime140.dll, which is not beside it"]);
 
-  const alone = missingDlls(dir, ["msvcp140.dll"]);
-  assert.ok(alone.includes("msvcp140.dll needs vcruntime140.dll, which is not beside it"), alone.join("\n"));
+  writeFileSync(join(dir, "vcruntime140.dll"), program(["api-ms-win-crt-runtime-l1-1-0.dll"]));
+  assert.deepEqual(missingDlls(dir, ["whisper.dll", "vcruntime140.dll"]), []);
+});
 
-  copyFileSync(join(system, "vcruntime140.dll"), join(dir, "vcruntime140.dll"));
-  copyFileSync(join(system, "vcruntime140_1.dll"), join(dir, "vcruntime140_1.dll"));
-  assert.deepEqual(missingDlls(dir, ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]), []);
+test("a damaged program stops the package by name", (t) => {
+  const dir = scratch(t);
+  // A download that was cut off after its first bytes.
+  writeFileSync(join(dir, "whisper.dll"), program(["KERNEL32.dll"]).subarray(0, 100));
+  assert.deepEqual(missingDlls(dir, ["whisper.dll"]), ["whisper.dll is not a whole Windows program or library"]);
+});
+
+test("an asset, a notice or a backend that is not named stops the package or is missed", () => {
+  const files: string[] = inputs.components.flatMap((c: { files: string[]; notices: string[] }) => [
+    ...c.files,
+    ...c.notices.map((n) => `licenses/${n}`),
+  ]);
+  const shipped = [...new Set(files)];
+  assert.deepEqual(inventoryProblems(shipped, inputs.components), []);
+  assert.deepEqual(inventoryProblems([...shipped, "Assets/extra.png", "licenses/extra.txt"], inputs.components), [
+    "Assets/extra.png has no listed licence",
+    "licenses/extra.txt has no listed licence",
+  ]);
+  const withoutBaseline = shipped.filter((f) => f !== "speech/ggml-cpu-x64.dll");
+  assert.deepEqual(inventoryProblems(withoutBaseline, inputs.components), ["speech/ggml-cpu-x64.dll is missing"]);
 });
 
 /** A copy of the three files that carry the release version. */
@@ -111,12 +159,12 @@ test("only licences Talaris can ship under are accepted", () => {
   assert.equal(allowed(undefined), false);
 });
 
-test("a damaged program stops the package by name", { skip: process.platform !== "win32" }, (t) => {
-  const dir = scratch(t);
-  // A download that was cut off after its first bytes.
-  const whole = readFileSync(join(process.env.SystemRoot!, "System32", "vcruntime140.dll"));
-  writeFileSync(join(dir, "vcruntime140.dll"), whole.subarray(0, 512));
-  assert.deepEqual(missingDlls(dir, ["vcruntime140.dll"]), [
-    "vcruntime140.dll is not a whole Windows program or library",
-  ]);
+test("a release the notes pass over is not made", () => {
+  const notes = readFileSync(join(repo, "scripts", "msix", "release-notes.md"), "utf8");
+  assert.match(releaseNotes(notes, "1.0.0.0"), /^The first packaged version/);
+  assert.throws(() => releaseNotes(notes, "1.0.1.0"), /says nothing about 1\.0\.1/);
+});
+
+test("the upgrade to try is one build later and keeps the fourth part zero", () => {
+  assert.equal(upgradeVersion("2.3.9.0"), "2.3.10.0");
 });

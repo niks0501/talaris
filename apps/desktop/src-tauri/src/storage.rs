@@ -66,7 +66,7 @@ pub fn default_app_root() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA")
         && !local.trim().is_empty()
     {
-        return PathBuf::from(local).join("Talaris");
+        return PathBuf::from(local).join(crate::packaged::data_folder());
     }
     std::env::temp_dir().join("Talaris")
 }

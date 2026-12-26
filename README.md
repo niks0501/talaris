@@ -51,13 +51,13 @@ Designed for local speech recognition.
   open and you are online; Talaris turns off its update, configuration and
   proxy lookups.
 
-The offline installer brings the speech files with it: `whisper-cli.exe`, two
-models, one for Fast and one for More accurate, and the program and models that
-guess who is speaking. A build you make yourself has none of them until you run
-`scripts/prepare-bundled-speech.ps1`, which downloads and verifies them. Without
-it you can add your own engine and models in Settings, and speakers are not
-guessed. An engine you add has to read the sound from its input, as
-`whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
+The Windows package and the offline installer bring the speech files with them:
+`whisper-cli.exe`, two models, one for Fast and one for More accurate, and the
+program and models that guess who is speaking. A build you make yourself has none
+of them until you run `scripts/prepare-bundled-speech.ps1`, which downloads and
+verifies them. Without it you can add your own engine and models in Settings, and
+speakers are not guessed. An engine you add has to read the sound from its input,
+as `whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
 There is no public download yet.
 
 How to do each task in the app is written in the
@@ -121,8 +121,17 @@ npx tauri build --no-bundle
 cd ../..
 ```
 
-To make the offline installer instead, run `scripts/prepare-bundled-speech.ps1`,
-then `npx tauri build --config src-tauri/tauri.conf.bundle.json` in `apps/desktop`.
+To make the Windows package (MSIX) instead, with the Windows SDK installed, run
+this from the repository root after `npm ci`:
+
+```
+node scripts/msix/package.mjs
+```
+
+[scripts/msix/README.md](scripts/msix/README.md) says what goes in it and how it
+is checked. To make the offline installer, run
+`scripts/prepare-bundled-speech.ps1`, then
+`npx tauri build --config src-tauri/tauri.conf.bundle.json` in `apps/desktop`.
 
 Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,
 which expects the Vite development server on port 1420). For tests:

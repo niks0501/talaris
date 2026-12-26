@@ -36,8 +36,8 @@ if (Test-Path -LiteralPath $resourcesDir) {
 }
 New-Item -ItemType Directory -Force -Path $speechDir, $speakerDir, $licensesDir, $DownloadDir | Out-Null
 $DownloadDir = (Resolve-Path -LiteralPath $DownloadDir).Path
-$unpacked = Join-Path $DownloadDir "unpacked"
-if (Test-Path -LiteralPath $unpacked) { Remove-Item -Recurse -Force -LiteralPath $unpacked }
+# A folder of this run's own: the download folder is the caller's.
+$unpacked = Join-Path $DownloadDir ("unpacked-" + [guid]::NewGuid().ToString("N"))
 
 function Get-Verified([string]$Url, [string]$Sha256, [string]$Name) {
   if ($Sha256 -notmatch '^[0-9a-f]{64}$') { throw "No pinned SHA-256 for $Name." }

@@ -1,6 +1,7 @@
 // Writes the notices for every Rust crate and npm package built into the app,
 // and says where to get the source of the ones whose licence asks for that.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,16 +10,17 @@ import { allowed } from "./licences.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
 
-// Published without a licence file; each gets the standard text of its licence.
-// A new name here means someone checked that crate's repository.
+// Versions published without a licence text. Each gets the standard text of the
+// licence named, under the copyright line its repository carries. A new version is
+// refused until someone has checked its repository again.
 const NO_FILE = {
-  "alloc-stdlib": "BSD-3-Clause",
-  dasp_sample: "MIT",
-  "docx-rs": "MIT",
-  selectors: "MPL-2.0",
-  "webview2-com": "MIT",
-  "webview2-com-macros": "MIT",
-  "webview2-com-sys": "MIT",
+  "alloc-stdlib@0.3.0": ["BSD-3-Clause", "BSD-3-Clause", "Copyright (c) 2016 Dropbox, Inc. All rights reserved."],
+  "dasp_sample@0.11.0": ["MIT OR Apache-2.0", "MIT", "Copyright (c) 2016 RustAudio Developers"],
+  "docx-rs@0.4.22": ["MIT", "MIT", "Copyright (c) 2020 bokuweb"],
+  "selectors@0.38.0": ["MPL-2.0", "MPL-2.0", "Copyright: The Servo Project Developers"],
+  "webview2-com@0.39.1": ["MIT", "MIT", "Copyright (c) 2021 Bill Avery"],
+  "webview2-com-macros@0.8.1": ["MIT", "MIT", "Copyright (c) 2021 Bill Avery"],
+  "webview2-com-sys@0.39.1": ["MIT", "MIT", "Copyright (c) 2021 Bill Avery"],
 };
 
 const licenceFiles = (dir) =>
@@ -76,14 +78,28 @@ function npmPackages() {
 }
 
 function texts(dependency) {
-  const files = existsSync(dependency.dir) ? licenceFiles(dependency.dir) : [];
-  if (files.length) return files.map((f) => readFileSync(join(dependency.dir, f), "utf8").trim());
-  const standard = NO_FILE[dependency.name];
-  if (!standard) {
-    throw new Error(`${dependency.name} ${dependency.version} ships no licence file and is not listed in notices.mjs.`);
+  const read = (existsSync(dependency.dir) ? licenceFiles(dependency.dir) : []).map((file) => ({
+    file,
+    text: readFileSync(join(dependency.dir, file), "utf8").trim(),
+  }));
+  // A NOTICE file adds to a licence and does not stand for one.
+  if (read.some((r) => r.text && !/^notice/i.test(r.file))) return read.map((r) => r.text);
+  const known = NO_FILE[`${dependency.name}@${dependency.version}`];
+  if (!known || known[0] !== dependency.license) {
+    throw new Error(
+      `${dependency.name} ${dependency.version} (${dependency.license}) ships no licence text and is not listed in notices.mjs.`,
+    );
   }
-  const owners = dependency.authors.length ? dependency.authors.join(", ") : `the ${dependency.name} authors`;
-  return [`Copyright: ${owners}`, readFileSync(join(here, "license-texts", `${standard}.txt`), "utf8").trim()];
+  const [, standard, copyright] = known;
+  return [...read.map((r) => r.text), copyright, readFileSync(join(here, "license-texts", `${standard}.txt`), "utf8").trim()];
+}
+
+// The notices promise these addresses, so each must give the very bytes built in.
+async function checkSource({ name, version, source, sha256 }) {
+  const response = await fetch(source, { headers: { "user-agent": "talaris-release-build" } });
+  if (!response.ok) throw new Error(`The source of ${name} ${version} is not at ${source}: ${response.status}`);
+  const got = createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
+  if (got !== sha256) throw new Error(`The source at ${source} is not the ${name} ${version} that was built.`);
 }
 
 const dependencies = [...crates(), ...npmPackages()].sort((a, b) => a.name.localeCompare(b.name));
@@ -92,8 +108,20 @@ if (refused.length) {
   throw new Error(`Not cleared to ship: ${refused.map((d) => `${d.name} ${d.version} (${d.license})`).join(", ")}`);
 }
 
-const eigen = "https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz";
-const covered = dependencies.filter((d) => /MPL-2\.0/.test(d.license));
+// Cargo.lock holds the SHA-256 of each crate as it was downloaded and built.
+const locked = new Map(
+  readFileSync(join(root, "Cargo.lock"), "utf8")
+    .split("[[package]]")
+    .map((block) => /name = "(.+)"\r?\nversion = "(.+)"[\s\S]*?checksum = "(.+)"/.exec(block))
+    .filter(Boolean)
+    .map(([, name, version, checksum]) => [`${name}@${version}`, checksum]),
+);
+const covered = dependencies
+  .filter((d) => /MPL-2\.0/.test(d.license))
+  .map((d) => ({ name: d.name, version: d.version, source: d.source, sha256: locked.get(`${d.name}@${d.version}`) }));
+const inputs = JSON.parse(readFileSync(join(root, "scripts", "release-inputs.json"), "utf8"));
+const linked = inputs.coveredSource.map((s) => ({ ...s, source: s.url }));
+await Promise.all([...covered, ...linked].map(checkSource));
 const lines = [
   "Third-party software in Talaris",
   "",
@@ -104,9 +132,9 @@ const lines = [
   "licence, https://www.mozilla.org/MPL/2.0/).",
   "",
   ...covered.map((d) => `  ${d.name} ${d.version}  ${d.source}`),
-  `  Eigen 5.0.1, inside the speaker program  ${eigen}`,
+  ...linked.map((d) => `  ${d.name} ${d.version}, inside ${d.inside}  ${d.source}`),
   "",
   ...dependencies.flatMap((d) => ["=".repeat(72), `${d.name} ${d.version} (${d.license})`, "", ...texts(d), ""]),
 ];
 writeFileSync(process.argv[2], lines.join("\n"));
-console.log(`Notices for ${dependencies.length} packages, ${covered.length} with source addresses.`);
+console.log(`Notices for ${dependencies.length} packages, ${covered.length + linked.length} source addresses checked.`);
