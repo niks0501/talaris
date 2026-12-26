@@ -183,7 +183,16 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
     let mut record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
     let draft = match record.draft.take() {
         Some(draft) => Some(DraftDto {
-            changed: draft_now(state, &dir, &draft).is_err(),
+            // Its words alone: one too old to send is told apart by `outdated`.
+            changed: draft_now(
+                state,
+                &dir,
+                &Draft {
+                    version: DRAFT_VERSION,
+                    ..draft.clone()
+                },
+            )
+            .is_err(),
             outdated: outdated(&draft),
             app: draft.app,
             at_unix_ms: draft.at_unix_ms,
@@ -844,7 +853,9 @@ mod tests {
     fn a_saved_question_is_sent_only_while_it_stands_as_it_was_seen() {
         let home = tempfile::tempdir().unwrap();
         let state = AppState::new(home.path().to_path_buf());
-        let dir = home.path().join("interview");
+        let dir = ensure_safe_jobs_root(home.path())
+            .unwrap()
+            .join("interview");
         std::fs::create_dir(&dir).unwrap();
         let words: Vec<Word> = "Ana says it is quiet at home"
             .split(' ')
@@ -909,6 +920,18 @@ mod tests {
         };
         assert_eq!(for_claude(0), Err("changed".into()));
         assert_eq!(for_claude(DRAFT_VERSION), Ok(()));
+        // The sheet says why: it was saved for the app, not that its words changed.
+        AskRecord::update(&dir, |r| {
+            r.draft = Some(Draft {
+                app: "claude".into(),
+                version: 0,
+                ..draft.clone()
+            })
+        })
+        .unwrap();
+        let job = dir.file_name().unwrap().to_str().unwrap();
+        let shown = status(&state, job, None).unwrap().draft.unwrap();
+        assert_eq!((shown.outdated, shown.changed), (true, false));
 
         // A word corrected.
         let mut corrected = words.clone();

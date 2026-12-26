@@ -1267,6 +1267,20 @@ mod tests {
         assert_eq!(answer, Err(Failed::Stopped));
     }
 
+    /// Intent, TALA-113: what Claude Code leaves running is ended rather than
+    /// waited for, past every time limit and Stop.
+    #[test]
+    fn what_claude_code_leaves_running_is_not_waited_for() {
+        // More than a pipe holds, so the writing is still going when it ends.
+        let long = "a".repeat(4 * 1024 * 1024);
+        for mode in ["holds_output", "holds_input"] {
+            let started = Instant::now();
+            let _ = claude_with(mode, &long, &UNMANAGED, Ok(()), None);
+            // Far under the half minute either is left running for.
+            assert!(started.elapsed() < Duration::from_secs(15), "{mode}");
+        }
+    }
+
     #[test]
     fn claude_code_is_looked_for_only_as_its_own_program() {
         let shims = tempfile::tempdir().unwrap();

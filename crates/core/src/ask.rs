@@ -618,40 +618,6 @@ fn read_findings<'a>(blocks: impl Iterator<Item = &'a str>) -> Result<Vec<Findin
     Ok(findings)
 }
 
-/// What an AI app saved, with any quote it wrote into the finding itself so that
-/// one is checked too.
-pub fn bounded_findings(findings: Vec<Finding>) -> Result<Vec<Finding>> {
-    let findings: Vec<Finding> = findings
-        .into_iter()
-        .map(|f| {
-            let mut quotes: Vec<String> = f
-                .quotes
-                .iter()
-                .map(|q| {
-                    unmarked(q)
-                        .trim()
-                        .trim_matches(['"', '“', '”'])
-                        .trim()
-                        .to_string()
-                })
-                .filter(|q| !q.is_empty())
-                .collect();
-            let finding = unmarked(&f.finding);
-            for (_, _, quote) in quoted(&finding).spans {
-                if !quotes.contains(&quote) {
-                    quotes.push(quote);
-                }
-            }
-            Finding {
-                finding: finding.trim().to_string(),
-                quotes,
-            }
-        })
-        .collect();
-    within_limits(&findings)?;
-    Ok(findings)
-}
-
 /// One comparable word and the transcript words it stands for.
 struct Token {
     text: String,
@@ -850,8 +816,8 @@ pub struct ShareRecord {
     /// The words the student listed to hide in it.
     #[serde(default)]
     pub terms: Vec<String>,
-    /// Set when an AI app is known to have had it: the reader read it, or an
-    /// answer to the copied text was brought back.
+    /// Set when an AI app is known to have had it: its program was handed it,
+    /// or an answer to the copied text was brought back.
     #[serde(default)]
     pub read: bool,
     /// The question as it reads in `text`.
@@ -920,8 +886,8 @@ pub struct AskRecord {
 }
 
 impl AskRecord {
-    /// Keeps the answer this one takes the place of. A reader that saves again
-    /// for the same share corrects its own answer, which is not a second one.
+    /// Keeps the answer this one takes the place of. Another answer for the
+    /// same share corrects the first, which is not a second one.
     pub fn take_answer(&mut self, answer: Answer) {
         if let Some(old) = self.answer.replace(answer) {
             let new = self.answer.as_ref().and_then(|a| a.share_id.as_ref());
@@ -1342,13 +1308,13 @@ mod tests {
             finding: "x".into(),
             quotes: vec!["a".repeat(length); quotes],
         };
-        assert!(bounded_findings(vec![finding(10, 2_000); 20]).is_ok());
+        assert!(within_limits(&vec![finding(10, 2_000); 20]).is_ok());
         for over in [
             vec![finding(11, 1)],
             vec![finding(1, 2_001)],
             vec![finding(1, 1); 21],
         ] {
-            assert!(bounded_findings(over).is_err());
+            assert!(within_limits(&over).is_err());
         }
         // TALA-72: a long list reads by its paragraphs instead of being refused.
         let listed = format!("{}- \"a b\" holds.", "- A point.\n".repeat(20));
@@ -1421,7 +1387,7 @@ mod tests {
         };
         let record = AskRecord::update(dir.path(), |record| {
             record.take_answer(answer(6, Some("two")));
-            // The reader saved again for the same share.
+            // Answered again for the same share.
             record.take_answer(answer(7, Some("two")));
             // Two pasted answers name no share, and both are kept.
             record.take_answer(answer(8, None));

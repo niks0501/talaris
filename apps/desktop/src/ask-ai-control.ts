@@ -399,10 +399,9 @@ export function askController(host: AskHost) {
         const hidden = ask.hidden;
         // A share stays live until it is read or answered; a copy is out of reach once made.
         const live = ask.app !== "other";
-        const program = ask.app !== "other";
         if (live) sent.add(job);
         earlier.set(job, ask.status?.record.answer?.share_id);
-        if (program) kindKept.add(job);
+        if (live) kindKept.add(job);
         else kindKept.delete(job);
         ask.viewing = null;
         try {
@@ -417,7 +416,7 @@ export function askController(host: AskHost) {
         // A word hidden while this was on its way has already ended the share.
         if (ask.hidden.some((term) => !hidden.includes(term))) return;
         ask.answer = "";
-        if (!program) ask.kind = "interview";
+        if (!live) ask.kind = "interview";
         show(live ? "wait" : "paste");
         return refresh();
       }

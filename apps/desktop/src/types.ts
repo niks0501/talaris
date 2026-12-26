@@ -124,7 +124,7 @@ export interface JobSummaryDto {
   paused: boolean;
   chunks_done: number;
   chunks_total: number;
-  /** A question asked inside Talaris or by Claude that is waiting, or came and was not looked at. */
+  /** A question asked inside Talaris that is waiting, or came and was not looked at. */
   ask?: AskMark | null;
 }
 

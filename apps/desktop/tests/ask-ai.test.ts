@@ -869,7 +869,7 @@ test("without internet the question is saved, and only Send now sends it", async
   ask.readToEnd = true;
   ask.trainingOff.add("chatgpt");
   await tick(ask, "consent", true);
-  const draft = { app: "chatgpt" as const, at_unix_ms: 3, text: TEXT, hidden: [], changed: false };
+  const draft = { app: "chatgpt" as const, at_unix_ms: 3, text: TEXT, hidden: [], changed: false, outdated: false };
   let now = status({ ...PROGRAMS, draft, online: false });
   api.askStart = async () => {};
   api.askStatus = async () => now;
@@ -907,9 +907,6 @@ test("without internet the question is saved, and only Send now sends it", async
   await asking.action("ask-send-draft", {} as HTMLElement);
   assert.deepEqual(sends, ["library"]);
   assert.equal(ask.screen, "wait");
-  // Ends the share, whose time limit would otherwise keep the test run open.
-  now = status(PROGRAMS);
-  await asking.changed("library");
 });
 
 test("Sign in waits for the company's own sign-in and sends nothing by itself", async () => {
@@ -923,7 +920,7 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   const signIns: string[] = [];
   api.askSignIn = async (_job, app) => {
     signIns.push(app);
-    now = status({ installed: ["chatgpt"], sign_in: { app, failed: false } });
+    now = status({ installed: ["chatgpt"], sign_in: { app, failed: null } });
   };
   let sends = 0;
   api.askStart = async () => {
@@ -946,7 +943,7 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   ask.screen = "setup";
   assert.match(renderAskSheet(ask, detail), /Signed in there/);
 
-  now = status({ ...PROGRAMS, sign_in: { app: "chatgpt", failed: true } });
+  now = status({ ...PROGRAMS, sign_in: { app: "chatgpt", failed: { kind: "signed_out" } } });
   await asking.changed("library");
   assert.match(renderAskSheet(ask, detail), /The sign-in did not finish/);
   // On the question screen the warning carries the way to try again.
@@ -969,7 +966,7 @@ test("a sign-in that ends while another interview's news is in view is still kno
   api.askStatus = async () => now;
   api.askPreview = async () => share;
   api.askSignIn = async (_job, app) => {
-    now = status({ installed: ["chatgpt"], sign_in: { app, failed: false } });
+    now = status({ installed: ["chatgpt"], sign_in: { app, failed: null } });
   };
   const asking = controller(ask, () => "[]");
   await asking.action("ask-sign-in", {} as HTMLElement);
@@ -990,7 +987,7 @@ test("a sign-in given up is not taken for one that worked", async () => {
   let now = status(PROGRAMS);
   api.askStatus = async () => now;
   api.askSignIn = async (_job, app) => {
-    now = status({ ...PROGRAMS, sign_in: { app, failed: false } });
+    now = status({ ...PROGRAMS, sign_in: { app, failed: null } });
   };
   api.askCancelSignIn = async () => status(PROGRAMS);
   const asking = controller(ask, () => "[]");

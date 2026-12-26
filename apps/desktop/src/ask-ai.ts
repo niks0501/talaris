@@ -695,9 +695,7 @@ function recordScreen(ask: AskState): string {
       const hidden = s.hidden ? `, ${pluralize(s.hidden, "part")} hidden` : "";
       const unread = s.read
         ? ""
-        : s.app === NAMES.claude
-          ? " The interview has not been read."
-          : s.app === NAMES.other
+        : s.app === NAMES.other
             ? " No answer brought back yet."
             : " Not sent yet.";
       return `<div class="plate plate-stack ask-entry">

@@ -115,7 +115,10 @@ fn version(
     let mut held = Held::start(command, hidden())?;
     let output = held.child.stdout.take().ok_or(Failed::Other)?;
     // One short line: it cannot fill the pipe and hold the program up.
-    if !held.ended(Instant::now() + LIMIT, stopped)? {
+    let succeeded = held.ended(Instant::now() + LIMIT, stopped)?;
+    // Whatever it left running may hold the pipe open.
+    drop(held);
+    if !succeeded {
         return Err(Failed::Other);
     }
     let mut words = String::new();
@@ -226,6 +229,8 @@ pub fn ask(
     }
 
     let succeeded = held.ended(ends, watch.stopped)?;
+    // Whatever it left running may hold the input, and the writer with it.
+    drop(held);
     let wrote_all = writer.join().unwrap_or(false);
     match said.result {
         Some(Ok(answer)) if succeeded && wrote_all => Ok(answer),

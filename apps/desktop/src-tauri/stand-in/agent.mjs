@@ -141,6 +141,12 @@ function leaveBehind() {
   spawn(process.execPath, ["-e", later, log], { stdio: "ignore", detached: true }).unref();
 }
 
+/** Left running with the given ends of this program's pipes, and long enough
+ *  that waiting for it shows. */
+function keepOpen(stdio) {
+  spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio, detached: true }).unref();
+}
+
 function claude(text) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => name.startsWith("CLAUDE_CODE_DISABLE_")),
@@ -188,6 +194,7 @@ function claude(text) {
 
 // `claude --version`, `claude auth login|status` and `claude -p`.
 if (program === "--version") {
+  if (mode === "holds_output") keepOpen("inherit");
   process.stdout.write(`${mode === "old" ? "2.1.258" : "2.1.259"} (Claude Code)\n`);
 } else if (program === "auth") {
   const status = flags[0] === "status";
@@ -197,8 +204,13 @@ if (program === "--version") {
     process.exit(out ? 1 : 0);
   }
 } else if (program === "-p") {
+  if (mode === "holds_input") {
+    // Ends well without taking its input, which what it left still holds.
+    keepOpen(["inherit", "ignore", "ignore"]);
+    process.exit(0);
+  }
   // Takes none of what it is sent.
-  if (mode === "stalled") {
+  else if (mode === "stalled") {
     note({ stalled: true });
     setInterval(() => {}, 1000);
   } else {
