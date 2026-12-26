@@ -69,7 +69,7 @@ const WINDOWS_DLLS = new Set(
     "d3d11", "d3dcompiler_47", "dbghelp", "dcomp", "dwmapi", "dxgi", "gdi32", "imm32", "iphlpapi",
     "kernel32", "ksuser", "mmdevapi", "msimg32", "ncrypt", "ntdll", "ole32", "oleaut32", "powrprof",
     "propsys", "psapi", "rpcrt4", "secur32", "setupapi", "shcore", "shell32", "shlwapi", "user32",
-    "userenv", "uxtheme", "version", "windowscodecs", "winmm", "ws2_32",
+    "userenv", "uxtheme", "version", "windowscodecs", "winmm", "wintrust", "ws2_32",
   ].map((name) => `${name}.dll`),
 );
 export const isWindowsDll = (name) => /^(api|ext)-ms-/.test(name) || WINDOWS_DLLS.has(name);
