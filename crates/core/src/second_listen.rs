@@ -7,13 +7,13 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio::{ms_to_samples, read_samples, wav_len, write_wav};
+use crate::audio::{ms_to_samples, read_samples, wav_bytes, wav_len};
 use crate::checking::{QueueItem, QueueKind};
 use crate::engine::{Control, TranscriptionEngine};
-use crate::error::{Error, IoContext, Result};
+use crate::error::{Error, Result};
 use crate::fsutil::{read_json, write_json};
 use crate::marks::{Mark, key_moments};
-use crate::recording::AUDIO_FILE;
+use crate::recording::audio_path;
 use crate::transcript::{FixMode, MASKED_NAME, MomentKind, Review, Word, hirschberg_lcs};
 
 pub const SECOND_LISTEN_FILE: &str = "second_listen.json";
@@ -1173,18 +1173,13 @@ pub fn listen_next(
         save_second_listen(job_dir, &state)?;
         clip
     };
-    let clips = job_dir.join("second_listen_tmp");
-    let wav = clips.join(format!("win-{id}.wav"));
     let heard = (|| {
-        std::fs::create_dir_all(&clips).at(&clips)?;
-        let audio = job_dir.join(AUDIO_FILE);
+        let audio = audio_path(job_dir);
         let total = wav_len(&audio)?;
         let from = ms_to_samples(start_ms).min(total);
         let to = ms_to_samples(end_ms).min(total).max(from);
-        write_wav(&wav, &read_samples(&audio, from, to)?)?;
-        engine.transcribe(&wav, control)
+        engine.transcribe(&wav_bytes(&read_samples(&audio, from, to)?)?, control)
     })();
-    let _ = std::fs::remove_file(&wav);
 
     let _held = hold(file);
     // The interview may have been deleted while it was listened to.
@@ -1308,7 +1303,9 @@ fn set_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::write_wav;
     use crate::marks::DEFAULT_UNCLEAR_THRESHOLD;
+    use crate::recording::AUDIO_FILE;
     use crate::transcript::Highlight;
 
     fn w(text: &str, start_ms: u64, end_ms: u64, seg: u32, p: Option<f32>) -> Word {
@@ -1992,7 +1989,7 @@ mod tests {
             "tl".into()
         }
 
-        fn transcribe(&self, _: &Path, _: &Control) -> Result<Option<Vec<crate::engine::Segment>>> {
+        fn transcribe(&self, _: &[u8], _: &Control) -> Result<Option<Vec<crate::engine::Segment>>> {
             match self.0 {
                 Err(said) => Err(Error::Invalid(said.into())),
                 Ok(text) => Ok(text.map(|text| {
@@ -2042,6 +2039,8 @@ mod tests {
         // "Oo" ends the line before and "Tapos" starts the next: both were in the air.
         let said = "Oo Kasi sobrang mura ng pamasahe doon Tapos";
         assert!(listen(Heard(Ok(Some(said)))));
+        // The clip it listened to is never written out.
+        assert!(!dir.path().join("second_listen_tmp").exists());
         let done = saved();
         assert_eq!(done.status, SecondListenWindowStatus::Done);
         assert_eq!(

@@ -87,6 +87,7 @@ impl Manifest {
             last_export_format: None,
             transcription: None,
         };
+        crate::vault::protect_job(job_dir)?;
         manifest.save(job_dir)?;
         Ok(manifest)
     }

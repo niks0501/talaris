@@ -10,21 +10,25 @@ pub mod checking;
 pub mod engine;
 pub mod error;
 pub mod export;
+mod framed;
 pub mod fsutil;
 pub mod job;
 pub mod manifest;
 pub mod marks;
+pub mod migrate;
 pub mod models;
 pub mod my_words;
 mod names;
 pub mod playback;
 pub mod recording;
+pub mod scratch;
 pub mod second_listen;
 pub mod speaker;
 pub mod study_cues;
 pub mod theme_export;
 pub mod themes;
 pub mod transcript;
+pub mod vault;
 #[cfg(windows)]
 mod winjob;
 

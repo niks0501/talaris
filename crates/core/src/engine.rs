@@ -1,6 +1,5 @@
 //! Speech recognition behind a trait, implemented by a `whisper-cli` sidecar.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -106,8 +105,9 @@ pub trait TranscriptionEngine {
     fn prompt(&self) -> Option<&str> {
         None
     }
-    /// `None` when `control` asked to stop before the chunk was done.
-    fn transcribe(&self, chunk_wav: &Path, control: &Control) -> Result<Option<Vec<Segment>>>;
+    /// Recognizes `chunk_wav`, a WAV file held in memory. `None` when `control`
+    /// asked to stop before the chunk was done.
+    fn transcribe(&self, chunk_wav: &[u8], control: &Control) -> Result<Option<Vec<Segment>>>;
 }
 
 #[derive(Deserialize)]
@@ -217,18 +217,23 @@ pub use sidecar::WhisperCli;
 #[cfg(windows)]
 mod sidecar {
     use std::ffi::OsStr;
-    use std::fs::{self, File};
+    use std::fs;
+    use std::io::{Read, Write};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::Duration;
 
     use windows_sys::Win32::System::Threading::{
         BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
     };
+    use zeroize::Zeroizing;
 
     use super::{Control, Mode, Segment, TranscriptionEngine, parse_whisper_json};
     use crate::error::{Error, IoContext, Result};
     use crate::fsutil::sha256_file;
+    use crate::scratch::Scratch;
     use crate::winjob::Process;
 
     /// Runs one `whisper-cli.exe` per chunk, which frees the model's memory
@@ -242,12 +247,14 @@ mod sidecar {
         language: String,
         prompt: Option<String>,
         processors: usize,
+        /// Set once this recognizer is found to need a file.
+        files_only: AtomicBool,
     }
 
     impl WhisperCli {
         /// `language` is a Whisper code, or `auto` for mixed speech.
         pub fn new(exe: &Path, model: &Path, language: &str) -> Result<Self> {
-            // The process starts in the chunk's folder, so relative paths would break.
+            // The process starts in a scratch folder, so relative paths would break.
             let exe = std::path::absolute(exe).at(exe)?;
             let model = std::path::absolute(model).at(model)?;
             for path in [&exe, &model] {
@@ -262,6 +269,7 @@ mod sidecar {
                 language: crate::engine::whisper_language(language).to_string(),
                 prompt: None,
                 processors: thread::available_parallelism().map_or(2, |n| n.get()),
+                files_only: AtomicBool::new(false),
             })
         }
 
@@ -292,12 +300,46 @@ mod sidecar {
             self.prompt.as_deref()
         }
 
-        fn transcribe(&self, chunk_wav: &Path, control: &Control) -> Result<Option<Vec<Segment>>> {
-            let (Some(dir), Some(name)) = (chunk_wav.parent(), chunk_wav.file_name()) else {
-                return Err(Error::Engine("the chunk has no folder".into()));
-            };
+        fn transcribe(&self, chunk_wav: &[u8], control: &Control) -> Result<Option<Vec<Segment>>> {
+            let scratch = Scratch::new()?;
+            if !self.files_only.load(Ordering::Relaxed) {
+                match self.run(&scratch, Input::Pipe(chunk_wav), control) {
+                    Ok(done) => return Ok(done),
+                    // An older recognizer cannot read the sound from a pipe.
+                    Err(Error::Engine(_)) => {}
+                    Err(other) => return Err(other),
+                }
+            }
+            scratch.write("chunk.wav", chunk_wav)?;
+            let done = self.run(&scratch, Input::File, control)?;
+            if done.is_some() {
+                self.files_only.store(true, Ordering::Relaxed);
+            }
+            Ok(done)
+        }
+    }
+
+    /// Where the recognizer gets the sound from.
+    enum Input<'a> {
+        Pipe(&'a [u8]),
+        /// `chunk.wav` in the scratch folder.
+        File,
+    }
+
+    /// How much of the recognizer's error output a failure repeats.
+    const ERROR_TAIL: usize = 600;
+
+    impl WhisperCli {
+        /// One recognizer process in the private folder `scratch`, which also
+        /// receives its transcript and is scrubbed by the caller.
+        fn run(
+            &self,
+            scratch: &Scratch,
+            input: Input<'_>,
+            control: &Control,
+        ) -> Result<Option<Vec<Segment>>> {
+            let dir = scratch.path();
             let json = dir.join("whisper.json");
-            let log = dir.join("whisper.log");
             if json.exists() {
                 fs::remove_file(&json).at(&json)?;
             }
@@ -306,13 +348,16 @@ mod sidecar {
                 Mode::Quiet => BELOW_NORMAL_PRIORITY_CLASS,
                 Mode::Fast => NORMAL_PRIORITY_CLASS,
             };
-            let errors = File::create(&log).at(&log)?;
             let thread_count = threads(mode, self.processors).to_string();
+            let source: &OsStr = match input {
+                Input::Pipe(_) => "-".as_ref(),
+                Input::File => "chunk.wav".as_ref(),
+            };
             let mut arguments: Vec<&OsStr> = vec![
                 "-m".as_ref(),
                 self.model.as_os_str(),
                 "-f".as_ref(),
-                name,
+                source,
                 "-l".as_ref(),
                 self.language.as_ref(),
                 "-t".as_ref(),
@@ -327,9 +372,47 @@ mod sidecar {
                 arguments.push(prompt.as_ref());
                 arguments.push("--carry-initial-prompt".as_ref());
             }
-            let process = Process::spawn(&self.exe, &arguments, dir, &errors, priority)
-                .map_err(|e| Error::Engine(format!("cannot start {}: {e}", self.exe.display())))?;
-            drop(errors);
+            let (mut errors, errors_end) = std::io::pipe().at(&self.exe)?;
+            let (input_end, feed) = match input {
+                Input::Pipe(sound) => {
+                    let (reader, writer) = std::io::pipe().at(&self.exe)?;
+                    (Some(reader), Some((writer, Zeroizing::new(sound.to_vec()))))
+                }
+                Input::File => (None, None),
+            };
+            let process = Process::spawn(
+                &self.exe,
+                &arguments,
+                dir,
+                input_end.as_ref(),
+                &errors_end,
+                priority,
+            )
+            .map_err(|e| Error::Engine(format!("cannot start {}: {e}", self.exe.display())))?;
+            // Ours are closed, so each pipe ends when the recognizer does.
+            drop((input_end, errors_end));
+            // Neither thread is joined: a process started elsewhere at the same
+            // moment can inherit a pipe end and hold it open.
+            if let Some((mut writer, sound)) = feed {
+                thread::spawn(move || {
+                    let _ = writer.write_all(&sound);
+                });
+            }
+            let tail = Arc::new(Mutex::new(Vec::new()));
+            let (closed, wait_closed) = mpsc::channel::<()>();
+            thread::spawn({
+                let tail = tail.clone();
+                move || {
+                    let _closed = closed;
+                    let mut block = [0u8; 4096];
+                    while let Ok(read @ 1..) = errors.read(&mut block) {
+                        let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+                        tail.extend_from_slice(&block[..read]);
+                        let extra = tail.len().saturating_sub(ERROR_TAIL);
+                        tail.drain(..extra);
+                    }
+                }
+            });
             let status = loop {
                 if control.stop_requested().is_some() {
                     process.terminate().at(&self.exe)?;
@@ -342,14 +425,15 @@ mod sidecar {
             // whisper-cli can exit successfully without having read the audio,
             // so a missing output counts as failure too.
             if status != 0 || !json.is_file() {
-                let log = fs::read(&log).unwrap_or_default();
-                let tail = String::from_utf8_lossy(&log[log.len().saturating_sub(600)..]);
+                let _ = wait_closed.recv_timeout(Duration::from_secs(1));
+                let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
                 return Err(Error::Engine(format!(
                     "recognition failed (exit code {status}): {}",
-                    tail.trim()
+                    String::from_utf8_lossy(&tail).trim()
                 )));
             }
-            parse_whisper_json(&fs::read(&json).at(&json)?).map(Some)
+            let output = Zeroizing::new(fs::read(&json).at(&json)?);
+            parse_whisper_json(&output).map(Some)
         }
     }
 

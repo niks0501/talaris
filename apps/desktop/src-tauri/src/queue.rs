@@ -498,7 +498,7 @@ mod tests {
         }
         fn transcribe(
             &self,
-            _chunk_wav: &Path,
+            _chunk_wav: &[u8],
             control: &Control,
         ) -> talaris_core::Result<Option<Vec<Segment>>> {
             let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;

@@ -12,7 +12,7 @@ use talaris_core::manifest::{MANIFEST_FILE, Manifest};
 use talaris_core::marks::{
     DEFAULT_UNCLEAR_THRESHOLD, ResumeTarget, key_moments, load_marks, resume_point,
 };
-use talaris_core::recording::{AUDIO_FILE, RecordingState, RecordingStatus, STATE_FILE};
+use talaris_core::recording::{RecordingState, RecordingStatus, STATE_FILE, audio_path};
 use talaris_core::second_listen::load_second_listen;
 use talaris_core::transcript::{RAW_FILE, Review};
 
@@ -389,6 +389,8 @@ pub fn create_job_dir(
     if let Some(reason) = synced_folder_reason(jobs_root) {
         return Err(format!("refused to create job: {reason}"));
     }
+    // A locked vault would otherwise leave an empty folder behind.
+    talaris_core::vault::check_writable(jobs_root).map_err(|e| e.to_string())?;
     let job_id = next_job_id();
     let neutral = neutral_interview_id_for(&job_id);
     let display_name = match interview_id {
@@ -439,7 +441,7 @@ pub fn list_jobs(
             None => "none",
         }
         .to_string();
-        let audio_path = dir.join(AUDIO_FILE);
+        let audio_path = audio_path(&dir);
         let has_audio = audio_path.is_file();
         let duration_ms = state
             .as_ref()
@@ -592,6 +594,7 @@ pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), String> {
     if is_link_or_reparse(&dir) {
         return Err("refused to delete a linked job folder".into());
     }
+    talaris_core::vault::check_writable(&dir).map_err(|e| e.to_string())?;
     let real_root = fs::canonicalize(jobs_root).map_err(|e| e.to_string())?;
     let real_dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
     if real_dir == real_root || !real_dir.starts_with(&real_root) {

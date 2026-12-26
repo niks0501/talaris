@@ -64,11 +64,19 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         path: path.to_path_buf(),
         source,
     })?;
-    write_atomic(path, &bytes)
+    match crate::vault::seal(path, &bytes)? {
+        Some(sealed) => write_atomic(path, &sealed),
+        None => write_atomic(path, &bytes),
+    }
+}
+
+/// The content of a file, decrypted when it is sealed.
+pub fn read_plain(path: &Path) -> Result<Vec<u8>> {
+    crate::vault::unseal(path, fs::read(path).at(path)?)
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let bytes = fs::read(path).at(path)?;
+    let bytes = read_plain(path)?;
     serde_json::from_slice(&bytes).map_err(|source| Error::Json {
         path: path.to_path_buf(),
         source,
@@ -95,6 +103,11 @@ pub(crate) fn sha256_file_unless(path: &Path, stop: &dyn Fn() -> bool) -> Result
         hasher.update(&buffer[..read]);
     }
     Ok(Some(hex(&hasher.finalize())))
+}
+
+/// The hash of a file's content, the same before and after it is sealed.
+pub(crate) fn sha256_plain(path: &Path) -> Result<String> {
+    Ok(hex(&Sha256::digest(read_plain(path)?)))
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -242,6 +255,14 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
         // What was shared with an AI app belongs to this PC's copy, a half
         // written one too. Filtered before copying, so it never lands there.
         if text.ends_with(".lock")
+            // A key opens only on the PC that made it; the copy is plain.
+            || text == crate::vault::JOB_KEY_FILE
+            // Half-written files of a crash, sealed or not.
+            || text.ends_with(".partial")
+            || text.ends_with(".scrub")
+            // The sealed recording is the one that is copied.
+            || (text == crate::recording::AUDIO_FILE
+                && src.join(crate::recording::SEALED_AUDIO_FILE).exists())
             || text == crate::ask::ASK_FILE
             || text.starts_with(&format!(".{}", crate::ask::ASK_FILE))
             || leave_out.is_some_and(|skip| name.eq_ignore_ascii_case(skip))
@@ -259,7 +280,13 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
         if from.is_dir() {
             copy_dir_no_links(&from, &to)?;
         } else if from.is_file() {
-            fs::copy(&from, &to).at(&to)?;
+            if text == crate::recording::SEALED_AUDIO_FILE {
+                crate::audio::export_wav(&from, &dst.join(crate::recording::AUDIO_FILE))?;
+            } else if crate::vault::starts_sealed(&from) {
+                fs::write(&to, read_plain(&from)?).at(&to)?;
+            } else {
+                fs::copy(&from, &to).at(&to)?;
+            }
         }
     }
     Ok(())

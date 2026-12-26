@@ -12,9 +12,9 @@ use talaris_core::export::{self, ExportFormat};
 use talaris_core::job::{Outcome, transcribe_job};
 use talaris_core::manifest::Manifest;
 use talaris_core::marks::{append_mark, load_marks};
-use talaris_core::recording::{AUDIO_FILE, MicRecorder, RecordingSession, recover_unfinished};
+use talaris_core::recording::{MicRecorder, RecordingSession, audio_path, recover_unfinished};
 use talaris_core::transcript::Review;
-use talaris_core::{models, playback};
+use talaris_core::{models, playback, scratch, vault};
 
 const USAGE: &str = "talaris-cli <command>
   record <job> <seconds>                 record the microphone
@@ -34,13 +34,19 @@ const USAGE: &str = "talaris-cli <command>
   highlight <job> <first> <last>         play the words, then add them checked
   quote <job> <highlight>                print a coded quote
   export <job> docx|md|txt|json|srt|vtt <out>
-  highlights <job> <out.md>";
+  highlights <job> <out.md>
+
+A job inside a folder named `jobs` is encrypted as the app's are, with the
+keys kept beside that folder.";
 
 type CliResult = Result<(), Box<dyn Error>>;
 
 fn main() -> CliResult {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    for arg in &args {
+        open_vault_over(Path::new(arg))?;
+    }
     match args.as_slice() {
         ["record", job, seconds] => record(Path::new(job), seconds.parse()?),
         ["feed", job, wav] => feed(Path::new(job), Path::new(wav)),
@@ -86,7 +92,7 @@ fn main() -> CliResult {
         }
         ["boundary", job, turn] => {
             let job = Path::new(job);
-            let wav = job.join(AUDIO_FILE);
+            let wav = audio_path(job);
             let at = Review::load(job)?
                 .boundary_ms(turn.parse()?)
                 .ok_or("no speaker change follows that turn")?;
@@ -135,7 +141,7 @@ fn main() -> CliResult {
             Ok(())
         }),
         ["highlight", job, first, last] => {
-            let wav = Path::new(job).join(AUDIO_FILE);
+            let wav = audio_path(Path::new(job));
             edit(job, |review| {
                 let (first, last) = (first.parse()?, last.parse()?);
                 let total_ms = samples_to_ms(wav_len(&wav)?);
@@ -184,6 +190,21 @@ fn main() -> CliResult {
     }
 }
 
+/// Opens the vault of the app folder `path` sits in, when it is under `jobs`.
+fn open_vault_over(path: &Path) -> CliResult {
+    let path = std::path::absolute(path)?;
+    let jobs = path
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "jobs"));
+    if let Some(root) = jobs.and_then(Path::parent) {
+        if vault::open(root)? == vault::Status::Locked {
+            return Err(talaris_core::Error::Locked.into());
+        }
+        scratch::set_root(root.join("tmp"));
+    }
+    Ok(())
+}
+
 fn edit(job: &str, change: impl FnOnce(&mut Review) -> CliResult) -> CliResult {
     let job = Path::new(job);
     let mut review = Review::load(job)?;
@@ -205,7 +226,7 @@ fn record(job: &Path, seconds: u64) -> CliResult {
         }
     }
     let state = recorder.stop()?;
-    let audio = job.join(AUDIO_FILE);
+    let audio = audio_path(job);
     let peak = read_samples(&audio, 0, wav_len(&audio)?)?
         .iter()
         .map(|s| s.unsigned_abs())

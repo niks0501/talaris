@@ -1,13 +1,14 @@
 //! Decoding and resampling. Everything downstream works on 16 kHz mono 16-bit WAV.
 
-use std::fs::File;
-use std::io::BufWriter;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{BufWriter, Cursor, Read};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::common::Tier;
@@ -19,7 +20,9 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia_opus::OpusDecoder;
 
 use crate::error::{Error, IoContext, Result};
-use crate::fsutil::{read_json, temp_sibling, write_json};
+use crate::framed::{self, FrameReader, FrameWriter};
+use crate::fsutil::{hex, read_json, temp_sibling, write_json};
+use crate::vault;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 /// Silence placed between joined phone voice notes so words never touch.
@@ -202,18 +205,14 @@ pub(crate) fn downmix(interleaved: &[f32], channels: usize, out: &mut Vec<f32>) 
 }
 
 /// Decodes a WAV, M4A, MP4, AAC, MP3, FLAC, or OGG/Opus file into `dst` as
-/// 16 kHz mono WAV and returns the number of samples. `dst` appears only on success.
+/// 16 kHz mono and returns the number of samples. `dst` is sealed when it is
+/// named `.enc`, and appears only on success.
 pub fn import_audio(src: &Path, dst: &Path) -> Result<u64> {
-    if dst.exists() {
-        return Err(Error::Invalid(format!("{} already exists", dst.display())));
-    }
-    let partial = temp_sibling(dst)?.into_temp_path();
-    let samples = decode_into(src, &partial)?;
-    // A file that appeared at `dst` meanwhile is kept.
-    partial
-        .persist_noclobber(dst)
-        .map_err(|e| e.error)
-        .at(dst)?;
+    let mut samples = 0;
+    new_recording(dst, |writer| {
+        samples = decode(src, &mut |block| writer.push(block))?;
+        Ok(())
+    })?;
     Ok(samples)
 }
 
@@ -228,52 +227,127 @@ pub fn join_voice_notes(
     if inputs.is_empty() {
         return Err(Error::Invalid("no voice notes to join".into()));
     }
+    let gap_samples = ms_to_samples(VOICE_NOTE_GAP_MS) as usize;
+    let silence = vec![0i16; gap_samples];
+    let mut entries = Vec::with_capacity(inputs.len());
+    new_recording(dst, |writer| {
+        let mut cursor_samples = 0u64;
+        for (idx, (src, sender)) in inputs.iter().enumerate() {
+            if idx > 0 {
+                writer.push(&silence)?;
+                cursor_samples += gap_samples as u64;
+            }
+            let note_samples = decode(src, &mut |block| writer.push(block))?;
+            let file_name = src
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("voice-note")
+                .to_string();
+            entries.push(VoiceNoteEntry {
+                file_name,
+                start_ms: samples_to_ms(cursor_samples),
+                duration_ms: samples_to_ms(note_samples),
+                sender: *sender,
+            });
+            cursor_samples += note_samples;
+        }
+        Ok(())
+    })?;
+    Ok(entries)
+}
+
+/// The length in samples a file would import as; also refuses what cannot be
+/// decoded, without writing anything.
+pub fn probe_audio(src: &Path) -> Result<u64> {
+    decode(src, &mut |_| Ok(()))
+}
+
+fn new_recording(dst: &Path, fill: impl FnOnce(&mut AudioWriter) -> Result<()>) -> Result<()> {
+    vault::check_writable(dst)?;
     if dst.exists() {
         return Err(Error::Invalid(format!("{} already exists", dst.display())));
     }
-    let gap_samples = ms_to_samples(VOICE_NOTE_GAP_MS) as usize;
-    let silence = vec![0i16; gap_samples];
-    let staging = tempfile::tempdir().at(dst.parent().unwrap_or_else(|| Path::new(".")))?;
     let partial = temp_sibling(dst)?.into_temp_path();
+    let file = File::options().write(true).open(&partial).at(&partial)?;
+    let mut writer = AudioWriter::create(file, dst, false)?;
+    fill(&mut writer)?;
+    writer.finish()?;
+    // A file that appeared at `dst` meanwhile is kept.
+    partial.persist_noclobber(dst).map_err(|e| e.error).at(dst)
+}
 
-    let file = File::create(&partial).at(&partial)?;
-    let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(&partial)?;
-    let mut cursor_samples = 0u64;
-    let mut entries = Vec::with_capacity(inputs.len());
+/// Writes recording samples, sealed when the file is named `.enc`.
+pub(crate) struct AudioWriter {
+    path: PathBuf,
+    sink: Sink,
+}
 
-    for (idx, (src, sender)) in inputs.iter().enumerate() {
-        if idx > 0 {
-            for &s in &silence {
-                writer.write_sample(s).at(&partial)?;
-            }
-            cursor_samples += gap_samples as u64;
-        }
-        let temp_wav = staging.path().join(format!("note-{idx}.wav"));
-        let note_samples = decode_into(src, &temp_wav)?;
-        let mut reader = hound::WavReader::open(&temp_wav).at(&temp_wav)?;
-        for sample in reader.samples::<i16>() {
-            writer.write_sample(sample.at(&temp_wav)?).at(&partial)?;
-        }
-        let file_name = src
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("voice-note")
-            .to_string();
-        entries.push(VoiceNoteEntry {
-            file_name,
-            start_ms: samples_to_ms(cursor_samples),
-            duration_ms: samples_to_ms(note_samples),
-            sender: *sender,
-        });
-        cursor_samples += note_samples;
+enum Sink {
+    Wav {
+        writer: hound::WavWriter<BufWriter<File>>,
+        disk: File,
+    },
+    Sealed(Box<FrameWriter>),
+}
+
+impl AudioWriter {
+    /// Starts a recording in the empty `file`, which will be named `path`. A
+    /// `live` sealed recording reaches disk after every second.
+    pub(crate) fn create(file: File, path: &Path, live: bool) -> Result<Self> {
+        let sealed = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("enc"));
+        let sink = if sealed {
+            let dek = path
+                .parent()
+                .map(vault::job_key)
+                .transpose()?
+                .flatten()
+                .ok_or(Error::Locked)?;
+            Sink::Sealed(Box::new(FrameWriter::new(file, &dek, live, path)?))
+        } else {
+            let disk = file.try_clone().at(path)?;
+            let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(path)?;
+            writer.flush().at(path)?;
+            Sink::Wav { writer, disk }
+        };
+        Ok(Self {
+            path: path.to_path_buf(),
+            sink,
+        })
     }
 
-    writer.finalize().at(&partial)?;
-    partial
-        .persist_noclobber(dst)
-        .map_err(|e| e.error)
-        .at(dst)?;
-    Ok(entries)
+    pub(crate) fn push(&mut self, samples: &[i16]) -> Result<()> {
+        match &mut self.sink {
+            Sink::Wav { writer, .. } => {
+                for &sample in samples {
+                    writer.write_sample(sample).at(&self.path)?;
+                }
+                Ok(())
+            }
+            Sink::Sealed(frames) => frames.push(samples, &self.path),
+        }
+    }
+
+    /// Makes what a plain recording holds so far reach the disk. A sealed one
+    /// already has every whole second there.
+    pub(crate) fn flush(&mut self) -> Result<()> {
+        if let Sink::Wav { writer, disk } = &mut self.sink {
+            writer.flush().at(&self.path)?;
+            disk.sync_data().at(&self.path)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<()> {
+        match self.sink {
+            Sink::Wav { writer, disk } => {
+                writer.finalize().at(&self.path)?;
+                disk.sync_all().at(&self.path)
+            }
+            Sink::Sealed(mut frames) => frames.finish(&self.path),
+        }
+    }
 }
 
 fn probe_format(src: &Path) -> Result<Box<dyn symphonia::core::formats::FormatReader>> {
@@ -318,7 +392,8 @@ fn probe_format(src: &Path) -> Result<Box<dyn symphonia::core::formats::FormatRe
         })
 }
 
-fn decode_into(src: &Path, dst: &Path) -> Result<u64> {
+/// Hands `src`, as 16 kHz mono, to `sink` a block at a time.
+fn decode(src: &Path, sink: &mut dyn FnMut(&[i16]) -> Result<()>) -> Result<u64> {
     let unreadable =
         |what: &str, e: SymphoniaError| Error::Audio(format!("{}: {what}: {e}", src.display()));
     let mut format = probe_format(src)?;
@@ -335,15 +410,11 @@ fn decode_into(src: &Path, dst: &Path) -> Result<u64> {
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| unreadable("unsupported codec", e))?;
 
-    let file = File::create(dst).at(dst)?;
-    let mut writer = hound::WavWriter::new(BufWriter::new(file), WAV_SPEC).at(dst)?;
     let mut resampler: Option<(u32, Resampler16k)> = None;
     let (mut interleaved, mut mono, mut resampled) = (Vec::<f32>::new(), Vec::new(), Vec::new());
     let mut written = 0u64;
     let mut write = |samples: &[f32]| -> Result<()> {
-        for &sample in samples {
-            writer.write_sample(to_i16(sample)).at(dst)?;
-        }
+        sink(&samples.iter().map(|&s| to_i16(s)).collect::<Vec<_>>())?;
         written += samples.len() as u64;
         Ok(())
     };
@@ -384,15 +455,21 @@ fn decode_into(src: &Path, dst: &Path) -> Result<u64> {
         resampler.finish(&mut resampled)?;
         write(&resampled)?;
     }
-    writer.finalize().at(dst)?;
     if written == 0 {
         return Err(Error::Audio(format!("{}: no audio in file", src.display())));
     }
     Ok(written)
 }
 
-/// Number of samples in a 16 kHz mono WAV, refusing any other layout.
-pub fn wav_len(path: &Path) -> Result<u64> {
+/// True when `path` holds a sealed recording, whatever its name.
+pub(crate) fn is_sealed_audio(path: &Path) -> bool {
+    let mut head = [0u8; 8];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok_and(|()| head == *framed::MAGIC)
+}
+
+fn plain_reader(path: &Path) -> Result<hound::WavReader<std::io::BufReader<File>>> {
     let reader = hound::WavReader::open(path).at(path)?;
     if reader.spec() != WAV_SPEC {
         return Err(Error::Audio(format!(
@@ -400,21 +477,108 @@ pub fn wav_len(path: &Path) -> Result<u64> {
             path.display()
         )));
     }
-    Ok(u64::from(reader.duration()))
+    Ok(reader)
 }
 
-/// Reads `[start, end)` in samples, clipped to the file.
+/// Number of samples in a 16 kHz mono recording, plain or sealed, refusing any
+/// other layout.
+pub fn wav_len(path: &Path) -> Result<u64> {
+    if is_sealed_audio(path) {
+        return Ok(FrameReader::open(path)?.samples());
+    }
+    Ok(u64::from(plain_reader(path)?.duration()))
+}
+
+/// Reads `[start, end)` in samples, clipped to the recording.
 pub fn read_samples(path: &Path, start: u64, end: u64) -> Result<Vec<i16>> {
-    let total = wav_len(path)?;
+    if is_sealed_audio(path) {
+        return FrameReader::open(path)?.read(start, end, path);
+    }
+    let mut reader = plain_reader(path)?;
+    let total = u64::from(reader.duration());
     let start = start.min(total);
     let end = end.clamp(start, total);
-    let mut reader = hound::WavReader::open(path).at(path)?;
     reader.seek(start as u32).at(path)?;
     reader
         .samples::<i16>()
         .take((end - start) as usize)
         .collect::<std::result::Result<_, _>>()
         .at(path)
+}
+
+/// Hands the whole recording to `sink` a minute at a time.
+pub(crate) fn copy_samples(path: &Path, sink: &mut dyn FnMut(&[i16]) -> Result<()>) -> Result<()> {
+    const BLOCK: u64 = SAMPLE_RATE as u64 * 60;
+    let total = wav_len(path)?;
+    for start in (0..total).step_by(BLOCK as usize) {
+        sink(&read_samples(path, start, start + BLOCK)?)?;
+    }
+    Ok(())
+}
+
+/// The header a WAV file of `samples` samples starts with.
+fn wav_header(samples: u64) -> Result<Vec<u8>> {
+    let mut bytes = wav_bytes(&[])?;
+    let end = bytes.len();
+    let data = u32::try_from(samples * 2)
+        .ok()
+        .filter(|&n| n <= u32::MAX - end as u32)
+        .ok_or_else(|| Error::Audio("the recording is too long for a WAV file".into()))?;
+    bytes[4..8].copy_from_slice(&(data + end as u32 - 8).to_le_bytes());
+    bytes[end - 4..].copy_from_slice(&data.to_le_bytes());
+    Ok(bytes)
+}
+
+/// The SHA-256 of the recording as a WAV file, so it is the same before and
+/// after sealing. `None` when `stop` turned true part way through.
+pub(crate) fn audio_sha256(path: &Path, stop: &dyn Fn() -> bool) -> Result<Option<String>> {
+    if !is_sealed_audio(path) {
+        return crate::fsutil::sha256_file_unless(path, stop);
+    }
+    let mut reader = FrameReader::open(path)?;
+    let total = reader.samples();
+    let mut hash = Sha256::new();
+    hash.update(wav_header(total)?);
+    for start in (0..total).step_by(SAMPLE_RATE as usize) {
+        if stop() {
+            return Ok(None);
+        }
+        for sample in reader.read(start, start + u64::from(SAMPLE_RATE), path)? {
+            hash.update(sample.to_le_bytes());
+        }
+    }
+    Ok(Some(hex(&hash.finalize())))
+}
+
+/// Writes a plain WAV copy of a recording, for a person who asked for one.
+pub fn export_wav(src: &Path, dst: &Path) -> Result<()> {
+    let mut writer = hound::WavWriter::create(dst, WAV_SPEC).at(dst)?;
+    copy_samples(src, &mut |samples| {
+        for &sample in samples {
+            writer.write_sample(sample).at(dst)?;
+        }
+        Ok(())
+    })?;
+    writer.finalize().at(dst)?;
+    // Study cues are heard against the recording's time, so a copy keeps it.
+    let modified = fs::metadata(src).and_then(|m| m.modified()).at(src)?;
+    File::options()
+        .write(true)
+        .open(dst)
+        .and_then(|f| f.set_modified(modified))
+        .at(dst)
+}
+
+/// A WAV file held in memory, for the programs that take one.
+pub fn wav_bytes(samples: &[i16]) -> Result<Vec<u8>> {
+    let mut bytes = Cursor::new(Vec::with_capacity(44 + samples.len() * 2));
+    let memory = Path::new("memory");
+    let mut writer = hound::WavWriter::new(&mut bytes, WAV_SPEC).at(memory)?;
+    for &sample in samples {
+        writer.write_sample(sample).at(memory)?;
+    }
+    writer.finalize().at(memory)?;
+    Ok(bytes.into_inner())
 }
 
 pub fn write_wav(path: &Path, samples: &[i16]) -> Result<()> {

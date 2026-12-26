@@ -95,19 +95,23 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// Runs `exe` in `dir` with no window, no input and no standard output;
-    /// its error output goes to `errors`.
+    /// Runs `exe` in `dir` with no window and no standard output. It reads
+    /// `input`, or nothing, and its error output goes to `errors`.
     pub(crate) fn spawn(
         exe: &Path,
         arguments: &[&OsStr],
         dir: &Path,
-        errors: &File,
+        input: Option<&io::PipeReader>,
+        errors: &io::PipeWriter,
         priority_class: u32,
     ) -> io::Result<Self> {
         let job = new_job(priority_class)?;
         let nul = File::options().read(true).write(true).open("NUL")?;
-        // Only these two are inherited, whatever else is inheritable.
-        let inherited: [HANDLE; 2] = [nul.as_raw_handle(), errors.as_raw_handle()];
+        // A handle may appear once in the list, so no input gets its own NUL.
+        let no_input = File::open("NUL")?;
+        let input = input.map_or_else(|| no_input.as_raw_handle(), AsRawHandle::as_raw_handle);
+        // Only these three are inherited, whatever else is inheritable.
+        let inherited: [HANDLE; 3] = [nul.as_raw_handle(), errors.as_raw_handle(), input];
         for handle in inherited {
             // SAFETY: the handle is open for the duration of the call.
             checked(unsafe {
@@ -158,7 +162,7 @@ impl Process {
                 unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
             startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-            startup.StartupInfo.hStdInput = inherited[0];
+            startup.StartupInfo.hStdInput = inherited[2];
             startup.StartupInfo.hStdOutput = inherited[0];
             startup.StartupInfo.hStdError = inherited[1];
             startup.lpAttributeList = list;
