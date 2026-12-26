@@ -517,7 +517,7 @@ pub(crate) fn copy_samples(path: &Path, sink: &mut dyn FnMut(&[i16]) -> Result<(
 }
 
 /// The header a WAV file of `samples` samples starts with.
-fn wav_header(samples: u64) -> Result<Vec<u8>> {
+pub(crate) fn wav_header(samples: u64) -> Result<Vec<u8>> {
     let mut bytes = wav_bytes(&[])?;
     let end = bytes.len();
     let data = u32::try_from(samples * 2)

@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
-use talaris_core::audio::export_wav;
-use talaris_core::recording::{AUDIO_FILE, SEALED_AUDIO_FILE, audio_path};
-use talaris_core::scratch::Scratch;
+use talaris_core::recording::audio_path;
 use talaris_core::speaker::{Diarizer, SherpaOnnxDiarizer, apply_speaker_guess};
 use talaris_core::transcript::Review;
 
@@ -132,24 +130,7 @@ fn guess(app: &AppHandle, state: &AppState, job_id: &str, stop: &AtomicBool) {
     if !audio.is_file() {
         return;
     }
-    // The labeller takes only a path, so a sealed recording is opened into a
-    // private folder that is scrubbed when it is done.
-    let mut plain = None;
-    let wav = if audio.ends_with(SEALED_AUDIO_FILE) {
-        let Ok(scratch) = Scratch::new() else {
-            return;
-        };
-        let wav = scratch.path().join(AUDIO_FILE);
-        if export_wav(&audio, &wav).is_err() {
-            return;
-        }
-        plain = Some(scratch);
-        wav
-    } else {
-        audio
-    };
-    let segments = diarizer.diarize(&wav, &stopped);
-    drop(plain);
+    let segments = diarizer.diarize(&audio, &stopped);
     let Ok(segments) = segments else {
         return;
     };
