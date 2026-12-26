@@ -284,7 +284,11 @@ function page(theme: "light" | "dark"): string {
     group(
       "Recording island",
       `<div class="glass island"><div class="grow"><div class="timer">12:04</div><div class="level" aria-hidden="true">${[0.3, 0.6, 0.9, 0.5, 0.8, 0.4, 0.7, 1, 0.5, 0.3, 0.6, 0.2].map((v) => `<i style="transform:scaleY(${v})"></i>`).join("")}</div></div>
-        <button class="btn mark">${icon("bookmark")}Mark</button><button class="stop" aria-label="Stop"><i></i></button></div>` +
+        <button class="btn mark">${icon("bookmark")}Mark</button><button class="stop" aria-label="Stop"><i></i></button></div>
+        <div class="glass island island-long-demo"><div class="grow"><div class="timer">100:00:00</div></div>
+        <button class="btn mark">${icon("bookmark")}<span>9999</span></button><button class="stop" aria-label="Stop"><i></i></button></div>
+        <div class="glass island island-wrap-demo"><div class="grow"><div class="timer">100:00:00</div></div>
+        <button class="btn mark">${icon("bookmark")}<span>9999</span></button><button class="stop" aria-label="Stop"><i></i></button></div>` +
         everyState((c, off) => `<button class="stop ${c}" aria-label="Stop" ${off}><i></i></button>`),
     ),
     group(
@@ -309,6 +313,14 @@ function page(theme: "light" | "dark"): string {
         <button class="row">${icon("audio-lines")}<span class="grow"><span class="job-title">Ferry interview</span><span class="job-sub">32 minutes, ready</span></span>${icon("chevron-right")}</button></div>` +
         everyState((c, off) => `<button class="row ${c}" ${off}><span class="job-title">Pilot</span>${icon("chevron-right")}</button>`) +
         `</div>`,
+    ),
+    group(
+      "Settings rows in a narrow panel",
+      `<div class="glass sheet sheet-demo narrow-demo"><div class="plate plate-stack">
+        <button class="row"><div class="grow">Input device</div><span class="row-value">Microphone Array (Intel® Smart Sound Technology)</span><span class="row-chevron">${icon("chevron-down")}</span></button>
+        <div class="row shortcut-row"><div class="grow"><span class="row-title">Show or hide Talaris</span></div><button class="btn btn-sm">Ctrl+Alt+Shift+Space</button></div>
+        <div class="row shortcut-row"><div class="grow"><span class="row-title">Mark a moment</span><span class="row-error">Another action uses that shortcut.</span></div><button class="btn btn-sm">Ctrl+Shift+M</button></div>
+      </div></div>`,
     ),
     group("Latest interview chip", `<div class="glass chip"><div class="grow"><div class="job-title">Ferry interview</div><div class="detail">Ready to read</div></div><button class="btn btn-sm">Open</button></div>`),
     group(
@@ -402,6 +414,15 @@ function page(theme: "light" | "dark"): string {
       "Copy interview sheet",
       renderCopySheet({ view: "detail", detail: { job_id: "a" }, copyingJobId: "a" } as ReviewUiState)
         .replace('class="glass thick rev-side"', 'class="glass thick rev-side" style="position:relative;inset:auto;width:372px;max-width:100%"'),
+    ),
+    group(
+      "Panel menu longer than its room",
+      `<div class="glass thick menu panel-menu menu-long-demo" role="menu"><div class="panel-menu-list">
+        <button role="menuitem">${icon("check")}Windows default</button>
+        <button role="menuitem"><span class="panel-menu-icon-spacer"></span>Headset Microphone (EDIFIER MG250 Hands-Free AG Audio)</button>
+        <button role="menuitem"><span class="panel-menu-icon-spacer"></span>Microphone Array (Intel® Smart Sound Technology for Digital Microphones)</button>
+        <button role="menuitem"><span class="panel-menu-icon-spacer"></span>Microphone (fifine Microphone)</button>
+      </div></div>`,
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
     group(

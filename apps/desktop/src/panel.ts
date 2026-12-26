@@ -5,7 +5,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api, formatClock } from "./api";
 import { applyAppearance } from "./appearance";
 import { bendGlass } from "./glass";
-import { observeGlassPieces } from "./panel-geometry";
+import { observeGlassPieces, placeMenu } from "./panel-geometry";
 import {
   type PanelMenuKind,
   type PanelSubpage,
@@ -66,7 +66,6 @@ const ui: PanelUiState = {
   stoppedPart: null,
   dropping: false,
   menu: null,
-  menuStyle: "",
   toast: null,
   problemMessage: null,
   savedDismissed: false,
@@ -146,6 +145,10 @@ function render(): void {
   const active = document.activeElement as HTMLElement | null;
   const focusKey = active?.dataset.action || active?.id || null;
   const prevScroll = root.querySelector<HTMLElement>(".sheet-inner")?.scrollTop ?? 0;
+  const prevMenu = root.querySelector<HTMLElement>(".panel-menu");
+  const prevMenuKind = prevMenu?.dataset.glassPiece?.replace("menu-", "");
+  const prevMenuScroll = prevMenu?.querySelector(".panel-menu-list")?.scrollTop ?? 0;
+  const menuIndex = prevMenu && active ? [...prevMenu.querySelectorAll("button")].indexOf(active as HTMLButtonElement) : -1;
 
   root.classList.toggle("is-recording", snapshot.recording.active);
   root.classList.toggle("is-dropping", ui.dropping);
@@ -167,6 +170,17 @@ function render(): void {
       root.querySelector<HTMLElement>(`[data-action="${focusKey}"]`) ??
       root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
     restore?.focus({ preventScroll: true });
+  }
+
+  const menu = ui.menu ? placeOpenMenu() : null;
+  if (menu && prevMenuKind === ui.menu) {
+    // A refresh under an open menu keeps the person's place in it.
+    const list = menu.querySelector(".panel-menu-list");
+    if (list) list.scrollTop = prevMenuScroll;
+    if (menuIndex >= 0) menu.querySelectorAll("button")[menuIndex]?.focus({ preventScroll: true });
+  } else if (!menu && menuIndex >= 0) {
+    // Focus was in the menu that just closed: give it back to the button that opened it.
+    root.querySelector<HTMLElement>(`[data-action="menu-${prevMenuKind}"]`)?.focus({ preventScroll: true });
   }
   loadListenRows();
 }
@@ -350,18 +364,33 @@ async function handlePrivateCopy(text: string, quoteIndex: number | null): Promi
   }
 }
 
-function openMenu(kind: NonNullable<PanelMenuKind>, trigger: HTMLElement): void {
+/** Places the open menu from its laid-out size, so it stays inside the window. */
+function placeOpenMenu(): HTMLElement | null {
+  const menu = root!.querySelector<HTMLElement>(".panel-menu");
+  const trigger = root!.querySelector<HTMLElement>(`[data-action="menu-${ui.menu}"]`);
+  if (!menu || !trigger) return menu;
+  const shell = root!.getBoundingClientRect();
+  const at = trigger.getBoundingClientRect();
+  const place = placeMenu(
+    { top: at.top - shell.top, bottom: at.bottom - shell.top, right: at.right - shell.left },
+    // Layout size, which an opening transform does not change.
+    { width: menu.offsetWidth, height: menu.offsetHeight },
+    { width: shell.width, height: shell.height },
+  );
+  menu.style.left = `${place.left}px`;
+  menu.style.top = `${place.top}px`;
+  menu.style.maxHeight = `${place.maxHeight}px`;
+  menu.style.transformOrigin = `${place.opensUp ? "bottom" : "top"} right`;
+  return menu;
+}
+
+function openMenu(kind: NonNullable<PanelMenuKind>): void {
   if (ui.menu === kind) {
     ui.menu = null;
     render();
     return;
   }
-  const shellRect = root!.getBoundingClientRect();
-  const rect = trigger.getBoundingClientRect();
-  const openUp = rect.bottom - shellRect.top > shellRect.height - 260;
-  const right = Math.max(8, shellRect.right - rect.right);
   ui.menu = kind;
-  ui.menuStyle = `right:${right}px;${openUp ? `bottom:${shellRect.bottom - rect.top + 8}px` : `top:${rect.bottom - shellRect.top + 8}px`};transform-origin:${openUp ? "bottom" : "top"} right;`;
   render();
   root!.querySelector<HTMLElement>(".panel-menu button")?.focus();
 }
@@ -373,7 +402,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
   if (action === "menu-fmt" || action === "menu-job" || action === "menu-lang" || action === "menu-mic") {
     if (action === "menu-mic") void refreshInputDevices();
     const kind = action.replace("menu-", "") as NonNullable<PanelMenuKind>;
-    openMenu(kind, el);
+    openMenu(kind);
     return;
   }
 

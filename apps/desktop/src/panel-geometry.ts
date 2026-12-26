@@ -105,3 +105,31 @@ export function observeGlassPieces(root: HTMLElement): () => void {
     window.removeEventListener("resize", schedule);
   };
 }
+
+/** A menu shorter than this is no use beside its button, so it may cover the button instead. */
+const MENU_MIN_HEIGHT = 132;
+const MENU_GAP = 8;
+
+/**
+ * Where a panel menu goes, in the window's own pixels. It hangs from its button's right edge,
+ * upward when the button sits low, unless only the other side has room for all of it.
+ */
+export function placeMenu(
+  trigger: { top: number; bottom: number; right: number },
+  menu: { width: number; height: number },
+  view: { width: number; height: number },
+): { left: number; top: number; maxHeight: number; opensUp: boolean } {
+  const left = Math.max(MENU_GAP, Math.min(trigger.right - menu.width, view.width - MENU_GAP - menu.width));
+  const above = trigger.top - 2 * MENU_GAP;
+  const below = view.height - trigger.bottom - 2 * MENU_GAP;
+  let opensUp = trigger.bottom > view.height - 260;
+  const preferred = opensUp ? above : below;
+  const other = opensUp ? below : above;
+  if (menu.height > preferred && other > preferred) opensUp = !opensUp;
+  const room = Math.max(opensUp ? above : below, Math.min(MENU_MIN_HEIGHT, menu.height));
+  const maxHeight = Math.min(room, view.height - 2 * MENU_GAP);
+  const height = Math.min(menu.height, maxHeight);
+  const wanted = opensUp ? trigger.top - MENU_GAP - height : trigger.bottom + MENU_GAP;
+  const top = Math.max(MENU_GAP, Math.min(wanted, view.height - MENU_GAP - height));
+  return { left, top, maxHeight, opensUp };
+}
