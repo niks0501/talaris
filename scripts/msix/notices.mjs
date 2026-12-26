@@ -101,13 +101,14 @@ function texts(dependency) {
 // The notices promise these addresses, so each must give the very bytes built in.
 // Not fetch: it marks each request as a browser's cross-origin one, which GitLab
 // refuses for an archive it has not cached.
-const download = (address) =>
+const download = (address, signal, redirects = 5) =>
   new Promise((resolve, reject) => {
-    get(address, { headers: { "user-agent": "talaris-release-build" } }, (response) => {
+    get(address, { signal, headers: { "user-agent": "talaris-release-build" } }, (response) => {
       const { statusCode: status, headers } = response;
       if (status >= 300 && status < 400 && headers.location) {
         response.resume();
-        return resolve(download(new URL(headers.location, address).href));
+        if (!redirects) return reject(new Error("too many redirects"));
+        return resolve(download(new URL(headers.location, address).href, signal, redirects - 1));
       }
       const hash = createHash("sha256");
       response.on("error", reject);
@@ -117,7 +118,12 @@ const download = (address) =>
   });
 
 async function checkSource({ name, version, source, sha256 }) {
-  const got = await download(source);
+  // One deadline for the whole fetch, so a source that stalls stops the build.
+  const signal = AbortSignal.timeout(120_000);
+  const got = await download(source, signal).catch((error) => {
+    const why = signal.aborted ? "no whole answer in two minutes" : error.message;
+    throw new Error(`The source of ${name} ${version} could not be fetched from ${source}: ${why}`);
+  });
   if (got.status !== 200) throw new Error(`The source of ${name} ${version} is not at ${source}: ${got.status}`);
   if (got.sha256 !== sha256) throw new Error(`The source at ${source} is not the ${name} ${version} that was built.`);
 }

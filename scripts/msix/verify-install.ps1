@@ -56,8 +56,10 @@ function Start-App {
     Wait-For "the app's window" 90 { (Invoke-App "get_snapshot").jobs_root } | Out-Null
   } catch {
     # Tells an app that never started from a window without its debugging port.
-    Get-CimInstance Win32_Process -Filter "Name='talaris-desktop.exe' OR Name='msedgewebview2.exe'" |
-      ForEach-Object { Write-Host "$($_.Name) $($_.ProcessId): $($_.CommandLine)" }
+    # No command lines: this log is public.
+    $running = [bool](Get-Process talaris-desktop -ErrorAction SilentlyContinue)
+    $listening = [bool](Get-NetTCPConnection -LocalPort 9333 -State Listen -ErrorAction SilentlyContinue)
+    Write-Host "Talaris running: $running; debugging port open: $listening"
     throw
   }
 }
