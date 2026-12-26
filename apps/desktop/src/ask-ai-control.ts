@@ -3,6 +3,7 @@
 
 import { api } from "./api.ts";
 import {
+  appNamed,
   appName,
   askNeeds,
   askRequest,
@@ -10,9 +11,10 @@ import {
   chooseQuestion,
   consentKey,
   forInterview,
+  viewed,
   type AskState,
 } from "./ask-ai.ts";
-import type { AskAppKind, AskQuestion, AskScope, AskStatusDto, JobDetailDto } from "./types.ts";
+import type { AskAppKind, AskMark, AskQuestion, AskScope, AskStatusDto, JobDetailDto } from "./types.ts";
 
 export interface AskHost {
   ask: AskState;
@@ -29,6 +31,8 @@ export interface AskHost {
   openPassage: (first: number, last: number) => void;
   /** Puts the passages on screen, where their ticks are. */
   showTranscript: () => Promise<void> | void;
+  /** Whether the sheet is open, so what arrives in it counts as looked at. */
+  showing: () => boolean;
 }
 
 /** The apps a share stays on with until it is answered. */
@@ -77,7 +81,7 @@ export function askController(host: AskHost) {
 
   function failed(error: unknown): void {
     const words = String(error);
-    ask.problem = words === "no_app" || words === "offline" ? words : null;
+    ask.problem = words === "no_app" || words === "offline" || words === "busy" ? words : null;
     ask.error = ask.problem ? "" : words;
     render();
     host.showProblem();
@@ -90,39 +94,66 @@ export function askController(host: AskHost) {
   let latest = 0;
   /** The newest command, which makes what an older one would do next unwanted. */
   let commands = 0;
-  /** The interview last shared with an app, which may be on before any status says so. */
-  let sent: string | null = null;
+  /**
+   * The app whose sign-in is being waited for. Kept here, since looking at
+   * another interview or app must not lose how the wait ended.
+   */
+  let waiting: AskAppKind | null = null;
+  // Several interviews can be waiting at once, so each keeps its own.
+  /** Interviews shared with an app, which may be on before any status says so. */
+  const sent = new Set<string>();
   /** The answer saved before the share waited on began; only another one is its own. */
-  let earlier: string | null | undefined;
+  const earlier = new Map<string, string | null | undefined>();
   /** A company's program has yet to answer, so this recording's kind is kept for another try. */
-  let kindKept = false;
+  const kindKept = new Set<string>();
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
   const answered = ({ active, record }: AskStatusDto): boolean =>
     Boolean(active) && record.answer?.share_id === active!.record_id;
 
+  const read = (job: string) => api.askStatus(job, ask.viewing);
+
+  /** What came for this interview is on screen, so its row and button stop saying so. */
+  const seen = (job: string) => void api.askSeen(job).catch(() => {});
+
+  const ready = (app: AskAppKind, status: AskStatusDto): boolean =>
+    app === "other" ||
+    (app === "claude" ? status.reader_added : status.set_up.includes(app) && status.installed.includes(app));
+
   /** Takes a status in, and moves the sheet to what it shows. */
   function apply(status: AskStatusDto, reading: boolean): void {
+    const job = ask.jobId!;
     const before = sharingHere() ? ask.status!.active : null;
     ask.status = status;
-    if (!status.active) sent = null;
+    if (!status.active) sent.delete(job);
+    // A wait for sign-in that ends on an app now set up ended well.
+    if (waiting && !status.sign_in && status.set_up.includes(waiting)) {
+      ask.signedIn.add(waiting);
+      if (waiting === ask.app && ask.screen === "setup" && ready(ask.app, status)) ask.screen = "share";
+    }
+    waiting = status.sign_in && !status.sign_in.failed ? status.sign_in.app : null;
     ask.problem = null;
     ask.error = "";
     // An answer asked for inside Talaris ends its own share, with or without words.
     const why = !sharingHere() && status.unanswered?.app === appName(ask.app) ? status.unanswered : null;
     const answer = status.record.answer?.share_id;
-    if (status.active?.job_id === ask.jobId && answer !== status.active.record_id) earlier = answer;
-    const landed = Boolean(answer) && answer !== earlier;
-    if (kindKept && (landed || answered(status))) {
+    if (status.active?.job_id === ask.jobId && answer !== status.active.record_id) earlier.set(job, answer);
+    const landed = Boolean(answer) && answer !== earlier.get(job);
+    if (kindKept.has(job) && (landed || answered(status))) {
       ask.kind = "interview";
-      kindKept = false;
+      kindKept.delete(job);
     }
     if (why && (ask.screen === "wait" || ask.screen === "share")) {
       ask.screen = "share";
       ask.problem = why.kind === "stopped" ? null : why.kind;
       ask.resetsAt = why.resets_unix_ms ?? null;
+      if (host.showing()) seen(job);
     } else if (ask.screen === "wait" && (answered(status) || (!status.active && landed))) {
       ask.screen = "findings";
+      if (host.showing()) seen(job);
+    } else if (ask.screen === "wait" && status.draft && !status.active) {
+      // There was no internet, so the question was saved instead of sent.
+      ask.screen = "share";
     } else if (reading && before && !sharingHere() && !landed && !status.unanswered) {
       // A share that a mere reading finds gone ended by itself.
       if (ask.screen === "wait") ask.screen = "apps";
@@ -139,7 +170,7 @@ export function askController(host: AskHost) {
     const job = ask.jobId;
     if (!job) return false;
     const mine = ++latest;
-    const reading = command === api.askStatus;
+    const reading = command === read;
     const turn = reading ? commands : ++commands;
     // A later read only brings fresher facts; a later command replaces this one.
     const wanted = () => (reading ? mine === latest : turn === commands);
@@ -163,32 +194,60 @@ export function askController(host: AskHost) {
   /** Reads what stands now: the share may have ended and quotes may have changed. */
   async function refresh(): Promise<void> {
     const screen = ask.screen;
-    if (!(await run(api.askStatus))) return;
+    if (!(await run(read))) return;
     render();
-    if (screen !== ask.screen) host.focusStep();
+    if (screen === ask.screen) return;
+    host.focusStep();
+    void preview();
+  }
+
+  /** Where the sheet opens: what needs looking at, then the question last asked. */
+  function arrive(mark: AskMark | null): void {
+    const status = ask.status!;
+    const why = status.unanswered;
+    if (status.active?.job_id === ask.jobId) {
+      // Findings may have come in while another interview was in view.
+      if (ask.screen === "apps") ask.screen = answered(status) ? "findings" : "wait";
+      if (ask.screen === "wait") followShare();
+      return;
+    }
+    if (ask.screen === "wait") ask.screen = "apps";
+    if (mark?.state === "ready" && status.findings.length) {
+      ask.screen = "findings";
+      return;
+    }
+    if (mark?.state === "failed" && why) {
+      chooseApp(ask, appNamed(why.app) ?? ask.app);
+      ask.screen = "share";
+      ask.problem = why.kind === "stopped" ? null : why.kind;
+      ask.resetsAt = why.resets_unix_ms ?? null;
+      return;
+    }
+    const { draft, last_app } = status;
+    // A name hidden in the saved question stays hidden on the screen beside it.
+    if (draft) ask.hidden = [...new Set([...ask.hidden, ...draft.hidden])];
+    const app = draft?.app ?? (last_app && ready(last_app, status) ? last_app : null);
+    if (ask.screen !== "apps" || !app || status.record.keep_on_pc) return;
+    chooseApp(ask, app);
+    ask.screen = "share";
   }
 
   return {
     preview,
 
-    async open(): Promise<void> {
+    async open(mark: AskMark | null = null): Promise<void> {
       const job = host.detail()?.job_id;
       if (!job) return;
       forInterview(ask, job);
       ask.problem = null;
       ask.error = "";
-      if (await run(api.askStatus)) {
-        const sharing = ask.status?.active?.job_id === job;
-        if (ask.screen === "wait" && !sharing) ask.screen = "apps";
-        // Findings may have come in while another interview was in view.
-        if (ask.screen === "apps" && sharing) {
-          ask.screen = answered(ask.status!) ? "findings" : "wait";
-        }
-        if (ask.screen === "wait") followShare();
-        render();
-        host.focusStep();
-        void preview();
-      }
+      ask.viewing = null;
+      if (!(await run(read))) return;
+      arrive(mark);
+      if (mark && mark.state !== "asking") seen(job);
+      render();
+      host.focusStep();
+      void preview();
     },
 
     /**
@@ -200,17 +259,18 @@ export function askController(host: AskHost) {
       seenDetail = host.detail();
       seenWords = host.myWords();
       if (ask.screen === "share") void preview();
-      else if (sharingHere() || ask.screen === "findings") void refresh();
+      if (ask.status?.draft || (ask.screen !== "share" && (sharingHere() || ask.screen === "findings"))) void refresh();
     },
 
     /** The reader read the share or saved findings. */
     async changed(jobId: string): Promise<void> {
-      if (jobId === ask.jobId) await refresh();
+      // A sign-in announces itself under the interview it was started from.
+      if (jobId === ask.jobId || waiting) await refresh();
     },
 
-    /** The window came forward; a timer does not run while the PC sleeps. */
+    /** The window came forward or the internet came or went; a timer does not run while the PC sleeps. */
     async resumed(): Promise<void> {
-      if (sharingHere()) await refresh();
+      if (sharingHere() || ask.status?.draft || waiting) await refresh();
     },
 
     async action(action: string, el: HTMLElement): Promise<void> {
@@ -224,8 +284,7 @@ export function askController(host: AskHost) {
       if (action === "ask-chatgpt" || action === "ask-antigravity") {
         const app: AskAppKind = action === "ask-chatgpt" ? "chatgpt" : "antigravity";
         chooseApp(ask, app);
-        const ready = ask.status?.set_up.includes(app) && ask.status.installed.includes(app);
-        return show(ready ? "share" : "setup");
+        return show(ask.status && ready(app, ask.status) ? "share" : "setup");
       }
       if (action === "ask-use") {
         try {
@@ -233,12 +292,54 @@ export function askController(host: AskHost) {
         } catch (e) {
           return failed(e);
         }
-        if (await run(api.askStatus)) show("share");
+        if (await run(read)) show("share");
         return;
       }
       if (action === "ask-recheck") {
-        if (await run(api.askStatus)) render();
+        if (await run(read)) render();
         return;
+      }
+      if (action === "ask-sign-in") {
+        try {
+          await api.askSignIn(ask.jobId!, ask.app);
+        } catch (e) {
+          return failed(e);
+        }
+        // Noted before the status is read, as it may be over by then.
+        waiting = ask.app;
+        return refresh();
+      }
+      if (action === "ask-cancel-sign-in") {
+        // A wait given up is not one that ended well.
+        waiting = null;
+        if (await run(api.askCancelSignIn)) render();
+        return;
+      }
+      if (action === "ask-discard-draft") {
+        if (!(await run(api.askDiscardDraft))) return;
+        ask.shownTexts.delete("draft");
+        render();
+        return host.focusStep();
+      }
+      if (action === "ask-send-draft") {
+        const draft = ask.status?.draft;
+        if (!draft) return;
+        const job = ask.jobId!;
+        chooseApp(ask, draft.app);
+        sent.add(job);
+        earlier.set(job, ask.status?.record.answer?.share_id);
+        ask.viewing = null;
+        try {
+          await api.askSendDraft(job);
+        } catch (e) {
+          sent.delete(job);
+          if (ask.jobId !== job) return;
+          if (String(e) === "changed") return refresh();
+          return failed(e);
+        }
+        if (ask.jobId !== job) return;
+        show("wait");
+        return refresh();
       }
       if (action === "ask-get-program") return void api.askGetProgram(ask.app).catch(failed);
       if (action === "ask-other") {
@@ -253,7 +354,7 @@ export function askController(host: AskHost) {
         } catch (e) {
           return failed(e);
         }
-        if (await run(api.askStatus)) show("share");
+        if (await run(read)) show("share");
         return;
       }
       if (action === "ask-add") {
@@ -268,7 +369,26 @@ export function askController(host: AskHost) {
         return;
       }
       if (action === "ask-get-claude") return void api.askGetClaude().catch(failed);
-      if (action === "ask-findings") return show("findings");
+      if (action === "ask-answer") {
+        ask.viewing = Number(el.dataset.at);
+        if (await run(read)) show("findings");
+        return;
+      }
+      if (action === "ask-another") {
+        const answer = viewed(ask);
+        if (!answer) return;
+        // What the AI reads and the hidden words stay; only the question is new.
+        chooseApp(ask, appNamed(answer.app) ?? "other");
+        const scope = ask.status?.record.shares.find((s) => s.id === answer.share_id)?.scope;
+        if (scope && ask.app !== "antigravity") ask.scope = scope;
+        ask.hidden = [...new Set([...ask.hidden, ...(answer.hidden ?? [])])];
+        ask.question = "own";
+        ask.own = "";
+        ask.viewing = null;
+        show("share");
+        globalThis.document?.getElementById("ask-own")?.focus();
+        return;
+      }
       if (action === "ask-record") return show("record");
       if (action === "ask-waiting") {
         followShare();
@@ -312,13 +432,16 @@ export function askController(host: AskHost) {
         const hidden = ask.hidden;
         // A share stays live until it is read or answered; a copy is out of reach once made.
         const live = ask.app !== "other";
-        if (live) sent = job;
-        earlier = ask.status?.record.answer?.share_id;
-        kindKept = ask.app === "chatgpt" || ask.app === "antigravity";
+        const program = ask.app === "chatgpt" || ask.app === "antigravity";
+        if (live) sent.add(job);
+        earlier.set(job, ask.status?.record.answer?.share_id);
+        if (program) kindKept.add(job);
+        else kindKept.delete(job);
+        ask.viewing = null;
         try {
           await api.askStart(job, ask.app, askRequest(ask), share.text, agreed);
         } catch (e) {
-          if (live) sent = null;
+          if (live) sent.delete(job);
           if (ask.jobId !== job) return;
           failed(e);
           return preview();
@@ -327,7 +450,7 @@ export function askController(host: AskHost) {
         // A word hidden while this was on its way has already ended the share.
         if (ask.hidden.some((term) => !hidden.includes(term))) return;
         ask.answer = "";
-        if (!kindKept) ask.kind = "interview";
+        if (!program) ask.kind = "interview";
         show(live ? "wait" : "paste");
         return refresh();
       }
@@ -347,7 +470,7 @@ export function askController(host: AskHost) {
         const finding = Number(el.dataset.finding);
         const index = Number(el.dataset.quote);
         const quote = ask.status?.findings[finding]?.quotes[index];
-        const answer = ask.status?.record.answer;
+        const answer = viewed(ask);
         if (quote?.kind !== "exact" || !answer) return;
         const shown = host.detail();
         const pressed = {
@@ -364,7 +487,7 @@ export function askController(host: AskHost) {
         if (!(await found)) {
           if (turn !== commands) return;
           const why = ask.error;
-          await run(api.askStatus);
+          await run(read);
           if (turn !== commands) return;
           ask.error = why;
           return render();
@@ -440,7 +563,7 @@ export function askController(host: AskHost) {
       void preview();
       // A share made before this still holds the word. The stop is asked even when
       // none is known, since one just sent may not have been heard of yet.
-      const on = sharingHere() || sent === ask.jobId;
+      const on = sharingHere() || sent.has(ask.jobId!);
       if ((await run(api.askStop)) && on) {
         ask.error = stopped;
         render();

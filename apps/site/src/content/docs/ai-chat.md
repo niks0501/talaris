@@ -27,14 +27,26 @@ Sharing with Claude stops when you press **Stop sharing**, after 24 hours, when 
 
 These two answer inside Talaris. Each needs its company's own program on this PC, signed in, and an internet connection: [Codex](https://developers.openai.com/codex/cli) from OpenAI with your ChatGPT account, or [Antigravity CLI](https://antigravity.google/download) from Google with your Google account. The ChatGPT or Antigravity app alone is not enough.
 
-1. Get the program from its company and sign in there, once.
-2. Open an interview in Review, choose **Ask AI**, then **ChatGPT** or **Antigravity**. The first time, press **Use ChatGPT** or **Use Antigravity**.
+1. Get the program from its company, once.
+2. Open an interview in Review, choose **Ask AI**, then **ChatGPT** or **Antigravity**. Press **Sign in** and finish in your browser, or in the window Antigravity's program opens. If you are already signed in, press **Use ChatGPT** or **Use Antigravity**. The program keeps your sign-in; Talaris never sees your password.
 3. Prepare the text as for Claude. Antigravity reads locked quotes only, because Google asks people not to give it anything confidential.
 4. Press **Ask ChatGPT** or **Ask Antigravity**. The findings come back in Talaris, with every quote checked.
 
 Talaris starts the program only when you ask, sends it only the text under <b class="app">Exactly what leaves this PC</b>, refuses anything it asks to do, and stops it after the answer. The program sends your company what it adds for itself, such as your own instructions for Codex, and may keep its own records on this PC.
 
+You do not have to wait. Close Ask AI and keep working, or open another interview: the answer arrives on its own. The **Ask AI** button and the interview's row in the list say when findings are ready, and no quote is shown before Talaris has checked it. Up to three interviews can be asked about at once.
+
 Sharing ends with the answer. Before that it stops when you press **Stop sharing**, when you close Talaris, and when you hide more words.
+
+## Come back to an answer
+
+Talaris remembers the app you used last and opens on it; press **Switch AI** to choose another. Earlier answers for an interview are listed under it. Press **Ask another question** to ask again about the same text, with the same words hidden.
+
+These answers are kept with the interview on this PC. Deleting the interview deletes them, and **Copy interview to a folder** leaves them out.
+
+## Ask without internet
+
+Prepare the text as usual and tick the boxes. Talaris saves it and sends nothing. When you are back online, open the interview, choose **Ask AI** and press **Send now**. If you have edited the words or hidden more since, Talaris asks you to read the text again.
 
 ## Ask another AI
 

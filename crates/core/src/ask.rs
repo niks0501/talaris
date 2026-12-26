@@ -67,7 +67,7 @@ pub struct Share {
 
 /// What is hidden at one moment, to tell whether more has been hidden since.
 /// A share made before then still holds it, so that share has to end.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hiding {
     names: BTreeSet<String>,
     times: BTreeSet<(u64, u64)>,
@@ -879,9 +879,12 @@ pub struct ShareRecord {
     /// answer to the copied text was brought back.
     #[serde(default)]
     pub read: bool,
+    /// The question as it reads in `text`.
+    #[serde(default)]
+    pub question: String,
 }
 
-/// The last answer checked for this interview.
+/// An answer whose quotes are checked whenever it is shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     pub app: String,
@@ -893,6 +896,21 @@ pub struct Answer {
     /// The share a reader saved this for.
     #[serde(default)]
     pub share_id: Option<String>,
+    #[serde(default)]
+    pub question: String,
+}
+
+/// A question prepared without internet and not sent. Only a press sends it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    /// The AI app, by the sheet's own key.
+    pub app: String,
+    pub request: ShareRequest,
+    /// What the AI would have read when it was saved. A send that would differ
+    /// is refused, so that nothing leaves which the student has not seen.
+    pub text: String,
+    pub hiding: Hiding,
+    pub at_unix_ms: u64,
 }
 
 /// A passage the student opened from an answer, kept by its sound so an edit
@@ -911,13 +929,38 @@ pub struct AskRecord {
     pub keep_on_pc: bool,
     #[serde(default)]
     pub shares: Vec<ShareRecord>,
+    /// The newest answer.
     #[serde(default)]
     pub answer: Option<Answer>,
+    /// The answers before it, newest first.
+    #[serde(default)]
+    pub earlier: Vec<Answer>,
+    #[serde(default)]
+    pub draft: Option<Draft>,
     #[serde(default)]
     pub found: Vec<Found>,
 }
 
 impl AskRecord {
+    /// Keeps the answer this one takes the place of. A reader that saves again
+    /// for the same share corrects its own answer, which is not a second one.
+    pub fn take_answer(&mut self, answer: Answer) {
+        if let Some(old) = self.answer.replace(answer) {
+            let new = self.answer.as_ref().and_then(|a| a.share_id.as_ref());
+            if old.share_id.is_none() || old.share_id.as_ref() != new {
+                self.earlier.insert(0, old);
+            }
+        }
+    }
+
+    /// The answer that came at this moment, newest or earlier.
+    pub fn answered_at(&self, at_unix_ms: u64) -> Option<&Answer> {
+        self.answer
+            .iter()
+            .chain(&self.earlier)
+            .find(|a| a.at_unix_ms == at_unix_ms)
+    }
+
     pub fn load(job_dir: &Path) -> Result<Self> {
         let path = job_dir.join(ASK_FILE);
         if path.exists() {
@@ -1378,5 +1421,40 @@ mod tests {
             share.text
         );
         assert!(!share.text.contains("Maria"));
+    }
+
+    /// Intent: TALA-81, each interview keeps its findings history, and a record
+    /// saved by the release before it still opens.
+    #[test]
+    fn every_answer_is_kept_newest_first_after_the_one_from_an_older_record() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(ASK_FILE),
+            r#"{"keep_on_pc":false,"shares":[],"answer":{"app":"Claude","at_unix_ms":5,"findings":[],"hidden":["Liza"],"share_id":"one"},"found":[]}"#,
+        )
+        .unwrap();
+        let answer = |at_unix_ms, share: Option<&str>| Answer {
+            app: "ChatGPT".into(),
+            at_unix_ms,
+            findings: Vec::new(),
+            hidden: Vec::new(),
+            share_id: share.map(str::to_string),
+            question: "What did I miss?".into(),
+        };
+        let record = AskRecord::update(dir.path(), |record| {
+            record.take_answer(answer(6, Some("two")));
+            // The reader saved again for the same share.
+            record.take_answer(answer(7, Some("two")));
+            // Two pasted answers name no share, and both are kept.
+            record.take_answer(answer(8, None));
+            record.take_answer(answer(9, None));
+        })
+        .unwrap();
+        assert_eq!(record.answer.as_ref().unwrap().at_unix_ms, 9);
+        let earlier: Vec<u64> = record.earlier.iter().map(|a| a.at_unix_ms).collect();
+        assert_eq!(earlier, [8, 7, 5]);
+        assert_eq!(record.answered_at(5).unwrap().hidden, ["Liza"]);
+        assert_eq!(record.answered_at(9).unwrap().share_id, None);
+        assert!(record.answered_at(6).is_none());
     }
 }

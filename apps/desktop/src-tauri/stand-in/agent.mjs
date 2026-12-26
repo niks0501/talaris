@@ -1,5 +1,5 @@
 // A stand-in for `codex app-server` and `agy acp` in tests, so that none needs a
-// plan, a sign-in or the internet: node agent.mjs <mode> <log> app-server|acp
+// plan, a sign-in or the internet: node agent.mjs <mode> <log> app-server|acp|login
 // Message shapes are those of codex-cli 0.179.0 and Antigravity's ACP page.
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -41,6 +41,13 @@ function codex({ id, method, params }) {
     return reply({ rateLimits: { primary: { usedPercent: 100, resetsAt: 1798230000 } } });
   }
   if (method === "thread/start") return reply({ thread: { id: "thread-1" } });
+  if (method === "account/login/start") {
+    const authUrl = mode === "odd_page" ? "file:///C:/Windows" : "https://sign-in.invalid/start";
+    reply({ type: "chatgpt", loginId: "login-1", authUrl });
+    if (mode === "login_waits") return;
+    const success = mode !== "login_fails";
+    return void send({ method: "account/login/completed", params: { loginId: "login-1", success } });
+  }
   if (method !== "turn/start") return;
   if (mode === "turned_down") return send({ id, error: { code: -32603, message: "rate limit reached" } });
   reply({ turn: { id: "turn-1" } });
@@ -48,7 +55,12 @@ function codex({ id, method, params }) {
   const item = (value) => send({ method: "item/completed", params: { item: value } });
   const end = (turn) => send({ method: "turn/completed", params: { turn } });
   const finish = () => {
-    if (mode !== "quiet") item({ type: "agentMessage", phase: "final_answer", text: ANSWER });
+    if (mode !== "quiet") {
+      for (const delta of [ANSWER.slice(0, 20), ANSWER.slice(20)]) {
+        send({ method: "item/agentMessage/delta", params: { itemId: "message-1", delta } });
+      }
+      item({ type: "agentMessage", phase: "final_answer", text: ANSWER });
+    }
     end({ status: "completed" });
     linger();
   };
@@ -120,6 +132,13 @@ function agy({ id, method }) {
     );
   }
   finish();
+}
+
+// `agy login` and `agy login --status` say how they went by their exit alone.
+if (program === "login") {
+  const status = flags.includes("--status");
+  if (mode === "login_waits" && !status) setInterval(() => {}, 1000);
+  else process.exit(mode === "login_fails" || (status && mode === "login_unfinished") ? 1 : 0);
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {

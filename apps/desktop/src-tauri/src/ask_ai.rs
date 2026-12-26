@@ -7,14 +7,15 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use talaris_core::ask::{
-    self, Answer, AskRecord, CheckedFinding, Found, Hiding, Scope, Share, ShareRecord, ShareRequest,
+    self, Answer, AskRecord, CheckedFinding, Draft, Found, Hiding, Scope, Share, ShareRecord,
+    ShareRequest,
 };
 use talaris_core::manifest::Manifest;
 use talaris_core::my_words::MyWordEntry;
 use talaris_core::transcript::Review;
 use tauri::{AppHandle, Manager, State};
 
-use crate::ask_share::{Active, Unanswered, unix_ms};
+use crate::ask_share::{Active, Stage, Unanswered, next_id, unix_ms};
 use crate::commands::{AppState, current_my_words};
 use crate::inside::{self, Company, Failed, Program, Watch};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
@@ -22,12 +23,33 @@ use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 /// Installed through Claude's own screens; Talaris writes nothing of Claude's.
 const EXTENSION_FILE: &str = "Talaris.mcpb";
 const READER_ADDED: &str = "claude-reader-added";
+/// The app last asked on this PC, where the sheet opens next.
+const LAST_APP: &str = "ask-ai-last";
 /// The apps answering inside Talaris, each set up once on a PC.
 const INSIDE: [AiApp; 2] = [AiApp::Chatgpt, AiApp::Antigravity];
 
 /// The last quotes checked, keyed on everything a verdict depends on, so asking
 /// for the status again costs no matching.
 static CHECKED: Mutex<Option<(u64, Vec<CheckedFinding>)>> = Mutex::new(None);
+
+/// The one sign-in being waited for, or the one that just failed.
+static SIGN_IN: Mutex<Option<SignIn>> = Mutex::new(None);
+
+#[derive(Clone, Copy)]
+struct SignIn {
+    id: u64,
+    app: AiApp,
+    failed: bool,
+}
+
+fn sign_in_slot() -> std::sync::MutexGuard<'static, Option<SignIn>> {
+    SIGN_IN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A sign-in that failed is old news once the student goes on to anything else.
+fn forget_failed_sign_in() {
+    sign_in_slot().take_if(|s| s.failed);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +61,12 @@ pub enum AiApp {
 }
 
 impl AiApp {
+    const ALL: [Self; 4] = [Self::Claude, Self::Chatgpt, Self::Antigravity, Self::Other];
+
+    fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|app| app.slug() == slug)
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude",
@@ -76,14 +104,35 @@ pub struct ActiveDto {
     app: String,
     record_id: String,
     ends_unix_ms: u64,
-    /// The interview being shared, which may be another one.
     job_id: String,
+    stage: Stage,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DraftDto {
+    app: String,
+    at_unix_ms: u64,
+    /// Every word that would be read.
+    text: String,
+    /// The words the student listed to hide in it.
+    hidden: Vec<String>,
+    /// The words or what is hidden changed, so it can no longer be sent.
+    changed: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SignInDto {
+    app: &'static str,
+    failed: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct AskStatusDto {
     record: AskRecord,
     findings: Vec<CheckedFinding>,
+    /// When the answer whose findings these are came.
+    viewing: Option<u64>,
+    /// This interview's share.
     active: Option<ActiveDto>,
     reader_added: bool,
     /// The apps set up to answer inside Talaris.
@@ -91,6 +140,10 @@ pub struct AskStatusDto {
     /// The apps whose program is on this PC.
     installed: Vec<&'static str>,
     unanswered: Option<Unanswered>,
+    draft: Option<DraftDto>,
+    sign_in: Option<SignInDto>,
+    last_app: Option<&'static str>,
+    online: bool,
 }
 
 fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, String> {
@@ -121,14 +174,27 @@ fn checked(
     Ok(findings)
 }
 
-fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
+fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskStatusDto, String> {
     let dir = job_dir(state, job_id)?;
     // The share is read before the record, so that one found ended already has
     // its answer in the record read after it.
-    let active = state.asks.current();
+    let active = state.asks.current(job_id);
     let unanswered = state.asks.unanswered(job_id);
-    let record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
-    let findings = match &record.answer {
+    let mut record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
+    let draft = match record.draft.take() {
+        Some(draft) => Some(DraftDto {
+            changed: draft_now(state, &dir, &draft).is_err(),
+            app: draft.app,
+            at_unix_ms: draft.at_unix_ms,
+            text: draft.text,
+            hidden: draft.request.hidden,
+        }),
+        None => None,
+    };
+    let shown = viewing
+        .and_then(|at| record.answered_at(at))
+        .or(record.answer.as_ref());
+    let findings = match shown {
         Some(answer) => {
             let words = current_my_words(state);
             let review = Review::load_hiding(&dir, &words).map_err(|e| e.to_string())?;
@@ -137,12 +203,14 @@ fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
         None => Vec::new(),
     };
     Ok(AskStatusDto {
+        viewing: shown.map(|a| a.at_unix_ms),
         findings,
         active: active.map(|a| ActiveDto {
             app: a.app,
             record_id: a.record_id,
             ends_unix_ms: a.ends_unix_ms,
             job_id: a.job_id,
+            stage: a.stage,
         }),
         reader_added: state.app_root.join(READER_ADDED).is_file(),
         set_up: INSIDE
@@ -156,8 +224,31 @@ fn status(state: &AppState, job_id: &str) -> Result<AskStatusDto, String> {
             .map(AiApp::slug)
             .collect(),
         unanswered,
+        draft,
+        sign_in: sign_in_slot().map(|s| SignInDto {
+            app: s.app.slug(),
+            failed: s.failed,
+        }),
+        last_app: std::fs::read_to_string(state.app_root.join(LAST_APP))
+            .ok()
+            .and_then(|slug| AiApp::from_slug(&slug))
+            .map(AiApp::slug),
+        online: online(),
         record,
     })
+}
+
+/// What sending this draft would put out, only while it is still what the
+/// student saw when it was saved.
+fn draft_now(state: &AppState, dir: &Path, draft: &Draft) -> Result<(AiApp, Outgoing), String> {
+    let changed = "changed".to_string();
+    let app = AiApp::from_slug(&draft.app).ok_or_else(|| changed.clone())?;
+    let hiding = Hiding::now(dir, &current_my_words(state)).map_err(|e| e.to_string())?;
+    let out = outgoing(state, dir, app, &draft.request).map_err(|_| changed.clone())?;
+    if out.read != draft.text || hiding.adds_to(&draft.hiding) {
+        return Err(changed);
+    }
+    Ok((app, out))
 }
 
 /// Everything one send would put out, as the sheet shows it.
@@ -208,8 +299,9 @@ fn outgoing(
 pub async fn ask_status(
     state: State<'_, AppState>,
     job_id: String,
+    viewing: Option<u64>,
 ) -> Result<AskStatusDto, String> {
-    status(&state, &job_id)
+    status(&state, &job_id, viewing)
 }
 
 #[tauri::command]
@@ -240,29 +332,97 @@ pub fn ask_start(
     shown: String,
     agreed: Agreed,
 ) -> Result<(), String> {
-    let dir = job_dir(&state, &job_id)?;
-    if AskRecord::load(&dir).map_err(|e| e.to_string())?.keep_on_pc {
-        return Err("This interview stays on this PC".into());
-    }
     if !agreed.consent || !agreed.training_off {
         return Err("Tick what this person agreed to and the training setting".into());
     }
     if request.scope == Scope::Whole && !agreed.read_to_end {
         return Err("Read the text to its end".into());
     }
+    let dir = job_dir(&state, &job_id)?;
     // Taken before the text is built, so a name hidden in between ends the share.
     let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
     let out = outgoing(&state, &dir, app, &request)?;
     if out.shown.text != shown {
         return Err("The text changed. Read it again.".into());
     }
+    send(&handle, &state, job_id, app, request, out, hiding)
+}
+
+/// Sends a question saved without internet, exactly as it was saved.
+#[tauri::command]
+pub fn ask_send_draft(
+    handle: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<(), String> {
+    let dir = job_dir(&state, &job_id)?;
+    let draft = AskRecord::load(&dir)
+        .map_err(|e| e.to_string())?
+        .draft
+        .ok_or("Nothing is saved to send")?;
+    if !online() {
+        return Err("offline".into());
+    }
+    let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
+    let (app, out) = draft_now(&state, &dir, &draft)?;
+    send(&handle, &state, job_id, app, draft.request, out, hiding)
+}
+
+#[tauri::command]
+pub async fn ask_discard_draft(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<AskStatusDto, String> {
+    let dir = job_dir(&state, &job_id)?;
+    AskRecord::update(&dir, |record| record.draft = None).map_err(|e| e.to_string())?;
+    status(&state, &job_id, None)
+}
+
+/// Hands the text over, or keeps it as a draft while there is no internet.
+fn send(
+    handle: &AppHandle,
+    state: &AppState,
+    job_id: String,
+    app: AiApp,
+    request: ShareRequest,
+    out: Outgoing,
+    hiding: Hiding,
+) -> Result<(), String> {
+    let dir = job_dir(state, &job_id)?;
+    if AskRecord::load(&dir).map_err(|e| e.to_string())?.keep_on_pc {
+        return Err("This interview stays on this PC".into());
+    }
+    if app == AiApp::Claude && !claude_installed() {
+        return Err("no_app".into());
+    }
+    let program = match app.company() {
+        Some(company) => Some((company, inside::find(company).ok_or("no_app")?)),
+        None => None,
+    };
+    forget_failed_sign_in();
+    let remember = || {
+        // Only where the sheet opens next, so failing to write it loses nothing.
+        let _ = std::fs::write(state.app_root.join(LAST_APP), app.slug());
+    };
+    if app != AiApp::Other && !online() {
+        let draft = Draft {
+            app: app.slug().into(),
+            request,
+            text: out.read,
+            hiding,
+            at_unix_ms: unix_ms(),
+        };
+        AskRecord::update(&dir, |record| record.draft = Some(draft)).map_err(|e| e.to_string())?;
+        // The saved question takes the place of whatever stood here.
+        state.asks.stop_job(&job_id);
+        remember();
+        state.asks.notify(&job_id);
+        return Ok(());
+    }
+    if program.is_some() && !state.asks.has_room(&job_id) {
+        return Err("busy".into());
+    }
     if app == AiApp::Claude {
-        if !claude_installed() {
-            return Err("no_app".into());
-        }
-        if !online() {
-            return Err("offline".into());
-        }
         state
             .asks
             .listen(&crate::ask_pipe::pipe_name())
@@ -272,19 +432,8 @@ pub fn ask_start(
             })?;
     }
 
-    let program = match app.company() {
-        Some(company) => {
-            let program = inside::find(company).ok_or("no_app")?;
-            if !online() {
-                return Err("offline".into());
-            }
-            Some((company, program))
-        }
-        None => None,
-    };
-
     // Recorded before anything can leave, and kept whenever it may have.
-    let at = unix_ms();
+    let at = next_id();
     let id = out.code.clone().unwrap_or_else(|| at.to_string());
     let share = ShareRecord {
         id: id.clone(),
@@ -296,9 +445,13 @@ pub fn ask_start(
         text: out.shown.text.clone(),
         terms: request.hidden.clone(),
         read: false,
+        question: out.shown.question.clone(),
     };
-    AskRecord::update(&dir, |record| record.shares.push(share.clone()))
-        .map_err(|e| e.to_string())?;
+    AskRecord::update(&dir, |record| {
+        record.shares.push(share.clone());
+        record.draft = None;
+    })
+    .map_err(|e| e.to_string())?;
 
     if app == AiApp::Claude {
         state.asks.start(Active::new(
@@ -310,7 +463,7 @@ pub fn ask_start(
             hiding,
         ));
         if let Err(error) = open(&claude_link(&out.prompt)) {
-            state.asks.stop();
+            state.asks.stop_job(&job_id);
             let _ = AskRecord::update(&dir, |record| {
                 record.shares.retain(|s| s.id != id || s.read);
             });
@@ -325,6 +478,7 @@ pub fn ask_start(
             &out.read,
             hiding,
         ));
+        let (handle, job_id) = (handle.clone(), job_id.clone());
         std::thread::spawn(move || {
             answer_inside(&handle, &job_id, &dir, &share, company, &program);
         });
@@ -334,9 +488,22 @@ pub fn ask_start(
             return Err(copied.message);
         }
     }
+    remember();
+    state.asks.notify(&job_id);
     // The status is asked for apart, so that nothing about reading it can make
     // a handoff that happened look like a failed one.
     Ok(())
+}
+
+fn answer_to(share: &ShareRecord, findings: Vec<ask::Finding>) -> Answer {
+    Answer {
+        app: share.app.clone(),
+        at_unix_ms: unix_ms(),
+        findings,
+        hidden: share.terms.clone(),
+        share_id: Some(share.id.clone()),
+        question: share.question.clone(),
+    }
 }
 
 /// Runs the company's program for one share, on a thread of its own, and keeps
@@ -352,7 +519,7 @@ fn answer_inside(
     let state = handle.state::<AppState>();
     let hub = &state.asks;
     let folder = std::env::temp_dir().join(format!("talaris-ask-{}", share.id));
-    let stopped = || hub.current().is_none_or(|a| a.record_id != share.id);
+    let stopped = || hub.current(job_id).is_none_or(|a| a.record_id != share.id);
     let leaving = || {
         if stopped() {
             return Err(());
@@ -366,9 +533,14 @@ fn answer_inside(
         hub.notify(job_id);
         Ok(())
     };
+    let writing = || {
+        hub.stage(job_id, &share.id, Stage::Writing);
+        hub.notify(job_id);
+    };
     let watch = Watch {
         stopped: &stopped,
         leaving: &leaving,
+        writing: &writing,
     };
     let answered = std::fs::create_dir(&folder)
         .map_err(|_| Failed::Other)
@@ -379,26 +551,30 @@ fn answer_inside(
         });
     let _ = std::fs::remove_dir_all(&folder);
 
-    hub.finish(&share.id, |on| {
-        let saved = AskRecord::update(dir, |record| match &answered {
-            Ok(findings) if on => {
-                record.answer = Some(Answer {
-                    app: share.app.clone(),
-                    at_unix_ms: unix_ms(),
-                    findings: findings.clone(),
-                    hidden: share.terms.clone(),
-                    share_id: Some(share.id.clone()),
-                });
-            }
+    // One answer, since its time names it in what was checked.
+    let answer = answered.as_ref().ok().map(|f| answer_to(share, f.clone()));
+    if let Some(answer) = &answer {
+        hub.stage(job_id, &share.id, Stage::Checking);
+        hub.notify(job_id);
+        // Checked before anything says they are ready; the sheet reuses this.
+        let words = current_my_words(&state);
+        if let Ok(review) = Review::load_hiding(dir, &words) {
+            let _ = checked(&review, &words, answer);
+        }
+    }
+
+    hub.finish(job_id, &share.id, |on| {
+        let saved = AskRecord::update(dir, |record| match &answer {
+            Some(answer) if on => record.take_answer(answer.clone()),
             // A share whose text never left is not one to remember.
             _ => record.shares.retain(|s| s.id != share.id || s.read),
         });
-        let why = match answered {
-            Ok(_) => saved.is_err().then_some(Failed::Other),
-            Err(why) => Some(why),
+        let why = match &answered {
+            Ok(findings) if saved.is_ok() => return Ok(findings.len()),
+            Ok(_) => Failed::Other,
+            Err(why) => why.clone(),
         };
-        why.map(|why| Unanswered {
-            job_id: job_id.into(),
+        Err(Unanswered {
             app: share.app.clone(),
             why,
         })
@@ -409,8 +585,85 @@ fn answer_inside(
 #[tauri::command]
 pub async fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskStatusDto, String> {
     state.asks.stop_job(&job_id);
-    state.asks.fail(None);
-    status(&state, &job_id)
+    state.asks.notify(&job_id);
+    status(&state, &job_id, None)
+}
+
+/// The student has looked at what came for this interview.
+#[tauri::command]
+pub fn ask_seen(state: State<'_, AppState>, job_id: String) {
+    // The sheet calls this again on the change it announces, so only a mark
+    // that was there is announced.
+    if state.asks.seen(&job_id) {
+        state.asks.notify(&job_id);
+    }
+}
+
+/// Starts the company's own sign-in and returns; the status says how it goes.
+#[tauri::command]
+pub fn ask_sign_in(
+    handle: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    app: AiApp,
+) -> Result<(), String> {
+    let company = app.company().ok_or("That app has no sign-in here")?;
+    let program = inside::find(company).ok_or("no_app")?;
+    if !online() {
+        return Err("offline".into());
+    }
+    let marker = state.app_root.join(set_up_marker(app));
+    let id = next_id();
+    *sign_in_slot() = Some(SignIn {
+        id,
+        app,
+        failed: false,
+    });
+    std::thread::spawn(move || {
+        let folder = std::env::temp_dir().join(format!("talaris-sign-in-{id}"));
+        // Another press or Cancel takes the place of this wait.
+        let cancelled = || sign_in_slot().is_none_or(|s| s.id != id);
+        let page = |page: &str| {
+            // A debug build pointed at a stand-in has no page to show.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("TALARIS_CODEX").is_some() {
+                return Ok(());
+            }
+            open(page).map_err(|_| ())
+        };
+        let came = std::fs::create_dir(&folder)
+            .map_err(|_| Failed::Other)
+            .and_then(|()| inside::sign_in(company, &program, &folder, &page, &cancelled));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut signed = false;
+        {
+            let mut slot = sign_in_slot();
+            if let Some(waiting) = slot.as_mut().filter(|s| s.id == id) {
+                if came.is_ok() && std::fs::write(&marker, "").is_ok() {
+                    *slot = None;
+                    signed = true;
+                } else {
+                    waiting.failed = true;
+                }
+            }
+        }
+        // Told with the slot let go, since what is told reads it.
+        let state = handle.state::<AppState>();
+        if signed {
+            state.asks.signed_in(app.name());
+        }
+        state.asks.notify(&job_id);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ask_cancel_sign_in(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<AskStatusDto, String> {
+    *sign_in_slot() = None;
+    status(&state, &job_id, None)
 }
 
 /// The student chose this app for this PC.
@@ -419,6 +672,7 @@ pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
     if app.company().is_none() {
         return Err("That app needs no setting up".into());
     }
+    forget_failed_sign_in();
     std::fs::write(state.app_root.join(set_up_marker(app)), "").map_err(|e| e.to_string())
 }
 
@@ -436,11 +690,7 @@ pub fn ask_get_program(app: AiApp) -> Result<(), String> {
 /// Opens Claude on the question again, while its share is still on.
 #[tauri::command]
 pub fn ask_reopen(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
-    let active = state
-        .asks
-        .current()
-        .filter(|active| active.job_id == job_id)
-        .ok_or("Nothing is shared")?;
+    let active = state.asks.current(&job_id).ok_or("Nothing is shared")?;
     open(&claude_link(&active.prompt))
 }
 
@@ -457,11 +707,24 @@ pub async fn ask_keep(
     keep: bool,
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
-    AskRecord::update(&dir, |record| record.keep_on_pc = keep).map_err(|e| e.to_string())?;
+    record_keep(&dir, keep)?;
     if keep {
         state.asks.stop_job(&job_id);
+        state.asks.notify(&job_id);
     }
-    status(&state, &job_id)
+    status(&state, &job_id, None)
+}
+
+/// An interview kept on this PC has no question waiting to leave it.
+fn record_keep(dir: &Path, keep: bool) -> Result<(), String> {
+    AskRecord::update(dir, |record| {
+        record.keep_on_pc = keep;
+        if keep {
+            record.draft = None;
+        }
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// An answer copied back from any AI.
@@ -478,6 +741,7 @@ pub async fn ask_paste(
     }
     AskRecord::update(&dir, |record| {
         // The answer is checked with what was hidden in the text it answers.
+        let mut question = String::new();
         let copied = record
             .shares
             .iter_mut()
@@ -486,18 +750,20 @@ pub async fn ask_paste(
         // An answer brought back is what shows an AI had the copied text.
         let hidden = copied.map_or_else(Vec::new, |share| {
             share.read = true;
+            question = share.question.clone();
             share.terms.clone()
         });
-        record.answer = Some(Answer {
+        record.take_answer(Answer {
             app: AiApp::Other.name().into(),
             at_unix_ms: unix_ms(),
             findings,
             hidden,
             share_id: None,
+            question,
         });
     })
     .map_err(|e| e.to_string())?;
-    status(&state, &job_id)
+    status(&state, &job_id, None)
 }
 
 /// The quote the student pressed, as the sheet showed it.
@@ -517,8 +783,8 @@ fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Resul
     let gone = "Those words changed. Read the results again.";
     let answer = AskRecord::load(dir)
         .map_err(|e| e.to_string())?
-        .answer
-        .filter(|a| a.at_unix_ms == pressed.answered_at_unix_ms)
+        .answered_at(pressed.answered_at_unix_ms)
+        .cloned()
         .ok_or(gone)?;
     // One reading of the transcript both checks the quote and times the passage.
     let review = Review::load_hiding(dir, words).map_err(|e| e.to_string())?;
@@ -538,7 +804,7 @@ fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Resul
     let end_ms = review.words[pressed.last].end_ms;
     let mut replaced = false;
     AskRecord::update(dir, |record| {
-        if record.answer.as_ref() != Some(&answer) {
+        if record.answered_at(answer.at_unix_ms) != Some(&answer) {
             replaced = true;
             return;
         }
@@ -566,7 +832,7 @@ pub async fn ask_found(
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
     remember_found(&dir, &current_my_words(&state), &pressed)?;
-    status(&state, &job_id)
+    status(&state, &job_id, Some(pressed.answered_at_unix_ms))
 }
 
 #[derive(Debug, Serialize)]
@@ -719,6 +985,12 @@ fn opens_extensions() -> bool {
 
 /// Windows' own reading of its connection. Talaris opens none to find out.
 fn online() -> bool {
+    // A debug build can be told it is offline, to try the draft without
+    // unplugging the PC.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("TALARIS_OFFLINE_FILE").is_some_and(|file| Path::new(&file).exists()) {
+        return false;
+    }
     use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
     match NetworkInformation::GetInternetConnectionProfile() {
         Ok(profile) => profile.GetNetworkConnectivityLevel().map_or(true, |level| {
@@ -761,6 +1033,105 @@ mod tests {
 
     use super::*;
 
+    /// Intent: TALA-81, a question saved while offline is sent only while it is
+    /// still what the student saw: not after the words it holds change or are
+    /// hidden, and never once the interview is kept on this PC.
+    #[test]
+    fn a_saved_question_is_sent_only_while_it_stands_as_it_was_seen() {
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new(home.path().to_path_buf());
+        let dir = home.path().join("interview");
+        std::fs::create_dir(&dir).unwrap();
+        let words: Vec<Word> = "Ana says it is quiet at home"
+            .split(' ')
+            .enumerate()
+            .map(|(at, text)| Word {
+                text: text.into(),
+                start_ms: at as u64 * 500,
+                end_ms: at as u64 * 500 + 400,
+                segment: 0,
+                speaker: Some("P01".into()),
+                p: None,
+                speaker_source: None,
+                speaker_unsure: false,
+            })
+            .collect();
+        let write = |name: &str, value: serde_json::Value| {
+            std::fs::write(dir.join(name), value.to_string()).unwrap();
+        };
+        let save_review = |words: &[Word]| {
+            let review = Review {
+                words: words.to_vec(),
+                ..Review::default()
+            };
+            write("transcript.json", serde_json::to_value(&review).unwrap());
+        };
+        save_review(&words);
+        write(
+            "raw_transcript.json",
+            json!({"schema_version": 1, "model": "ggml-small.bin", "language": "en", "words": words}),
+        );
+        write(
+            "run_manifest.json",
+            json!({"interview_id": "INT-Library-01"}),
+        );
+
+        let request: ShareRequest = serde_json::from_value(json!({
+            "question": "missed", "own_question": "", "scope": "whole", "picked": [], "hidden": [],
+        }))
+        .unwrap();
+        let seen = outgoing(&state, &dir, AiApp::Chatgpt, &request).unwrap();
+        let draft = Draft {
+            app: "chatgpt".into(),
+            request,
+            text: seen.read,
+            hiding: Hiding::now(&dir, &[]).unwrap(),
+            at_unix_ms: 1,
+        };
+        let sends = || draft_now(&state, &dir, &draft).map(|(app, out)| (app, out.read));
+        let as_saved = Ok((AiApp::Chatgpt, draft.text.clone()));
+        assert!(draft.text.contains("Ana says it is quiet at home"));
+        assert_eq!(sends(), as_saved);
+
+        // A word corrected.
+        let mut corrected = words.clone();
+        corrected[4].text = "loud".into();
+        save_review(&corrected);
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        save_review(&words);
+        assert_eq!(sends(), as_saved);
+
+        // A name hidden in My words.
+        state.settings.lock().unwrap().my_words =
+            serde_json::from_value(json!([{"text": "Ana", "hidden": true}])).unwrap();
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        state.settings.lock().unwrap().my_words.clear();
+
+        // A name the text does not hold is still newly hidden since it was seen.
+        state.settings.lock().unwrap().my_words =
+            serde_json::from_value(json!([{"text": "Bea", "hidden": true}])).unwrap();
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        state.settings.lock().unwrap().my_words.clear();
+
+        // A word hidden in a quote.
+        let mut review = Review {
+            words: words.clone(),
+            ..Review::default()
+        };
+        review.highlights.push(
+            serde_json::from_value(json!({"first": 0, "last": 7, "checked": true, "hidden": [4]}))
+                .unwrap(),
+        );
+        write("transcript.json", serde_json::to_value(&review).unwrap());
+        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+
+        AskRecord::update(&dir, |r| r.draft = Some(draft.clone())).unwrap();
+        record_keep(&dir, false).unwrap();
+        assert!(AskRecord::load(&dir).unwrap().draft.is_some());
+        record_keep(&dir, true).unwrap();
+        assert!(AskRecord::load(&dir).unwrap().draft.is_none());
+    }
+
     /// Intent: TALA-62, only a matching quote can be used, and the AI app is
     /// credited with the passage the student pressed and no other.
     #[test]
@@ -802,6 +1173,7 @@ mod tests {
                 }],
                 hidden: Vec::new(),
                 share_id: None,
+                question: String::new(),
             });
         })
         .unwrap();

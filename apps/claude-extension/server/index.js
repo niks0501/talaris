@@ -40,7 +40,7 @@ function ask(code, request) {
     const send = (value) => socket.write(`${JSON.stringify(value)}\n`);
     socket.setEncoding("utf8");
     socket.setTimeout(10_000, () => done());
-    socket.on("connect", () => send({ op: "hello", nonce }));
+    socket.on("connect", () => send({ op: "hello", nonce, share: digest(`share:${code}`) }));
     socket.on("data", (chunk) => {
       buffered += chunk;
       let end;

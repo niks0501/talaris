@@ -2011,6 +2011,17 @@ mark {
   }
 }
 
+/* What Ask AI says while it waits or has findings is longer than its name. */
+@container (max-width: 1066px) {
+  .is-reading:has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
 /* The count takes room of its own, so beside it the labels give way sooner. */
 @container (max-width: 1300px) {
   .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn {
@@ -2018,6 +2029,16 @@ mark {
   }
 
   .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+@container (max-width: 1316px) {
+  .is-reading:has(.rev-queue):has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has(.rev-queue):has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn span {
     display: none;
   }
 }
@@ -4617,6 +4638,41 @@ button.ask-quote:active {
 
 .ask-entry > .preview {
   border-top: 1px solid var(--line);
+}
+
+.ask-draft > .actions {
+  justify-content: flex-end;
+  padding: var(--space-sm) var(--space-md);
+}
+
+.ask-sheet .rev-side-footer {
+  justify-content: space-between;
+}
+
+.ask-signing {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+/* The line an interview's row adds while an AI is asked about it. */
+.ask-mark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ask-mark .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.ask-mark.is-ready .icon {
+  color: var(--ok);
+}
+
+.ask-mark.is-failed .icon {
+  color: var(--warn);
 }
 
 .ask-pick {

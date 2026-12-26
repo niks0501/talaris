@@ -8,7 +8,7 @@ import {
   studyRedactions,
   speakerRoleIndex,
 } from "../src/review-view.ts";
-import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
+import type { AppSnapshotDto, AskMark, JobDetailDto } from "../src/types.ts";
 
 function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
   return {
@@ -696,4 +696,30 @@ test("Study cues masks Ask AI's hidden words without listing them as its own", (
   const preview = renderReviewHtml(sampleSnapshot(), { ...ui, aiOpen: false });
   assert.match(preview, /aria-label="Stop hiding Barangay Uno"/);
   assert.doesNotMatch(preview, /Stop hiding (Aling Rosa|Mang Ben)/);
+});
+
+test("an interview's row and the Ask AI button say what is waiting on it", () => {
+  // Intent: TALA-81, "Show status in place per DESIGN.md": the row and the
+  // button say it, with no separate queue.
+  const snapshot = sampleSnapshot();
+  const marked = (ask: AskMark) => ({
+    ...snapshot,
+    jobs: snapshot.jobs.map((j) => (j.job_id === sampleDetail().job_id ? { ...j, ask } : j)),
+  });
+  const list = (ask: AskMark) => renderReviewHtml(marked(ask), baseUi({ view: "list" }));
+  assert.match(list({ app: "ChatGPT", state: "asking" }), />Asking ChatGPT</);
+  assert.match(list({ app: "ChatGPT", state: "ready", count: 3 }), />3 findings ready</);
+  assert.match(list({ app: "ChatGPT", state: "failed" }), />ChatGPT did not answer</);
+
+  const detail = sampleDetail();
+  const bar = (aiOpen: boolean) =>
+    renderReviewHtml(
+      marked({ app: "ChatGPT", state: "ready", count: 3 }),
+      baseUi({ view: "detail", selectedJobId: detail.job_id, detail, aiOpen }),
+    );
+  assert.match(bar(false), /data-action="toggle-ai" aria-label="3 findings ready"/);
+  // What it says is longer than "Ask AI", which the bar makes room for.
+  assert.match(bar(false), /aria-label="3 findings ready"[^>]* data-mark/);
+  assert.doesNotMatch(bar(true), /data-mark/);
+  assert.match(bar(true), /data-action="toggle-ai" aria-label="Ask AI"/);
 });

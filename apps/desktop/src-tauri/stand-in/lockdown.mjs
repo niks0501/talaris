@@ -31,6 +31,10 @@ const server = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     for (const event of [
       { type: "response.created", response: { id: "r" } },
+      // The text in two pieces, as a model streams it.
+      { type: "response.output_item.added", item: { ...item, content: [] } },
+      { type: "response.output_text.delta", delta: "Finding. " },
+      { type: "response.output_text.delta", delta: "\"hello there\"" },
       { type: "response.output_item.done", item },
       { type: "response.completed", response: { id: "r", usage } },
     ]) {

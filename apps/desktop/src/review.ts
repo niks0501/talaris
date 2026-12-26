@@ -2,10 +2,11 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { createAskState, forInterview, hiddenFor } from "./ask-ai";
+import { createAskState, forInterview, hiddenFor, markLine } from "./ask-ai";
 import { askController } from "./ask-ai-control";
 import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
+import { jobDisplayName } from "./panel-view";
 import { bendGlass } from "./glass";
 import {
   activeQueue,
@@ -671,6 +672,7 @@ const asking = askController({
   showProblem: () => document.querySelector(".ask-sheet [role=alert]")?.scrollIntoView({ block: "nearest" }),
   toast: (message) => showToast({ message, iconName: "circle-check" }),
   showTranscript: () => showTranscript(),
+  showing: () => ui.aiOpen && ui.view === "detail",
   openPassage: (first, last) => {
     const turn = ui.detail?.turns.find((t) => first >= t.first_word && first <= t.last_word);
     if (!turn) return;
@@ -697,9 +699,34 @@ root.addEventListener("input", (ev) => {
   if (["own", "answer", "hide"].includes(target.dataset.ask ?? "")) asking.typed(target);
 });
 
-window.addEventListener("focus", () => {
-  if (ui.aiOpen) asking.resumed().catch((e) => showError(String(e)));
-});
+for (const change of ["focus", "online", "offline"]) {
+  window.addEventListener(change, () => {
+    if (ui.aiOpen) asking.resumed().catch((e) => showError(String(e)));
+  });
+}
+
+const askMark = (jobId: string) => snapshot?.jobs.find((j) => j.job_id === jobId)?.ask ?? null;
+
+/** The interview the toast's Show goes to. */
+let answeredJob: string | null = null;
+
+/** Says an answer came, or did not, for an interview whose sheet is not in view. */
+function announceAnswers(before: AppSnapshotDto | null, next: AppSnapshotDto): void {
+  for (const job of next.jobs) {
+    const was = before?.jobs.find((j) => j.job_id === job.job_id)?.ask;
+    if (was?.state !== "asking" || !job.ask || job.ask.state === "asking") continue;
+    if (ui.aiOpen && ui.view === "detail" && ui.detail?.job_id === job.job_id) continue;
+    // An Undo still on offer is not given up for this; the interview's row says it too.
+    if (ui.toast?.actionId === "toast-undo") continue;
+    answeredJob = job.job_id;
+    showToast({
+      message: `${jobDisplayName(job)}: ${markLine(job.ask)}`,
+      iconName: job.ask.state === "ready" ? "circle-check" : "triangle-alert",
+      actionLabel: "Show",
+      actionId: "show-answered",
+    });
+  }
+}
 
 function computeMenuStyle(anchor: HTMLElement): string {
   const rect = anchor.getBoundingClientRect();
@@ -2951,8 +2978,14 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       if (ui.themeTable) ui.themeTable.proofPackOpen = false;
     }
     render();
-    if (ui.aiOpen) await asking.open();
+    if (ui.aiOpen) await asking.open(ui.detail && askMark(ui.detail.job_id));
     else focusAskButton();
+    return;
+  }
+
+  if (action === "show-answered") {
+    clearToast();
+    if (answeredJob) await openAsk(answeredJob);
     return;
   }
 
@@ -3636,13 +3669,17 @@ async function openAsk(jobId: string): Promise<void> {
   // A failed selection leaves the interview before it, which was not asked about.
   if (ui.detail?.job_id !== jobId) return;
   const open = root.querySelector<HTMLElement>('[data-action="toggle-ai"]');
-  if (open && !ui.aiOpen) await handleAction("toggle-ai", open);
+  if (!open) return;
+  if (ui.aiOpen) await asking.open(askMark(jobId));
+  else await handleAction("toggle-ai", open);
 }
 
 async function init(): Promise<void> {
   snapshot = await api.getSnapshot();
   await api.onStateChanged((next) => {
+    const before = snapshot;
     snapshot = next;
+    announceAnswers(before, next);
     if (ui.detail && !ui.isPractice) {
       const updated = next.jobs.find((j) => j.job_id === ui.detail!.job_id);
       if (!updated) {
