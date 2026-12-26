@@ -25,13 +25,17 @@ use settings::QueueMode;
 use storage::{default_app_root, ensure_safe_jobs_root};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 #[cfg(windows)]
 use tauri::{
     Runtime,
     window::{Effect, EffectsBuilder},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 pub const PANEL_LABEL: &str = "panel";
 pub const REVIEW_LABEL: &str = "review";
@@ -243,10 +247,24 @@ pub fn destroy_panel_window(app: &AppHandle) {
     }
 }
 
+// Not `is_focused`: it can read false while the web view inside the panel holds
+// the keyboard, and then the panel never closes.
+#[cfg(windows)]
+fn is_in_front(window: &WebviewWindow) -> bool {
+    window
+        .hwnd()
+        .is_ok_and(|hwnd| unsafe { GetForegroundWindow() }.0 as isize == hwnd.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn is_in_front(window: &WebviewWindow) -> bool {
+    window.is_focused().unwrap_or(false)
+}
+
 pub fn toggle_panel_window(app: &AppHandle) {
     if app
         .get_webview_window(PANEL_LABEL)
-        .is_some_and(|window| window.is_focused().unwrap_or(false))
+        .is_some_and(|window| is_in_front(&window))
     {
         destroy_panel_window(app);
     } else {
