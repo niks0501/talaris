@@ -180,6 +180,7 @@ function claude(text) {
   if (mode === "quiet") return result({ result: "" });
   if (mode === "hang") {
     leaveBehind();
+    note({ left: true });
     return void setInterval(() => {}, 1000);
   }
   block({ type: "text", text: "" });

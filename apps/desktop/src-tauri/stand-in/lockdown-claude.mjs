@@ -7,7 +7,9 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 
 const [scratch, claude, ...args] = process.argv.slice(2);
-const config = join(scratch, "claude-config");
+// The question gets settings no earlier run has touched: after one, Claude Code
+// was seen to send no telemetry, which would hide a leak.
+const config = join(scratch, args.includes("-p") ? "claude-config" : "claude-config-checks");
 mkdirSync(config, { recursive: true });
 const note = (entry) => appendFileSync(join(scratch, "requests.jsonl"), `${JSON.stringify(entry)}\n`);
 

@@ -1253,7 +1253,7 @@ mod tests {
     #[test]
     fn stopping_ends_claude_code_and_whatever_it_started() {
         let run = run_stopping(Company::Anthropic, "hang", &|log| {
-            std::fs::read_to_string(log).is_ok_and(|log| log.contains("stdin"))
+            std::fs::read_to_string(log).is_ok_and(|log| log.contains("\"left\""))
         });
         assert_eq!(run.answer, Err(Failed::Stopped));
         assert!(!run.outlived(), "something was left running");
