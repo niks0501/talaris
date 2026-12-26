@@ -1393,6 +1393,10 @@ mark {
   padding-left: var(--space-sm);
   flex: 1;
   min-width: 0;
+  text-wrap: balance;
+}
+
+.sheet-head h1.is-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
