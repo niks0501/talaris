@@ -44,7 +44,7 @@ import {
   renderStudyPreview,
   renderWaitingMarks,
 } from "./study-view.ts";
-import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
+import { HELP_KEYS, TIP_IDS, isTipVisible, renderHelpPrivacy } from "./practice.ts";
 import {
   canOpenThemeTable,
   eligibleTargetThemes,
@@ -1405,6 +1405,7 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
           <button class="btn btn-sm" data-action="open-notes-folder">Open</button>
         </div>
       </div>
+      ${renderHelpPrivacy()}
       <div class="welcome-actions">
         <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice again</span></button>
         <button class="btn btn-quiet" data-action="reset-tips">Show the tips again</button>

@@ -527,6 +527,9 @@ test("Settings shows Help and practice and Help subpage lists next step, keys, f
   assert.match(helpHtml, /Where things are/);
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
+  // The user's ask: Help links to the live Privacy and Support pages.
+  assert.match(helpHtml, /data-action="open-web-page" data-page="privacy"/);
+  assert.match(helpHtml, /data-action="open-web-page" data-page="support"/);
   assert.equal(countPrimaryButtons(helpHtml), 1);
 });
 

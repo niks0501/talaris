@@ -4,7 +4,7 @@ import Page from "../layouts/Page.astro";
 import { href, repository } from "../settings";
 
 // The Microsoft Store is given this page's address, so it stays at /privacy/.
-const changed = "25 December 2026";
+const changed = "26 December 2026";
 ---
 
 <Page title="Privacy · Talaris" description="What Talaris uses, where it keeps it, when anything leaves your PC, and how to delete it." here="privacy">
@@ -20,7 +20,7 @@ const changed = "25 December 2026";
 
     <h2>What Talaris uses</h2>
     <ul class="bullets">
-      <li><b>Your microphone</b>, only while you record or test it. A test listens for four seconds and keeps nothing. Recording goes on if you close the panel, until you stop it or quit Talaris.</li>
+      <li><b>Your microphone</b>, only while you record or test it. A test listens for four seconds and keeps nothing. Recording goes on if you close the panel, until you stop it or quit Talaris. The tray icon says that Talaris is recording and can stop it.</li>
       <li><b>Audio files you choose.</b> Talaris works on its own copy and never changes the original.</li>
       <li><b>What you type:</b> interview names, participant codes, labels, notes, hidden words and My words.</li>
       <li><b>The screen behind its panel</b>, while <b class="app">Liquid glass</b> is on, as it is at first. Talaris reads the part of the screen behind the open panel to draw the glass. Those pictures stay on the graphics processor and are never saved or sent. You can turn it off in <b class="app">Settings</b>.</li>
@@ -40,20 +40,21 @@ const changed = "25 December 2026";
       <li><b>You paste into another app</b>, or share text with an AI app. That app’s own rules then apply.</li>
       <li><b>You ask ChatGPT or Antigravity.</b> Talaris starts that company’s own program for the one question, and the program sends the text. Its company’s rules then apply.</li>
     </ul>
-    <p>Talaris does not find names by itself. Read a file or a pasted excerpt before you share it.</p>
-    <p>When text is ready and the panel is closed, Windows shows a notification with the interview’s name. Depending on your Windows settings, it can show on the lock screen and stay in the notification list. Do not put a participant’s name in an interview name.</p>
+    <p>A name you lock in <b class="app">My words</b> reads <b class="app">[name]</b> in the files Talaris saves, in the text its copy buttons copy and in the text it gives an AI app, and proof clips are silent there. Talaris finds only the name as you typed it, so read a file or an excerpt before you share it. Review, and a copy of an interview folder, keep the name and the sound.</p>
+    <p>When a transcript is ready and the panel is closed, Windows shows a notification that says so. It does not name the interview.</p>
     <p>Talaris draws its windows with Microsoft’s WebView2. Windows, WebView2 and the Microsoft Store are Microsoft’s, and follow Microsoft’s privacy statement.</p>
 
     <h2>See it, copy it, delete it</h2>
     <ul class="bullets">
       <li><b>See it:</b> <b class="app">Open interviews folder</b>, in <b class="app">Settings</b> under <b class="app">Storage</b> or in the tray menu, shows the files of each interview.</li>
       <li><b>Copy it:</b> in Review, under <b class="app">More</b>, <b class="app">Copy interview to a folder</b> copies its sound and text. It leaves out your Ask AI history, which stays on this PC.</li>
-      <li><b>Delete it:</b> <b class="app">Delete interview</b>, under <b class="app">More</b>, removes that interview’s sound and text from Talaris and cannot be undone. Files you saved or copied elsewhere stay until you delete them too.</li>
+      <li><b>Delete it:</b> <b class="app">Delete interview</b>, under <b class="app">More</b>, removes that interview’s sound and text from Talaris and cannot be undone. Files you saved or copied elsewhere stay until you delete them too, and <b class="app">My words</b> keeps a name until you remove it.</li>
       <li><b>Delete everything:</b> quit Talaris, then delete the <b>Talaris</b> folder named above.</li>
     </ul>
 
     <h2>The people you record</h2>
     <p>Interviews hold other people’s voices. Tell them that you record, why, and who may listen. Your school or adviser can say what the consent form must include.</p>
+    <p>If someone takes their consent back, stop recording them, delete their interview and delete the files you saved from it. Remove their name from <b class="app">My words</b> too, unless your other interviews mention them and still need it hidden. Ask anyone you sent those files to do the same.</p>
 
     <h2>This website</h2>
     <p>This site sets no cookies of its own, has no analytics and loads nothing from other companies. Vercel hosts it.</p>
@@ -66,5 +67,6 @@ const changed = "25 December 2026";
     <h2>Questions and changes</h2>
     <p>Ask on <a href={`${repository}/issues`}>GitHub issues</a>. Everyone can read them, so never include a recording, a transcript or a participant’s name. See <a href={href("support/")}>Support</a> first.</p>
     <p class="quiet">Takes effect when this site opens. Last changed {changed}. If the app or this policy changes, the new date and what changed are written here.</p>
+    <p class="quiet">On 26 December 2026: notifications stopped naming the interview, and this page now says how far a locked name reaches and what to do when consent is taken back.</p>
   </div>
 </Page>

@@ -35,10 +35,33 @@ const TRAY_ID: &str = "talaris-tray";
 const TRAY_ICON_RGBA: &[u8] = include_bytes!("../icons/tray-32.rgba");
 const TRAY_ICON_SIZE: u32 = 32;
 
-pub fn set_tray_tooltip(app: &AppHandle, text: &str) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(text));
-    }
+struct TrayRecording {
+    record: MenuItem<tauri::Wry>,
+    shown: std::sync::Mutex<Option<commands::TrayStatus>>,
+}
+
+/// State is emitted from worker threads, so the tray is only touched on the
+/// main thread and the caller never waits for it.
+pub fn sync_tray(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(tray) = handle.tray_by_id(TRAY_ID) else {
+            return;
+        };
+        let Some(recording) = handle.try_state::<TrayRecording>() else {
+            return;
+        };
+        let Some(state) = handle.try_state::<AppState>() else {
+            return;
+        };
+        let status = state.tray_status();
+        let mut shown = recording.shown.lock().unwrap_or_else(|e| e.into_inner());
+        if shown.as_ref() != Some(&status) {
+            let _ = tray.set_tooltip(Some(&status.tooltip));
+            let _ = recording.record.set_text(status.record_label);
+            *shown = Some(status);
+        }
+    });
 }
 
 #[cfg(windows)]
@@ -244,9 +267,9 @@ fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String>
             && let Some(state) = app.try_state::<AppState>()
         {
             match commands::mark_moment_inner(&state) {
-                Ok(snap) => {
+                Ok(_) => {
                     state.clear_error(app);
-                    state.emit_snapshot(app, &snap);
+                    state.emit_state(app);
                 }
                 Err(err) => state.record_error(app, format!("Mark failed: {err}")),
             }
@@ -276,7 +299,11 @@ pub fn register_shortcuts_with_rollback(
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let record = MenuItem::with_id(app, "record", "Start / stop recording", true, None::<&str>)?;
+    let record = MenuItem::with_id(app, "record", "Start recording", true, None::<&str>)?;
+    app.manage(TrayRecording {
+        record: record.clone(),
+        shown: std::sync::Mutex::new(None),
+    });
     let mark = MenuItem::with_id(app, "mark", "Mark moment", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let show = MenuItem::with_id(app, "show", "Open Talaris", true, None::<&str>)?;
@@ -316,9 +343,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                         commands::start_recording_inner(&state, None)
                     };
                     match result {
-                        Ok(snap) => {
+                        Ok(_) => {
                             state.clear_error(app);
-                            state.emit_snapshot(app, &snap);
+                            state.emit_state(app);
                         }
                         Err(err) => state.record_error(app, err),
                     }
@@ -327,9 +354,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "mark" => {
                 if let Some(state) = app.try_state::<AppState>() {
                     match commands::mark_moment_inner(&state) {
-                        Ok(snap) => {
+                        Ok(_) => {
                             state.clear_error(app);
-                            state.emit_snapshot(app, &snap);
+                            state.emit_state(app);
                         }
                         Err(err) => state.record_error(app, format!("Mark failed: {err}")),
                     }
@@ -525,6 +552,7 @@ fn main() {
             commands::open_job_folder,
             commands::open_notes_folder,
             commands::open_windows_sound_settings,
+            commands::open_web_page,
         ])
         .on_window_event(|window, event| {
             // A clip cut off by closing was not heard. Here rather than at one

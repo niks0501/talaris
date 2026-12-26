@@ -935,6 +935,14 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "open-web-page") {
+    await api.openWebPage(el.dataset.page as "privacy" | "support").catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
   if (action === "open-folder") {
     await api.openJobFolder().catch((e) => {
       ui.problemMessage = String(e);

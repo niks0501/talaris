@@ -14,6 +14,45 @@ export const HELP_KEYS: { key: string; label: string }[] = [
   { key: "N", label: "Write a note" },
 ];
 
+const HELP_PRIVACY = [
+  {
+    name: "Recording",
+    text: "The microphone is on only while you record or test it. Closing the panel does not stop a recording.",
+  },
+  { name: "Permission", text: "Ask everyone before you record them or share what they said." },
+  { name: "On this PC", text: "Sound and text stay in the Talaris folder. Talaris does not encrypt them." },
+  {
+    name: "Sharing",
+    text: "Sound and text leave only when you save, copy or ask an AI app. Proof clips carry real voices.",
+  },
+  {
+    name: "Deleting",
+    text: "Delete interview, under More in Review, removes it. Delete your copies, and the name from My words.",
+  },
+  {
+    name: "Liquid glass",
+    text: "It reads the screen behind the panel to draw it and never saves it. Turn it off in Settings.",
+  },
+];
+
+/** The same section closes both Help views, so the two cannot drift apart. */
+export function renderHelpPrivacy(): string {
+  const rows = HELP_PRIVACY.map(
+    (item) => `<div class="row">
+      <div class="grow">
+        <span class="row-title">${item.name}</span>
+        <span class="row-sub">${item.text}</span>
+      </div>
+    </div>`,
+  ).join("");
+  return `<p class="section-label">Privacy</p>
+    <div class="plate plate-stack">${rows}</div>
+    <div class="welcome-actions help-links">
+      <button class="btn" data-action="open-web-page" data-page="privacy">Open Privacy page</button>
+      <button class="btn" data-action="open-web-page" data-page="support">Open Support page</button>
+    </div>`;
+}
+
 export const TIP_IDS = {
   setupMic: "setup-mic",
   reviewListen: "review-listen",

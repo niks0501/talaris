@@ -2,7 +2,7 @@ import { formatBytes, formatClock } from "./api.ts";
 import { listenRow } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { myWordsSummaryText, parseMyWordsText } from "./my-words.ts";
-import { HELP_KEYS, TIP_IDS, isTipVisible } from "./practice.ts";
+import { HELP_KEYS, TIP_IDS, isTipVisible, renderHelpPrivacy } from "./practice.ts";
 import {
   type VoiceNoteDraft,
   type VoiceNoteFailure,
@@ -534,7 +534,7 @@ function renderMyWordsPage(
     <label class="my-words-label" for="my-words-input">Separate with commas or new lines (up to 60)</label>
     <textarea id="my-words-input" class="my-words-input" data-field="my-words" spellcheck="false" placeholder="GCash, Brgy. San Roque, Ate Liwayway">${escapeHtml(raw)}</textarea>
     <div class="my-words-tags" aria-label="Words found">${tagsHtml}</div>
-    <p class="my-words-hint">${icon("lock")} means the name becomes [name] in saved files. Press a word to change it.</p>
+    <p class="my-words-hint">${icon("lock")} A locked name reads [name] in saved and copied text, and proof clips are silent there. Only the name as typed is found. Review and a copied interview folder keep it. Press a word to change it.</p>
     <div class="my-words-mode">
       <span>A word that sounds like yours</span>
       <div class="mode-toggle" role="group" aria-label="A word that sounds like yours">
@@ -597,7 +597,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         : ui.micTestMessage
           ? ui.micTestMessage
           : hasModel
-            ? "Say something to check it"
+            ? "4-second test, not kept"
             : "After speech to text is ready";
     const speechSub = hasModel
       ? "Came with Talaris, ready to use"
@@ -608,7 +608,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
       <img class="welcome-logo welcome-logo-light" src="${escapeHtml(logos.light)}" alt="Talaris" />
       <img class="welcome-logo welcome-logo-dark" src="${escapeHtml(logos.dark)}" alt="Talaris" />
       <h1>Welcome to Talaris</h1>
-      <p>${hasModel ? "One check, then you can record." : "Two steps, then you can record."} Nothing you record leaves this PC.</p>
+      <p>${hasModel ? "One check, then you can record." : "Two steps, then you can record."} Ask people before you record them.</p>
     </div>
     <div class="plate plate-stack">
       <div class="row">
@@ -639,7 +639,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
   return `<div class="record-hero">
     <button class="glass record" data-action="start-record" aria-label="Start recording"${ui.recordTransitionInFlight ? " disabled" : ""}><i></i></button>
     <h1>${ui.recordTransitionInFlight ? "Starting" : "Start recording"}</h1>
-    <p>${ui.recordTransitionInFlight ? "Opening the microphone" : "The microphone is off"}</p>
+    <p>${ui.recordTransitionInFlight ? "Opening the microphone" : "The microphone is off. Ask before you record."}</p>
     <button class="btn" data-action="import-audio">${icon("import")}Import audio</button>
   </div>`;
 }
@@ -965,6 +965,7 @@ function renderHelpPage(snapshot: AppSnapshotDto): string {
         <button class="btn btn-sm" data-action="open-notes-folder">Open</button>
       </div>
     </div>
+    ${renderHelpPrivacy()}
     <div class="welcome-actions">
       <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice again</span></button>
       <button class="btn btn-quiet" data-action="reset-tips">Show the tips again</button>

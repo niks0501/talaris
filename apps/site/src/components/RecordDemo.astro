@@ -5,7 +5,7 @@
   <div data-body>
     <div class="stage">
       <span class="rec glass" aria-hidden="true"><i></i></span>
-      <p>The microphone is off</p>
+      <p>The microphone is off. Ask before you record.</p>
     </div>
   </div>
   <p class="sr" role="status" data-say></p>
@@ -32,7 +32,7 @@
   function idle() {
     run++;
     edge("");
-    draw(`<div class="stage"><button type="button" class="rec glass" data-x="go" aria-label="Start recording, a picture of the app"><i></i></button><p>The microphone is off</p></div>`);
+    draw(`<div class="stage"><button type="button" class="rec glass" data-x="go" aria-label="Start recording, a picture of the app"><i></i></button><p>The microphone is off. Ask before you record.</p></div>`);
   }
 
   function go() {

@@ -20,7 +20,7 @@ Words that only look alike are never changed without asking.
 
 Press a word under the box to lock it. A lock means hidden. Names that start with a title, like Ate or Prof, are locked for you.
 
-Saved files, copied text, your theme table and proof clips then show or play no locked name: it reads <b class="app">[name]</b> and the clip is silent there. Press the word again to show it.
+Saved files, copied text, text for an AI app, your theme table and proof clips then show or play no locked name: it reads <b class="app">[name]</b> and the clip is silent there. Press the word again to show it.
 
 Review still shows the name, and <b class="app">Copy interview to a folder</b> keeps it.
 

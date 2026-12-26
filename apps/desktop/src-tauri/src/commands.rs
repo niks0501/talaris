@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use talaris_core::ask::AskRecord;
 use talaris_core::audio::{
     VoiceNoteSender, import_audio, join_voice_notes, samples_to_ms, save_voice_notes, wav_len,
@@ -521,6 +521,18 @@ impl AppState {
         })
     }
 
+    /// Read from the live state, never from a snapshot: one taken before an error
+    /// was cleared or a recording changed would put the old tray back.
+    pub fn tray_status(&self) -> TrayStatus {
+        let recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        let error = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
+        tray_status(recording, error.as_deref())
+    }
+
     /// Non-blocking check used before trimming tray memory when the last window closes.
     /// Returns false if any lock is contended or background work is active.
     pub fn try_is_idle(&self) -> bool {
@@ -533,13 +545,12 @@ impl AppState {
 
     pub fn record_error(&self, app: &AppHandle, message: String) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
-        crate::set_tray_tooltip(app, &format!("Talaris — {message}"));
         self.emit_state(app);
     }
 
     pub fn clear_error(&self, app: &AppHandle) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        crate::set_tray_tooltip(app, "Talaris — Offline interview transcriber");
+        crate::sync_tray(app);
     }
 
     pub fn snapshot(&self) -> AppSnapshotDto {
@@ -698,6 +709,7 @@ impl AppState {
 
     pub fn emit_snapshot(&self, app: &AppHandle, snap: &AppSnapshotDto) {
         let _ = app.emit("talaris://state", snap);
+        crate::sync_tray(app);
     }
 
     pub fn emit_state(&self, app: &AppHandle) {
@@ -707,6 +719,29 @@ impl AppState {
 
     pub fn emit_job_changed(&self, app: &AppHandle, job_id: &str) {
         let _ = app.emit("talaris://job-changed", job_id);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayStatus {
+    pub tooltip: String,
+    pub record_label: &'static str,
+}
+
+/// What the tray says. Recording outranks an error: the panel may be closed
+/// while the microphone is on, and the tray is then the only sign of it.
+pub fn tray_status(recording: bool, error: Option<&str>) -> TrayStatus {
+    TrayStatus {
+        tooltip: match (recording, error) {
+            (true, _) => "Talaris is recording. Right-click to stop".into(),
+            (false, Some(message)) => format!("Talaris — {message}"),
+            (false, None) => "Talaris — Offline interview transcriber".into(),
+        },
+        record_label: if recording {
+            "Stop recording"
+        } else {
+            "Start recording"
+        },
     }
 }
 
@@ -800,7 +835,7 @@ fn notify_cb(app: AppHandle) -> Arc<dyn Fn() + Send + Sync> {
 
 pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
     let app_for_guess = app.clone();
-    state.queue.set_on_completed(Arc::new(move |job_id, name| {
+    state.queue.set_on_completed(Arc::new(move |job_id| {
         spawn_speaker_guess(app_for_guess.clone(), job_id.to_string());
         if let Some(state) = app_for_guess.try_state::<AppState>() {
             state.second_listen.wake(&app_for_guess, job_id);
@@ -808,7 +843,7 @@ pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
         if app.get_webview_window(crate::PANEL_LABEL).is_some() {
             return;
         }
-        send_windows_ready_notification(name);
+        send_windows_ready_notification();
     }));
 }
 
@@ -873,11 +908,13 @@ pub fn spawn_speaker_guess(app: AppHandle, job_id: String) {
         });
 }
 
-fn send_windows_ready_notification(interview_name: &str) {
+/// Takes no interview name: Windows can show a notification on the lock screen
+/// and keeps it in its list, and interview names often name a participant.
+fn send_windows_ready_notification() {
     #[cfg(windows)]
     {
         let title = "Talaris";
-        let body = format!("{interview_name} is ready to read.");
+        let body = "A transcript is ready to read.";
         let escaped_title = title.replace('\'', "''");
         let escaped_body = body.replace('\'', "''").replace(['\r', '\n'], " ");
         let script = format!(
@@ -899,10 +936,6 @@ fn send_windows_ready_notification(interview_name: &str) {
                 &script,
             ])
             .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = interview_name;
     }
 }
 
@@ -1106,7 +1139,9 @@ pub fn stop_recording(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AppSnapshotDto, String> {
-    let snap = stop_recording_inner(&state, Some(&app))?;
+    // A failed stop has still let go of the recorder, so the tray and the panel
+    // are told either way.
+    let snap = stop_recording_inner(&state, Some(&app)).inspect_err(|_| state.emit_state(&app))?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
 }
@@ -3552,6 +3587,38 @@ pub fn open_windows_sound_settings() -> Result<(), String> {
     }
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum WebPage {
+    Privacy,
+    Support,
+}
+
+/// The page picks from fixed addresses, so nothing on screen or in an interview
+/// can make Talaris open another one.
+fn web_page_url(page: WebPage) -> &'static str {
+    match page {
+        WebPage::Privacy => "https://talaris-app.vercel.app/privacy/",
+        WebPage::Support => "https://talaris-app.vercel.app/support/",
+    }
+}
+
+#[tauri::command]
+pub fn open_web_page(page: WebPage) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(web_page_url(page))
+            .spawn()
+            .map_err(|e| format!("cannot open {}: {e}", web_page_url(page)))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(format!("open {} in a browser", web_page_url(page)))
+    }
+}
+
 pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -3572,6 +3639,35 @@ pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use talaris_core::audio::write_wav;
+
+    /// Intent (the user's ask for visible recording and Stop): the tray says
+    /// Talaris is recording and offers Stop, even while an error is showing.
+    #[test]
+    fn tray_shows_recording_over_an_error() {
+        let recording = tray_status(true, Some("Mark failed: no recording"));
+        assert_eq!(
+            recording.tooltip,
+            "Talaris is recording. Right-click to stop"
+        );
+        assert_eq!(recording.record_label, "Stop recording");
+
+        let idle = tray_status(false, Some("Mark failed: no recording"));
+        assert_eq!(idle.tooltip, "Talaris — Mark failed: no recording");
+        assert_eq!(idle.record_label, "Start recording");
+    }
+
+    /// Intent: Help's two links open the pages of the one website Talaris has.
+    #[test]
+    fn help_links_point_at_the_published_site() {
+        let settings = include_str!("../../../site/src/settings.ts");
+        let site = settings
+            .split("siteUrl: \"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("site settings name the site address");
+        assert_eq!(web_page_url(WebPage::Privacy), format!("{site}/privacy/"));
+        assert_eq!(web_page_url(WebPage::Support), format!("{site}/support/"));
+    }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.
     #[test]

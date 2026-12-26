@@ -2751,6 +2751,13 @@ mark {
   margin-bottom: var(--space-gap);
 }
 
+/* A control on glass is white on white, and these two have to read as buttons,
+   apart from the practice and tips pair under them. */
+.help-links {
+  --control: var(--fill);
+  margin-bottom: var(--space-lg);
+}
+
 .listen-way {
   appearance: none;
   border: 0;

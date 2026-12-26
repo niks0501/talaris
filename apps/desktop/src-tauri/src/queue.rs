@@ -102,7 +102,7 @@ pub fn estimate_remaining_minutes(
     Some((remaining_ms / 60_000.0).ceil().max(1.0) as u32)
 }
 
-pub type CompletionCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type CompletionCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub type EngineFactory =
     Arc<dyn Fn(&Path) -> Result<Box<dyn TranscriptionEngine>, String> + Send + Sync>;
@@ -458,7 +458,7 @@ impl TranscriptionQueue {
                     }
                 };
                 if let Some((cb, job_id)) = completed {
-                    cb(&job_id, &display_name);
+                    cb(&job_id);
                 }
                 on_change();
                 if stop_worker {
