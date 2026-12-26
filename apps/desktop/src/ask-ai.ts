@@ -5,6 +5,8 @@ import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, pluralize } from "./panel-view.ts";
 import type {
+  AskAnswerDto,
+  AskMark,
   AskAppKind,
   AskFailure,
   AskQuestion,
@@ -46,7 +48,11 @@ export interface AskState {
   trainingOff: Set<AskAppKind>;
   trainingHelp: boolean;
   status: AskStatusDto | null;
-  problem: "no_app" | "offline" | AskFailure | null;
+  problem: "no_app" | "offline" | "busy" | AskFailure | null;
+  /** The earlier answer looked at; the newest one when unset. */
+  viewing: number | null;
+  /** The apps a sign-in from here has succeeded for since Talaris started. */
+  signedIn: Set<AskAppKind>;
   /** When a used-up plan opens again, if its program said. */
   resetsAt: number | null;
   error: string;
@@ -77,6 +83,8 @@ export function createAskState(): AskState {
     trainingHelp: false,
     status: null,
     problem: null,
+    viewing: null,
+    signedIn: new Set(),
     resetsAt: null,
     error: "",
     answer: "",
@@ -88,10 +96,10 @@ export function createAskState(): AskState {
 /** A new interview starts from nothing chosen; the ticks and hidden words stay with what they were given for. */
 export function forInterview(ask: AskState, jobId: string): void {
   if (ask.jobId === jobId) return;
-  const { consented, trainingOff, hiddenElsewhere } = ask;
+  const { consented, trainingOff, hiddenElsewhere, signedIn } = ask;
   if (ask.jobId) hiddenElsewhere.set(ask.jobId, ask.hidden);
   const hidden = hiddenFor(ask, jobId);
-  Object.assign(ask, createAskState(), { consented, trainingOff, hiddenElsewhere, hidden, jobId });
+  Object.assign(ask, createAskState(), { consented, trainingOff, hiddenElsewhere, signedIn, hidden, jobId });
 }
 
 export function hiddenFor(ask: AskState, jobId: string): string[] {
@@ -160,6 +168,42 @@ export function appName(app: AskAppKind): string {
   return NAMES[app];
 }
 
+export function appNamed(name: string): AskAppKind | undefined {
+  return (Object.keys(NAMES) as AskAppKind[]).find((app) => NAMES[app] === name);
+}
+
+/** What a row, the Ask AI button and a toast say of one interview's question. */
+export function markLine(mark: AskMark): string {
+  if (mark.state === "asking") return `Asking ${mark.app}`;
+  if (mark.state === "failed") return `${mark.app} did not answer`;
+  return `${pluralize(mark.count, "finding")} ready`;
+}
+
+/** The line a row adds for a question waiting, answered or unanswered. */
+export function markRow(mark: AskMark | null | undefined, classes: string): string {
+  if (!mark) return "";
+  const name = mark.state === "ready" ? "circle-check" : mark.state === "failed" ? "triangle-alert" : "circle-dashed";
+  return `<span class="${classes} ask-mark is-${mark.state}">${icon(name)}<span>${escapeHtml(markLine(mark))}</span></span>`;
+}
+
+/** The answer on the findings screen. */
+export function viewed(ask: AskState): AskAnswerDto | null {
+  const record = ask.status?.record;
+  const answers = [record?.answer, ...(record?.earlier ?? [])];
+  return answers.find((a) => a?.at_unix_ms === ask.status?.viewing) ?? record?.answer ?? null;
+}
+
+function signingIn(ask: AskState): boolean {
+  const now = ask.status?.sign_in;
+  return now?.app === ask.app && !now.failed;
+}
+
+function signInControl(ask: AskState): string {
+  return signingIn(ask)
+    ? `<span class="ask-signing" role="status">Waiting for you to sign in</span><button class="btn" data-action="ask-cancel-sign-in">Cancel</button>`
+    : `<button class="btn" data-action="ask-sign-in">Sign in</button>`;
+}
+
 /** The apps that answer inside Talaris, each through its company's own program. */
 const INSIDE = {
   chatgpt: {
@@ -222,7 +266,11 @@ function warning(title: string, sub: string, button = ""): string {
 /** What happened to an answer asked for inside Talaris. */
 function insideProblem(ask: AskState): string | null {
   const own = inside(ask.app);
-  if (!own || !ask.problem) return null;
+  if (!own) return null;
+  if (ask.status?.sign_in?.app === ask.app && ask.status.sign_in.failed) {
+    return warning("The sign-in did not finish", "Press Sign in to try again.");
+  }
+  if (!ask.problem || ask.problem === "busy") return null;
   const name = appName(ask.app);
   const again = `<button class="btn" data-action="ask-go">Try again</button>`;
   const kept = "Your choices are kept.";
@@ -235,12 +283,16 @@ function insideProblem(ask: AskState): string | null {
       );
     case "offline":
       // Unlike Claude's warning, no "Nothing left": the program may already have sent the text.
-      return warning("There is no internet", `Talaris works without it, but ${name} needs it. ${kept}`, again);
+      return warning(
+        "There is no internet",
+        `Talaris works without it, but ${name} needs it. ${kept}`,
+        ask.screen === "setup" ? "" : again,
+      );
     case "signed_out":
       return warning(
         `You are not signed in to ${own.program}`,
-        `Sign in to ${own.program} with your ${own.account}, then try again. Talaris never sees it.`,
-        again,
+        `Sign in with your ${own.account}, then ask again. Talaris never sees your password.`,
+        ask.screen === "setup" ? "" : signInControl(ask),
       );
     case "limit":
       return warning(
@@ -270,6 +322,12 @@ function opensAt(unixMs: number): string {
 }
 
 function problem(ask: AskState): string {
+  if (ask.problem === "busy") {
+    return warning(
+      "Three interviews are already waiting",
+      "Ask again when one of them has its answer. Your choices are kept.",
+    );
+  }
   const own = insideProblem(ask);
   if (own) return own;
   if (ask.problem === "no_app") {
@@ -306,20 +364,46 @@ function sharingWith(ask: AskState): string {
   return app === NAMES.claude ? "Claude can read the text you shared." : `${app} is answering.`;
 }
 
+/** Every answer this interview has had, newest first. */
+function answerRows(ask: AskState): string {
+  const record = ask.status?.record;
+  const rows = [record?.answer, ...(record?.earlier ?? [])]
+    .filter((a): a is AskAnswerDto => Boolean(a?.findings?.length))
+    .map((a) => {
+      const asked = a.question ? `<span class="row-sub">${escapeHtml(a.question)}</span>` : "";
+      return `<button type="button" class="row" data-action="ask-answer" data-at="${a.at_unix_ms}">
+    <span class="grow"><span class="row-title">${pluralize(a.findings.length, "finding")}</span><span class="row-sub">From ${escapeHtml(answeredBy(a.app))}, ${sharedAt(a.at_unix_ms)}</span>${asked}</span>
+    <span class="row-chevron">${icon("chevron-right")}</span>
+  </button>`;
+    })
+    .join("");
+  return rows ? `<div class="plate plate-stack">${rows}</div>` : "";
+}
+
+/** A question saved without internet. Only a press on Send now sends it. */
+function draftPlate(ask: AskState): string {
+  const draft = ask.status?.draft;
+  if (!draft) return "";
+  const shown = ask.shownTexts.has("draft");
+  const changed = draft.changed || ask.hidden.some((term) => !draft.hidden.includes(term));
+  const sub = changed
+    ? "The words changed since you saved it, so it can no longer be sent."
+    : `For ${answeredBy(appName(draft.app))}, saved ${sharedAt(draft.at_unix_ms)}. Nothing has left this PC.`;
+  const send = changed
+    ? ""
+    : `<button class="btn" data-action="ask-send-draft"${ask.status?.online ? "" : " disabled"}>Send now</button>`;
+  return `<div class="plate plate-stack ask-entry ask-draft">
+    <p class="row-title">Saved, not sent</p>
+    <p class="row-sub">${escapeHtml(sub)}</p>
+    <button type="button" class="btn-link" data-action="ask-show-text" id="ask-show-draft" data-id="draft" aria-expanded="${shown}">${shown ? "Hide the text" : "Show the text"}</button>
+    ${shown ? `<div class="preview ask-text" tabindex="0" role="region" aria-label="Saved text">${escapeHtml(draft.text)}</div>` : ""}
+    <div class="actions"><button class="btn btn-quiet" data-action="ask-discard-draft">Discard</button>${send}</div>
+  </div>`;
+}
+
 function appsScreen(ask: AskState): string {
   const record = ask.status?.record;
   const kept = Boolean(record?.keep_on_pc);
-  const count = ask.status?.findings.length ?? 0;
-  const answer = record?.answer;
-  const found =
-    answer && count
-      ? `<div class="plate plate-stack">${appRow(
-          "ask-findings",
-          pluralize(count, "finding"),
-          `From ${answeredBy(answer.app)}, ${sharedAt(answer.at_unix_ms)}`,
-          false,
-        )}</div>`
-      : "";
   const sharing = sharingHere(ask)
     ? `<div class="plate plate-stack">${appRow("ask-waiting", "Sharing is on", sharingWith(ask), false)}</div>`
     : "";
@@ -333,7 +417,7 @@ function appsScreen(ask: AskState): string {
   <div class="rev-side-body">
     <p class="my-words-quiet">Use the AI plan you already pay for. Talaris works the same without one.</p>
     ${problem(ask)}
-    ${found}
+    ${answerRows(ask)}
     ${sharing}
     <div class="plate plate-stack">
       ${appRow("ask-claude", "Claude", "Opens the Claude app. Findings come back here.", kept)}
@@ -360,10 +444,11 @@ function steps(items: [string, string][]): string {
 function insideSetup(ask: AskState, own: NonNullable<ReturnType<typeof inside>>): string {
   const name = appName(ask.app);
   const found = Boolean(ask.status?.installed.includes(ask.app));
+  const signed = ask.signedIn.has(ask.app) && Boolean(ask.status?.set_up.includes(ask.app));
   const row = (done: boolean, title: string, sub: string) =>
     `<div class="row">${icon(done ? "circle-check" : "circle-dashed")}<span class="grow"><span class="row-title">${escapeHtml(title)}</span><span class="row-sub">${escapeHtml(sub)}</span></span></div>`;
   const footer = found
-    ? `<span></span><button class="btn btn-primary" data-action="ask-use">${own.use}</button>`
+    ? `${signed ? "<span></span>" : signInControl(ask)}<button class="btn btn-primary" data-action="ask-use">${own.use}</button>`
     : `<button class="btn btn-quiet" data-action="ask-recheck">Check again</button>
        <button class="btn btn-primary" data-action="ask-get-program">Get it from ${own.maker}</button>`;
   return `${head(`Set up ${name}`, true)}
@@ -376,7 +461,7 @@ function insideSetup(ask: AskState, own: NonNullable<ReturnType<typeof inside>>)
           ? row(true, `${own.program} is on this PC`, `${own.maker}’s own program, not changed by Talaris.`)
           : row(false, `${own.program} is not on this PC yet`, `Get it once from ${own.maker}.`)
       }
-      ${row(false, "Sign in there", `${own.maker} keeps your sign-in. Talaris never sees it.`)}
+      ${row(signed, signed ? "Signed in there" : "Sign in there", `${own.maker} keeps your sign-in. Talaris never sees it.`)}
     </div>
     <p class="my-words-quiet">Talaris starts it only when you ask, and shows every answer here.</p>
   </div>
@@ -484,7 +569,10 @@ function shareScreen(ask: AskState): string {
     : `<button type="button" class="btn-link" data-action="ask-setup">Set up ${name} again</button>`;
   return `${head(ask.app === "other" ? "Copy for another AI" : `Ask ${name}`, true)}
   <div class="rev-side-body">
+    <button type="button" class="btn-link" data-action="ask-back">Switch AI</button>
     ${problem(ask)}
+    ${draftPlate(ask)}
+    ${answerRows(ask)}
     <p class="section-label">This recording is</p>
     <div class="mode-toggle" role="group" aria-label="This recording is">${kinds}</div>
     <p class="section-label" id="ask-q-label">Question</p>
@@ -517,13 +605,14 @@ function shareScreen(ask: AskState): string {
 function waitScreen(ask: AskState): string {
   const status = ask.status;
   const share = status?.record.shares.find((s) => s.id === status.active?.record_id);
-  const read = Boolean(share?.read);
+  const stage = status?.active?.stage ?? "reading";
+  const read = Boolean(share?.read) || stage !== "reading";
   const step = (done: boolean, words: string) =>
     `<li class="${done ? "is-done" : ""}">${icon(done ? "circle-check" : "circle-dashed")}<span>${escapeHtml(words)}</span><span class="sr-only">${done ? ", done" : ", not yet"}</span></li>`;
   const progress = `<ul class="ask-progress" aria-live="polite">
       ${step(read, `Reading ${pluralize(share?.passages ?? 0, "passage")}`)}
-      ${step(false, "Writing findings")}
-      ${step(false, "Checking every quote on this PC")}
+      ${step(stage !== "reading", "Writing findings")}
+      ${step(stage === "checking", "Checking every quote on this PC")}
     </ul>`;
   const stop = `<div class="rev-side-footer"><span>Sharing is on</span><button class="btn" data-action="ask-stop">Stop sharing</button></div>`;
   if (inside(ask.app)) {
@@ -582,7 +671,9 @@ function findingsScreen(ask: AskState, detail: JobDetailDto): string {
   const findings = ask.status?.findings ?? [];
   const quotes = findings.flatMap((f) => f.quotes);
   const good = quotes.filter((q) => q.kind === "exact").length;
-  const from = `From ${answeredBy(ask.status?.record.answer?.app ?? NAMES.other)}.`;
+  const answer = viewed(ask);
+  const from = `From ${answeredBy(answer?.app ?? NAMES.other)}.`;
+  const asked = answer?.question ? `<p class="my-words-quiet">${escapeHtml(answer.question)}</p>` : "";
   const plates = findings
     .map(
       (f, at) => `<div class="plate plate-stack ask-finding">
@@ -595,8 +686,10 @@ function findingsScreen(ask: AskState, detail: JobDetailDto): string {
   return `${head(pluralize(findings.length, "finding"), true)}
   <div class="rev-side-body">
     <p class="my-words-quiet">${from} Press a quote to hear it.</p>
+    ${asked}
     ${problem(ask)}
     ${plates}
+    <button type="button" class="btn-link" data-action="ask-another">Ask another question</button>
   </div>
   <div class="rev-side-footer"><span>${good} of ${pluralize(quotes.length, "quote")} ${good === 1 && quotes.length === 1 ? "matches" : "match"} word for word</span><button class="btn" data-action="ask-record">What left this PC</button></div>`;
 }

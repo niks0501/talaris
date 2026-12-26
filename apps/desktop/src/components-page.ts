@@ -2,11 +2,12 @@
 // then open /components.html. It is not part of the app's build.
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
-import { chooseApp, createAskState, forInterview, renderAskSheet, type AskState } from "./ask-ai.ts";
+import { chooseApp, createAskState, forInterview, markRow, renderAskSheet, type AskState } from "./ask-ai.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
 import { renderListenRows } from "./panel-view.ts";
+import { askButton } from "./review-view.ts";
 import { type StudyUiState, renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view";
 import type { JobDetailDto, StudyDto } from "./types.ts";
 
@@ -103,7 +104,8 @@ function askSheets(theme: string): string {
         shares: [
           { id: "one", app: "Claude", at_unix_ms: 0, scope: "whole", passages: 4, hidden: 1, text: SAMPLE_PASSAGE, read: true },
         ],
-        answer: { app: "Claude", at_unix_ms: 0 },
+        answer: { app: "Claude", at_unix_ms: 0, question: "What did I miss?", findings: [{}, {}, {}] },
+        earlier: [{ app: "ChatGPT", at_unix_ms: -1, question: "Do my quotes hold up?", findings: [{}] }],
         found: [],
       },
       findings: [
@@ -116,11 +118,16 @@ function askSheets(theme: string): string {
           ],
         },
       ],
-      active: { app: "Claude", record_id: "one", ends_unix_ms: 0, job_id: "sample" },
+      viewing: 0,
+      active: { app: "Claude", record_id: "one", ends_unix_ms: 0, job_id: "sample", stage: "reading" },
       reader_added: true,
       set_up: ["chatgpt", "antigravity"],
       installed: ["chatgpt", "antigravity"],
       unanswered: null,
+      draft: null,
+      sign_in: null,
+      last_app: null,
+      online: true,
     };
     change(ask);
     // Radio groups of two columns must not share a name.
@@ -186,6 +193,33 @@ function askSheets(theme: string): string {
       ask.screen = "share";
       ask.app = "chatgpt";
       ask.problem = "limit";
+    }),
+    show((ask) => {
+      ask.screen = "setup";
+      ask.app = "chatgpt";
+      ask.status!.sign_in = { app: "chatgpt", failed: false };
+    }),
+    show((ask) => {
+      ask.screen = "wait";
+      ask.app = "chatgpt";
+      ask.status!.active = { ...ask.status!.active!, app: "ChatGPT", stage: "writing" };
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.app = "chatgpt";
+      ask.status!.active = null;
+      ask.status!.draft = { app: "chatgpt", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: false };
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.app = "chatgpt";
+      ask.status!.active = null;
+      ask.status!.draft = { app: "chatgpt", at_unix_ms: 0, text: SAMPLE_PASSAGE, hidden: [], changed: true };
+    }),
+    show((ask) => {
+      ask.screen = "share";
+      ask.app = "chatgpt";
+      ask.problem = "busy";
     }),
   ].join("");
 }
@@ -376,7 +410,10 @@ function page(theme: "light" | "dark"): string {
         </section>
         <section class="rev-done" aria-label="Finished">${icon("quote")}<div><h2>Nothing left to check</h2><p>Quote a line with Q when you find one.</p></div></section>
         <span class="rev-lib-sub rev-lib-state">3 to check, about 1 min</span>
-        <span class="rev-lib-sub rev-lib-state">${icon("circle-check")}<span>9 quotes ready</span></span>` +
+        <span class="rev-lib-sub rev-lib-state">${icon("circle-check")}<span>9 quotes ready</span></span>
+        ${markRow({ app: "ChatGPT", state: "asking" }, "rev-lib-sub")}
+        ${markRow({ app: "ChatGPT", state: "ready", count: 3 }, "rev-lib-sub")}
+        ${markRow({ app: "ChatGPT", state: "failed" }, "rev-lib-sub")}` +
         `<div class="glass bubble rev-bubble" role="group" aria-label="This passage">
           <button>${icon("play")}<span>Play</span><kbd>Space</kbd></button>
           <button>${icon("check")}<span>Sounds right</span><kbd>Enter</kbd></button>
@@ -610,6 +647,10 @@ function page(theme: "light" | "dark"): string {
     ),
     group("Study cues", onPage(studyStates())),
     group("Ask AI", onPage(askSheets(theme))),
+    group(
+      "Ask AI status",
+      `<div class="glass rev-cap">${askButton(false, undefined)}${askButton(false, { app: "ChatGPT", state: "asking" })}${askButton(false, { app: "ChatGPT", state: "ready", count: 3 })}</div>`,
+    ),
     group("Icons", onPage(`<div class="tags">${iconNames.map((n) => `<span title="${n}">${icon(n)}</span>`).join("")}</div>`)),
   ].join("");
 }

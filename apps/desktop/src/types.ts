@@ -123,6 +123,8 @@ export interface JobSummaryDto {
   paused: boolean;
   chunks_done: number;
   chunks_total: number;
+  /** A question asked inside Talaris or by Claude that is waiting, or came and was not looked at. */
+  ask?: AskMark | null;
 }
 
 export interface RecordingStatusDto {
@@ -520,6 +522,21 @@ export type AskFailure = "signed_out" | "limit" | "offline" | "refused" | "no_qu
 export type AskQuestion = "missed" | "test" | "own";
 export type AskScope = "locked" | "picked" | "whole";
 
+/** How far an answer asked for inside Talaris has come. */
+export type AskStage = "reading" | "writing" | "checking";
+
+export type AskMark = { app: string } & ({ state: "asking" } | { state: "ready"; count: number } | { state: "failed" });
+
+export interface AskAnswerDto {
+  app: string;
+  at_unix_ms: number;
+  share_id?: string | null;
+  question?: string;
+  /** The words that were hidden when it was asked. */
+  hidden?: string[];
+  findings: unknown[];
+}
+
 export interface AskShareRequest {
   question: AskQuestion;
   own_question: string;
@@ -569,23 +586,35 @@ export interface AskShareRecordDto {
   hidden: number;
   text: string;
   read: boolean;
+  question?: string;
 }
 
 export interface AskStatusDto {
   record: {
     keep_on_pc: boolean;
     shares: AskShareRecordDto[];
-    answer: { app: string; at_unix_ms: number; share_id?: string | null } | null;
+    answer: AskAnswerDto | null;
+    /** The answers before the newest one, newest first. */
+    earlier?: AskAnswerDto[];
     found: { start_ms: number; end_ms: number; app: string }[];
   };
   findings: CheckedFindingDto[];
-  active: { app: string; record_id: string; ends_unix_ms: number; job_id: string } | null;
+  /** When the answer whose findings these are came. */
+  viewing: number | null;
+  /** This interview's share. */
+  active: { app: string; record_id: string; ends_unix_ms: number; job_id: string; stage: AskStage } | null;
   reader_added: boolean;
   /** The apps set up to answer inside Talaris. */
   set_up: AskAppKind[];
   /** The apps whose program is on this PC. */
   installed: AskAppKind[];
   unanswered: { app: string; kind: AskFailure; resets_unix_ms?: number | null } | null;
+  /** A question asked without internet, kept until it is sent or discarded. */
+  draft: { app: AskAppKind; at_unix_ms: number; text: string; hidden: string[]; changed: boolean } | null;
+  sign_in: { app: AskAppKind; failed: boolean } | null;
+  /** The app asked last on this PC. */
+  last_app: AskAppKind | null;
+  online: boolean;
 }
 
 export interface AskReaderDto {

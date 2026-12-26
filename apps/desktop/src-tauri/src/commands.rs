@@ -563,7 +563,7 @@ impl AppState {
         let j_root = jobs_root(&self.app_root);
         let m_root = models_root(&self.app_root);
         let jobs_root_sync_warning = storage::check_jobs_root_sync(&self.app_root);
-        let jobs = if jobs_root_sync_warning.is_none() {
+        let mut jobs = if jobs_root_sync_warning.is_none() {
             storage::list_jobs(
                 &j_root,
                 &queue.queued_job_ids,
@@ -573,6 +573,10 @@ impl AppState {
         } else {
             Vec::new()
         };
+        let mut marks = self.asks.marks();
+        for job in &mut jobs {
+            job.ask = marks.remove(&job.job_id);
+        }
         let jobs_bytes = jobs
             .iter()
             .fold(0u64, |acc, j| acc.saturating_add(j.size_bytes));
@@ -1424,7 +1428,7 @@ pub fn save_settings(
     state.queue.set_mode(settings.mode);
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
     // My words may now hide something a share still holds.
-    state.asks.current();
+    state.asks.prune();
     state.clear_error(&app);
     if prev_glass != next_glass && app.get_webview_window(crate::PANEL_LABEL).is_some() {
         let _ = crate::reopen_panel_window(&app);
@@ -2324,7 +2328,7 @@ pub fn toggle_hidden_word(
         .map_err(|e| e.to_string())?;
     review.save(&dir).map_err(|e| e.to_string())?;
     // Ends a share that still holds the word now, not at its next read.
-    state.asks.current();
+    state.asks.prune();
     state.emit_job_changed(&app, &job_id);
     job_detail(&state, &j_root, &job_id)
 }

@@ -256,7 +256,13 @@ export const api = {
     invoke<void>("restore_study_cue", { jobId, cue }),
   copyStudyText: (jobId: string, which: "times" | "cues", shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
-  askStatus: (jobId: string) => invoke<AskStatusDto>("ask_status", { jobId }),
+  askStatus: (jobId: string, viewing: number | null = null) =>
+    invoke<AskStatusDto>("ask_status", { jobId, viewing }),
+  askSendDraft: (jobId: string) => invoke<void>("ask_send_draft", { jobId }),
+  askDiscardDraft: (jobId: string) => invoke<AskStatusDto>("ask_discard_draft", { jobId }),
+  askSeen: (jobId: string) => invoke<void>("ask_seen", { jobId }),
+  askSignIn: (jobId: string, app: AskAppKind) => invoke<void>("ask_sign_in", { jobId, app }),
+  askCancelSignIn: (jobId: string) => invoke<AskStatusDto>("ask_cancel_sign_in", { jobId }),
   askPreview: (jobId: string, app: AskAppKind, request: AskShareRequest) =>
     invoke<AskShareDto>("ask_preview", { jobId, app, request }),
   askStart: (

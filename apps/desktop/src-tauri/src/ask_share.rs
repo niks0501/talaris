@@ -1,5 +1,7 @@
-//! The one share that is on, and what an AI app's reader may do with it.
+//! The shares that are on, one for each interview, and what an AI app's reader
+//! may do with them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,14 +14,45 @@ use talaris_core::ask::{
 use crate::inside::Failed;
 
 pub const SHARE_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
+/// Each answer inside Talaris runs its company's program, which is large, and
+/// spends the student's plan.
+pub const INSIDE_AT_ONCE: usize = 3;
 
 const NOTHING: &str = "Nothing is shared.";
+
+/// How far an answer has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// The text is on its way.
+    Reading,
+    Writing,
+    /// The answer is whole and its quotes are being checked.
+    Checking,
+}
+
+/// What an interview's row, the Ask AI button and a toast say of its question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Mark {
+    pub app: String,
+    #[serde(flatten)]
+    pub state: MarkState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum MarkState {
+    Asking,
+    /// Findings nobody has looked at.
+    Ready {
+        count: usize,
+    },
+    Failed,
+}
 
 /// Why an answer asked for inside Talaris did not come.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Unanswered {
-    #[serde(skip)]
-    pub job_id: String,
     pub app: String,
     #[serde(flatten)]
     pub why: Failed,
@@ -47,6 +80,9 @@ pub struct Active {
     hiding: Hiding,
     started: Instant,
     pub ends_unix_ms: u64,
+    pub stage: Stage,
+    /// A reader has saved findings; the share stays on for it to correct them.
+    answered: bool,
 }
 
 impl Active {
@@ -69,6 +105,8 @@ impl Active {
             hidden: record.terms.clone(),
             started: Instant::now(),
             ends_unix_ms: unix_ms() + SHARE_LASTS.as_millis() as u64,
+            stage: Stage::Reading,
+            answered: false,
         }
     }
 
@@ -84,6 +122,8 @@ enum Request {
     /// Sent before anything else: show that this is the Talaris that made the share.
     Hello {
         nonce: String,
+        /// Which share; readers installed before there could be several leave it out.
+        share: Option<String>,
     },
     Read {
         share: String,
@@ -130,11 +170,15 @@ type HidingNow = Box<dyn Fn(&Path) -> Option<Hiding> + Send + Sync>;
 /// Held in memory only, so closing Talaris ends every share.
 #[derive(Default)]
 pub struct ShareHub {
-    active: Mutex<Option<Active>>,
+    /// By interview.
+    active: Mutex<HashMap<String, Active>>,
     listening: Mutex<bool>,
     /// The code the next share will take, so the sheet can show it beforehand.
     next: Mutex<Option<String>>,
-    unanswered: Mutex<Option<Unanswered>>,
+    /// By interview.
+    unanswered: Mutex<HashMap<String, Unanswered>>,
+    /// Answers and failures nobody has looked at, by interview.
+    done: Mutex<HashMap<String, Mark>>,
     /// Told the interview whose record the reader changed.
     changed: OnceLock<Changed>,
     /// What is hidden in an interview now, My words included.
@@ -178,38 +222,104 @@ impl ShareHub {
         Ok(next.clone().unwrap_or_default())
     }
 
+    /// Whether another answer inside Talaris may start for this interview,
+    /// whose own earlier one it would take the place of.
+    pub fn has_room(&self, job_id: &str) -> bool {
+        let mut active = self.lock();
+        active.retain(|_, a| !a.over() && !self.hides_more(a));
+        let others = active
+            .iter()
+            .filter(|(job, a)| *job != job_id && a.app != "Claude")
+            .count();
+        others < INSIDE_AT_ONCE
+    }
+
     pub fn start(&self, active: Active) {
         self.next
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take_if(|code| *code == active.record_id);
-        self.fail(None);
-        *self.lock() = Some(active);
+        let mut slots = self.lock();
+        self.forget(&active.job_id);
+        slots.insert(active.job_id.clone(), active);
     }
 
-    /// Ends this share if it is still the one on, so that only a share that was
-    /// never stopped takes an answer. `settle` writes down what came of it
-    /// before anyone can see the share gone: a sheet that found it gone with no
-    /// answer yet would report it as stopped.
-    pub fn finish(&self, record_id: &str, settle: impl FnOnce(bool) -> Option<Unanswered>) -> bool {
+    /// Ends this share if it is still on, so that only a share that was never
+    /// stopped takes an answer. `settle` writes down what came of it, the number
+    /// of findings or why there are none, before anyone can see the share gone:
+    /// a sheet that found it gone with no answer yet would report it as stopped.
+    pub fn finish(
+        &self,
+        record_id: &str,
+        settle: impl FnOnce(bool) -> Result<usize, Unanswered>,
+    ) -> bool {
         let mut active = self.lock();
-        let on = active
-            .take_if(|a| a.record_id == record_id && !a.over() && !self.hides_more(a))
-            .is_some();
-        let unanswered = settle(on);
-        if on {
-            self.fail(unanswered);
-        }
-        on
+        let ended = active
+            .values()
+            .find(|a| a.record_id == record_id && !a.over() && !self.hides_more(a))
+            .map(|a| a.job_id.clone())
+            .and_then(|job| active.remove(&job));
+        let came = settle(ended.is_some());
+        let Some(ended) = ended else {
+            return false;
+        };
+        let state = match came {
+            Ok(count) => MarkState::Ready { count },
+            Err(why) => {
+                self.unanswered
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(ended.job_id.clone(), why);
+                MarkState::Failed
+            }
+        };
+        let mark = Mark {
+            app: ended.app,
+            state,
+        };
+        self.done_lock().insert(ended.job_id, mark);
+        true
     }
 
-    pub fn fail(&self, unanswered: Option<Unanswered>) {
-        *self.unanswered.lock().unwrap_or_else(|e| e.into_inner()) = unanswered;
+    pub fn stage(&self, record_id: &str, stage: Stage) {
+        if let Some(a) = self.lock().values_mut().find(|a| a.record_id == record_id) {
+            a.stage = stage;
+        }
     }
 
     pub fn unanswered(&self, job_id: &str) -> Option<Unanswered> {
         let unanswered = self.unanswered.lock().unwrap_or_else(|e| e.into_inner());
-        unanswered.clone().filter(|u| u.job_id == job_id)
+        unanswered.get(job_id).cloned()
+    }
+
+    /// A sign-in worked, so a question turned away for want of one no longer says so.
+    pub fn signed_in(&self, app: &str) {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, why| why.app != app || why.why != Failed::SignedOut);
+    }
+
+    /// The student has looked at what came for this interview.
+    pub fn seen(&self, job_id: &str) -> bool {
+        self.done_lock().remove(job_id).is_some()
+    }
+
+    /// Every interview with a question out or an answer not looked at. Cheap
+    /// enough for every snapshot: what newly hidden words end is ended by
+    /// `prune`, when they are hidden.
+    pub fn marks(&self) -> HashMap<String, Mark> {
+        let mut active = self.lock();
+        active.retain(|_, a| !a.over());
+        let mut marks = self.done_lock().clone();
+        for a in active.values().filter(|a| !a.answered) {
+            let asking = Mark {
+                app: a.app.clone(),
+                state: MarkState::Asking,
+            };
+            marks.insert(a.job_id.clone(), asking);
+        }
+        marks
     }
 
     pub fn notify(&self, job_id: &str) {
@@ -218,22 +328,42 @@ impl ShareHub {
         }
     }
 
-    pub fn stop(&self) {
-        *self.lock() = None;
-    }
-
     pub fn stop_job(&self, job_id: &str) {
-        self.lock().take_if(|a| a.job_id == job_id);
-    }
-
-    pub fn current(&self) -> Option<Active> {
         let mut active = self.lock();
-        active.take_if(|a| a.over() || self.hides_more(a));
-        active.clone()
+        active.remove(job_id);
+        self.forget(job_id);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Active>> {
+    pub fn current(&self, job_id: &str) -> Option<Active> {
+        let mut active = self.lock();
+        if active
+            .get(job_id)
+            .is_some_and(|a| a.over() || self.hides_more(a))
+        {
+            active.remove(job_id);
+        }
+        active.get(job_id).cloned()
+    }
+
+    /// Ends the shares that are over or now hold a word since hidden.
+    pub fn prune(&self) {
+        self.lock().retain(|_, a| !a.over() && !self.hides_more(a));
+    }
+
+    fn forget(&self, job_id: &str) {
+        self.done_lock().remove(job_id);
+        self.unanswered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(job_id);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Active>> {
         self.active.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn done_lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Mark>> {
+        self.done.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn answer(&self, line: &str) -> String {
@@ -250,21 +380,29 @@ impl ShareHub {
         };
         // Held until the reply is decided: a request that comes after Stop
         // sharing returned gets nothing. One decided before may still be on its way.
-        let mut slot = self.lock();
-        slot.take_if(|a| {
-            a.over()
+        let mut slots = self.lock();
+        slots.retain(|_, a| {
+            !(a.over()
                 || self.hides_more(a)
                 || !a.job_dir.is_dir()
-                || AskRecord::load(&a.job_dir).map_or(true, |r| r.keep_on_pc)
+                || AskRecord::load(&a.job_dir).map_or(true, |r| r.keep_on_pc))
         });
+        let asked = match &request {
+            Request::Hello { share, .. } => share.clone(),
+            Request::Read { share } | Request::Save { share, .. } => Some(share.clone()),
+        };
         // A share a company's own program is answering is not the pipe's to read.
-        let Some(active) = slot.as_ref().filter(|a| a.app == "Claude") else {
+        let mut claude = slots.values_mut().filter(|a| a.app == "Claude");
+        let active = match asked {
+            Some(tag) => claude.find(|a| share_tag(&a.record_id) == tag),
+            None => claude.max_by_key(|a| a.started),
+        };
+        let Some(active) = active else {
             return (Reply::refused(NOTHING), None);
         };
         let job_id = active.job_id.clone();
-        let tag = share_tag(&active.record_id);
         match request {
-            Request::Hello { nonce } => {
+            Request::Hello { nonce, .. } => {
                 let proof = Some(peer_proof(&active.record_id, &nonce));
                 (
                     Reply {
@@ -273,9 +411,6 @@ impl ShareHub {
                     },
                     None,
                 )
-            }
-            Request::Read { share } | Request::Save { share, .. } if share != tag => {
-                (Reply::refused(NOTHING), None)
             }
             Request::Read { .. } => {
                 // Recorded before the text goes: a read the record missed
@@ -305,6 +440,7 @@ impl ShareHub {
                 if findings.is_empty() {
                     return (Reply::refused("There are no findings to save."), None);
                 }
+                let count = findings.len();
                 let mut read = false;
                 let saved = AskRecord::update(&active.job_dir, |record| {
                     // Findings are taken only from a reader that had the text.
@@ -316,12 +452,18 @@ impl ShareHub {
                     if !read {
                         return;
                     }
-                    record.answer = Some(Answer {
+                    let question = record
+                        .shares
+                        .iter()
+                        .find(|s| s.id == active.record_id)
+                        .map_or_else(String::new, |s| s.question.clone());
+                    record.take_answer(Answer {
                         app: active.app.clone(),
                         at_unix_ms: unix_ms(),
                         findings,
                         hidden: active.hidden.clone(),
                         share_id: Some(active.record_id.clone()),
+                        question,
                     });
                 });
                 if saved.is_err() {
@@ -330,6 +472,12 @@ impl ShareHub {
                 if !read {
                     return (Reply::refused(NOTHING), None);
                 }
+                active.answered = true;
+                let mark = Mark {
+                    app: active.app.clone(),
+                    state: MarkState::Ready { count },
+                };
+                self.done_lock().insert(job_id.clone(), mark);
                 let reply = Reply {
                     message: Some("Saved. Talaris checks each quote on this PC.".into()),
                     ..Reply::ok()
@@ -379,6 +527,7 @@ mod tests {
                 text: TEXT.into(),
                 terms: Vec::new(),
                 read: false,
+                question: String::new(),
             });
         })
         .unwrap();
@@ -462,6 +611,7 @@ mod tests {
             text: TEXT.into(),
             terms: Vec::new(),
             read: false,
+            question: String::new(),
         };
         Active::new(
             "job",
@@ -525,7 +675,7 @@ mod tests {
         }
         assert!(AskRecord::load(dir.path()).unwrap().answer.is_none());
 
-        hub.stop();
+        hub.stop_job("job");
         assert_eq!(claude.read("one"), "Nothing is shared.");
 
         let mut old = on.clone();
@@ -594,13 +744,13 @@ mod tests {
             hub.answer(&read.to_string()),
             r#"{"ok":false,"message":"Nothing is shared."}"#
         );
-        assert!(!hub.finish("older", |_| None));
-        assert!(hub.finish("one", |_| None));
-        assert!(!hub.finish("one", |_| None));
+        assert!(!hub.finish("older", |_| Ok(1)));
+        assert!(hub.finish("one", |_| Ok(1)));
+        assert!(!hub.finish("one", |_| Ok(1)));
 
         hub.start(on);
-        hub.stop();
-        assert!(!hub.finish("one", |_| None));
+        hub.stop_job("job");
+        assert!(!hub.finish("one", |_| Ok(1)));
     }
 
     /// Intent: TALA-64, answers come back to the sheet: it must never find the
@@ -613,12 +763,12 @@ mod tests {
         let (seen, looked) = std::sync::mpsc::channel();
         hub.finish("one", |_| {
             let hub = hub.clone();
-            std::thread::spawn(move || seen.send(hub.current().is_none()));
+            std::thread::spawn(move || seen.send(hub.current("job").is_none()));
             assert!(
                 looked.recv_timeout(Duration::from_millis(500)).is_err(),
                 "the share was seen ended while its answer was being written"
             );
-            None
+            Ok(1)
         });
         assert_eq!(looked.recv_timeout(Duration::from_secs(5)), Ok(true));
     }
@@ -674,11 +824,120 @@ mod tests {
         *my_words.lock().unwrap() =
             serde_json::from_value(json!([{"text": "quiet", "hidden": true}])).unwrap();
         assert_eq!(read(), r#"{"ok":false,"message":"Nothing is shared."}"#);
-        assert!(hub.current().is_none());
+        assert!(hub.current("job").is_none());
 
         // Shared again with the name hidden, and unhiding it leaks nothing.
         start();
         my_words.lock().unwrap().clear();
-        assert!(hub.current().is_some());
+        assert!(hub.current("job").is_some());
+    }
+
+    /// A share of its own for one interview, answered by `app`.
+    fn shared(dir: &Path, job: &str, id: &str, app: &str) -> Active {
+        let record = ShareRecord {
+            id: id.into(),
+            app: app.into(),
+            at_unix_ms: unix_ms(),
+            scope: Scope::Whole,
+            passages: 1,
+            hidden: 0,
+            text: TEXT.into(),
+            terms: Vec::new(),
+            read: false,
+            question: "What did I miss?".into(),
+        };
+        std::fs::create_dir_all(dir).unwrap();
+        AskRecord::update(dir, |r| r.shares.push(record.clone())).unwrap();
+        Active::new(job, dir, &record, "", TEXT, Hiding::default())
+    }
+
+    /// Intent: TALA-81, asking about one interview never stops another's, up to
+    /// three wait inside Talaris at once, and each says what came of it until
+    /// the student has looked.
+    #[test]
+    fn three_interviews_wait_at_once_and_each_keeps_its_own_outcome() {
+        let home = tempfile::tempdir().unwrap();
+        let hub = ShareHub::default();
+        for job in ["a", "b", "c"] {
+            assert!(hub.has_room(job));
+            hub.start(shared(&home.path().join(job), job, job, "ChatGPT"));
+        }
+        assert!(!hub.has_room("d"));
+        // Its own earlier question gives up its place.
+        assert!(hub.has_room("a"));
+        // Claude runs in its own app, so it takes no place.
+        hub.start(shared(&home.path().join("e"), "e", "e", "Claude"));
+        assert!(!hub.has_room("d"));
+
+        assert!(hub.finish("a", |_| Ok(3)));
+        let failed = Unanswered {
+            app: "ChatGPT".into(),
+            why: Failed::Offline,
+        };
+        assert!(hub.finish("b", |_| Err(failed.clone())));
+        hub.stage("c", Stage::Writing);
+        assert_eq!(hub.current("c").unwrap().stage, Stage::Writing);
+        assert!(hub.has_room("d"));
+
+        let states = |hub: &ShareHub| {
+            let mut all: Vec<_> = hub
+                .marks()
+                .into_iter()
+                .map(|(job, mark)| (job, mark.state))
+                .collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all
+        };
+        assert_eq!(
+            states(&hub),
+            [
+                ("a".into(), MarkState::Ready { count: 3 }),
+                ("b".into(), MarkState::Failed),
+                ("c".into(), MarkState::Asking),
+                ("e".into(), MarkState::Asking),
+            ]
+        );
+        assert_eq!(hub.unanswered("b"), Some(failed));
+        assert_eq!(hub.unanswered("a"), None);
+
+        hub.seen("a");
+        hub.stop_job("b");
+        hub.stop_job("e");
+        assert_eq!(states(&hub), [("c".into(), MarkState::Asking)]);
+        assert_eq!(hub.unanswered("b"), None);
+    }
+
+    /// Intent: TALA-81, two interviews shared with Claude are each read by
+    /// their own code, and a reader installed before, which names none when it
+    /// says hello, still reads the newest.
+    #[test]
+    fn each_claude_share_is_read_by_its_own_code() {
+        let home = tempfile::tempdir().unwrap();
+        let hub = Arc::new(ShareHub::default());
+        let name = test_pipe("two");
+        hub.listen(&name).unwrap();
+        hub.start(shared(&home.path().join("a"), "a", "first", "Claude"));
+        std::thread::sleep(Duration::from_millis(20));
+        hub.start(shared(&home.path().join("b"), "b", "second", "Claude"));
+
+        let mut claude = Reader::start(&name);
+        assert_eq!(claude.read("first"), TEXT);
+        assert!(claude.save("first").starts_with("Saved."));
+        assert_eq!(claude.read("second"), TEXT);
+        claude.finish();
+        let first = AskRecord::load(&home.path().join("a")).unwrap();
+        assert_eq!(first.answer.unwrap().question, "What did I miss?");
+        assert!(
+            AskRecord::load(&home.path().join("b"))
+                .unwrap()
+                .answer
+                .is_none()
+        );
+        assert_eq!(hub.marks()["a"].state, MarkState::Ready { count: 1 });
+        assert_eq!(hub.marks()["b"].state, MarkState::Asking);
+
+        let hello = json!({"op": "hello", "nonce": "n"});
+        let reply: Value = serde_json::from_str(&hub.answer(&hello.to_string())).unwrap();
+        assert_eq!(reply["proof"], peer_proof("second", "n"));
     }
 }

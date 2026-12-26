@@ -4,7 +4,7 @@ import Page from "../layouts/Page.astro";
 import { href, repository } from "../settings";
 
 // The Microsoft Store is given this page's address, so it stays at /privacy/.
-const changed = "25 December 2026";
+const changed = "26 December 2026";
 ---
 
 <Page title="Privacy · Talaris" description="What Talaris uses, where it keeps it, when anything leaves your PC, and how to delete it." here="privacy">
@@ -28,7 +28,7 @@ const changed = "25 December 2026";
     <p>Speech is turned into text on your own PC.</p>
 
     <h2>Where it is kept</h2>
-    <p>In one folder on your PC, <b class="path-name">%LOCALAPPDATA%\Talaris</b>. Each interview has its own folder there, with its sound and text. Your settings and My words are kept there too. Talaris does not delete an interview on its own.</p>
+    <p>In one folder on your PC, <b class="path-name">%LOCALAPPDATA%\Talaris</b>. Each interview has its own folder there, with its sound and text. Your settings and My words are kept there too. So is each interview’s Ask AI history: what left this PC, the answers that came back, and a question you prepared without internet and have not sent yet. Talaris does not delete an interview on its own.</p>
     <p>We have not yet tested what removing the app does to this folder. Copy the interviews you want to keep before you remove Talaris.</p>
     <p>Talaris adds no password or encryption of its own today. Someone who uses your Windows account, or an administrator of the PC, can open these files. Lock your PC, and turn on device encryption in Windows.</p>
 
@@ -38,7 +38,8 @@ const changed = "25 December 2026";
       <li><b>You save or copy files.</b> A Word document, a theme table, a copy of an interview or a proof pack goes where you choose. If OneDrive or another service syncs that folder, the service uploads it. Clips in a proof pack are your participants’ real voices.</li>
       <li><b>You copy a quote.</b> What Talaris’s copy buttons put on the clipboard is kept out of Windows clipboard history and cloud sync. Other programs on your PC can still read the clipboard, and text you select and copy yourself is not protected this way.</li>
       <li><b>You paste into another app</b>, or share text with an AI app. That app’s own rules then apply.</li>
-      <li><b>You ask ChatGPT or Antigravity.</b> Talaris starts that company’s own program for the one question, and the program sends the text. Its company’s rules then apply.</li>
+      <li><b>You ask ChatGPT or Antigravity.</b> Talaris starts that company’s own program for the one question, and the program sends the text. Its company’s rules then apply. A question you prepare without internet is sent only when you press <b class="app">Send now</b>.</li>
+      <li><b>You sign in to ChatGPT or Antigravity from Talaris.</b> The company’s program opens its own sign-in and keeps it. Talaris never sees your password or sign-in token.</li>
     </ul>
     <p>Talaris does not find names by itself. Read a file or a pasted excerpt before you share it.</p>
     <p>When text is ready and the panel is closed, Windows shows a notification with the interview’s name. Depending on your Windows settings, it can show on the lock screen and stay in the notification list. Do not put a participant’s name in an interview name.</p>

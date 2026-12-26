@@ -53,6 +53,9 @@ pub struct Watch<'a> {
     pub stopped: &'a dyn Fn() -> bool,
     /// The text is about to leave this PC.
     pub leaving: &'a dyn Fn() -> Result<(), ()>,
+    /// The first piece of the answer has arrived. No piece is handed out: its
+    /// quotes are not checked yet.
+    pub writing: &'a dyn Fn(),
 }
 
 /// The settings that leave Codex with nothing to do but answer. They go with the
@@ -129,12 +132,7 @@ pub fn ask_codex(
     watch: &Watch<'_>,
 ) -> Result<String, Failed> {
     let mut line = Line::start(program, &["app-server"], folder, watch.stopped)?;
-    let hello = json!({
-        "clientInfo": { "name": "talaris", "title": "Talaris", "version": env!("CARGO_PKG_VERSION") },
-        "capabilities": { "experimentalApi": true },
-    });
-    line.call("initialize", hello)?;
-    line.send(&json!({ "method": "initialized" }))?;
+    line.greet()?;
 
     let account = line.call("account/read", json!({ "refreshToken": false }))?;
     if service.plan_only && account["account"]["type"] != "chatgpt" {
@@ -171,6 +169,7 @@ pub fn ask_codex(
     )?;
 
     let mut answer = None;
+    let mut wrote = false;
     let mut lost: Option<Instant> = None;
     loop {
         if lost.is_some_and(|since| since.elapsed() >= LOST) {
@@ -204,7 +203,12 @@ pub fn ask_codex(
             }
             // One of the person's own add-on servers started after all.
             Some("mcpServer/startupStatus/updated") => return Err(Failed::Refused),
-            Some("item/agentMessage/delta") => lost = None,
+            Some("item/agentMessage/delta") => {
+                lost = None;
+                if !std::mem::replace(&mut wrote, true) {
+                    (watch.writing)();
+                }
+            }
             Some("error") => {
                 let why = codex_why(&params["error"]);
                 if params["willRetry"] == true {
@@ -224,6 +228,115 @@ pub fn ask_codex(
             }
             _ => {}
         }
+    }
+}
+
+/// Starts the company's own sign-in and waits for it to end. The program keeps
+/// what signs the person in; Talaris reads none of it. `open` shows Codex's
+/// page, which only the person can fill in.
+pub fn sign_in(
+    company: Company,
+    program: &Program,
+    folder: &Path,
+    open: &dyn Fn(&str) -> Result<(), ()>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), Failed> {
+    match company {
+        Company::OpenAi => sign_in_codex(program, folder, open, stopped),
+        Company::Google => sign_in_agy(program, folder, stopped),
+    }
+}
+
+fn sign_in_codex(
+    program: &Program,
+    folder: &Path,
+    open: &dyn Fn(&str) -> Result<(), ()>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), Failed> {
+    let mut line = Line::start(program, &["app-server"], folder, stopped)?;
+    line.greet()?;
+    let login = line.call("account/login/start", json!({ "type": "chatgpt" }))?;
+    let page = login["authUrl"]
+        .as_str()
+        // A program's words are never run as anything but a web page.
+        .filter(|url| url.starts_with("https://"))
+        .ok_or(Failed::Other)?;
+    open(page).map_err(|()| Failed::Other)?;
+    loop {
+        let Some(message) = line.read()? else {
+            continue;
+        };
+        if message["method"] == "account/login/completed" {
+            return match message["params"]["success"].as_bool() {
+                Some(true) => Ok(()),
+                _ => Err(Failed::SignedOut),
+            };
+        }
+    }
+}
+
+/// Antigravity signs in from its own console window. Nothing it prints is read,
+/// since that names the account.
+fn sign_in_agy(program: &Program, folder: &Path, stopped: &dyn Fn() -> bool) -> Result<(), Failed> {
+    let mut command = Command::new(&program.path);
+    command.args(&program.lead).arg("login").current_dir(folder);
+    #[cfg(windows)]
+    // A test run shows no window.
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        if cfg!(test) {
+            windows::Win32::System::Threading::CREATE_NO_WINDOW.0
+        } else {
+            windows::Win32::System::Threading::CREATE_NEW_CONSOLE.0
+        },
+    );
+    if !ran(command, stopped)? {
+        return Err(Failed::SignedOut);
+    }
+    // Asked afterwards, since closing its window is not a sign-in.
+    let mut status = Command::new(&program.path);
+    status
+        .args(&program.lead)
+        .args(["login", "--status"])
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut status,
+        windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
+    );
+    match ran(status, stopped)? {
+        true => Ok(()),
+        false => Err(Failed::SignedOut),
+    }
+}
+
+/// Runs a command to its end, and ends it with whatever it started when the
+/// person cancels or it takes too long. True when it succeeded.
+fn ran(mut command: Command, stopped: &dyn Fn() -> bool) -> Result<bool, Failed> {
+    let mut child = command.spawn().map_err(|_| Failed::Other)?;
+    #[cfg(windows)]
+    let _job = match Job::holding(&child) {
+        Ok(job) => job,
+        Err(_) => {
+            let _ = child.kill();
+            return Err(Failed::Other);
+        }
+    };
+    let ends = Instant::now() + LIMIT;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|_| Failed::Other)? {
+            return Ok(status.success());
+        }
+        if stopped() {
+            return Err(Failed::Stopped);
+        }
+        if Instant::now() >= ends {
+            return Err(Failed::Other);
+        }
+        std::thread::sleep(TICK);
     }
 }
 
@@ -318,6 +431,7 @@ fn ask_agy(
     )?;
 
     let mut answer = String::new();
+    let mut wrote = false;
     // A later word about a call may leave out its kind, so thinking calls are kept.
     let mut thinking = Vec::new();
     loop {
@@ -328,6 +442,9 @@ fn ask_agy(
             let update = &message["params"]["update"];
             match update["sessionUpdate"].as_str() {
                 Some("agent_message_chunk") => {
+                    if !std::mem::replace(&mut wrote, true) {
+                        (watch.writing)();
+                    }
                     answer.push_str(update["content"]["text"].as_str().unwrap_or_default());
                 }
                 // Refused unless known to be thinking: a kind left out may be
@@ -485,6 +602,16 @@ impl<'a> Line<'a> {
         })
     }
 
+    /// What `codex app-server` is told before anything is asked of it.
+    fn greet(&mut self) -> Result<(), Failed> {
+        let hello = json!({
+            "clientInfo": { "name": "talaris", "title": "Talaris", "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": { "experimentalApi": true },
+        });
+        self.call("initialize", hello)?;
+        self.send(&json!({ "method": "initialized" }))
+    }
+
     fn send(&mut self, message: &Value) -> Result<(), Failed> {
         let mut line = message.to_string();
         line.push('\n');
@@ -640,6 +767,8 @@ mod tests {
     struct Run {
         answer: Result<String, Failed>,
         left: bool,
+        /// How often the sheet was told the answer had begun.
+        began: usize,
         log: PathBuf,
         folder: tempfile::TempDir,
         _home: tempfile::TempDir,
@@ -695,13 +824,17 @@ mod tests {
             Ok(())
         };
         let stopped = || stopped(&log);
+        let began = Cell::new(0);
+        let writing = || began.set(began.get() + 1);
         let watch = Watch {
             stopped: &stopped,
             leaving: &leaving,
+            writing: &writing,
         };
         Run {
             answer: ask(company, &program, folder.path(), TEXT, &watch),
             left: left.get(),
+            began: began.get(),
             log,
             folder,
             _home: home,
@@ -715,6 +848,8 @@ mod tests {
     #[test]
     fn chatgpt_gets_only_the_shown_text_and_codex_is_stopped() {
         let run = run(Company::OpenAi, "ok");
+        // Once, however many pieces the answer came in.
+        assert_eq!(run.began, 1);
         assert_eq!(run.answer, Ok(ANSWER.into()));
         assert!(run.left);
         assert_eq!(
@@ -790,6 +925,7 @@ mod tests {
 
     #[test]
     fn antigravity_gets_only_the_shown_text_and_agy_is_stopped() {
+        assert_eq!(run(Company::Google, "ok").began, 1);
         let run = run(Company::Google, "ok");
         assert_eq!(run.answer, Ok(ANSWER.into()));
         assert_eq!(
@@ -848,6 +984,97 @@ mod tests {
 
     /// The installed Codex, against a model on this PC: it takes no sign-in and
     /// no internet, and is run by hand since it needs Codex installed.
+    /// Signs in through the stand-in and gives back what Talaris opened.
+    fn sign_in_to(
+        company: Company,
+        mode: &str,
+        waits: Duration,
+    ) -> (Result<(), Failed>, Vec<String>) {
+        let home = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("stand-in/agent.mjs");
+        let program = Program {
+            path: "node".into(),
+            lead: vec![
+                script.display().to_string(),
+                mode.into(),
+                home.path().join("log.jsonl").display().to_string(),
+            ],
+        };
+        let opened = std::cell::RefCell::new(Vec::new());
+        let open = |page: &str| {
+            opened.borrow_mut().push(page.to_string());
+            Ok(())
+        };
+        let started = Instant::now();
+        let cancelled = || started.elapsed() >= waits;
+        let came = sign_in(company, &program, home.path(), &open, &cancelled);
+        (came, opened.into_inner())
+    }
+
+    /// Intent: TALA-81, one press signs in through the company's own program,
+    /// Talaris opening only its web page, and Cancel ends the wait.
+    #[test]
+    fn signing_in_is_the_companys_own_and_says_how_it_went() {
+        let long = Duration::from_secs(60);
+        let page = vec!["https://sign-in.invalid/start".to_string()];
+        assert_eq!(
+            sign_in_to(Company::OpenAi, "ok", long),
+            (Ok(()), page.clone())
+        );
+        assert_eq!(
+            sign_in_to(Company::OpenAi, "login_fails", long),
+            (Err(Failed::SignedOut), page.clone())
+        );
+        assert_eq!(
+            sign_in_to(Company::OpenAi, "odd_page", long),
+            (Err(Failed::Other), Vec::new())
+        );
+        assert_eq!(
+            sign_in_to(Company::OpenAi, "login_waits", Duration::from_secs(2)),
+            (Err(Failed::Stopped), page)
+        );
+
+        assert_eq!(
+            sign_in_to(Company::Google, "ok", long),
+            (Ok(()), Vec::new())
+        );
+        for mode in ["login_fails", "login_unfinished"] {
+            assert_eq!(
+                sign_in_to(Company::Google, mode, long).0,
+                Err(Failed::SignedOut),
+                "{mode}"
+            );
+        }
+        assert_eq!(
+            sign_in_to(Company::Google, "login_waits", Duration::from_secs(1)).0,
+            Err(Failed::Stopped)
+        );
+    }
+
+    /// Intent: TALA-81, the installed Codex offers a web page to sign in on, and
+    /// stops waiting when cancelled. Run with CODEX_HOME set to an empty folder,
+    /// so that no sign-in of the person's is read or replaced. No page is opened.
+    #[test]
+    #[ignore = "needs Codex installed and internet"]
+    fn the_installed_codex_offers_a_page_to_sign_in_on() {
+        let codex = find(Company::OpenAi).expect("Codex is installed");
+        let home = std::env::var("CODEX_HOME").expect("CODEX_HOME names an empty folder");
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0, "{home}");
+        let folder = tempfile::tempdir().unwrap();
+        let opened = std::cell::RefCell::new(String::new());
+        let open = |page: &str| {
+            opened.replace(page.to_string());
+            Ok(())
+        };
+        let cancelled = || !opened.borrow().is_empty();
+        let came = sign_in(Company::OpenAi, &codex, folder.path(), &open, &cancelled);
+        assert_eq!(came, Err(Failed::Stopped));
+        // Only the site is shown: the rest of the address belongs to this attempt.
+        let page = opened.into_inner();
+        let site: String = page.split('/').take(3).collect::<Vec<_>>().join("/");
+        assert_eq!(site, "https://auth.openai.com");
+    }
+
     #[test]
     #[ignore = "needs Codex installed"]
     fn the_installed_codex_runs_nothing_for_a_model_that_asks() {
@@ -865,12 +1092,15 @@ mod tests {
             provider: "mock",
             plan_only: false,
         };
+        let began = Cell::new(false);
         let watch = Watch {
             stopped: &|| false,
             leaving: &|| Ok(()),
+            writing: &|| began.set(true),
         };
         let answer = ask_codex(&program, folder.path(), TEXT, &service, &watch);
         assert_eq!(answer, Ok("Finding. \"hello there\"".into()));
+        assert!(began.get(), "the answer's first piece was not noticed");
 
         let requests = std::fs::read_to_string(scratch.path().join("requests.jsonl")).unwrap();
         let first: Value = serde_json::from_str(requests.lines().next().unwrap()).unwrap();

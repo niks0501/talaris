@@ -52,6 +52,8 @@ pub struct JobSummaryDto {
     pub paused: bool,
     pub chunks_done: usize,
     pub chunks_total: usize,
+    /// An Ask AI question out, or an answer not looked at.
+    pub ask: Option<crate::ask_share::Mark>,
 }
 
 /// Default local app data directory outside cloud-synced folders: `%LOCALAPPDATA%\Talaris`.
@@ -540,6 +542,7 @@ pub fn list_jobs(
                 last_export_format: manifest.last_export_format,
                 chunks_done,
                 chunks_total,
+                ask: None,
             },
         ));
     }

@@ -502,6 +502,11 @@ fn main() {
             ask_ai::ask_status,
             ask_ai::ask_preview,
             ask_ai::ask_start,
+            ask_ai::ask_send_draft,
+            ask_ai::ask_discard_draft,
+            ask_ai::ask_seen,
+            ask_ai::ask_sign_in,
+            ask_ai::ask_cancel_sign_in,
             ask_ai::ask_stop,
             ask_ai::ask_reopen,
             ask_ai::ask_keep,
@@ -550,6 +555,8 @@ fn main() {
                 });
                 state.asks.on_change(move |job_id| {
                     let _ = handle.emit("talaris://ask-changed", job_id);
+                    // The rows and the Ask AI button read it from the snapshot.
+                    handle.state::<commands::AppState>().emit_state(&handle);
                 });
             }
             commands::spawn_bundled_verification(app.handle().clone());

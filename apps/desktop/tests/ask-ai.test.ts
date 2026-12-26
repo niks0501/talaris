@@ -4,7 +4,7 @@ import { api } from "../src/api.ts";
 import { askController } from "../src/ask-ai-control.ts";
 import { askNeeds, chooseQuestion, createAskState, forInterview, renderAskSheet } from "../src/ask-ai.ts";
 import type { AskState } from "../src/ask-ai.ts";
-import type { AskShareDto, AskStatusDto, JobDetailDto } from "../src/types.ts";
+import type { AskMark, AskShareDto, AskStage, AskStatusDto, JobDetailDto } from "../src/types.ts";
 
 // The made-up library interview of the approved prototype.
 const TEXT = "Question: What did I miss?\n\nP02 0:04  It is quiet, and Ate Liza lets me use her wifi.";
@@ -17,6 +17,14 @@ function status(over: Partial<AskStatusDto> = {}): AskStatusDto {
     findings: [],
     active: null,
     reader_added: true,
+    viewing: null,
+    set_up: [],
+    installed: [],
+    unanswered: null,
+    draft: null,
+    sign_in: null,
+    last_app: null,
+    online: true,
     ...over,
   };
 }
@@ -32,6 +40,7 @@ function controller(ask: AskState, words: () => string) {
     toast: () => {},
     openPassage: () => {},
     showTranscript: () => {},
+    showing: () => true,
   });
 }
 
@@ -734,4 +743,192 @@ test("the missing passage link puts the passages on screen before it looks for a
     globalThis.document = before;
   }
   assert.deepEqual(order, ["show", "look"]);
+});
+
+const PROGRAMS: Partial<AskStatusDto> = { set_up: ["chatgpt"], installed: ["chatgpt"] };
+const found = [{ finding: "Home is loud.", quotes: [] }];
+
+test("the sheet opens on what has not been looked at, then on the app asked last while it is ready", async () => {
+  // Intent: TALA-81, "I want to make it seamless and async": the sheet returns
+  // to what arrived, or to the question of the app last used.
+  const looked: string[] = [];
+  api.askSeen = async (job) => {
+    looked.push(job);
+  };
+  api.askPreview = async () => share;
+  const opened = async (over: Partial<AskStatusDto>, mark: AskMark | null = null) => {
+    api.askStatus = async () => status(over);
+    const ask = createAskState();
+    await controller(ask, () => "[]").open(mark);
+    return { ask, html: renderAskSheet(ask, detail) };
+  };
+
+  const last = await opened({ ...PROGRAMS, last_app: "chatgpt" });
+  assert.equal(last.ask.screen, "share");
+  assert.match(last.html, />Ask ChatGPT</);
+  assert.match(last.html, />Switch AI</);
+  assert.equal((await opened({ last_app: "chatgpt" })).ask.screen, "apps", "Codex is gone from this PC");
+  assert.deepEqual(looked, []);
+
+  const ready = await opened({ last_app: "chatgpt", findings: found }, { app: "ChatGPT", state: "ready", count: 1 });
+  assert.equal(ready.ask.screen, "findings");
+  assert.deepEqual(looked, ["library"]);
+
+  const failed = await opened(
+    { ...PROGRAMS, unanswered: { app: "ChatGPT", kind: "limit" } },
+    { app: "ChatGPT", state: "failed" },
+  );
+  assert.equal(failed.ask.screen, "share");
+  assert.match(failed.html, /Your ChatGPT plan is used up for now/);
+});
+
+test("every answer stays as a row, and asking again keeps what the AI reads and the hidden words", async () => {
+  // Intent: TALA-81, "store per-interview findings history" and "add Ask
+  // another question keeping scope and redactions".
+  const quote = { finding: "Home is loud.", quotes: [] };
+  const first = { app: "ChatGPT", at_unix_ms: 1, share_id: "one", question: "Do my quotes hold up?", hidden: ["Ate Liza"], findings: [quote] };
+  const second = { app: "Claude", at_unix_ms: 2, question: "What did I miss?", hidden: [], findings: [quote, quote] };
+  const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 1, text: TEXT, read: true };
+  const record = { keep_on_pc: false, shares: [sent], answer: second, earlier: [first], found: [] };
+  const asked: (number | null | undefined)[] = [];
+  api.askStatus = async (_job, viewing) => {
+    asked.push(viewing);
+    return status({ ...PROGRAMS, record, viewing: viewing ?? 2, findings: [quote] });
+  };
+  api.askPreview = async () => share;
+  const ask = sharing();
+  ask.screen = "apps";
+  await controller(ask, () => "[]").open();
+  const list = renderAskSheet(ask, detail);
+  assert.ok(list.indexOf("2 findings") > 0 && list.indexOf("2 findings") < list.indexOf("1 finding<"), "newest first");
+  assert.match(list, /From ChatGPT[\s\S]*Do my quotes hold up\?/);
+
+  await press(ask, "ask-answer", { at: "1" });
+  assert.equal(asked.at(-1), 1);
+  assert.equal(ask.screen, "findings");
+  assert.match(renderAskSheet(ask, detail), /From ChatGPT\. [\s\S]*Ask another question/);
+
+  await press(ask, "ask-another");
+  assert.deepEqual(
+    [ask.screen, ask.app, ask.question, ask.own, ask.scope, ask.hidden],
+    ["share", "chatgpt", "own", "", "locked", ["Ate Liza"]],
+  );
+});
+
+test("without internet the question is saved, and only Send now sends it", async () => {
+  // Intent: TALA-81, the captain's choice that a question asked offline is kept
+  // and sent only when the student confirms it online.
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.trainingOff.add("chatgpt");
+  await tick(ask, "consent", true);
+  const draft = { app: "chatgpt" as const, at_unix_ms: 3, text: TEXT, hidden: [], changed: false };
+  let now = status({ ...PROGRAMS, draft, online: false });
+  api.askStart = async () => {};
+  api.askStatus = async () => now;
+  api.askPreview = async () => share;
+  const sends: string[] = [];
+  api.askSendDraft = async (job) => {
+    sends.push(job);
+    const active = { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: job, stage: "reading" as const };
+    now = status({ ...PROGRAMS, active });
+  };
+  const asking = controller(ask, () => "[]");
+  const send = () => renderAskSheet(ask, detail).match(/data-action="ask-send-draft"( disabled)?>/);
+
+  await asking.action("ask-go", {} as HTMLElement);
+  await settled();
+  assert.equal(ask.screen, "share");
+  assert.match(renderAskSheet(ask, detail), /Saved, not sent/);
+  assert.equal(send()?.[1], " disabled");
+
+  now = status({ ...PROGRAMS, draft });
+  await asking.resumed();
+  assert.ok(send(), "the saved question can be sent");
+  assert.equal(send()?.[1], undefined);
+  assert.deepEqual(sends, [], "coming back online sends nothing");
+
+  ask.hidden = ["Ate Liza"];
+  assert.equal(send(), null);
+  assert.match(renderAskSheet(ask, detail), /The words changed since you saved it/);
+  ask.hidden = [];
+
+  await asking.action("ask-send-draft", {} as HTMLElement);
+  assert.deepEqual(sends, ["library"]);
+  assert.equal(ask.screen, "wait");
+  // Ends the share, whose time limit would otherwise keep the test run open.
+  now = status(PROGRAMS);
+  await asking.changed("library");
+});
+
+test("Sign in waits for the company's own sign-in and sends nothing by itself", async () => {
+  // Intent: TALA-81, "Add one-click Sign in via each company's CLI".
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.screen = "setup";
+  let now = status({ installed: ["chatgpt"] });
+  api.askStatus = async () => now;
+  api.askPreview = async () => share;
+  const signIns: string[] = [];
+  api.askSignIn = async (_job, app) => {
+    signIns.push(app);
+    now = status({ installed: ["chatgpt"], sign_in: { app, failed: false } });
+  };
+  let sends = 0;
+  api.askStart = async () => {
+    sends += 1;
+  };
+  const asking = controller(ask, () => "[]");
+  await asking.action("ask-recheck", {} as HTMLElement);
+  assert.doesNotMatch(renderAskSheet(ask, detail), /Signed in there/);
+
+  await asking.action("ask-sign-in", {} as HTMLElement);
+  assert.deepEqual(signIns, ["chatgpt"]);
+  assert.match(renderAskSheet(ask, detail), /Waiting for you to sign in[\s\S]*ask-cancel-sign-in/);
+
+  now = status(PROGRAMS);
+  await asking.changed("library");
+  assert.equal(ask.screen, "share");
+  assert.equal(sends, 0);
+  ask.screen = "setup";
+  assert.match(renderAskSheet(ask, detail), /Signed in there/);
+
+  now = status({ ...PROGRAMS, sign_in: { app: "chatgpt", failed: true } });
+  await asking.changed("library");
+  assert.match(renderAskSheet(ask, detail), /The sign-in did not finish/);
+});
+
+test("the wait ticks each step only once the answer has come that far", () => {
+  // Intent: TALA-81, "Stream live stage updates" without showing unverified words.
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.screen = "wait";
+  const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 2, hidden: 0, text: TEXT, read: false };
+  const ticked = (stage: AskStage) => {
+    ask.status = status({
+      record: { keep_on_pc: false, shares: [sent], answer: null, found: [] },
+      active: { app: "ChatGPT", record_id: "one", ends_unix_ms: Date.now() + 60_000, job_id: "library", stage },
+    });
+    return renderAskSheet(ask, detail).match(/class="is-done"/g)?.length ?? 0;
+  };
+  assert.deepEqual([ticked("reading"), ticked("writing"), ticked("checking")], [0, 2, 3]);
+});
+
+test("a fourth question at once is refused with the choices kept", async () => {
+  // Intent: TALA-81, "capped at 3 concurrent in-app runs".
+  const ask = sharing();
+  ask.app = "chatgpt";
+  ask.share = share;
+  ask.readToEnd = true;
+  ask.hidden = ["Ate Liza"];
+  ask.trainingOff.add("chatgpt");
+  await tick(ask, "consent", true);
+  api.askStart = async () => Promise.reject("busy");
+  api.askPreview = async () => share;
+  await press(ask, "ask-go");
+  await settled();
+  assert.match(renderAskSheet(ask, detail), /Three interviews are already waiting/);
+  assert.deepEqual([ask.screen, ask.hidden], ["share", ["Ate Liza"]]);
 });

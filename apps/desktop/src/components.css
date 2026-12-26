@@ -4608,6 +4608,37 @@ button.ask-quote:active {
   border-top: 1px solid var(--line);
 }
 
+.ask-draft > .actions {
+  justify-content: flex-end;
+  padding: var(--space-sm) var(--space-md);
+}
+
+.ask-signing {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+/* The line an interview's row adds while an AI is asked about it. */
+.ask-mark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ask-mark .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.ask-mark.is-ready .icon {
+  color: var(--ok);
+}
+
+.ask-mark.is-failed .icon {
+  color: var(--warn);
+}
+
 .ask-pick {
   display: inline-flex;
   align-items: center;

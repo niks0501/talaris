@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { hiddenFor, renderAskSheet, type AskState } from "./ask-ai.ts";
+import { hiddenFor, markLine, markRow, renderAskSheet, type AskState } from "./ask-ai.ts";
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import {
   type OpenPair,
@@ -56,6 +56,7 @@ import {
   renderThemeTablePage,
 } from "./theme-table-view.ts";
 import type {
+  AskMark,
   ChapterNoteCounts,
   AppSnapshotDto,
   ExportFormat,
@@ -346,7 +347,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
           // The practice interview is never saved, so there is nothing to share or record.
           ui.isPractice
             ? ""
-            : `<button class="rev-cap-btn" data-action="toggle-ai" aria-label="Ask AI" title="Ask AI" aria-pressed="${ui.aiOpen}">${icon("message-square-text")}<span>Ask AI</span></button>`
+            : askButton(ui.aiOpen, snapshot.jobs.find((j) => j.job_id === d?.job_id)?.ask)
         }
         ${helpButton}
         <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
@@ -371,6 +372,14 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     ${pill || study ? `${pill}${study}<span class="grow"></span>` : ""}
     ${rightControls}
   </div>`;
+}
+
+/** While the sheet is closed the button says what is waiting on the interview. */
+export function askButton(open: boolean, mark: AskMark | null | undefined): string {
+  const said = !open && mark && mark.state !== "failed" ? mark : null;
+  const label = said ? markLine(said) : "Ask AI";
+  const name = said?.state === "ready" ? "circle-check" : said ? "circle-dashed" : "message-square-text";
+  return `<button class="rev-cap-btn" data-action="toggle-ai" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" aria-pressed="${open}">${icon(name)}<span>${escapeHtml(label)}</span></button>`;
 }
 
 export function studyMasks(ui: ReviewUiState, jobId: string): string[] {
@@ -426,6 +435,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
                   <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
                   <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job, snapshot))}</span>
                   ${stateLine}
+                  ${markRow(job.ask, "rev-lib-sub")}
                 </div>
               </button>
               ${trailing}

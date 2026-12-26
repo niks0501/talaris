@@ -1,3 +1,4 @@
+import { markRow } from "./ask-ai.ts";
 import { formatBytes, formatClock } from "./api.ts";
 import { listenRow } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
@@ -667,6 +668,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
           <div class="grow">
             <span class="row-title">${escapeHtml(jobDisplayName(job))}</span>
             <span class="row-sub">${escapeHtml(jobStatusText(job, snapshot))}</span>
+            ${markRow(job.ask, "row-sub")}
           </div>
           <span class="row-chevron">${icon("chevron-right")}</span>
         </button>`,
