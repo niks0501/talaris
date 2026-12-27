@@ -782,7 +782,7 @@ test("a microphone that cannot start is headed by what happened, on Record and o
 test("a refused tray start raises the reason, and a later start takes it down", () => {
   const ui = makeUi({ stoppedPart: parseStoppedPart("Saving stopped at 0:05. The rest becomes INT-1 part 2.") });
   const reason = "No microphone was found. Plug one in, then try again.";
-  const refused = makeSnapshot({ start_refusal: reason });
+  const refused = makeSnapshot({ tray_failure: reason });
 
   assert.equal(noticesAfter(ui, refused, false), true);
   const html = renderPanelHtml(refused, ui);
@@ -797,4 +797,18 @@ test("a refused tray start raises the reason, and a later start takes it down", 
   const recording = makeSnapshot({ recording: { ...makeSnapshot().recording, active: true } });
   noticesAfter(ui, recording, false);
   assert.equal(ui.problemMessage, null);
+});
+
+test("a tray stop that cannot save raises the notice the panel's Stop gives", () => {
+  const message =
+    "Saving stopped at 12:40. What was saved before then is kept. Check the free space on this PC. The rest becomes INT-1 part 2.";
+  const ui = makeUi({ problemMessage: "An older problem." });
+  const failed = makeSnapshot({ tray_failure: message });
+
+  assert.equal(noticesAfter(ui, failed, false), true);
+  assert.equal(
+    renderPanelHtml(failed, ui),
+    renderPanelHtml(failed, makeUi({ stoppedPart: parseStoppedPart(message), savedDismissed: true })),
+  );
+  assert.match(renderPanelHtml(failed, ui), /data-action="record-part-2" data-part-name="INT-1 part 2"/);
 });
