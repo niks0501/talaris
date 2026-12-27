@@ -611,7 +611,8 @@ impl AppState {
             .recording
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .is_some();
+            .as_ref()
+            .map(|active| active.recorder.problem());
         let error = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
         tray_status(recording, error.as_deref())
     }
@@ -821,19 +822,106 @@ pub struct TrayStatus {
 
 /// What the tray says. Recording outranks an error: the panel may be closed
 /// while the microphone is on, and the tray is then the only sign of it.
-pub fn tray_status(recording: bool, error: Option<&str>) -> TrayStatus {
+/// `recording` is `None` while idle, and holds what is wrong with a running one.
+pub fn tray_status(recording: Option<Option<RecordingProblem>>, error: Option<&str>) -> TrayStatus {
     TrayStatus {
         tooltip: match (recording, error) {
-            (true, _) => "Talaris is recording. Right-click to stop".into(),
-            (false, Some(message)) => format!("Talaris — {message}"),
-            (false, None) => "Talaris — Offline interview transcriber".into(),
+            (Some(Some(problem)), _) => {
+                format!("{}. Right-click to stop and save", stopped_heading(problem))
+            }
+            (Some(None), _) => "Talaris is recording. Right-click to stop".into(),
+            (None, Some(message)) => format!("Talaris — {message}"),
+            (None, None) => "Talaris — Offline interview transcriber".into(),
         },
-        record_label: if recording {
-            "Stop recording"
-        } else {
-            "Start recording"
+        record_label: match recording {
+            Some(Some(_)) => "Stop and save",
+            Some(None) => "Stop recording",
+            None => "Start recording",
         },
     }
+}
+
+fn stopped_heading(problem: RecordingProblem) -> &'static str {
+    match problem {
+        RecordingProblem::MicrophoneLost => "The microphone stopped",
+        RecordingProblem::NotSaved => "Saving stopped",
+    }
+}
+
+/// Follows one running recording for the tray, which has no page to poll it.
+#[derive(Debug, Default)]
+pub struct RecordingWatch {
+    last: Option<RecordingProblem>,
+}
+
+/// What a change in a recording's health asks of the tray process.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WatchChange {
+    pub open_panel: bool,
+}
+
+impl RecordingWatch {
+    /// `None` while nothing changed. A panel in front already shows the warning,
+    /// so only then is it left alone. A silent microphone can come back and be
+    /// lost again, which is shown again.
+    pub fn seen(
+        &mut self,
+        problem: Option<RecordingProblem>,
+        panel_in_front: bool,
+    ) -> Option<WatchChange> {
+        if problem == self.last {
+            return None;
+        }
+        self.last = problem;
+        Some(WatchChange {
+            open_panel: problem.is_some() && !panel_in_front,
+        })
+    }
+}
+
+/// Ends with the recording it was started for.
+fn watch_recording(app: AppHandle, job_id: String) {
+    std::thread::spawn(move || {
+        let mut watch = RecordingWatch::default();
+        loop {
+            std::thread::sleep(WATCH_EVERY);
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            let problem = match state
+                .recording
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                Some(active) if active.job_id == job_id => active.recorder.problem(),
+                _ => return,
+            };
+            if let Some(change) = watch.seen(problem, crate::panel_is_in_front(&app)) {
+                crate::sync_tray(&app);
+                if change.open_panel
+                    && let Err(err) = crate::warn_with_panel(&app)
+                {
+                    state.record_error(&app, err);
+                }
+            }
+        }
+    });
+}
+
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Every Record press goes through here, so none goes unwatched.
+pub fn start_watched_recording(
+    app: &AppHandle,
+    state: &AppState,
+    interview_id: Option<String>,
+) -> Result<AppSnapshotDto, String> {
+    let snap = start_recording_inner(state, interview_id)?;
+    if let Some(job_id) = snap.recording.job_id.clone() {
+        watch_recording(app.clone(), job_id);
+    }
+    Ok(snap)
 }
 
 /// Selects the Whisper model for a new transcription job. Honors
@@ -1181,7 +1269,7 @@ pub fn start_recording(
     interview_id: Option<String>,
 ) -> Result<AppSnapshotDto, String> {
     state.clear_error(&app);
-    let snap = start_recording_inner(&state, interview_id)?;
+    let snap = start_watched_recording(&app, &state, interview_id)?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
 }
@@ -3730,18 +3818,50 @@ mod tests {
         );
     }
 
+    /// Intent: an interviewer with the panel closed learns that the recording
+    /// stopped keeping sound, once each time, and the tray stops saying it records.
+    #[test]
+    fn a_closed_panel_is_told_when_a_recording_stops_keeping_sound() {
+        use RecordingProblem::{MicrophoneLost, NotSaved};
+        let mut watch = RecordingWatch::default();
+        assert_eq!(watch.seen(None, false), None);
+        let open = Some(WatchChange { open_panel: true });
+        let leave = Some(WatchChange { open_panel: false });
+        assert_eq!(watch.seen(Some(MicrophoneLost), false), open);
+        // Once shown, a panel the person closes stays closed.
+        assert_eq!(watch.seen(Some(MicrophoneLost), false), None);
+        // Sound came back: the tray changes back, with nothing to open.
+        assert_eq!(watch.seen(None, false), leave);
+        assert_eq!(watch.seen(Some(NotSaved), false), open);
+
+        let in_front = RecordingWatch::default().seen(Some(MicrophoneLost), true);
+        assert_eq!(in_front, leave);
+
+        for (problem, heading) in [
+            (MicrophoneLost, "The microphone stopped"),
+            (NotSaved, "Saving stopped"),
+        ] {
+            let tray = tray_status(Some(Some(problem)), None);
+            assert_eq!(
+                tray.tooltip,
+                format!("{heading}. Right-click to stop and save")
+            );
+            assert_eq!(tray.record_label, "Stop and save");
+        }
+    }
+
     /// Intent (the user's ask for visible recording and Stop): the tray says
     /// Talaris is recording and offers Stop, even while an error is showing.
     #[test]
     fn tray_shows_recording_over_an_error() {
-        let recording = tray_status(true, Some("Mark failed: no recording"));
+        let recording = tray_status(Some(None), Some("Mark failed: no recording"));
         assert_eq!(
             recording.tooltip,
             "Talaris is recording. Right-click to stop"
         );
         assert_eq!(recording.record_label, "Stop recording");
 
-        let idle = tray_status(false, Some("Mark failed: no recording"));
+        let idle = tray_status(None, Some("Mark failed: no recording"));
         assert_eq!(idle.tooltip, "Talaris — Mark failed: no recording");
         assert_eq!(idle.record_label, "Start recording");
     }

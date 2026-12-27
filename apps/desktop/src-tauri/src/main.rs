@@ -89,19 +89,77 @@ fn trim_idle_tray_memory() {
 #[cfg(not(windows))]
 fn trim_idle_tray_memory() {}
 
+/// How an opening panel treats whatever the person is doing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// The person asked for it.
+    Focused,
+    /// Talaris has something to say: above other windows, and typing goes on
+    /// where it was.
+    Warning,
+}
+
 /// Both panel builders start hidden, so it never appears anywhere else first.
-fn open_at_its_place(window: &tauri::WebviewWindow) {
+fn open_at_its_place(window: &tauri::WebviewWindow, opening: Opening) {
     // A panel that cannot be placed still has to open.
     let _ = panel_place::place(window);
+    match opening {
+        Opening::Focused => {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        Opening::Warning => raise_without_focus(window),
+    }
+}
+
+/// Tauri's `show` activates the window, which would take the keyboard.
+#[cfg(windows)]
+fn raise_without_focus(window: &WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        ShowWindow,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
+    unsafe {
+        // Restores a minimized panel too.
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn raise_without_focus(window: &WebviewWindow) {
     let _ = window.show();
-    let _ = window.set_focus();
 }
 
 pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
+    open_panel(app, Opening::Focused)
+}
+
+/// Puts the panel in sight for a warning that cannot wait to be looked for.
+pub fn warn_with_panel(app: &AppHandle) -> Result<(), String> {
+    open_panel(app, Opening::Warning)
+}
+
+fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         // A minimized window reports a parking spot off screen instead of its frame.
-        let _ = window.unminimize();
-        open_at_its_place(&window);
+        // Restoring it activates it, so a warning leaves that to the raise.
+        if opening == Opening::Focused {
+            let _ = window.unminimize();
+        }
+        open_at_its_place(&window, opening);
         return Ok(());
     }
     let want_glass = app
@@ -118,14 +176,14 @@ pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
         && windows_version::OsVersion::current().build >= 22000
         && desktop_glass::is_transparency_enabled()
     {
-        if build_desktop_glass_panel(app).is_ok() {
+        if build_desktop_glass_panel(app, opening).is_ok() {
             return Ok(());
         }
         // Proof/startup failed: clean up any partial window and fall back to frosted/solid.
         destroy_panel_window(app);
     }
     let _ = want_glass;
-    build_frosted_or_solid_panel(app)
+    build_frosted_or_solid_panel(app, opening)
 }
 
 pub fn reopen_panel_window(app: &AppHandle) -> Result<(), String> {
@@ -154,7 +212,7 @@ fn apply_webview_args<'a, R: tauri::Runtime, M: Manager<R>>(
 }
 
 #[cfg(windows)]
-fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
+fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
     let builder = apply_webview_args(WebviewWindowBuilder::new(
         app,
         PANEL_LABEL,
@@ -166,13 +224,14 @@ fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
     .resizable(false)
     .always_on_top(false)
     .decorations(false)
+    .focused(opening == Opening::Focused)
     .transparent(true)
     .visible(false)
     .initialization_script("window.__TALARIS_DESKTOP_GLASS__ = true;");
     let window = builder
         .build()
         .map_err(|e| format!("cannot open desktop-glass panel: {e}"))?;
-    open_at_its_place(&window);
+    open_at_its_place(&window, opening);
     let hwnd = window
         .hwnd()
         .map_err(|e| format!("cannot read panel HWND: {e}"))?;
@@ -192,7 +251,7 @@ fn build_desktop_glass_panel(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn build_frosted_or_solid_panel(app: &AppHandle) -> Result<(), String> {
+fn build_frosted_or_solid_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
     // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
     // title bar is hidden. DWM frosts no window that lacks those frame styles.
     let builder = apply_webview_args(WebviewWindowBuilder::new(
@@ -206,13 +265,14 @@ fn build_frosted_or_solid_panel(app: &AppHandle) -> Result<(), String> {
     .resizable(false)
     .always_on_top(false)
     .decorations(false)
+    .focused(opening == Opening::Focused)
     .visible(false);
     #[cfg(windows)]
     let builder = frosted(builder);
     let window = builder
         .build()
         .map_err(|e| format!("cannot open compact panel: {e}"))?;
-    open_at_its_place(&window);
+    open_at_its_place(&window, opening);
     Ok(())
 }
 
@@ -261,11 +321,13 @@ fn is_in_front(window: &WebviewWindow) -> bool {
     window.is_focused().unwrap_or(false)
 }
 
-pub fn toggle_panel_window(app: &AppHandle) {
-    if app
-        .get_webview_window(PANEL_LABEL)
+pub fn panel_is_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window(PANEL_LABEL)
         .is_some_and(|window| is_in_front(&window))
-    {
+}
+
+pub fn toggle_panel_window(app: &AppHandle) {
+    if panel_is_in_front(app) {
         destroy_panel_window(app);
     } else {
         let _ = show_panel_window(app);
@@ -404,7 +466,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let result = if active {
                         commands::stop_recording_inner(&state, Some(app))
                     } else {
-                        commands::start_recording_inner(&state, None)
+                        commands::start_watched_recording(app, &state, None)
                     };
                     match result {
                         Ok(_) => {

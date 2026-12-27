@@ -25,6 +25,6 @@ Sound is saved about once a second. Open Talaris again. It says **An interview w
 
 ## If the microphone stops
 
-If Talaris stops getting sound from the microphone, the panel says so within a few seconds, even mid-recording, and keeps everything until then. Press **Stop and save**. **Record part 2** carries on as a second part, and **Change microphone** picks another one.
+If Talaris stops getting sound from the microphone, the panel says so within a few seconds, even mid-recording, and keeps everything until then. Press **Stop and save**. If the panel is closed or behind another window, it opens above the others to say so, without taking your typing away. The tray icon's right-click menu offers **Stop and save** too. **Record part 2** carries on as a second part, and **Change microphone** picks another one.
 
 > Always ask before you record. Your consent form should say that you record, and who may hear it.
