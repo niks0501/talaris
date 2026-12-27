@@ -397,12 +397,11 @@ Glass moves like something with weight: it settles, once. Motion explains where 
 
 ## Voice & Content Strategy
 
-- Plain words, second person, present tense, no exclamation points.
-- Buttons are verbs: Save as Word, Mark, Recover it. Never OK, Submit or Yes.
+- Plain words, second person, present tense.
+- Buttons are verbs: Save as Word, Mark, Recover it.
 - Say the outcome, then what to do: "The microphone stopped responding. Everything up to 12:04 is saved. Check the cable, then start again."
 - Never show an error code or a file path as the message.
 - About protection, say what is encrypted, what is not, what can be lost and how to get it back. Never name an algorithm or describe how keys are made or kept.
-- People see interviews, quotes, moments and speech models. They never see jobs, queues, chunks or turns.
 
 ## Components
 
