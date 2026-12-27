@@ -72,6 +72,7 @@ export function askController(host: AskHost) {
   function show(screen: AskState["screen"]): void {
     ask.screen = screen;
     ask.problem = null;
+    ask.reporting = false;
     ask.error = "";
     render();
     host.focusStep();
@@ -232,6 +233,7 @@ export function askController(host: AskHost) {
       if (!job) return;
       forInterview(ask, job);
       ask.problem = null;
+      ask.reporting = false;
       ask.error = "";
       ask.viewing = null;
       if (!(await run(read))) return;
@@ -357,6 +359,27 @@ export function askController(host: AskHost) {
         return;
       }
       if (action === "ask-record") return show("record");
+      if (action === "ask-report" || action === "ask-report-cancel") {
+        ask.reporting = action === "ask-report" && !ask.reporting;
+        ask.error = "";
+        render();
+        // Cancel takes the focus, so a second Enter opens nothing; closing gives it back.
+        globalThis.document?.getElementById(ask.reporting ? "ask-report-cancel" : "ask-report")?.focus();
+        return;
+      }
+      if (action === "ask-report-open") {
+        const answer = viewed(ask);
+        if (!answer) return;
+        try {
+          await api.askReport(appNamed(answer.app) ?? "other");
+        } catch (e) {
+          return failed(e);
+        }
+        ask.reporting = false;
+        render();
+        globalThis.document?.getElementById("ask-report")?.focus();
+        return;
+      }
       if (action === "ask-waiting") {
         followShare();
         return show("wait");

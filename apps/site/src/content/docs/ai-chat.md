@@ -58,6 +58,10 @@ Prepare the text as usual and tick the boxes. Talaris saves it and sends nothing
 | Words differ | Talaris shows what they really said. You cannot use the AI's wording. |
 | Not in this interview | Nobody said this. Do not use it. |
 
+## Report an answer
+
+If an answer is offensive or harmful, open its findings and press **Report this answer**, then **Open GitHub**. A new issue opens in your browser for you to finish and send. It is public: anyone can read it, so leave out interview words and names. You need a free GitHub account. Talaris fills in only which AI app answered and your Talaris version, and sends nothing itself.
+
 ## Keep an interview off AI
 
 Tick **Keep this interview on this PC** for people who said no. **What left this PC** shows each app, date and exact text. Talaris cannot take back what an app already read, so delete the chat there.

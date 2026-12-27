@@ -46,6 +46,8 @@ export interface AskState {
   /** Ticked for each AI app, asked again after Talaris closes. */
   trainingOff: Set<AskAppKind>;
   trainingHelp: boolean;
+  /** The warning shown before a report of the answer in view opens. */
+  reporting: boolean;
   status: AskStatusDto | null;
   problem: "no_app" | "offline" | "busy" | AskFailure | null;
   /** The earlier answer looked at; the newest one when unset. */
@@ -79,6 +81,7 @@ export function createAskState(): AskState {
     consented: new Set(),
     trainingOff: new Set(),
     trainingHelp: false,
+    reporting: false,
     status: null,
     problem: null,
     viewing: null,
@@ -659,6 +662,14 @@ function quoteCard(quote: CheckedQuoteDto, finding: number, index: number, detai
   return `<button type="button" class="ask-quote is-ok" data-action="ask-quote" id="ask-quote-${finding}-${index}" data-finding="${finding}" data-quote="${index}"><span>${said}</span><span class="ask-verdict">${icon(held?.checked ? "lock" : "circle-check")}<span>${state}, ${escapeHtml(code)} ${time}</span></span></button>`;
 }
 
+function reportWarning(): string {
+  return warning(
+    "Your report will be public",
+    "GitHub opens in your browser, and anyone can read what you send there. Leave out interview words and names. You need a free GitHub account.",
+    `<button class="btn btn-quiet" data-action="ask-report-cancel" id="ask-report-cancel">Cancel</button><button class="btn" data-action="ask-report-open">Open GitHub</button>`,
+  );
+}
+
 function findingsScreen(ask: AskState, detail: JobDetailDto): string {
   const findings = ask.status?.findings ?? [];
   const quotes = findings.flatMap((f) => f.quotes);
@@ -682,6 +693,8 @@ function findingsScreen(ask: AskState, detail: JobDetailDto): string {
     ${problem(ask)}
     ${plates}
     <button type="button" class="btn-link" data-action="ask-another">Ask another question</button>
+    <button type="button" class="btn-link" data-action="ask-report" id="ask-report" aria-expanded="${ask.reporting}">Report this answer</button>
+    ${ask.reporting ? reportWarning() : ""}
   </div>
   <div class="rev-side-footer"><span>${good} of ${pluralize(quotes.length, "quote")} ${good === 1 && quotes.length === 1 ? "matches" : "match"} word for word</span><button class="btn" data-action="ask-record">What left this PC</button></div>`;
 }

@@ -663,6 +663,38 @@ pub fn ask_get_program(app: AiApp) -> Result<(), String> {
     open(page).map_err(|_| "The page did not open".into())
 }
 
+/// A new public issue for the student to finish and send. It takes only which
+/// app answered, so nothing from an interview can reach the address.
+#[tauri::command]
+pub fn ask_report(app: AiApp) -> Result<(), String> {
+    open(&report_page(app)).map_err(|_| "The page did not open".into())
+}
+
+fn report_page(app: AiApp) -> String {
+    let body = format!(
+        "This report is public. Leave out interview words and names.\n\n\
+         AI app: {}\nTalaris version: {}\n\nWhat is wrong with the answer:\n",
+        app.name(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    format!(
+        "https://github.com/niks0501/talaris/issues/new?title={}&body={}",
+        encoded("Report an AI answer"),
+        encoded(&body)
+    )
+}
+
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn ask_keep(
     state: State<'_, AppState>,
@@ -845,6 +877,23 @@ mod tests {
     use talaris_core::transcript::Word;
 
     use super::*;
+
+    /// Intent: TALA-121, a report opens a new public issue holding the AI app's
+    /// name and the Talaris version and nothing from any interview.
+    #[test]
+    fn a_report_address_holds_only_the_ai_app_and_the_version() {
+        assert_eq!(
+            report_page(AiApp::Claude),
+            format!(
+                "https://github.com/niks0501/talaris/issues/new\
+                 ?title=Report%20an%20AI%20answer\
+                 &body=This%20report%20is%20public.%20Leave%20out%20interview%20words%20and%20names.%0A%0A\
+                 AI%20app%3A%20Claude%0ATalaris%20version%3A%20{}%0A%0A\
+                 What%20is%20wrong%20with%20the%20answer%3A%0A",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+    }
 
     /// Intent: TALA-81, a question saved while offline is sent only while it is
     /// still what the student saw: not after the words it holds change or are
