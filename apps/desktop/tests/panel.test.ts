@@ -1,3 +1,4 @@
+import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../src/api.ts";
@@ -245,7 +246,8 @@ test("first run shows logo, two setup steps, and visible reason why Test is disa
   assert.equal(countPrimaryButtons(html), 1);
 });
 
-test("all panel pages keep at most one filled button and report glass pieces", () => {
+test("all panel pages keep at most one filled button and report glass pieces", async (t) => {
+  const page = await desktopPage(t);
   const cases: [string, AppSnapshotDto, PanelUiState][] = [
     ["ready", makeSnapshot(), makeUi({ tab: "rec" })],
     [
@@ -315,6 +317,8 @@ test("all panel pages keep at most one filled button and report glass pieces", (
 
   for (const [name, snap, ui] of cases) {
     const html = renderPanelHtml(snap, ui);
+    await page.setContent(html);
+    await assertGlassLayers(page, name);
     assert.ok(countPrimaryButtons(html) <= 1, `${name} had more than one primary button`);
     assert.match(html, /data-glass-piece="/, `${name} must report glass pieces`);
   }

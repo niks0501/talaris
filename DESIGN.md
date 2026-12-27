@@ -265,7 +265,7 @@ components:
 
 # Talaris design
 
-This file is the only source of design truth for Talaris. When code and this file disagree, fix one of them in the same change. Token values above are normative; the prose says how to use them. `apps/desktop/src/tokens.css` holds the values and `apps/desktop/src/components.css` draws every component from them; `apps/desktop/components.html` shows each one in each state.
+This file is the only source of design truth for Talaris. When code and this file disagree, fix one of them in the same change. Token values above are normative; the prose says how to use them.
 
 The look is set once: light and dark follow Windows, the colours are the logo's, and glass is 25 on a scale from 0 (clearest) to 100 (tinted).
 
@@ -359,7 +359,7 @@ Three layers, never more: what is behind, glass, and plates set into the glass.
 | Light | a 1.4px bright rim (**rim-light** fading to **rim-low**) at the top left and bottom right, a hairline **edge**, one soft **shade** shadow |
 
 - Secondary text on glass sits on a **plate**. Straight on glass, use the text role only.
-- Never put glass on glass, and never put a transcript on glass.
+- Never put glass on glass.
 - Review fades its page under the toolbar and the player, and washes the top of the page in two quiet colours so the glass has something to bend.
 
 **How it is made.** Web content cannot see the desktop, and no Windows toolkit bends it.
@@ -465,7 +465,7 @@ Glass moves like something with weight: it settles, once. Motion explains where 
 - **Chapter 3 note sheet.** A thick glass side sheet headed "Note for Chapter 3", opened from the finish card and from the Theme table’s save menu. It holds the note on a plate, selectable, built only from what Talaris counted over every interview: "The interviews were turned into text on the researcher’s computer with Talaris, which uses the Whisper speech recognition model without an internet connection. The researcher replayed the recording of each of the 24 quotations used, from 4 interviews, and corrected the wording of 6. 2 words that could not be heard are marked [unclear]. The rest of the transcripts was not compared word by word with the recordings." The quotations are exactly those the theme table saves. The third sentence appears only when a quote holds an [unclear] word, and Talaris’s own My words replacements are never called the researcher’s corrections. When an AI app read text from any interview, one sentence names each app that did: "Claude and ChatGPT were also asked about text from 2 interviews, and the researcher heard every quotation used." One of anything is written out ("the one quotation used, from one interview, and corrected its wording"), and none reads "corrected the wording of none of them" or "did not change its wording"; one among several reads "of one of them". Under the note, a quiet line each for quotes it does not count ("2 quotes are not locked yet, so they are not counted.", "1 locked quote is not in the theme table, so it is not counted. A quote needs a label, one speaker and a participant code."), then "Talaris counts these from what you did. Change the words to fit your paper." The footer says how many interviews the quotations come from and ends with the single filled button Copy, which counts again before copying; if copying fails, a line says to select the note and copy it by hand. With no quotation in the theme table there is no note and no Copy: "Nothing to count yet. Label and lock a quote to write the note." The note never says verified or accurate, gives no percentage and names no participant.
 - **Save error notice.** When saving a Word file, CSV file, or proof pack fails because a file is open in Word, the disk is full, or the folder is gone, a toast notice names the file (never a full path or error code), says nothing in Talaris changed, and offers `Try again` or `Save a copy` when the file is open in another app.
 
-Every component defines rest, hover, pressed, focus, disabled and reduced states. Focus is a 2px outline in the selected colour, 2px away. Targets are at least 32px in the panel and 28px in Review. Escape closes the top layer, and arrow keys move within menus.
+Show new components on the component page, including reduced motion. Targets are at least 32px in the panel and 28px in Review. Escape closes the top layer, and arrow keys move within menus.
 
 ## Website
 

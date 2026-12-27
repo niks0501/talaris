@@ -1,3 +1,4 @@
+import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
 import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -202,8 +203,11 @@ test("All interviews page shows logo at top left, no sidebar, and removes Local 
   assert.doesNotMatch(html, /review-sidebar/);
 });
 
-test("Reading page uses quiet questions, larger answers, margin quotes, Save as Word split button and floating player", () => {
+test("Reading page uses quiet questions, larger answers, margin quotes, Save as Word split button and floating player", async (t) => {
+  const page = await desktopPage(t);
   const html = renderReviewHtml(sampleSnapshot(), baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail() }));
+  await page.setContent(html);
+  await assertGlassLayers(page, "Review");
   assert.match(html, /<h1 class="rev-display">INT-Market-02<\/h1>/);
   assert.match(html, /class="rev-turn is-ask"/);
   assert.match(html, /class="rev-text question rev-turn-words"/);
