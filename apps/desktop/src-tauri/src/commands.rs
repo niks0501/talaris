@@ -89,6 +89,8 @@ pub struct AppSnapshotDto {
     pub models_root: String,
     pub jobs_root_sync_warning: Option<String>,
     pub last_error: Option<String>,
+    /// Why the tray's Start was refused, until a panel has taken it.
+    pub start_refusal: Option<String>,
     pub protection: ProtectionDto,
     pub bundled_speech_ready: bool,
     pub bundled_both_ready: bool,
@@ -374,6 +376,9 @@ pub struct AppState {
     pub removed: Mutex<Option<RemovedQuote>>,
     pub desktop_glass: Mutex<Option<DesktopGlassController>>,
     pub last_error: Mutex<Option<String>>,
+    /// Apart from `last_error`, which also holds failures the panel puts no
+    /// notice up for.
+    pub start_refusal: Mutex<Option<String>>,
     pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
     pub listening_notice: Mutex<Option<String>>,
     pub timing: crate::first_timing::Timing,
@@ -530,6 +535,7 @@ impl AppState {
             removed: Mutex::new(None),
             desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup.error.or_else(|| migration.failure())),
+            start_refusal: Mutex::new(None),
             migration,
             instance: Mutex::new(startup.instance),
             bundled_check: Mutex::new(None),
@@ -632,6 +638,15 @@ impl AppState {
         self.emit_state(app);
     }
 
+    /// Held in state because the panel may not exist yet to be sent it.
+    pub fn hold_start_refusal(&self, message: &str) {
+        *self.start_refusal.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_string());
+    }
+
+    pub fn drop_start_refusal(&self) {
+        *self.start_refusal.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     pub fn clear_error(&self, app: &AppHandle) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
         crate::sync_tray(app);
@@ -723,6 +738,11 @@ impl AppState {
             models_root: m_root.display().to_string(),
             jobs_root_sync_warning,
             last_error,
+            start_refusal: self
+                .start_refusal
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             protection: protection::snapshot(&self.app_root, &self.migration),
             bundled_speech_ready,
             bundled_both_ready,
@@ -1087,6 +1107,7 @@ pub fn start_recording_inner(
         }
     };
     *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    state.drop_start_refusal();
     *state.recording.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveRecording {
         job_id,
         interview_id: manifest.name().to_string(),
@@ -1299,6 +1320,12 @@ pub fn start_recording(
     let snap = start_watched_recording(&app, &state, interview_id)?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
+}
+
+/// A refusal is shown once: a panel closed and opened again starts clean.
+#[tauri::command]
+pub fn start_refusal_taken(state: State<'_, AppState>) {
+    state.drop_start_refusal();
 }
 
 #[tauri::command]
@@ -3967,6 +3994,21 @@ mod tests {
         assert!(storage::delete_job(&jobs_root(root), "job-1").is_err());
         assert!(job.join(SEALED_AUDIO_FILE).is_file());
         assert_eq!(fs::read_dir(jobs_root(root)).unwrap().count(), 1);
+    }
+
+    /// Intent: a panel opened after the tray's refused Start still gets the
+    /// reason, and only the first one does.
+    #[test]
+    fn a_refused_tray_start_waits_for_one_panel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        state.hold_start_refusal("No microphone was found.");
+        assert_eq!(
+            state.snapshot().start_refusal.as_deref(),
+            Some("No microphone was found.")
+        );
+        state.drop_start_refusal();
+        assert_eq!(state.snapshot().start_refusal, None);
     }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.

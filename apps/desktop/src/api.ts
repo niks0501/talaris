@@ -55,6 +55,7 @@ export const api = {
 
   startRecording: (interviewId?: string) =>
     invoke<AppSnapshotDto>("start_recording", { interviewId: interviewId ?? null }),
+  startRefusalTaken: () => invoke<void>("start_refusal_taken"),
   stopRecording: () => invoke<AppSnapshotDto>("stop_recording"),
   markMoment: () => invoke<AppSnapshotDto>("mark_moment"),
 

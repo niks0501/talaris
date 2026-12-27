@@ -1107,6 +1107,23 @@ function showsRecoveryReminder(snapshot: AppSnapshotDto, ui: PanelUiState): bool
   return needsRecoveryReminder(snapshot.protection, snapshot.jobs.length, snapshot.settings.recovery_reminder_dismissed);
 }
 
+/**
+ * What a new snapshot does to the notices. True when it brought a refused tray
+ * Start, which the caller then takes from the app.
+ */
+export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecording: boolean): boolean {
+  // A recording that started answers whatever kept the last one from starting.
+  if (next.recording.active && !wasRecording) {
+    ui.problemMessage = null;
+    ui.stoppedPart = null;
+  }
+  if (!next.start_refusal) return false;
+  ui.problemMessage = next.start_refusal;
+  ui.stoppedPart = null;
+  ui.savedDismissed = true;
+  return true;
+}
+
 function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;

@@ -9,6 +9,7 @@ import {
   formatMeasuredDuration,
   listeningSummaryText,
   nextPartName,
+  noticesAfter,
   parseStoppedPart,
   problemHeading,
   renderPanelHtml,
@@ -776,4 +777,24 @@ test("a microphone that cannot start is headed by what happened, on Record and o
   assert.match(firstOpen, /Another app is using it\. Close that app, then try again\.<\/p>/);
   assert.match(firstOpen, /data-action="first-run-mic">Test again/);
   assert.doesNotMatch(firstOpen, /No sound yet/);
+});
+
+test("a refused tray start raises the reason, and a later start takes it down", () => {
+  const ui = makeUi({ stoppedPart: parseStoppedPart("Saving stopped at 0:05. The rest becomes INT-1 part 2.") });
+  const reason = "No microphone was found. Plug one in, then try again.";
+  const refused = makeSnapshot({ start_refusal: reason });
+
+  assert.equal(noticesAfter(ui, refused, false), true);
+  const html = renderPanelHtml(refused, ui);
+  assert.match(html, /role="alert"/);
+  assert.match(html, /No microphone was found/);
+  assert.doesNotMatch(html, /Record part 2/);
+
+  // Taken: the next snapshot carries no refusal and the notice stays up.
+  assert.equal(noticesAfter(ui, makeSnapshot(), false), false);
+  assert.equal(ui.problemMessage, reason);
+
+  const recording = makeSnapshot({ recording: { ...makeSnapshot().recording, active: true } });
+  noticesAfter(ui, recording, false);
+  assert.equal(ui.problemMessage, null);
 });
