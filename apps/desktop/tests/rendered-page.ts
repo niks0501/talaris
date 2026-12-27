@@ -20,11 +20,72 @@ const css = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta
 const stylesheet = `${css("tokens.css")}${css("components.css").replace(/@import[^;]+;/, "")}`;
 
 // An app view drawn with the app's own styles, at the clearest glass and at rest.
-export async function assertViewContrast(page: Page, html: string, bodyClass: "panel-body" | "review-body", view: string) {
+export async function renderView(page: Page, html: string, bodyClass: "panel-body" | "review-body") {
   const root = bodyClass === "panel-body" ? "panel-shell" : "rev-shell";
   await page.setContent(`<!doctype html><style>${stylesheet}
     *, ::before, ::after { transition: none !important; animation: none !important }</style>
     <body class="${bodyClass} clearest"><div class="${root}">${html}</div></body>`);
+}
+
+export async function assertBarFits(page: Page, selector: string, expected: Record<string, RegExp | null>) {
+  const bar = page.locator(selector);
+  const controls = bar.getByRole("button", { name: /\S/ }).or(bar.getByRole("timer"));
+  const readings = await controls.evaluateAll((nodes, selector) => {
+    const bounds = document.querySelector(selector)!.getBoundingClientRect();
+    const visible = (el: Element) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    // A wrapped line can extend beyond its line box without clipping. Only overflow boundaries cut it.
+    function fits(r: DOMRect, parent: Element | null) {
+      if (!r.width || !r.height || r.left < Math.max(0, bounds.left) || r.right > Math.min(innerWidth, bounds.right) ||
+          r.top < Math.max(0, bounds.top) || r.bottom > Math.min(innerHeight, bounds.bottom)) return false;
+      for (let el = parent; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        const box = el.getBoundingClientRect();
+        if (style.overflowX !== "visible" && (r.left < box.left || r.right > box.right)) return false;
+        if (style.overflowY !== "visible" && (r.top < box.top || r.bottom > box.bottom)) return false;
+      }
+      return true;
+    }
+    return nodes.map(node => {
+      const action = node.matches('[role="timer"]') ? "timer" : node.getAttribute("data-action");
+      const words: string[] = [];
+      const parts: { rect: DOMRect; parent: Element | null }[] = [];
+      // The clock can paint past its flex column. Measure each line of actual text, not the column.
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const text = walker.currentNode;
+        if (!text.textContent!.trim() || !visible(text.parentElement!)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        words.push(text.textContent!.trim());
+        for (const rect of range.getClientRects()) parts.push({ rect, parent: text.parentElement });
+      }
+      for (const icon of node.querySelectorAll("svg, i")) {
+        if (visible(icon)) parts.push({ rect: icon.getBoundingClientRect(), parent: icon.parentElement });
+      }
+      const shown = visible(node) && parts.length > 0;
+      if (action !== "timer") parts.push({ rect: node.getBoundingClientRect(), parent: node.parentElement });
+      const rects = parts.map(({ rect: { left, right, top, bottom } }) => ({ left, right, top, bottom }));
+      return { action, text: words.join(" "), rects, fits: shown && parts.every(p => fits(p.rect, p.parent)) };
+    });
+  }, selector);
+  const view = `${selector} at ${page.viewportSize()!.width}px`;
+  for (const [action, label] of Object.entries(expected)) {
+    const control = readings.find(item => item.action === action);
+    assert.ok(control, `${view}: missing or unnamed ${action}`);
+    if (label) assert.match(control.text, label, `${view}: ${action} must keep its words`);
+  }
+  for (const [i, control] of readings.entries()) {
+    assert.ok(control.fits, `${view}: clipped or hidden ${JSON.stringify(control)}`);
+    for (const other of readings.slice(0, i)) {
+      const overlap = control.rects.some(a => other.rects.some(b =>
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+      assert.ok(!overlap, `${view}: ${control.action} overlaps ${other.action}`);
+    }
+  }
+}
+
+export async function assertViewContrast(page: Page, html: string, bodyClass: "panel-body" | "review-body", view: string) {
+  await renderView(page, html, bodyClass);
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     assert.deepEqual(await lowContrast(page, theme), [], `${view}, ${theme}: icons need 3:1 and words 4.5:1 on their backing`);

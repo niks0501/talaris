@@ -1,4 +1,4 @@
-import { assertGlassLayers, assertViewContrast, assertWarningBanners, desktopPage } from "./rendered-page.ts";
+import { assertBarFits, assertGlassLayers, assertViewContrast, assertWarningBanners, desktopPage, renderView } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
@@ -223,6 +223,36 @@ test("Reading page uses quiet questions, larger answers, margin quotes, Save as 
   assert.match(html, /data-action="jump-pin"/);
   assert.equal(speakerRoleIndex(sampleDetail().turns[0], ["Interviewer", "Participant 1"]), 0);
   assert.equal(speakerRoleIndex(sampleDetail().turns[1], ["Interviewer", "Participant 1"]), 1);
+});
+
+// db3acc0: a pending count and the full set of actions pushed Save off screen at both widths.
+test("Review reading bar fits every action with pending checks and the longest Save label", async (t) => {
+  const page = await desktopPage(t);
+  const detail = sampleDetail({
+    last_export_format: "vtt",
+    has_locked_labelled_quote: true,
+    marks: [{ offset_ms: 5_000, created_unix_ms: 1_700_000_005_000 }],
+    applied_word_matches: [{
+      id: "wm-1", entry: "water", original_text: "Walter", first: 18, last: 18,
+      start_ms: 9_300, end_ms: 9_800, undone: false,
+    }],
+    queue: [
+      { turn_index: 2, first: 31, last: 38, start_ms: 34_000, end_ms: 38_500, kind: "quote" },
+      { turn_index: 0, first: 0, last: 16, start_ms: 0, end_ms: 8_500, kind: "marked" },
+    ],
+  });
+  const ui = baseUi({ view: "detail", selectedJobId: detail.job_id, detail });
+  await renderView(page, renderReviewHtml(sampleSnapshot(), ui), "review-body");
+  for (const viewport of [{ width: 760, height: 520 }, { width: 1100, height: 740 }]) {
+    await t.test(`${viewport.width}px`, async () => {
+      await page.setViewportSize(viewport);
+      await assertBarFits(page, ".rev-bar", {
+        "go-list": null, "next-passage": /^2 to check\b/, "open-study": null, "open-theme-table": null,
+        "toggle-match-aside": null, "toggle-ai": null, "toggle-help": null, "menu-more": null,
+        "export-primary": /^Save as Web subtitles$/, "menu-fmt": null,
+      });
+    });
+  }
 });
 
 test("Review's copy failure warns with a triangle and words, and its icons keep 3:1", async (t) => {
