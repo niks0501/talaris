@@ -199,8 +199,8 @@ const ANSWER_RULE: &str = "Give up to 5 findings as a numbered list, with nothin
 /// The text never says which passages the student quoted, so without this an AI
 /// spends a finding on saying it was not given their quotes, or that it cannot
 /// check their wording against the source.
-const TEST_RULE: &str = "Take the passages below as my quotes and judge what they can support. I check their \
-     wording against the recording myself.";
+const TEST_RULE: &str = "Take the passages below as my quotes. I check their wording against the \
+     recording myself.";
 
 /// Antigravity is a coding agent: unasked, it starts by listing its working
 /// folder, which ends the run. It has no setting that takes its tools away.
@@ -1095,7 +1095,7 @@ mod tests {
         .unwrap();
         assert!(locked.text.ends_with(
             "word for word.\n\
-             Take the passages below as my quotes and judge what they can support. I check their wording against the recording myself.\n\
+             Take the passages below as my quotes. I check their wording against the recording myself.\n\
              Labels you used: Quiet\n\
              \n\
              P02 0:04  It is quiet, and nobody asks me to help with the dishes."
