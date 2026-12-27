@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "vite";
-import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
+import { assertGlassLayers, assertWarningBanners, desktopPage, lowContrastIcons } from "./rendered-page.ts";
 
 // DESIGN.md: a group can contain several variants, each needing its own state row.
 const groups = {
@@ -102,5 +102,12 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
   for (const duration of await durations()) assert.ok(parseFloat(duration) > 0, duration);
   await page.check("#reduced");
   for (const duration of await durations()) assert.ok(duration.split(",").every(time => parseFloat(time) === 0), `Reduce motion: ${duration}`);
+
+  await assertWarningBanners(page, "Components");
+  await page.selectOption("#wall", "worst");
+  await page.check("#clearest");
+  for (const theme of ["light", "dark"] as const) {
+    assert.deepEqual(await lowContrastIcons(page, theme, `.column[data-theme="${theme}"]`), [], `${theme}: icons need 3:1 on their backing`);
+  }
   assert.deepEqual(errors, []);
 });

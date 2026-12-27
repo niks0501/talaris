@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 
@@ -15,4 +16,104 @@ export async function assertGlassLayers(page: Page, view: string) {
   const violations = await page.locator(`.glass .glass:not(${ring}), .glass ${transcript}, .glass${transcript}`)
     .evaluateAll(nodes => nodes.map(node => node.outerHTML.slice(0, 120)));
   assert.deepEqual(violations, [], `${view}: keep glass pieces separate and transcripts on the solid page`);
+}
+
+const css = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+const stylesheet = `${css("tokens.css")}${css("components.css").replace(/@import[^;]+;/, "")}`;
+
+// An app view drawn with the app's own styles, at the clearest glass and at rest.
+export async function assertViewIcons(page: Page, html: string, bodyClass: "panel-body" | "review-body", view: string) {
+  const root = bodyClass === "panel-body" ? "panel-shell" : "rev-shell";
+  await page.setContent(`<!doctype html><style>${stylesheet}
+    *, ::before, ::after { transition: none !important; animation: none !important }</style>
+    <body class="${bodyClass} clearest"><div class="${root}">${html}</div></body>`);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    assert.deepEqual(await lowContrastIcons(page, theme), [], `${view}, ${theme}: icons need 3:1 on their backing`);
+  }
+}
+
+export type LowIcon = { icon: string; on: string; ratio: number; html: string };
+
+// DESIGN.md, Colors: icons need 3:1 on the clearest glass over the worst background. Whatever
+// lies behind a glass piece is therefore assumed to be black in light and white in dark.
+export function lowContrastIcons(page: Page, theme: "light" | "dark", scope = "body"): Promise<LowIcon[]> {
+  return page.evaluate(([theme, scope]) => {
+    type Rgba = [number, number, number, number];
+    const rgba = (value: string): Rgba => {
+      const parts = value.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number) ?? [0, 0, 0, 0];
+      const scale = value.startsWith("color(srgb") ? 255 : 1;
+      return [parts[0] * scale, parts[1] * scale, parts[2] * scale, parts[3] ?? 1];
+    };
+    const over = (top: Rgba, under: Rgba): Rgba => [
+      ...([0, 1, 2].map(i => top[i] * top[3] + under[i] * (1 - top[3])) as [number, number, number]), 1,
+    ];
+    const luminance = (colour: Rgba) => {
+      const [r, g, b] = colour.slice(0, 3).map(v => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const worst: Rgba = theme === "light" ? [0, 0, 0, 1] : [255, 255, 255, 1];
+    const backing = (element: Element) => {
+      const chain: Element[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) chain.unshift(node);
+      let ground = worst;
+      for (const node of chain) {
+        if (node.matches(".glass")) ground = worst;
+        ground = over(rgba(getComputedStyle(node).backgroundColor), ground);
+      }
+      return ground;
+    };
+    const describe = (element: Element) =>
+      [element.tagName.toLowerCase(), ...element.classList].join(".");
+    const low: LowIcon[] = [];
+    const check = (element: Element, mark: string, colour: string, ground: Rgba) => {
+      const ink = rgba(colour);
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        ink[3] *= Number(getComputedStyle(node).opacity);
+      }
+      const [dim, bright] = [luminance(over(ink, ground)), luminance(ground)].sort((a, b) => a - b);
+      const ratio = (bright + 0.05) / (dim + 0.05);
+      if (ratio >= 3) return;
+      const parent = element.parentElement!;
+      low.push({
+        icon: `${mark} ${colour}`,
+        on: `${describe(parent)} in ${describe(parent.closest(".glass, .plate, .page, .banner") ?? document.body)}`,
+        ratio: Math.round(ratio * 100) / 100,
+        html: parent.outerHTML.replace(/<svg.*?<\/svg>/g, "<svg/>").slice(0, 100),
+      });
+    };
+    for (const element of document.querySelector(scope)!.querySelectorAll("*")) {
+      // A disabled control is exempt from the ratio, and a logo is not an icon.
+      if (element.closest(":disabled") || !element.getClientRects().length) continue;
+      if (getComputedStyle(element).visibility === "hidden") continue;
+      if (element.matches("svg.icon")) {
+        const style = getComputedStyle(element);
+        check(element, "svg", style.stroke, backing(element));
+      }
+      const before = getComputedStyle(element, "::before");
+      if (before.content !== "none" && (before.maskImage.startsWith("url(") || element.matches(".badge"))) {
+        check(element, "::before", before.backgroundColor, backing(element));
+      }
+    }
+    return low;
+  }, [theme, scope] as const);
+}
+
+// DESIGN.md, Colors: warn always comes with a triangle and words. A banner draws its
+// triangle from the stylesheet, so only the rendered pseudo-element shows that it is there.
+export async function assertWarningBanners(page: Page, view: string) {
+  const banners = await page.locator(".banner-warn").evaluateAll(nodes => nodes.map(node => {
+    const mark = getComputedStyle(node, "::before");
+    return {
+      triangle: mark.content !== "none" && parseFloat(mark.width) > 0 && parseFloat(mark.height) > 0 &&
+        mark.maskImage === getComputedStyle(document.documentElement).getPropertyValue("--mask-alert").trim(),
+      words: node.textContent!.trim().length > 0,
+      mask: mark.maskImage.slice(0, 60),
+    };
+  }));
+  assert.ok(banners.length > 0, `${view}: no warning banner to check`);
+  for (const banner of banners) assert.ok(banner.triangle && banner.words, `${view}: pair warn with a triangle and words, got ${JSON.stringify(banner)}`);
 }

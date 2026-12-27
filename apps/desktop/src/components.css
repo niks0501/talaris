@@ -249,6 +249,11 @@ textarea {
   height: 40px;
   padding: 0;
   border-radius: var(--radius-full);
+}
+
+/* A round that is its own piece of glass keeps the glass tint: a control's wash alone lets
+   whatever is behind the panel swallow the icon. */
+.round:where(:not(.glass)) {
   background: var(--control, var(--fill));
 }
 
@@ -1081,9 +1086,13 @@ kbd {
   font: var(--type-heading);
 }
 
+/* The orange needs a plate under it; the drawing stays 40px inside the disc. */
 .drop-target > .icon {
-  width: 40px;
-  height: 40px;
+  width: 56px;
+  height: 56px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-full);
+  background: var(--plate);
   color: var(--selected);
 }
 
@@ -1326,7 +1335,6 @@ mark {
   min-height: 100vh;
   max-height: 100vh;
   padding: var(--space-md);
-  --card: var(--fill);
 }
 
 .panel-shell.is-recording {
@@ -2014,7 +2022,7 @@ mark {
   padding: 12px 14px;
   text-align: center;
   font: var(--type-detail);
-  background: var(--card);
+  background: var(--card, var(--plate));
   text-wrap: balance;
 }
 
@@ -2852,7 +2860,7 @@ mark {
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--fill);
+  background: var(--card, var(--plate));
 }
 
 .welcome-big-mic .icon {
@@ -3034,8 +3042,11 @@ mark {
   align-items: center;
   font: var(--type-detail);
   color: var(--text-secondary);
-  padding: 0 var(--space-sm) var(--space-gap);
-  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  margin: 0 0 var(--space-gap);
+  background: var(--card, var(--plate));
+  border-radius: var(--radius-plate);
+  box-shadow: var(--shadow-hairline);
 }
 
 .voice-notes-ordered .icon {
@@ -3696,6 +3707,10 @@ button.rev-word:focus-visible {
 
 .my-words-hint {
   margin: var(--space-sm) 0 0;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--card, var(--plate));
+  border-radius: var(--radius-plate);
+  box-shadow: var(--shadow-hairline);
   font: var(--type-detail);
   color: var(--text-secondary);
 }
