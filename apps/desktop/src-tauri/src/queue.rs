@@ -65,7 +65,7 @@ pub fn describe_transcription_error(raw: &str) -> String {
         || lower.contains("ggml")
         || lower.contains("corrupt")
     {
-        "The speech model is missing or damaged. The recording is safe. Add it in Settings, then go on."
+        "The speech model is missing or damaged. The recording is safe. Add it under Speech files in Settings, then go on."
             .into()
     } else if lower.contains("out of memory")
         || lower.contains("cannot allocate")

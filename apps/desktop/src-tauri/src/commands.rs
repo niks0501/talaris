@@ -97,6 +97,8 @@ pub struct AppSnapshotDto {
     pub engine_ready: bool,
     pub listening_notice: Option<String>,
     pub damaged_model_files: Vec<String>,
+    pub fast_file_added: bool,
+    pub accurate_file_added: bool,
     pub timing_in_progress: bool,
     pub timing_failed: bool,
 }
@@ -749,6 +751,8 @@ impl AppState {
             engine_ready,
             listening_notice,
             damaged_model_files,
+            fast_file_added: has_small && !small_damaged,
+            accurate_file_added: has_accurate && !accurate_damaged,
             timing_in_progress,
             timing_failed,
         }
@@ -793,7 +797,7 @@ impl AppState {
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
                     .ok_or_else(|| {
                         format!(
-                            "Model {} is not installed. Add it in Settings under Speech model.",
+                            "Model {} is not installed. Add it in Settings under Speech files.",
                             spec.name
                         )
                     })?;
@@ -3486,12 +3490,13 @@ pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
 
 #[tauri::command]
 pub async fn import_local_model(
+    app: AppHandle,
     state: State<'_, AppState>,
     src_path: String,
 ) -> Result<ModelInfoDto, String> {
     let m_root = models_root(&state.app_root);
     storage::preflight_no_network(&m_root)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<ModelInfoDto, String> {
+    let added = tauri::async_runtime::spawn_blocking(move || -> Result<ModelInfoDto, String> {
         let spec =
             models::import_model(Path::new(&src_path), &m_root).map_err(|e| e.to_string())?;
         let path = models::installed_path(&m_root, spec);
@@ -3505,7 +3510,34 @@ pub async fn import_local_model(
         })
     })
     .await
-    .map_err(|e| format!("model import failed: {e}"))?
+    .map_err(|e| format!("model import failed: {e}"))??;
+    speech_file_added(&app, &state, &added.file);
+    Ok(added)
+}
+
+/// What was decided while the file was missing or damaged is decided again, so
+/// nothing waits for a restart.
+fn speech_file_added(app: &AppHandle, state: &AppState, file: &str) {
+    if let Some(check) = state
+        .bundled_check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        check.passed(file);
+    }
+    *state
+        .listening_notice
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    state.emit_state(app);
+    if let Ok(root) = ensure_safe_jobs_root(&state.app_root) {
+        for job_id in crate::second_listen::waiting_for_files(&root) {
+            state.second_listen.wake(app, &job_id);
+        }
+    }
+    let app = app.clone();
+    std::thread::spawn(move || crate::first_timing::run(&app));
 }
 
 #[tauri::command]
@@ -3794,10 +3826,12 @@ pub fn open_windows_sound_settings() -> Result<(), String> {
 }
 
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum WebPage {
     Privacy,
     Support,
+    FastSpeechFile,
+    AccurateSpeechFile,
 }
 
 /// The page picks from fixed addresses, so nothing on screen or in an interview
@@ -3806,6 +3840,14 @@ fn web_page_url(page: WebPage) -> &'static str {
     match page {
         WebPage::Privacy => "https://talaris-app.vercel.app/privacy/",
         WebPage::Support => "https://talaris-app.vercel.app/support/",
+        // The revision pinned in scripts/release-inputs.json, whose bytes are
+        // the ones an import accepts.
+        WebPage::FastSpeechFile => {
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin"
+        }
+        WebPage::AccurateSpeechFile => {
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+        }
     }
 }
 
@@ -3949,6 +3991,25 @@ mod tests {
             .expect("site settings name the site address");
         assert_eq!(web_page_url(WebPage::Privacy), format!("{site}/privacy/"));
         assert_eq!(web_page_url(WebPage::Support), format!("{site}/support/"));
+    }
+
+    /// Intent: Download opens the very file the release inputs pin, whose bytes
+    /// are what an import accepts.
+    #[test]
+    fn speech_file_downloads_are_the_pinned_files() {
+        let inputs: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../scripts/release-inputs.json"))
+                .expect("release inputs are JSON");
+        for (page, spec) in [
+            (WebPage::FastSpeechFile, &models::SMALL),
+            (WebPage::AccurateSpeechFile, &models::LARGE_V3_TURBO_Q5_0),
+        ] {
+            let pinned = inputs["models"]
+                .as_array()
+                .and_then(|all| all.iter().find(|m| m["file"] == spec.file))
+                .expect("the release inputs pin both speech files");
+            assert_eq!(web_page_url(page), pinned["url"].as_str().unwrap());
+        }
     }
 
     /// Intent, from the approved encryption plan: starting Talaris seals what an

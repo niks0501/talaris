@@ -170,10 +170,23 @@ export function packageVersion(repoRoot) {
   return `${version}.0`;
 }
 
-/** The same release one build later, to try an upgrade with. */
+/**
+ * A preview of the release in the source, numbered by hand. The fourth part is
+ * what tells it apart, so it is never zero.
+ */
+export function previewVersion(release, requested) {
+  const base = release.split(".").slice(0, 3).join(".");
+  const number = requested.startsWith(`${base}.`) ? requested.slice(base.length + 1) : "";
+  if (!/^[1-9]\d{0,4}$/.test(number) || Number(number) > 65535) {
+    throw new Error(`Preview version ${requested} must be ${base}.N, with N from 1 to 65535.`);
+  }
+  return requested;
+}
+
+/** The same kind of package one build later, to try an upgrade with. */
 export function upgradeVersion(version) {
   const parts = version.split(".").map(Number);
-  parts[2] += 1;
+  parts[parts[3] ? 3 : 2] += 1;
   return parts.join(".");
 }
 
@@ -186,6 +199,10 @@ export function releaseNotes(markdown, version) {
   return notes;
 }
 
+// The number after the name is the one Windows asks of an unsigned test package.
+export const TEST_PUBLISHER = "CN=Talaris Local Test, OID.2.25.311729368913984317654407730594956997722=1";
+const TEST_IDENTITY = "Talaris.LocalTest";
+
 export function fillManifest(template, values) {
   if (!/^[A-Za-z0-9.-]{3,50}$/.test(values.identityName)) {
     throw new Error(`Identity name ${values.identityName} is not 3 to 50 letters, digits, dots or dashes.`);
@@ -193,12 +210,17 @@ export function fillManifest(template, values) {
   if (!values.publisher.startsWith("CN=")) throw new Error(`Publisher ${values.publisher} must start with CN=.`);
   // The number Windows asks of an unsigned test package. Only under this name
   // does the app keep to a folder of its own.
-  if (values.publisher.includes("OID.2.25.311729368913984317654407730594956997722=") && values.identityName !== "Talaris.LocalTest") {
-    throw new Error(`The unsigned test publisher goes only with the identity name Talaris.LocalTest, not ${values.identityName}.`);
+  if (values.publisher.includes("OID.2.25.311729368913984317654407730594956997722=") && values.identityName !== TEST_IDENTITY) {
+    throw new Error(`The unsigned test publisher goes only with the identity name ${TEST_IDENTITY}, not ${values.identityName}.`);
   }
+  const preview = !values.version.endsWith(".0");
+  if (preview && (values.identityName !== TEST_IDENTITY || values.publisher !== TEST_PUBLISHER)) {
+    throw new Error(`A preview version goes only with the unsigned test identity and publisher, not ${values.identityName}.`);
+  }
+  const all = { ...values, displayName: preview ? "Talaris Preview" : "Talaris" };
   const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-    if (!(key in values)) throw new Error(`The manifest asks for ${key}, which was not given.`);
-    return escape(values[key]);
+    if (!(key in all)) throw new Error(`The manifest asks for ${key}, which was not given.`);
+    return escape(all[key]);
   });
 }

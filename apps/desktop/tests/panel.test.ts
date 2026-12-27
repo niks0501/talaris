@@ -7,6 +7,7 @@ import { clampCornerRadius, placeMenu } from "../src/panel-geometry.ts";
 import {
   type PanelUiState,
   classifyMicTest,
+  describeSpeechFileError,
   describeTranscriptionError,
   formatMeasuredDuration,
   listeningSummaryText,
@@ -77,6 +78,8 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
     models_root: "C:\\Users\\test\\Talaris\\models",
     jobs_root_sync_warning: null,
     last_error: null,
+    fast_file_added: true,
+    accurate_file_added: true,
     ...overrides,
   };
 }
@@ -236,9 +239,11 @@ test("a missing microphone is said once as the heading, then what to do", () => 
   assert.equal(countPrimaryButtons(html), 1);
 });
 
-test("first run shows logo, two setup steps, and visible reason why Test is disabled", () => {
+// Intent: the microphone is checked before any speech file exists, and the
+// installers that carry no speech file say what is added next.
+test("first open with no speech file still tests the microphone", () => {
   const html = renderPanelHtml(
-    makeSnapshot({ jobs: [] }),
+    makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false }),
     makeUi({
       models: [
         {
@@ -256,14 +261,96 @@ test("first run shows logo, two setup steps, and visible reason why Test is disa
   assert.match(html, /Welcome to Talaris/);
   assert.match(html, /welcome-logo-light/);
   assert.match(html, /welcome-logo-dark/);
-  assert.match(html, /After speech to text is ready/);
+  assert.match(html, /Add it after the microphone check/);
+  assert.match(html, /data-action="first-run-mic">Test<\/button>/);
+  assert.doesNotMatch(html, /Choose file/);
   assert.equal(countPrimaryButtons(html), 1);
+});
+
+// Intent: setup after the microphone, and the same page in Settings, shows each
+// missing file's cost and capability, opens the browser only on request, and
+// lets the person add a file or leave it for later.
+test("Speech files offers each missing file, Add file and Later, on first open and in Settings", () => {
+  const none = makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false });
+  none.settings.mic_setup_done = true;
+  const first = renderPanelHtml(none, makeUi());
+  assert.match(first, /<h1>Speech files<\/h1>/);
+  assert.match(first, /Recording works without one/);
+  assert.match(first, /488 MB · Not added/);
+  assert.match(first, /574 MB · Not added/);
+  assert.match(first, /data-action="open-web-page" data-page="fast-speech-file"/);
+  assert.match(first, /data-action="open-web-page" data-page="accurate-speech-file"/);
+  assert.match(first, /data-action="import-model">Add file</);
+  assert.match(first, /data-action="skip-speech-files">Later</);
+  assert.equal(countPrimaryButtons(first), 1);
+
+  const settings = renderPanelHtml(none, makeUi({ tab: "set", sub: ["speech-files"] }));
+  assert.match(settings, /data-action="import-model">Add file</);
+  assert.doesNotMatch(settings, /skip-speech-files/);
+  assert.match(renderPanelHtml(none, makeUi({ tab: "set" })), /data-action="go-speech-files"[^]*Not added/);
+
+  const fastOnly = renderPanelHtml(
+    makeSnapshot({
+      accurate_file_added: false,
+      damaged_model_files: ["ggml-large-v3-turbo-q5_0.bin"],
+    }),
+    makeUi({ tab: "set", sub: ["speech-files"] }),
+  );
+  assert.match(fastOnly, /488 MB · Added/);
+  assert.match(fastOnly, /574 MB · Damaged, add it again/);
+  assert.doesNotMatch(fastOnly, /data-page="fast-speech-file"/);
+
+  const both = renderPanelHtml(makeSnapshot(), makeUi({ tab: "set", sub: ["speech-files"] }));
+  assert.match(both, /data-action="close-speech-files">Done</);
+  assert.doesNotMatch(both, /open-web-page/);
+
+  // Later is final: the page does not come back as a setup step.
+  none.settings.speech_files_setup_done = true;
+  assert.doesNotMatch(renderPanelHtml(none, makeUi()), /<h1>Speech files<\/h1>/);
+});
+
+// Intent: a way whose speech file is missing is said so, not offered as ready.
+test("Listening sends a way with no speech file to Speech files and never suggests it", () => {
+  const snap = makeSnapshot({ accurate_file_added: false });
+  snap.settings.measured_fast_seconds_per_hour = 600;
+  snap.settings.measured_accurate_seconds_per_hour = 1800;
+  const html = renderPanelHtml(snap, makeUi({ tab: "set", sub: ["listening"] }));
+  assert.match(html, /data-action="go-speech-files">\s*<b>More accurate<\/b>\s*<span class="listen-way-min">Not added/);
+  assert.doesNotMatch(html, /data-choice="accurate"/);
+  assert.doesNotMatch(html, /Suggested for this PC/);
+});
+
+// Intent: recording before setup stays possible and says what is missing.
+test("Record with no speech file records and links to Speech files", () => {
+  const none = makeSnapshot({ fast_file_added: false, accurate_file_added: false });
+  const html = renderPanelHtml(none, makeUi({ modelsLoaded: true, models: [] }));
+  assert.match(html, /data-action="start-record"/);
+  assert.match(html, /Recordings are kept/);
+  assert.match(html, /data-action="go-speech-files"/);
+  assert.doesNotMatch(renderPanelHtml(makeSnapshot(), makeUi({ modelsLoaded: true })), /Recordings are kept/);
+});
+
+// Intent: a refused file says what happened and what to do, in plain words.
+test("a refused speech file is explained without the path or system code", () => {
+  const cut = describeSpeechFileError(
+    "C:\\Users\\mara\\Downloads\\ggml-small.bin is not a multilingual Whisper Tiny, Base, Small, Large v3 Turbo or Medium model, or it is incomplete",
+  );
+  assert.match(cut, /did not finish downloading\. Nothing changed/);
+  const full = describeSpeechFileError("C:\\x\\ggml-small.bin: There is not enough space on the disk. (os error 112)");
+  assert.match(full, /not enough free space/);
+  for (const words of [cut, full, describeSpeechFileError("C:\\x: Access is denied. (os error 5)")]) {
+    assert.doesNotMatch(words, /C:|os error/);
+  }
 });
 
 test("all panel pages keep at most one filled button and report glass pieces", async (t) => {
   const page = await desktopPage(t);
+  const noFiles = makeSnapshot({ fast_file_added: false, accurate_file_added: false });
   const cases: [string, AppSnapshotDto, PanelUiState][] = [
     ["ready", makeSnapshot(), makeUi({ tab: "rec" })],
+    ["speech files", noFiles, makeUi({ tab: "set", sub: ["speech-files"], speechFileError: "Talaris could not add that file." })],
+    ["record with no speech file", noFiles, makeUi({ modelsLoaded: true, models: [] })],
+    ["listening with a file missing", noFiles, makeUi({ tab: "set", sub: ["listening"] })],
     [
       "saved",
       makeSnapshot({
@@ -582,7 +669,7 @@ test("storage displays real jobs_bytes and waiting hides minutes left before fir
 test("first open stays until microphone is tested or skipped, with bundled speech ready", () => {
   const readySnap = makeSnapshot({ jobs: [], bundled_speech_ready: true });
   const welcomeHtml = renderPanelHtml(readySnap, makeUi());
-  assert.match(welcomeHtml, /Came with Talaris, ready to use/);
+  assert.match(welcomeHtml, /Ready to use/);
   assert.doesNotMatch(welcomeHtml, /Choose file/);
   assert.match(welcomeHtml, /Press Test and say a few words/);
   assert.match(welcomeHtml, /Try a practice interview/);

@@ -137,19 +137,32 @@ pub fn verify_bundled_models(models_dir: &Path, bundled_dir: Option<&Path>) -> B
             }
         }
     }
-    if !check.damaged_files.is_empty() {
-        let joined = check.damaged_files.join(", ");
-        check.notice = Some(if check.small_ok {
-            format!(
-                "A speech file did not pass verification ({joined}). Fast is still ready to use."
-            )
-        } else {
-            format!(
-                "A speech file did not pass verification ({joined}). Reinstall Talaris or add the file in Settings."
-            )
-        });
-    }
+    check.notice = damaged_notice(&check);
     check
+}
+
+fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
+    if check.damaged_files.is_empty() {
+        return None;
+    }
+    let joined = check.damaged_files.join(", ");
+    Some(if check.small_ok {
+        format!("A speech file did not pass verification ({joined}). Fast is still ready to use.")
+    } else {
+        format!(
+            "A speech file did not pass verification ({joined}). Add the file again under Speech files in Settings."
+        )
+    })
+}
+
+impl BundledModelCheck {
+    /// An import replaced `file` with a copy whose checksum was just matched.
+    pub fn passed(&mut self, file: &str) {
+        self.damaged_files.retain(|f| f != file);
+        self.small_ok |= file == talaris_core::models::SMALL.file;
+        self.accurate_ok |= file == talaris_core::models::LARGE_V3_TURBO_Q5_0.file;
+        self.notice = damaged_notice(self);
+    }
 }
 
 /// Reads available physical memory on Windows via `GlobalMemoryStatusEx`.
@@ -691,6 +704,25 @@ mod tests {
         assert!(has_memory_for_accurate(Some(min + 1), min));
         assert!(!has_memory_for_accurate(Some(min - 1), min));
         assert!(has_memory_for_accurate(None, min));
+    }
+
+    /// Intent: adding a good copy of a damaged speech file clears the warning
+    /// without a restart, and leaves another damaged file named.
+    #[test]
+    fn a_replaced_speech_file_is_no_longer_reported_damaged() {
+        let fast = talaris_core::models::SMALL.file;
+        let accurate = talaris_core::models::LARGE_V3_TURBO_Q5_0.file;
+        let mut check = BundledModelCheck {
+            damaged_files: vec![fast.to_string(), accurate.to_string()],
+            ..BundledModelCheck::default()
+        };
+        check.passed(fast);
+        assert_eq!(check.damaged_files, vec![accurate.to_string()]);
+        assert!(check.small_ok && !check.accurate_ok);
+        let notice = check.notice.clone().expect("one file is still damaged");
+        assert!(notice.contains(accurate) && !notice.contains(fast));
+        check.passed(accurate);
+        assert!(check.damaged_files.is_empty() && check.notice.is_none());
     }
 
     /// Intent: TALA-28 part 2 names a damaged model file without blocking Fast.

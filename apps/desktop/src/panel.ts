@@ -14,6 +14,8 @@ import {
   type PanelUiState,
   renderPanelHtml,
   currentPanelView,
+  describeSpeechFileError,
+  needsSpeechFilesStep,
   parseStoppedPart,
   noticesAfter,
 } from "./panel-view";
@@ -32,6 +34,7 @@ import {
   sortVoiceNotes,
 } from "./voice-notes";
 import type {
+  WebPage,
   AppSnapshotDto,
   ExportFormat,
   QueueMode,
@@ -825,10 +828,13 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "go-models" || action === "go-storage" || action === "go-help" || action === "go-listening" || action === "go-my-words") {
+  if (action === "go-models" || action === "go-speech-files" || action === "go-storage" || action === "go-help" || action === "go-listening" || action === "go-my-words") {
+    ui.speechFileError = null;
     const page: PanelSubpage =
       action === "go-models"
         ? "models"
+        : action === "go-speech-files"
+          ? "speech-files"
         : action === "go-storage"
           ? "storage"
           : action === "go-listening"
@@ -919,6 +925,18 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "skip-speech-files") {
+    ui.speechFileError = null;
+    await saveSettingsNow({ speech_files_setup_done: true, mic_setup_done: true });
+    return;
+  }
+
+  if (action === "close-speech-files") {
+    ui.sub.pop();
+    render();
+    return;
+  }
+
   if (action === "go-list-tab" || action === "go-record-tab") {
     ui.tab = action === "go-list-tab" ? "list" : "rec";
     ui.sub = [];
@@ -929,7 +947,8 @@ async function handleAction(el: HTMLElement): Promise<void> {
   if (action === "finish-first-run" || action === "skip-first-run") {
     const needsNext =
       action === "finish-first-run" &&
-      ((Boolean(snapshot.bundled_both_ready) && !snapshot.settings.listening_setup_done) ||
+      (needsSpeechFilesStep(snapshot) ||
+        (Boolean(snapshot.bundled_both_ready) && !snapshot.settings.listening_setup_done) ||
         !snapshot.settings.my_words_setup_done);
     ui.micTestState = "idle";
     ui.micTestMessage = null;
@@ -976,17 +995,23 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
-  if (action === "import-model" || action === "first-run-model") {
+  if (action === "import-model") {
     const picked = await open({
       filters: [{ name: "Whisper model", extensions: ["bin"] }],
     });
     if (typeof picked !== "string") return;
+    ui.speechFileBusy = true;
+    ui.speechFileError = null;
+    render();
     try {
       await api.importModel(picked);
       await refreshModels();
-      showToast({ message: "Speech model added", iconName: "circle-check" });
+      setSnapshot(await api.getSnapshot());
+      showToast({ message: "Speech file added", iconName: "circle-check" });
     } catch (e) {
-      ui.problemMessage = String(e);
+      ui.speechFileError = describeSpeechFileError(String(e));
+    } finally {
+      ui.speechFileBusy = false;
       render();
     }
     return;
@@ -1010,7 +1035,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
   }
 
   if (action === "open-web-page") {
-    await api.openWebPage(el.dataset.page as "privacy" | "support").catch((e) => {
+    await api.openWebPage(el.dataset.page as WebPage).catch((e) => {
       ui.problemMessage = String(e);
       render();
     });

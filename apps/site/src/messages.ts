@@ -15,7 +15,7 @@ export const messages: Message[] = [
   { title: "The microphone stopped", fix: `Everything until then is saved. Choose ${app("Record part 2")} to carry on.` },
   { title: "No sound yet", fix: `Check that the microphone is not muted, or choose another. ${app("Open Windows sound settings")}, then ${app("Test again")}.` },
   { title: "The speech engine is missing", fix: `The recording is safe. Install Talaris again, or pick ${app("whisper-cli.exe")} under ${app("Transcription engine")} in ${app("Settings")}, then choose ${app("Go on")}.` },
-  { title: "The speech model is missing", fix: `The recording is safe. Add it in ${app("Settings")}, then choose ${app("Go on")}.` },
+  { title: "The speech model is missing", fix: `The recording is safe. Add it under ${app("Speech files")} in ${app("Settings")}, then choose ${app("Go on")}.` },
   { title: "This PC ran out of memory", fix: `The recording is safe. Close other apps, then choose ${app("Go on")}.` },
   { title: "This PC ran out of disk space", fix: `The recording is safe. Free some space, then choose ${app("Go on")}. An hour of recording takes about 115 MB.` },
   { title: "The audio could not be read", fix: `The recording is safe. Choose ${app("Go on")} to try again, or bring in another copy of the file.` },

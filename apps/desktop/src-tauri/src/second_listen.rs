@@ -138,11 +138,22 @@ fn ready(state: &AppState, settings: &Settings) -> Result<Ready, &'static str> {
         return Err("accurate_first_listen");
     }
     let bundled = storage::bundled_speech_dir();
+    let damaged = state
+        .bundled_check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|c| {
+            c.damaged_files
+                .iter()
+                .any(|f| f == LARGE_V3_TURBO_Q5_0.file)
+        });
     let model = storage::resolve_model_path(
         &storage::models_root(&state.app_root),
         bundled.as_deref(),
         &LARGE_V3_TURBO_Q5_0,
     )
+    .filter(|_| !damaged)
     .ok_or("missing_accurate_model")?;
     let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
         .or_else(|| Some(state.app_root.join("whisper-cli.exe")).filter(|p| p.is_file()))
@@ -157,6 +168,29 @@ fn ready(state: &AppState, settings: &Settings) -> Result<Ready, &'static str> {
         model,
         language,
     })
+}
+
+/// The interviews passed over because a file was not here. Nothing else wakes
+/// them again.
+pub fn waiting_for_files(jobs_root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(jobs_root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            load_second_listen(&entry.path())
+                .ok()
+                .flatten()
+                .is_some_and(|listen| {
+                    matches!(
+                        listen.skipped_reason.as_deref(),
+                        Some("missing_accurate_model" | "missing_engine")
+                    )
+                })
+        })
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
 }
 
 /// Why the listen has to wait for now.
@@ -260,6 +294,10 @@ fn step(
             }
         }
         if next_pending_window(&listen).is_none() {
+            // With nothing to hear again, an earlier "cannot" would stay on screen.
+            if listen.skipped_reason.is_some() {
+                note(app, state, job_id, &dir, listen, None, None);
+            }
             return Step::Idle;
         }
         if let Some(reason) = pause(state) {
@@ -318,4 +356,34 @@ fn step(
     runner.line().current = None;
     runner.changed.notify_all();
     step
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: adding the missing speech file starts the second listens that
+    /// were passed over for want of it, and no others.
+    #[test]
+    fn only_interviews_passed_over_for_a_missing_file_are_woken() {
+        let jobs = tempfile::tempdir().unwrap();
+        for (job, reason) in [
+            ("no-file", Some("missing_accurate_model")),
+            ("no-engine", Some("missing_engine")),
+            ("off", Some("disabled")),
+            ("listened", None),
+        ] {
+            let dir = jobs.path().join(job);
+            std::fs::create_dir_all(&dir).unwrap();
+            let listen = SecondListenState {
+                skipped_reason: reason.map(String::from),
+                ..SecondListenState::default()
+            };
+            save_second_listen(&dir, &listen).unwrap();
+        }
+        std::fs::create_dir_all(jobs.path().join("not-yet-transcribed")).unwrap();
+        let mut woken = waiting_for_files(jobs.path());
+        woken.sort();
+        assert_eq!(woken, ["no-engine", "no-file"]);
+    }
 }

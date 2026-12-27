@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-Downloads the pinned speech files and licence notices that the Windows installers
-carry, and verifies each one.
+Downloads the pinned engine, speaker files, speech models and licence notices
+that the Windows installers are built from, and verifies each one.
 
 .DESCRIPTION
 Neither the binaries nor the model weights are committed to the repository. Every
@@ -12,8 +12,12 @@ from an earlier run cannot ride along.
 
 .PARAMETER DownloadDir
 Keeps the downloads here and reuses the ones that still match their pin.
+
+.PARAMETER SkipModels
+Leaves the speech models out, for the MSIX, whose users add them themselves.
+The developer-built offline installer keeps them.
 #>
-param([string]$DownloadDir)
+param([string]$DownloadDir, [switch]$SkipModels)
 
 $ErrorActionPreference = "Stop"
 # Windows PowerShell 5.1 redraws a progress bar per chunk, which makes a large download crawl.
@@ -79,7 +83,7 @@ Copy-Named $engine $inputs.engine.files $speechDir
 $vc = Expand-Pinned $inputs.vcRuntime "vc-runtime.vsix"
 Copy-Named $vc $inputs.vcRuntime.files $speechDir
 
-foreach ($model in $inputs.models) {
+foreach ($model in @($inputs.models | Where-Object { -not $SkipModels })) {
   $path = Get-Verified $model.url $model.sha256 $model.file
   if ((Get-Item -LiteralPath $path).Length -ne $model.size) { throw "$($model.file) is not $($model.size) bytes." }
   Copy-Item -LiteralPath $path -Destination (Join-Path $speechDir $model.file) -Force

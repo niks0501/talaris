@@ -1,5 +1,7 @@
 export type QueueMode = "quiet" | "fast";
 
+export type WebPage = "privacy" | "support" | "fast-speech-file" | "accurate-speech-file";
+
 export type ListeningChoice = "fast" | "accurate";
 
 export type FirstOpenListeningMode = "minutes" | "none";
@@ -60,6 +62,7 @@ export interface SettingsDto {
   measured_accurate_seconds_per_hour?: number | null;
   my_words?: MyWordEntryDto[];
   my_words_setup_done?: boolean;
+  speech_files_setup_done?: boolean;
   word_match_mode?: WordMatchMode;
   table_shape?: TableShape;
   second_listen_enabled?: boolean;
@@ -160,6 +163,9 @@ export interface AppSnapshotDto {
   engine_ready?: boolean;
   listening_notice?: string | null;
   damaged_model_files?: string[];
+  /** A speech file of this way is here and has not failed its check. */
+  fast_file_added?: boolean;
+  accurate_file_added?: boolean;
   timing_in_progress?: boolean;
   timing_failed?: boolean;
 }

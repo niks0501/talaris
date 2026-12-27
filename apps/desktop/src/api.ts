@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  WebPage,
   AskAppKind,
   AskPressedQuote,
   AskShareDto,
@@ -36,7 +37,7 @@ export const api = {
   openJobFolder: () => invoke<void>("open_job_folder"),
   openNotesFolder: () => invoke<void>("open_notes_folder"),
   openWindowsSoundSettings: () => invoke<void>("open_windows_sound_settings"),
-  openWebPage: (page: "privacy" | "support") => invoke<void>("open_web_page", { page }),
+  openWebPage: (page: WebPage) => invoke<void>("open_web_page", { page }),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
   setGlassPieces: (pieces: unknown[]) => invoke<void>("set_glass_pieces", { pieces }),

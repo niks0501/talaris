@@ -656,7 +656,7 @@ export function listenWaitText(detail: JobDetailDto): string {
     case "low_memory":
       return "The second listen waits for more free memory.";
     case "missing_accurate_model":
-      return "No second listen: its speech file is not on this computer.";
+      return "No second listen: its speech file is not added. Add it under Speech files in Settings.";
     case "missing_engine":
       return "No second listen: the speech engine was not found.";
     default:

@@ -92,6 +92,8 @@ pub struct Settings {
     #[serde(default)]
     pub my_words_setup_done: bool,
     #[serde(default)]
+    pub speech_files_setup_done: bool,
+    #[serde(default)]
     pub word_match_mode: WordMatchMode,
     #[serde(default)]
     pub table_shape: TableShape,
@@ -125,6 +127,7 @@ impl Default for Settings {
             measured_accurate_seconds_per_hour: None,
             my_words: Vec::new(),
             my_words_setup_done: false,
+            speech_files_setup_done: false,
             word_match_mode: WordMatchMode::Auto,
             table_shape: TableShape::Auto,
             second_listen_enabled: true,
@@ -273,6 +276,7 @@ mod tests {
         assert_eq!(loaded.measured_accurate_seconds_per_hour, None);
         assert!(loaded.my_words.is_empty());
         assert!(!loaded.my_words_setup_done);
+        assert!(!loaded.speech_files_setup_done);
         assert_eq!(loaded.word_match_mode, WordMatchMode::Auto);
         assert!(!loaded.recovery_reminder_dismissed);
     }

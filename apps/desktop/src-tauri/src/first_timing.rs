@@ -1,6 +1,7 @@
-//! Times both ways of listening on this computer, once. A time that could not
-//! be measured is tried again the next time Talaris starts.
+//! Times each way of listening whose speech file is here, once. A time that
+//! could not be measured is tried again the next time Talaris starts.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,6 +24,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(5);
 pub struct Timing {
     pub in_progress: AtomicBool,
     pub failed: AtomicBool,
+    /// One run at a time: adding a speech file starts another.
+    run: Mutex<()>,
     control: Mutex<Option<Arc<Control>>>,
 }
 
@@ -58,10 +61,13 @@ pub fn run(app: &AppHandle) {
             &mut s.measured_accurate_seconds_per_hour
         }),
     ];
+    let _one = state.timing.run.lock().unwrap_or_else(|e| e.into_inner());
     state.timing.in_progress.store(true, Ordering::SeqCst);
     let mut failed = false;
     for (spec, measured) in ways {
+        // A way with no speech file is waiting for one, not failing.
         if measured(&mut state.settings.lock().unwrap_or_else(|e| e.into_inner())).is_none()
+            && model_to_time(&state, spec).is_some()
             && measure(app, &state, spec, measured).is_err()
         {
             failed = true;
@@ -86,6 +92,21 @@ fn busy(state: &AppState) -> bool {
         || state.second_listen.busy()
 }
 
+fn model_to_time(state: &AppState, spec: &ModelSpec) -> Option<PathBuf> {
+    let damaged = state
+        .bundled_check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|c| c.damaged_files.iter().any(|f| f == spec.file));
+    storage::resolve_model_path(
+        &storage::models_root(&state.app_root),
+        storage::bundled_speech_dir().as_deref(),
+        spec,
+    )
+    .filter(|_| !damaged)
+}
+
 fn measure(
     app: &AppHandle,
     state: &AppState,
@@ -96,19 +117,7 @@ fn measure(
     vault::check_writable(&state.app_root).map_err(|_| ())?;
     storage::preflight_no_network(&state.app_root).map_err(|_| ())?;
     let bundled = storage::bundled_speech_dir();
-    let damaged = state
-        .bundled_check
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|c| c.damaged_files.iter().any(|f| f == spec.file));
-    let model = storage::resolve_model_path(
-        &storage::models_root(&state.app_root),
-        bundled.as_deref(),
-        spec,
-    )
-    .filter(|_| !damaged)
-    .ok_or(())?;
+    let model = model_to_time(state, spec).ok_or(())?;
     let mut engine = None;
     while !state.quitting.load(Ordering::SeqCst) {
         let settings = state

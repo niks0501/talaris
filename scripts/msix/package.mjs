@@ -1,14 +1,17 @@
 // Builds the Windows 11 x64 MSIX from the Tauri release build and the pinned
-// speech files. Uploads nothing and needs no account.
+// files. Uploads nothing and needs no account.
 //
 //   node scripts/msix/package.mjs [--upgrade-fixture] [--download-dir <dir>] [--out <dir>]
 //     [--identity-name <n>] [--publisher <CN=...>] [--publisher-display-name <n>]
+//     [--preview-version <X.Y.Z.N>]
+//
+// The package carries no speech model.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { fillManifest, layoutProblems, listFiles, packageVersion, peImports, releaseNotes, sha256, upgradeVersion } from "./checks.mjs";
+import { fillManifest, layoutProblems, listFiles, packageVersion, peImports, previewVersion, releaseNotes, sha256, TEST_PUBLISHER, upgradeVersion } from "./checks.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -23,10 +26,11 @@ const { values: options } = parseArgs({
     out: { type: "string", default: join(root, "target", "msix") },
     // A disposable identity: it belongs to no account and reserves no name.
     "identity-name": { type: "string", default: "Talaris.LocalTest" },
-    // Nothing here signs a package: the Store signs what is submitted to it. The
-    // number after the name is the one Windows asks of an unsigned test package.
-    publisher: { type: "string", default: "CN=Talaris Local Test, OID.2.25.311729368913984317654407730594956997722=1" },
+    // Nothing here signs a package: the Store signs what is submitted to it.
+    publisher: { type: "string", default: TEST_PUBLISHER },
     "publisher-display-name": { type: "string", default: "Talaris Local Test" },
+    // A numbered preview of the version in the source, for the test identity only.
+    "preview-version": { type: "string" },
   },
 });
 
@@ -42,7 +46,9 @@ function sdkTool(name) {
 }
 
 const inputs = JSON.parse(readFileSync(join(root, "scripts", "release-inputs.json"), "utf8"));
-const version = packageVersion(root);
+const version = options["preview-version"] === undefined
+  ? packageVersion(root)
+  : previewVersion(packageVersion(root), options["preview-version"]);
 const notes = releaseNotes(readFileSync(join(here, "release-notes.md"), "utf8"), version);
 const manifestFor = (packaged) =>
   fillManifest(readFileSync(join(here, "AppxManifest.xml"), "utf8"), {
@@ -56,7 +62,7 @@ if (options["upgrade-fixture"] && options["identity-name"] !== "Talaris.LocalTes
   throw new Error("--upgrade-fixture is only for the test identity.");
 }
 
-const prepare = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "prepare-bundled-speech.ps1")];
+const prepare = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "prepare-bundled-speech.ps1"), "-SkipModels"];
 if (options["download-dir"]) prepare.push("-DownloadDir", resolve(options["download-dir"]));
 // Windows PowerShell started under PowerShell 7 inherits its module path and then
 // lacks Get-FileHash; without the variable it builds its own.

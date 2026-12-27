@@ -7,7 +7,7 @@
   <!-- Name and Publisher must be the values Partner Center gives before a Store upload. -->
   <Identity Name="{{identityName}}" Publisher="{{publisher}}" Version="{{version}}" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Talaris</DisplayName>
+    <DisplayName>{{displayName}}</DisplayName>
     <PublisherDisplayName>{{publisherDisplayName}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -21,7 +21,7 @@
   <Applications>
     <Application Id="Talaris" Executable="talaris-desktop.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Talaris"
+        DisplayName="{{displayName}}"
         Description="Records and transcribes interviews on this PC."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
