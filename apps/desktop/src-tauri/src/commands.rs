@@ -99,6 +99,10 @@ pub struct AppSnapshotDto {
     pub damaged_model_files: Vec<String>,
     pub fast_file_added: bool,
     pub accurate_file_added: bool,
+    pub speech_files_checking: bool,
+    /// The model the next transcription would use, and whether it can.
+    pub selected_model: String,
+    pub selected_speech_ready: bool,
     pub timing_in_progress: bool,
     pub timing_failed: bool,
 }
@@ -695,11 +699,8 @@ impl AppState {
         let bundled = storage::bundled_speech_dir();
         let engine_ready =
             storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref()).is_some();
-        let has_small =
-            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::SMALL).is_some();
-        let has_accurate =
-            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::LARGE_V3_TURBO_Q5_0)
-                .is_some();
+        let has_small = self.speech_file(&models::SMALL).is_some();
+        let has_accurate = self.speech_file(&models::LARGE_V3_TURBO_Q5_0).is_some();
         let check = self
             .bundled_check
             .lock()
@@ -709,14 +710,16 @@ impl AppState {
             .as_ref()
             .map(|c| c.damaged_files.clone())
             .unwrap_or_default();
-        let small_damaged = damaged_model_files.iter().any(|f| f == models::SMALL.file);
         let accurate_damaged = damaged_model_files
             .iter()
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
-        let bundled_speech_ready = storage::bundled_engine_path(bundled.as_deref()).is_some()
-            && has_small
-            && !small_damaged;
-        let bundled_both_ready = bundled_speech_ready && has_accurate && !accurate_damaged;
+        let bundled_speech_ready =
+            storage::bundled_engine_path(bundled.as_deref()).is_some() && has_small;
+        let bundled_both_ready = bundled_speech_ready && has_accurate;
+        let speech_files_checking = check.as_ref().is_none_or(|c| !c.complete);
+        // Memory is left out: it changes by the minute and is no missing file.
+        let selected = select_model_for_settings(&settings, accurate_damaged, None).0;
+        let selected_speech_ready = self.speech_file(selected).is_some();
         let runtime_notice = self
             .listening_notice
             .lock()
@@ -751,11 +754,29 @@ impl AppState {
             engine_ready,
             listening_notice,
             damaged_model_files,
-            fast_file_added: has_small && !small_damaged,
-            accurate_file_added: has_accurate && !accurate_damaged,
+            fast_file_added: has_small,
+            accurate_file_added: has_accurate,
+            speech_files_checking,
+            selected_model: selected.name.to_string(),
+            selected_speech_ready,
             timing_in_progress,
             timing_failed,
         }
+    }
+
+    /// See `storage::usable_model_path`.
+    pub fn speech_file(&self, spec: &ModelSpec) -> Option<PathBuf> {
+        let check = self
+            .bundled_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        storage::usable_model_path(
+            &models_root(&self.app_root),
+            storage::bundled_speech_dir().as_deref(),
+            spec,
+            check.as_ref(),
+        )
     }
 
     pub fn engine_factory(&self) -> EngineFactory {
@@ -795,12 +816,7 @@ impl AppState {
                         })?;
                 let spec = resolved_spec.0;
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
-                    .ok_or_else(|| {
-                        format!(
-                            "Model {} is not installed. Add it in Settings under Speech files.",
-                            spec.name
-                        )
-                    })?;
+                    .ok_or_else(|| format!("Model {} is not installed.", spec.name))?;
                 // Reuse the prompt recorded on this job when resuming so a
                 // mid-job edit to My words never mixes prompts across chunks.
                 let recorded_prompt = Manifest::load(job_dir)
@@ -813,6 +829,9 @@ impl AppState {
                     talaris_core::engine::WhisperCli::new(&exe, &model_path, &settings.language)
                         .map_err(|e| e.to_string())?
                         .with_prompt(prompt);
+                if engine.model() != spec.sha256 {
+                    return Err(format!("Model {} did not pass verification.", spec.name));
+                }
                 Ok(Box::new(engine) as Box<dyn TranscriptionEngine>)
             }
             #[cfg(not(windows))]
@@ -1010,16 +1029,26 @@ pub fn spawn_bundled_verification(app: AppHandle) {
         };
         let m_root = models_root(&state.app_root);
         let bundled = storage::bundled_speech_dir();
-        if bundled.is_some() {
-            let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
-            *state
+        let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
+        storage::settle_check(
+            &mut state
                 .bundled_check
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(check);
-            state.emit_state(&app);
-        }
+                .unwrap_or_else(|e| e.into_inner()),
+            check,
+        );
+        state.emit_state(&app);
+        wake_waiting_listens(&app, &state);
         crate::first_timing::run(&app);
     });
+}
+
+fn wake_waiting_listens(app: &AppHandle, state: &AppState) {
+    if let Ok(root) = ensure_safe_jobs_root(&state.app_root) {
+        for job_id in crate::second_listen::waiting_for_files(&root) {
+            state.second_listen.wake(app, &job_id);
+        }
+    }
 }
 
 fn find_model(name: &str) -> Option<&'static ModelSpec> {
@@ -1997,11 +2026,12 @@ pub fn choose_second_listen(
 fn listen_to_quote(state: &AppState, dir: &Path, review: &Review, first: usize, last: usize) {
     use talaris_core::second_listen::{hold, load_second_listen, save_second_listen};
 
-    let wanted = {
-        let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-        settings.second_listen_enabled
-            && settings.listening_choice != crate::settings::ListeningChoice::Accurate
-    };
+    let wanted = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .second_listen_enabled
+        && !crate::second_listen::heard_by_accurate(dir);
     let Ok(duration_ms) = wav_len(&audio_path(dir)).map(samples_to_ms) else {
         return;
     };
@@ -3470,12 +3500,10 @@ pub fn copy_privately(text: String) -> CopyResultDto {
 
 #[tauri::command]
 pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
-    let m_root = models_root(&state.app_root);
-    let bundled = storage::bundled_speech_dir();
     MODELS
         .into_iter()
         .map(|spec| {
-            let path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec);
+            let path = state.speech_file(spec);
             ModelInfoDto {
                 name: spec.name.to_string(),
                 file: spec.file.to_string(),
@@ -3518,24 +3546,18 @@ pub async fn import_local_model(
 /// What was decided while the file was missing or damaged is decided again, so
 /// nothing waits for a restart.
 fn speech_file_added(app: &AppHandle, state: &AppState, file: &str) {
-    if let Some(check) = state
+    state
         .bundled_check
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-    {
-        check.passed(file);
-    }
+        .get_or_insert_default()
+        .passed(file);
     *state
         .listening_notice
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
     state.emit_state(app);
-    if let Ok(root) = ensure_safe_jobs_root(&state.app_root) {
-        for job_id in crate::second_listen::waiting_for_files(&root) {
-            state.second_listen.wake(app, &job_id);
-        }
-    }
+    wake_waiting_listens(app, state);
     let app = app.clone();
     std::thread::spawn(move || crate::first_timing::run(&app));
 }

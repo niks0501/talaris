@@ -128,6 +128,18 @@ function Set-Listening([string]$Choice) {
 
 function Get-Words($Detail) { ($Detail.words | ForEach-Object { $_.text }) -join " " }
 
+function Get-CommandLines([datetime]$Since) {
+  Get-WinEvent -FilterHashtable @{ LogName = "Security"; Id = 4688; StartTime = $Since } -ErrorAction SilentlyContinue |
+    ForEach-Object { ([xml]$_.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq "CommandLine" } | ForEach-Object { $_."#text" } }
+}
+
+# The speech files the recognizer was started with. Both ways hear the same
+# words in a clean clip, so only this tells which one ran.
+function Get-Models([datetime]$Since) {
+  @(Get-CommandLines $Since | Where-Object { $_ -match "whisper-cli" } |
+    ForEach-Object { if ($_ -match "ggml-[a-z0-9_.-]+\\.bin") { $Matches[0] } } | Sort-Object -Unique)
+}
+
 # The port lets drive.mjs call the app's commands, as the window itself does.
 # The policy is machine-wide because WebView2 drops the current user's policy for
 # an elevated app, and everything on a hosted runner is elevated.
@@ -212,7 +224,7 @@ $results.errorWithoutSpeechFile = Wait-For "the missing speech file to be said" 
   $queue = (Invoke-App "get_snapshot").queue
   if ($queue.status -eq "failed") { $queue.last_error_message }
 }
-if ($results.errorWithoutSpeechFile -notmatch "speech model") { throw "Unexpected reason: $($results.errorWithoutSpeechFile)" }
+if ($results.errorWithoutSpeechFile -notmatch "Fast speech file") { throw "Unexpected reason: $($results.errorWithoutSpeechFile)" }
 
 Note "Refused files"
 $fastFile = (Resolve-Path -LiteralPath (Join-Path $Models "ggml-small.bin")).Path
@@ -243,18 +255,29 @@ Add-SpeechFile $fastFile | Out-Null
 $snapshot = Invoke-App "get_snapshot"
 if (-not $snapshot.fast_file_added -or $snapshot.accurate_file_added) { throw "Adding Fast did not take effect at once." }
 $results.fastSecondsPerHour = Wait-For "Fast to be timed" 900 { (Invoke-App "get_snapshot").settings.measured_fast_seconds_per_hour }
+$heardSince = Get-Date
 Invoke-App "resume_queue" | Out-Null
 
 Note "Transcribe"
 $first = Wait-Transcript $singleJob
 $results.singleVoice = Get-Words $first
 if ($results.singleVoice -notmatch "country") { throw "The transcript is not the recording's words: $($results.singleVoice)" }
+$results.fastRan = Get-Models $heardSince
+if ($results.fastRan -notcontains "ggml-small.bin") { throw "Fast did not transcribe with its own file: $($results.fastRan -join ', ')." }
 
 $pairJob = Import-Recording $pair
 Wait-Transcript $pairJob | Out-Null
+# A quote gives the second listen something definite to do later.
+Invoke-App "add_highlight" @{ jobId = $pairJob; first = 0; last = 5; checked = $false } | Out-Null
 $results.secondListenBefore = Wait-For "the second listen to say what it lacks" 120 {
   (Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.skipped_reason
 }
+if ($results.secondListenBefore -ne "missing_accurate_model") {
+  throw "The second listen gave another reason: $($results.secondListenBefore)"
+}
+$quoted = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.quote_windows)
+if (-not $quoted.Count) { throw "The quote was not set aside for a second listen." }
+$listenState = Join-Path $inside "jobs\\$pairJob\\second_listen.json"
 $named = Wait-For "speaker names" 600 {
   $detail = Invoke-App "get_job_detail" @{ jobId = $pairJob }
   if (@($detail.speakers).Count -ge 2) { $detail }
@@ -264,18 +287,37 @@ $results.turns = @($named.turns | ForEach-Object { "$($_.speaker): $($_.text)" }
 $words = Get-Words $named
 
 Note "Add More accurate"
+$addedAt = (Get-Date).ToUniversalTime()
 Add-SpeechFile $accurateFile | Out-Null
 $snapshot = Invoke-App "get_snapshot"
 if (-not ($snapshot.bundled_speech_ready -and $snapshot.bundled_both_ready)) { throw "Both ways are not ready after adding both files." }
 $results.accurateSecondsPerHour = Wait-For "More accurate to be timed" 1800 { (Invoke-App "get_snapshot").settings.measured_accurate_seconds_per_hour }
-Wait-For "the second listen to start over" 900 {
-  $listen = (Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen
-  -not $listen.skipped_reason
+# Reading the interview would itself wake the second listen, so its file is
+# watched until the app has written it unasked.
+Wait-For "the second listen to start by itself" 900 {
+  (Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt
+} | Out-Null
+$results.secondListenWindows = Wait-For "the quote to be heard again" 1800 {
+  $windows = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.windows)
+  $waiting = @($windows | Where-Object { $_.status -in "pending", "running" })
+  $done = @($windows | Where-Object { $quoted -contains $_.id -and $_.status -eq "done" })
+  if (-not $waiting.Count -and $done.Count -eq $quoted.Count) { $windows.Count }
+}
+# The first interview's own second listen runs too; let it end before the next
+# check reads which file ran.
+Wait-For "the other second listen to end" 1800 {
+  -not @((Invoke-App "get_job_detail" @{ jobId = $singleJob }).second_listen.windows |
+    Where-Object { $_.status -in "pending", "running" }).Count
 } | Out-Null
 Set-Listening "accurate"
+$heardSince = Get-Date
 $accurateJob = Import-Recording $single
 $results.accurateWords = Get-Words (Wait-Transcript $accurateJob)
 if ($results.accurateWords -notmatch "country") { throw "More accurate did not hear the words: $($results.accurateWords)" }
+$results.accurateRan = Get-Models $heardSince
+if (($results.accurateRan -join ",") -ne "ggml-large-v3-turbo-q5_0.bin") {
+  throw "More accurate did not transcribe with its own file alone: $($results.accurateRan -join ', ')."
+}
 Set-Listening "fast"
 
 # The request only; the window it opens is the person's browser. Its download

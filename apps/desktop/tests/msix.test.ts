@@ -233,4 +233,6 @@ test("a release the notes pass over is not made", () => {
 test("the upgrade to try is one build later, in the fourth part only for a preview", () => {
   assert.equal(upgradeVersion("2.3.9.0"), "2.3.10.0");
   assert.equal(upgradeVersion("2.3.9.4"), "2.3.9.5");
+  // A part stops at 65535, so the highest preview's upgrade is the next build.
+  assert.equal(upgradeVersion("1.0.0.65535"), "1.0.1.65535");
 });

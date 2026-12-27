@@ -166,6 +166,11 @@ export interface AppSnapshotDto {
   /** A speech file of this way is here and has not failed its check. */
   fast_file_added?: boolean;
   accurate_file_added?: boolean;
+  /** The files are still being read, so none can be called missing yet. */
+  speech_files_checking?: boolean;
+  /** The model the next transcription would use, and whether it can. */
+  selected_model?: string;
+  selected_speech_ready?: boolean;
   timing_in_progress?: boolean;
   timing_failed?: boolean;
 }

@@ -931,6 +931,17 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "use-speech-way") {
+    const choice = el.dataset.choice === "accurate" ? "accurate" : "fast";
+    if (await saveSettingsNow({ listening_choice: choice })) {
+      showToast({
+        message: `New interviews will use ${choice === "accurate" ? "More accurate" : "Fast"}`,
+        iconName: "circle-check",
+      });
+    }
+    return;
+  }
+
   if (action === "close-speech-files") {
     ui.sub.pop();
     render();

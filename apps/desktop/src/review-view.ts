@@ -30,7 +30,7 @@ import {
 import { icon } from "./icons.ts";
 import {
   EXPORT_FORMATS,
-  describeTranscriptionError,
+  failedTranscription,
   escapeHtml,
   formatExportButtonLabel,
   jobDisplayName,
@@ -973,8 +973,7 @@ function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
     let statusLine = "No transcript yet. Transcribe it on this PC to read and quote it.";
     if (isFailed) {
-      statusLine =
-        snapshot.queue.last_error_message ?? describeTranscriptionError(snapshot.queue.last_error);
+      statusLine = failedTranscription(snapshot).reason;
     } else if (summary?.transcribing) {
       const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
       const mins =

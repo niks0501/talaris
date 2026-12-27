@@ -9,19 +9,22 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use talaris_core::audio::{samples_to_ms, wav_len};
-use talaris_core::engine::{Control, Mode, Stop, WhisperCli, whisper_language};
+use talaris_core::engine::{
+    Control, Mode, Stop, TranscriptionEngine, WhisperCli, whisper_language,
+};
+use talaris_core::manifest::{MANIFEST_FILE, Manifest};
 use talaris_core::marks::{DEFAULT_UNCLEAR_THRESHOLD, load_marks};
 use talaris_core::models::LARGE_V3_TURBO_Q5_0;
 use talaris_core::recording::audio_path;
 use talaris_core::second_listen::{
-    ListenProof, SecondListenState, hold, listen_next, load_second_listen, next_pending_window,
-    save_second_listen,
+    ListenProof, SECOND_LISTEN_FILE, SecondListenState, hold, listen_next, load_second_listen,
+    next_pending_window, save_second_listen,
 };
 use talaris_core::transcript::{RAW_FILE, Review};
 
 use crate::commands::AppState;
-use crate::settings::{ListeningChoice, Settings};
-use crate::storage;
+use crate::settings::Settings;
+use crate::storage::{self, resolve_job_dir};
 
 /// How long a paused listen waits before it looks again.
 const LOOK_AGAIN: Duration = Duration::from_secs(15);
@@ -129,32 +132,27 @@ struct Ready {
     language: String,
 }
 
+/// Whether the interview's own text came from More accurate, whatever the
+/// Listening setting says now: a change there is for new interviews.
+pub fn heard_by_accurate(dir: &Path) -> bool {
+    Manifest::load(dir)
+        .ok()
+        .and_then(|m| m.transcription)
+        .is_some_and(|t| t.model == LARGE_V3_TURBO_Q5_0.sha256)
+}
+
 /// What the listen needs, or why this computer does not give it one.
-fn ready(state: &AppState, settings: &Settings) -> Result<Ready, &'static str> {
+fn ready(state: &AppState, settings: &Settings, dir: &Path) -> Result<Ready, &'static str> {
     if !settings.second_listen_enabled {
         return Err("disabled");
     }
-    if settings.listening_choice == ListeningChoice::Accurate {
+    if heard_by_accurate(dir) {
         return Err("accurate_first_listen");
     }
     let bundled = storage::bundled_speech_dir();
-    let damaged = state
-        .bundled_check
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|c| {
-            c.damaged_files
-                .iter()
-                .any(|f| f == LARGE_V3_TURBO_Q5_0.file)
-        });
-    let model = storage::resolve_model_path(
-        &storage::models_root(&state.app_root),
-        bundled.as_deref(),
-        &LARGE_V3_TURBO_Q5_0,
-    )
-    .filter(|_| !damaged)
-    .ok_or("missing_accurate_model")?;
+    let model = state
+        .speech_file(&LARGE_V3_TURBO_Q5_0)
+        .ok_or("missing_accurate_model")?;
     let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
         .or_else(|| Some(state.app_root.join("whisper-cli.exe")).filter(|p| p.is_file()))
         .ok_or("missing_engine")?;
@@ -170,14 +168,24 @@ fn ready(state: &AppState, settings: &Settings) -> Result<Ready, &'static str> {
     })
 }
 
-/// The interviews passed over because a file was not here. Nothing else wakes
-/// them again.
+/// The interviews passed over because a file was not here, so that nobody has
+/// to open each one to start it.
 pub fn waiting_for_files(jobs_root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(jobs_root) else {
         return Vec::new();
     };
     entries
         .flatten()
+        // Nothing is read through a link, which could lead outside Talaris.
+        .filter(|entry| {
+            let dir = entry.path();
+            let name = entry.file_name();
+            name.to_str()
+                .is_some_and(|n| !n.starts_with('.') && resolve_job_dir(jobs_root, n).is_ok())
+                && !storage::is_link_or_reparse(&dir)
+                && !storage::is_link_or_reparse(&dir.join(SECOND_LISTEN_FILE))
+                && dir.join(MANIFEST_FILE).is_file()
+        })
         .filter(|entry| {
             load_second_listen(&entry.path())
                 .ok()
@@ -264,7 +272,17 @@ fn step(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let ready = ready(state, &settings);
+    // Until the speech files have been read, none can be called missing.
+    let checking = state
+        .bundled_check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_none_or(|c| !c.complete);
+    if checking {
+        return Step::Wait;
+    }
+    let ready = ready(state, &settings, &dir);
     // Set before the pause rules are read, so a recording that starts after
     // them finds this listen to stop.
     let control = Arc::new(Control::new(Mode::Quiet));
@@ -308,17 +326,17 @@ fn step(
             (cli, model, language) == (&ready.cli, &ready.model, &ready.language)
         });
         if !kept {
-            let Ok(new) = WhisperCli::new(&ready.cli, &ready.model, &ready.language) else {
-                note(
-                    app,
-                    state,
-                    job_id,
-                    &dir,
-                    listen,
-                    Some("missing_engine"),
-                    None,
-                );
-                return Step::Idle;
+            let new = match WhisperCli::new(&ready.cli, &ready.model, &ready.language) {
+                Ok(new) if new.model() == LARGE_V3_TURBO_Q5_0.sha256 => new,
+                other => {
+                    let reason = if other.is_ok() {
+                        "missing_accurate_model"
+                    } else {
+                        "missing_engine"
+                    };
+                    note(app, state, job_id, &dir, listen, Some(reason), None);
+                    return Step::Idle;
+                }
             };
             *engine = Some((
                 ready.cli.clone(),
@@ -375,15 +393,61 @@ mod tests {
         ] {
             let dir = jobs.path().join(job);
             std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(MANIFEST_FILE), "{}").unwrap();
             let listen = SecondListenState {
                 skipped_reason: reason.map(String::from),
                 ..SecondListenState::default()
             };
             save_second_listen(&dir, &listen).unwrap();
         }
-        std::fs::create_dir_all(jobs.path().join("not-yet-transcribed")).unwrap();
+        let waiting = SecondListenState {
+            skipped_reason: Some("missing_accurate_model".into()),
+            ..SecondListenState::default()
+        };
+        // Neither a folder that is no interview nor one reached through a link.
+        let stray = jobs.path().join("no-manifest");
+        std::fs::create_dir_all(&stray).unwrap();
+        save_second_listen(&stray, &waiting).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(MANIFEST_FILE), "{}").unwrap();
+        save_second_listen(outside.path(), &waiting).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(jobs.path().join("linked"))
+                .arg(outside.path())
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
         let mut woken = waiting_for_files(jobs.path());
         woken.sort();
         assert_eq!(woken, ["no-engine", "no-file"]);
+    }
+
+    /// Intent, DESIGN.md: a Listening change is for new interviews, so which
+    /// model heard an interview is read from its own record.
+    #[test]
+    fn an_interview_keeps_the_model_that_heard_it() {
+        for (model, accurate) in [
+            (talaris_core::models::SMALL.sha256, false),
+            (LARGE_V3_TURBO_Q5_0.sha256, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            Manifest::create(dir.path(), "Interview 01").unwrap();
+            Manifest::update(dir.path(), |m| {
+                m.transcription = Some(talaris_core::manifest::Transcription {
+                    audio_sha256: String::new(),
+                    model: model.to_string(),
+                    language: "en".to_string(),
+                    prompt: None,
+                    chunks: Vec::new(),
+                });
+            })
+            .unwrap();
+            assert_eq!(heard_by_accurate(dir.path()), accurate);
+        }
     }
 }

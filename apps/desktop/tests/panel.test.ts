@@ -80,6 +80,8 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
     last_error: null,
     fast_file_added: true,
     accurate_file_added: true,
+    selected_model: "Small",
+    selected_speech_ready: true,
     ...overrides,
   };
 }
@@ -243,7 +245,7 @@ test("a missing microphone is said once as the heading, then what to do", () => 
 // installers that carry no speech file say what is added next.
 test("first open with no speech file still tests the microphone", () => {
   const html = renderPanelHtml(
-    makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false }),
+    makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false, selected_speech_ready: false }),
     makeUi({
       models: [
         {
@@ -318,11 +320,88 @@ test("Listening sends a way with no speech file to Speech files and never sugges
   assert.match(html, /data-action="go-speech-files">\s*<b>More accurate<\/b>\s*<span class="listen-way-min">Not added/);
   assert.doesNotMatch(html, /data-choice="accurate"/);
   assert.doesNotMatch(html, /Suggested for this PC/);
+  // No second listen is promised without the file that does it.
+  assert.doesNotMatch(html, /listens again/);
+});
+
+const MISSING_FAST = {
+  active_job_id: null,
+  active_interview_id: "Interview 02",
+  paused_job_id: "job-1",
+  status: "failed" as const,
+  mode: "quiet" as const,
+  done_chunks: 0,
+  total_chunks: 4,
+  queued_job_ids: [],
+  last_error: "Model Small is not installed.",
+  last_error_message: null,
+};
+
+// Intent, from the approved plan: with only the other file added, say which
+// file the next interview needs and offer the added one, never swap it in.
+test("Record and Speech files name the selected file that is missing and offer the added one", () => {
+  const onlyAccurate = makeSnapshot({ fast_file_added: false, selected_speech_ready: false });
+  const record = renderPanelHtml(onlyAccurate, makeUi());
+  assert.match(record, /The Fast speech file is not added/);
+  const page = renderPanelHtml(onlyAccurate, makeUi({ tab: "set", sub: ["speech-files"] }));
+  assert.match(page, /set to Fast, whose file is not added/);
+  assert.match(page, /class="btn btn-sm" data-action="use-speech-way" data-choice="accurate">Use More accurate</);
+  assert.equal(countPrimaryButtons(page), 1);
+
+  const custom = makeSnapshot({ selected_model: "Base", selected_speech_ready: false });
+  assert.match(renderPanelHtml(custom, makeUi()), /The Base speech model is not added[^]*data-action="go-models"/);
+});
+
+// Intent: the files are read before use, and are not called missing meanwhile.
+test("nothing is called missing while the speech files are still being read", () => {
+  const reading = makeSnapshot({
+    jobs: [],
+    fast_file_added: false,
+    accurate_file_added: false,
+    selected_speech_ready: false,
+    speech_files_checking: true,
+  });
+  reading.settings.mic_setup_done = true;
+  reading.settings.my_words_setup_done = true;
+  assert.doesNotMatch(renderPanelHtml(reading, makeUi()), /<h1>Speech files<\/h1>|No speech file yet/);
+  const page = renderPanelHtml(reading, makeUi({ tab: "set", sub: ["speech-files"] }));
+  assert.match(page, /488 MB · Checking/);
+  assert.doesNotMatch(page, /Not added|open-web-page/);
+});
+
+// Intent: a transcription stopped for a missing file has one next step, the
+// page that adds it, and offers Go on once the file is ready. DESIGN.md: one
+// filled button.
+test("a missing speech file leads to the page that adds it, then to Go on", () => {
+  const missing = makeSnapshot({ queue: MISSING_FAST, fast_file_added: false, selected_speech_ready: false });
+  for (const ui of [makeUi(), makeUi({ tab: "list" })]) {
+    const html = renderPanelHtml(missing, ui);
+    assert.match(html, /The Fast speech file is missing/);
+    assert.match(html, /data-action="go-speech-files">Speech files</);
+    assert.doesNotMatch(html, /data-action="queue-resume"/);
+    assert.equal(countPrimaryButtons(html), 1);
+  }
+  const onPage = renderPanelHtml(missing, makeUi({ tab: "set", sub: ["speech-files"] }));
+  assert.doesNotMatch(onPage, /data-action="queue-resume"/);
+  assert.equal(countPrimaryButtons(onPage), 1);
+
+  const repaired = makeSnapshot({ queue: MISSING_FAST });
+  const list = renderPanelHtml(repaired, makeUi({ tab: "list" }));
+  assert.match(list, /The speech file is ready/);
+  assert.doesNotMatch(list, /is missing/);
+  assert.match(list, /data-action="queue-resume">Go on</);
+  const added = renderPanelHtml(repaired, makeUi({ tab: "set", sub: ["speech-files"] }));
+  assert.match(added, /data-action="queue-resume">Go on</);
+  assert.equal(countPrimaryButtons(added), 1);
 });
 
 // Intent: recording before setup stays possible and says what is missing.
 test("Record with no speech file records and links to Speech files", () => {
-  const none = makeSnapshot({ fast_file_added: false, accurate_file_added: false });
+  const none = makeSnapshot({
+    fast_file_added: false,
+    accurate_file_added: false,
+    selected_speech_ready: false,
+  });
   const html = renderPanelHtml(none, makeUi({ modelsLoaded: true, models: [] }));
   assert.match(html, /data-action="start-record"/);
   assert.match(html, /Recordings are kept/);
@@ -345,7 +424,11 @@ test("a refused speech file is explained without the path or system code", () =>
 
 test("all panel pages keep at most one filled button and report glass pieces", async (t) => {
   const page = await desktopPage(t);
-  const noFiles = makeSnapshot({ fast_file_added: false, accurate_file_added: false });
+  const noFiles = makeSnapshot({
+    fast_file_added: false,
+    accurate_file_added: false,
+    selected_speech_ready: false,
+  });
   const cases: [string, AppSnapshotDto, PanelUiState][] = [
     ["ready", makeSnapshot(), makeUi({ tab: "rec" })],
     ["speech files", noFiles, makeUi({ tab: "set", sub: ["speech-files"], speechFileError: "Talaris could not add that file." })],
@@ -496,7 +579,9 @@ test("Settings shows the Liquid glass switch reflecting the saved setting", () =
 test("describeTranscriptionError maps each failure to plain words saying the recording is safe", () => {
   const cases: [string, string][] = [
     ["Set the path to local whisper-cli.exe in Settings", "speech engine is missing"],
-    ["Model Small is not installed", "speech model is missing or damaged"],
+    ["Model Small is not installed.", "The Fast speech file is missing or damaged"],
+    ["Model Large v3 Turbo is not installed.", "The More accurate speech file is missing or damaged"],
+    ["Model Base is not installed.", "Add it under Speech model in Settings"],
     ["out of memory allocating tensor", "out of memory"],
     ["write error: no space left on device", "out of disk space"],
     ["corrupt audio.wav header", "audio file could not be read"],

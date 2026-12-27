@@ -186,7 +186,7 @@ export function previewVersion(release, requested) {
 /** The same kind of package one build later, to try an upgrade with. */
 export function upgradeVersion(version) {
   const parts = version.split(".").map(Number);
-  parts[parts[3] ? 3 : 2] += 1;
+  parts[parts[3] && parts[3] < 65535 ? 3 : 2] += 1;
   return parts.join(".");
 }
 

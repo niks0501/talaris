@@ -116,6 +116,8 @@ pub struct BundledModelCheck {
     pub accurate_ok: bool,
     pub damaged_files: Vec<String>,
     pub notice: Option<String>,
+    /// False until every speech file present at startup has been read.
+    pub complete: bool,
 }
 
 /// Verifies bundled Small and Large v3 Turbo q5_0 model files by SHA-256.
@@ -138,7 +140,40 @@ pub fn verify_bundled_models(models_dir: &Path, bundled_dir: Option<&Path>) -> B
         }
     }
     check.notice = damaged_notice(&check);
+    check.complete = true;
     check
+}
+
+/// Stores the startup check. A file imported while it ran was matched after
+/// these bytes were read, so the import's verdict stands.
+pub fn settle_check(slot: &mut Option<BundledModelCheck>, mut check: BundledModelCheck) {
+    if let Some(imported) = slot {
+        if imported.small_ok {
+            check.passed(talaris_core::models::SMALL.file);
+        }
+        if imported.accurate_ok {
+            check.passed(talaris_core::models::LARGE_V3_TURBO_Q5_0.file);
+        }
+    }
+    *slot = Some(check);
+}
+
+/// The file to use for `spec`. The two speech files count only once their
+/// bytes have matched; the others are matched when the recognizer reads them.
+pub fn usable_model_path(
+    models_dir: &Path,
+    bundled_dir: Option<&Path>,
+    spec: &talaris_core::models::ModelSpec,
+    check: Option<&BundledModelCheck>,
+) -> Option<PathBuf> {
+    let verified = match spec.file {
+        f if f == talaris_core::models::SMALL.file => check.is_some_and(|c| c.small_ok),
+        f if f == talaris_core::models::LARGE_V3_TURBO_Q5_0.file => {
+            check.is_some_and(|c| c.accurate_ok)
+        }
+        _ => true,
+    };
+    resolve_model_path(models_dir, bundled_dir, spec).filter(|_| verified)
 }
 
 fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
@@ -723,6 +758,39 @@ mod tests {
         assert!(notice.contains(accurate) && !notice.contains(fast));
         check.passed(accurate);
         assert!(check.damaged_files.is_empty() && check.notice.is_none());
+    }
+
+    /// Intent, from the approved plan: a speech file is used only once its
+    /// size and SHA-256 have matched, and a late startup check does not undo
+    /// the repair an import made while it ran.
+    #[test]
+    fn a_speech_file_is_usable_only_once_its_bytes_have_matched() {
+        let fast = &talaris_core::models::SMALL;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(fast.file);
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(fast.size)
+            .unwrap();
+        let usable = |check: Option<&BundledModelCheck>| {
+            usable_model_path(tmp.path(), None, fast, check).is_some()
+        };
+        assert!(!usable(None), "not read yet");
+
+        let damaged = BundledModelCheck {
+            damaged_files: vec![fast.file.to_string()],
+            complete: true,
+            ..BundledModelCheck::default()
+        };
+        assert!(!usable(Some(&damaged)));
+
+        let mut slot = Some(BundledModelCheck::default());
+        slot.as_mut().unwrap().passed(fast.file);
+        assert!(usable(slot.as_ref()));
+        settle_check(&mut slot, damaged);
+        assert!(usable(slot.as_ref()));
+        let settled = slot.unwrap();
+        assert!(settled.complete && settled.damaged_files.is_empty());
     }
 
     /// Intent: TALA-28 part 2 names a damaged model file without blocking Fast.

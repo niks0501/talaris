@@ -24,6 +24,6 @@ Talaris lives beside the clock, in the Windows tray. Press <kbd>Ctrl+Shift+Space
 | Need | Detail |
 | --- | --- |
 | Windows | Windows 11, 64-bit |
-| Free space | About 1.2 GB with both speech files |
+| Free space | About 1.2 GB once set up, and about 2.3 GB while you add both speech files, until you delete the downloads |
 | Microphone | Only for recording. Audio files work without one |
 | Internet | Only to download Talaris and the speech files |
