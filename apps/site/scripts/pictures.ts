@@ -1,5 +1,4 @@
-// Makes the site's pictures from their sources: the tab icons from the Talaris logo, and the
-// social picture from the real home page. Run it with `npm run pictures` after either changes.
+import { pictureHashes } from "./picture-inputs.ts";
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -66,6 +65,7 @@ try {
   await page.addStyleTag({ content: ".player, .top .btn, .nav, .hero .acts, .hero .under { display: none } .tape { overflow: visible }" });
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: "public/social.png" });
+  writeFileSync("scripts/pictures.json", JSON.stringify(pictureHashes(), null, 2) + "\n");
 } finally {
   await browser.close();
   server.kill();

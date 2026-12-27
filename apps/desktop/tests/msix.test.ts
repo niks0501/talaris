@@ -109,6 +109,19 @@ test("a damaged program stops the package by name", (t) => {
   assert.deepEqual(missingDlls(dir, ["whisper.dll"]), ["whisper.dll is not a whole Windows program or library"]);
 });
 
+test("the notice manifest covers exactly the notices prepared for the package", () => {
+  const required = inputs.components.flatMap((component: { notices: string[] }) => component.notices);
+  // These come from the segmentation archive, local licences and the dependency
+  // report rather than individual downloads in prepare-bundled-speech.ps1.
+  const prepared = [
+    "PYANNOTE-SEGMENTATION-LICENSE.txt", "TALARIS-LICENSE.txt", "LUCIDE-LICENSE.txt",
+    "VC-RUNTIME-NOTICE.txt", "THIRD-PARTY-NOTICES.txt",
+    ...inputs.notices.map((notice: { file: string }) => notice.file),
+  ];
+  assert.deepEqual(prepared.sort(), [...new Set(required)].sort(),
+    "Match release-inputs.json component notices to the files prepared by prepare-bundled-speech.ps1");
+});
+
 test("an asset, a notice or a backend that is not named stops the package or is missed", () => {
   const files: string[] = inputs.components.flatMap((c: { files: string[]; notices: string[] }) => [
     ...c.files,

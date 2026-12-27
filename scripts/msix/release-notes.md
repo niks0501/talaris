@@ -1,6 +1,6 @@
 # Release notes
 
-One section for each released version, newest first.
+Newest release first.
 
 ## 1.0.0
 
