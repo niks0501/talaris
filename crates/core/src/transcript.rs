@@ -1211,6 +1211,11 @@ impl Review {
                 }
                 self.pending_moments = kept_pending;
 
+                let deletions_after = self
+                    .fixes
+                    .iter()
+                    .filter(|fx| deletion_slot(fx) == Some(abs_old_end))
+                    .count();
                 self.words.drain(abs_old_start..abs_old_end);
                 self.shift_after_splice(abs_old_start, old_len, 0, first, line_last, None);
                 line_last = line_last.saturating_sub(old_len);
@@ -1248,8 +1253,23 @@ impl Review {
                     saved_pending: carried_saved_pending,
                     picked: false,
                 };
-                self.fixes.push(fix);
-                added.push(self.fixes.len() - 1);
+                // Deletions that stood after these words stay after this one.
+                let at = deletions_after
+                    .checked_sub(1)
+                    .and_then(|nth| {
+                        self.fixes
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .filter(|(_, fx)| deletion_slot(fx) == Some(abs_old_start))
+                            .nth(nth)
+                    })
+                    .map_or(self.fixes.len(), |(index, _)| index);
+                self.fixes.insert(at, fix);
+                for index in added.iter_mut().filter(|index| **index >= at) {
+                    *index += 1;
+                }
+                added.push(at);
             } else {
                 let (span_start, span_end, speaker, segment) = if old_len > 0 {
                     let first_old = &self.words[abs_old_start];
@@ -1678,6 +1698,22 @@ impl Review {
         }
     }
 
+    /// Deletions that share a slot restore their words in list order, so the
+    /// ones about to meet because `start..end` is going are put in text order.
+    fn order_meeting_deletions(&mut self, start: usize, end: usize) {
+        let (places, mut meeting): (Vec<usize>, Vec<Fix>) = self
+            .fixes
+            .iter()
+            .enumerate()
+            .filter(|(_, fx)| deletion_slot(fx).is_some_and(|at| (start..=end).contains(&at)))
+            .map(|(index, fx)| (index, fx.clone()))
+            .unzip();
+        meeting.sort_by_key(deletion_slot);
+        for (place, fix) in places.into_iter().zip(meeting) {
+            self.fixes[place] = fix;
+        }
+    }
+
     fn shift_after_splice(
         &mut self,
         start: usize,
@@ -1692,6 +1728,10 @@ impl Review {
         let delta = new_len as isize - old_len as isize;
         let shift = |idx: usize| (idx as isize + delta).max(0) as usize;
         let new_words_len = self.words.len();
+
+        if old_len > 0 && new_len == 0 {
+            self.order_meeting_deletions(start, old_end);
+        }
 
         for hl in &mut self.highlights {
             let hl_in_line = hl.first >= line_first && hl.last <= line_last;
@@ -1952,6 +1992,13 @@ fn fix_splice(fx: &Fix) -> (usize, usize, &[Word]) {
         ),
         FixMode::Replace | FixMode::DeleteAt => (fx.first, fix_end_exclusive(fx), &fx.was),
     }
+}
+
+/// The place among the live words where a fix that only removed words puts
+/// them back.
+fn deletion_slot(fx: &Fix) -> Option<usize> {
+    let (start, end, _) = fix_splice(fx);
+    (start == end).then_some(start)
 }
 
 /// Translates an edit interval from live coordinates into a fix's restored
@@ -3295,6 +3342,31 @@ mod tests {
     fn review_assert_text(review: &Review, expected: &[&str]) {
         let actual: Vec<&str> = review.words.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(actual, expected);
+    }
+
+    /// Intent: undoing every edit restores the engine's words in their original
+    /// order, also when two deletions end up at the same place.
+    #[test]
+    fn undoing_deletions_that_meet_keeps_the_engine_word_order() {
+        let original = jfk().words;
+
+        // The first word of one line, then the last word of the line before it.
+        let mut lines = jfk();
+        lines.replace_words(2, 3, "fellow").unwrap();
+        lines.replace_words(0, 1, "And").unwrap();
+        lines.undo_fix(0).unwrap();
+        lines.undo_fix(0).unwrap();
+        assert_eq!(lines.words, original);
+
+        // An added word keeps two deletions apart until its own Undo.
+        let mut added = jfk();
+        added.replace_words(0, 3, "And X so, my fellow").unwrap();
+        added.replace_words(0, 4, "And X my fellow").unwrap();
+        added.replace_words(0, 3, "X my fellow").unwrap();
+        while !added.fixes.is_empty() {
+            added.undo_fix(0).unwrap();
+        }
+        assert_eq!(added.words, original);
     }
 
     /// Intent: two separate edits in one line return distinct valid indices even
