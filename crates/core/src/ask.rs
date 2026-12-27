@@ -199,8 +199,7 @@ const ANSWER_RULE: &str = "Give up to 5 findings as a numbered list, with nothin
 /// The text never says which passages the student quoted, so without this an AI
 /// spends a finding on saying it was not given their quotes, or that it cannot
 /// check their wording against the source.
-const TEST_RULE: &str =
-    "Take the passages below as my quotes and judge what they can support. I check their \
+const TEST_RULE: &str = "Take the passages below as my quotes and judge what they can support. I check their \
      wording against the recording myself.";
 
 /// Antigravity is a coding agent: unasked, it starts by listing its working
