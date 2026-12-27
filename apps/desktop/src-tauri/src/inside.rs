@@ -1053,8 +1053,8 @@ mod tests {
 
     #[test]
     fn antigravity_gets_only_the_shown_text_and_agy_is_stopped() {
-        assert_eq!(run(Company::Google, "ok").began, 1);
         let run = run(Company::Google, "ok");
+        assert_eq!(run.began, 1);
         assert_eq!(run.answer, Ok(ANSWER.into()));
         assert_eq!(
             run.sent("session/prompt").unwrap()["prompt"],
@@ -1206,8 +1206,11 @@ mod tests {
 
     #[test]
     fn claude_code_says_why_there_is_no_answer() {
+        let turned_away = run(Company::Anthropic, "turned_away");
+        assert_eq!(turned_away.answer, Err(Failed::SignedOut));
+        assert_eq!(turned_away.began, 0);
+
         let why = |mode| run(Company::Anthropic, mode).answer;
-        assert_eq!(why("turned_away"), Err(Failed::SignedOut));
         assert_eq!(
             why("limit"),
             Err(Failed::Limit {
@@ -1219,7 +1222,6 @@ mod tests {
         // Text without its final line, or a failed exit after one, is not an answer.
         assert_eq!(why("unfinished"), Err(Failed::Other));
         assert_eq!(why("fails_after"), Err(Failed::Other));
-        assert_eq!(run(Company::Anthropic, "turned_away").began, 0);
     }
 
     #[test]

@@ -350,12 +350,11 @@ test("all panel pages keep at most one filled button and report glass pieces", a
 
   for (const [name, snap, ui] of cases) {
     const html = renderPanelHtml(snap, ui);
-    await page.setContent(html);
-    await assertGlassLayers(page, name);
     checkControls(html, name === "welcome");
     assert.ok(countPrimaryButtons(html) <= 1, `${name} had more than one primary button`);
     assert.match(html, /data-glass-piece="/, `${name} must report glass pieces`);
     await assertViewContrast(page, html, "panel-body", name);
+    await assertGlassLayers(page, name);
   }
 });
 
@@ -418,7 +417,6 @@ test("problemHeading gives each panel problem its own heading", () => {
   assert.equal(problemHeading("This PC ran out of memory."), "This PC ran out of memory");
   assert.equal(problemHeading("Could not save the file."), "Could not save the file");
   assert.equal(problemHeading("Unexpected error"), "Something went wrong");
-  assert.notEqual(problemHeading("Unexpected error"), "The microphone stopped responding");
 });
 
 test("failed queue notice shows reason, says recording is safe, and offers Go on", () => {
