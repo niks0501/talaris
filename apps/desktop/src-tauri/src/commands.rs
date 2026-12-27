@@ -89,8 +89,8 @@ pub struct AppSnapshotDto {
     pub models_root: String,
     pub jobs_root_sync_warning: Option<String>,
     pub last_error: Option<String>,
-    /// Why the tray's Start was refused, until a panel has taken it.
-    pub start_refusal: Option<String>,
+    /// Why the tray's Start or Stop failed, until a panel has taken it.
+    pub tray_failure: Option<String>,
     pub protection: ProtectionDto,
     pub bundled_speech_ready: bool,
     pub bundled_both_ready: bool,
@@ -378,7 +378,7 @@ pub struct AppState {
     pub last_error: Mutex<Option<String>>,
     /// Apart from `last_error`, which also holds failures the panel puts no
     /// notice up for.
-    pub start_refusal: Mutex<Option<String>>,
+    pub tray_failure: Mutex<Option<String>>,
     pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
     pub listening_notice: Mutex<Option<String>>,
     pub timing: crate::first_timing::Timing,
@@ -535,7 +535,7 @@ impl AppState {
             removed: Mutex::new(None),
             desktop_glass: Mutex::new(None),
             last_error: Mutex::new(startup.error.or_else(|| migration.failure())),
-            start_refusal: Mutex::new(None),
+            tray_failure: Mutex::new(None),
             migration,
             instance: Mutex::new(startup.instance),
             bundled_check: Mutex::new(None),
@@ -639,12 +639,12 @@ impl AppState {
     }
 
     /// Held in state because the panel may not exist yet to be sent it.
-    pub fn hold_start_refusal(&self, message: &str) {
-        *self.start_refusal.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_string());
+    pub fn hold_tray_failure(&self, message: &str) {
+        *self.tray_failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_string());
     }
 
-    pub fn drop_start_refusal(&self) {
-        *self.start_refusal.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    pub fn drop_tray_failure(&self) {
+        *self.tray_failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub fn clear_error(&self, app: &AppHandle) {
@@ -738,8 +738,8 @@ impl AppState {
             models_root: m_root.display().to_string(),
             jobs_root_sync_warning,
             last_error,
-            start_refusal: self
-                .start_refusal
+            tray_failure: self
+                .tray_failure
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
@@ -1107,7 +1107,7 @@ pub fn start_recording_inner(
         }
     };
     *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    state.drop_start_refusal();
+    state.drop_tray_failure();
     *state.recording.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveRecording {
         job_id,
         interview_id: manifest.name().to_string(),
@@ -1322,10 +1322,10 @@ pub fn start_recording(
     Ok(snap)
 }
 
-/// A refusal is shown once: a panel closed and opened again starts clean.
+/// A failure is shown once: a panel closed and opened again starts clean.
 #[tauri::command]
-pub fn start_refusal_taken(state: State<'_, AppState>) {
-    state.drop_start_refusal();
+pub fn tray_failure_taken(state: State<'_, AppState>) {
+    state.drop_tray_failure();
 }
 
 #[tauri::command]
@@ -3996,19 +3996,19 @@ mod tests {
         assert_eq!(fs::read_dir(jobs_root(root)).unwrap().count(), 1);
     }
 
-    /// Intent: a panel opened after the tray's refused Start still gets the
-    /// reason, and only the first one does.
+    /// Intent: a panel opened after the tray's failed Start or Stop still
+    /// gets the reason, and only the first one does.
     #[test]
-    fn a_refused_tray_start_waits_for_one_panel() {
+    fn a_failed_tray_action_waits_for_one_panel() {
         let tmp = tempfile::tempdir().unwrap();
         let state = AppState::new(tmp.path().to_path_buf());
-        state.hold_start_refusal("No microphone was found.");
+        state.hold_tray_failure("No microphone was found.");
         assert_eq!(
-            state.snapshot().start_refusal.as_deref(),
+            state.snapshot().tray_failure.as_deref(),
             Some("No microphone was found.")
         );
-        state.drop_start_refusal();
-        assert_eq!(state.snapshot().start_refusal, None);
+        state.drop_tray_failure();
+        assert_eq!(state.snapshot().tray_failure, None);
     }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.

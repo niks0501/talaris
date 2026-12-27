@@ -473,10 +473,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                             state.clear_error(app);
                             state.emit_state(app);
                         }
-                        Err(err) if active => state.record_error(app, err),
                         // A tooltip is all the tray has, so the panel says why.
                         Err(err) => {
-                            state.hold_start_refusal(&err);
+                            state.hold_tray_failure(&err);
                             state.record_error(app, err);
                             if let Err(err) = show_panel_window(app) {
                                 state.record_error(app, err);
@@ -599,7 +598,7 @@ fn main() {
             commands::open_review_window,
             commands::close_review_window,
             commands::start_recording,
-            commands::start_refusal_taken,
+            commands::tray_failure_taken,
             commands::stop_recording,
             commands::mark_moment,
             commands::import_audio_file,

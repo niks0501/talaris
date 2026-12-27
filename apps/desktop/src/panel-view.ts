@@ -185,7 +185,6 @@ export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
   const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
   if (stoppedAt) return `The microphone stopped at ${stoppedAt[1]}`;
-  // The tray's Stop shows the whole message, with no part-2 notice.
   const savingStoppedAt = /^saving stopped at ([0-9:]+)/i.exec(problem.trim());
   if (savingStoppedAt) return `Saving stopped at ${savingStoppedAt[1]}`;
   if (lower.startsWith("the microphone did not start")) return "The microphone did not start";
@@ -1108,8 +1107,8 @@ function showsRecoveryReminder(snapshot: AppSnapshotDto, ui: PanelUiState): bool
 }
 
 /**
- * What a new snapshot does to the notices. True when it brought a refused tray
- * Start, which the caller then takes from the app.
+ * What a new snapshot does to the notices. True when it brought a failed tray
+ * Start or Stop, which the caller then takes from the app.
  */
 export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecording: boolean): boolean {
   // A recording that started answers whatever kept the last one from starting.
@@ -1117,9 +1116,10 @@ export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecordin
     ui.problemMessage = null;
     ui.stoppedPart = null;
   }
-  if (!next.start_refusal) return false;
-  ui.problemMessage = next.start_refusal;
-  ui.stoppedPart = null;
+  if (!next.tray_failure) return false;
+  // A failed Stop gets the notice the panel's own Stop gives.
+  ui.stoppedPart = parseStoppedPart(next.tray_failure);
+  ui.problemMessage = ui.stoppedPart ? null : next.tray_failure;
   ui.savedDismissed = true;
   return true;
 }
