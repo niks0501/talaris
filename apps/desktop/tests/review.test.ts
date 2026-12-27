@@ -1,4 +1,4 @@
-import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
+import { assertGlassLayers, assertViewIcons, assertWarningBanners, desktopPage } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
@@ -223,6 +223,17 @@ test("Reading page uses quiet questions, larger answers, margin quotes, Save as 
   assert.match(html, /data-action="jump-pin"/);
   assert.equal(speakerRoleIndex(sampleDetail().turns[0], ["Interviewer", "Participant 1"]), 0);
   assert.equal(speakerRoleIndex(sampleDetail().turns[1], ["Interviewer", "Participant 1"]), 1);
+});
+
+test("Review's copy failure warns with a triangle and words, and its icons keep 3:1", async (t) => {
+  const page = await desktopPage(t);
+  const html = renderReviewHtml(
+    sampleSnapshot(),
+    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), copyFailedText: "Kept text" }),
+  );
+  await assertViewIcons(page, html, "review-body", "Review copy failure");
+  await assertWarningBanners(page, "Review copy failure");
+  assert.match(await page.locator(".banner-warn").innerText(), /Windows did not accept the copy/);
 });
 
 test("One passage bubble shows Listen, Quote and Fix the change below; fixing swaps to word shift actions", () => {

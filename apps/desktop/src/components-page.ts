@@ -761,7 +761,7 @@ function page(theme: "light" | "dark"): string {
     ),
     group("Study cues", onPage(studyStates())),
     group("Screen guide", onPage(guides())),
-    group("Screen guide tip", onPage(`<span class="guide-anchor" style="margin:0 0 60px 200px"><button class="glass round rev-cap-icon" title="Help and guide" aria-label="Help">${icon("circle-help")}</button>${renderGuideHint()}</span>`)),
+    group("Screen guide tip", onPage(`<span class="guide-anchor" style="margin:0 0 60px 200px"><span class="glass rev-cap"><button class="round rev-cap-icon" title="Help and guide" aria-label="Help">${icon("circle-help")}</button></span>${renderGuideHint()}</span>`)),
     group("Ask AI", onPage(askSheets(theme))),
     group(
       "Ask AI status",

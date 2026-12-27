@@ -1,4 +1,4 @@
-import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
+import { assertGlassLayers, assertViewIcons, desktopPage } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -301,6 +301,18 @@ test("all panel pages keep at most one filled button and report glass pieces", a
     ["models", makeSnapshot(), makeUi({ tab: "set", sub: ["models"] })],
     ["storage", makeSnapshot(), makeUi({ tab: "set", sub: ["storage"] })],
     ["dropping", makeSnapshot(), makeUi({ dropping: true })],
+    ["my words", makeSnapshot(), makeUi({ tab: "set", sub: ["my-words"] })],
+    ["microphone heard", makeSnapshot({ jobs: [] }), makeUi({ micTestState: "heard" })],
+    ["microphone silent", makeSnapshot({ jobs: [] }), makeUi({ micTestState: "silent" })],
+    ...[true, false].map((ordered): [string, AppSnapshotDto, PanelUiState] => [
+      ordered ? "voice notes in order" : "voice notes to order",
+      makeSnapshot(),
+      makeUi({
+        sub: ["voice-notes"],
+        voiceNotesOrderedByName: ordered,
+        voiceNotes: [{ path: "a.opus", fileName: "a.opus", dateLabel: "12 May", durationMs: 42_000, source: "Messenger", sender: "me" }],
+      }),
+    ]),
     [
       "recovery",
       makeSnapshot({
@@ -324,6 +336,7 @@ test("all panel pages keep at most one filled button and report glass pieces", a
     checkControls(html);
     assert.ok(countPrimaryButtons(html) <= 1, `${name} had more than one primary button`);
     assert.match(html, /data-glass-piece="/, `${name} must report glass pieces`);
+    await assertViewIcons(page, html, "panel-body", name);
   }
 });
 
