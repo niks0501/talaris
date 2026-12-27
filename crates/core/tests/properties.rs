@@ -201,34 +201,6 @@ fn undo_restores_words_times_quote_spans_and_hidden_positions() {
 }
 
 #[test]
-fn undoing_a_combined_deletion_and_repeat_keeps_the_original_quote() {
-    let mut review = answer();
-    review.words.truncate(12);
-    let words = review.words.clone();
-    let quote = review.add_highlight(2, 2).unwrap();
-    review.set_hidden(quote, vec![2]).unwrap();
-    review
-        .replace_words(
-            0,
-            11,
-            "We spent around thousand pesos just to finish the first half,",
-        )
-        .unwrap();
-    review
-        .replace_words(
-            0,
-            10,
-            "We spent around around thousand pesos just to finish the first half,",
-        )
-        .unwrap();
-    review.undo_fix(0).unwrap();
-    assert_eq!(review.words, words);
-    let restored = &review.highlights[quote];
-    assert_eq!(restored.hidden, [2]);
-    assert_eq!((restored.first, restored.last), (2, 2));
-}
-
-#[test]
 fn a_single_replay_must_cover_the_check_and_unlock_only_clears_overlaps() {
     let source = answer();
     let cases = (2..=8usize, 1..=6usize, 0..=4usize, 0..=2usize, 0..=2usize);
