@@ -542,6 +542,34 @@ textarea {
   box-shadow: var(--shadow-thumb);
 }
 
+/* ---------- Hit areas of compact controls ---------- */
+
+/* These draw smaller than DESIGN.md's targets, so an unpainted layer takes the rest of the pointer:
+   32px in the panel, 28px for pins and speaker codes, which only Review has. The pin's turns with it. */
+.seg-btn,
+input[type="checkbox"],
+.who {
+  position: relative;
+}
+
+.seg-btn::before,
+input[type="checkbox"]:not(label *)::before,
+.pin::before,
+.who::before {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+
+/* A labelled checkbox is clicked through its label; a layer of its own would reach into its neighbours. */
+input[type="checkbox"]:not(label *)::before {
+  inset: -6px;
+}
+
+.pin::before {
+  inset: -3px;
+}
+
 /* ---------- Rows, chips, tiles ---------- */
 
 .row,
