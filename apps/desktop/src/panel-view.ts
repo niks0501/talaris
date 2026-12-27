@@ -71,7 +71,7 @@ export interface PanelUiState {
   firstRunDismissed: boolean;
   micTested: boolean;
   micTestMessage: string | null;
-  micTestState?: "idle" | "listening" | "heard" | "silent";
+  micTestState?: "idle" | "listening" | "heard" | "silent" | "failed";
   micTestPeak?: number;
   stoppedPart?: StoppedPartState | null;
   dropping: boolean;
@@ -175,6 +175,12 @@ export function parseStoppedPart(message: string): StoppedPartState | null {
   };
 }
 
+/** A failure that opens with its own heading must not say it twice under it. */
+export function problemAdvice(problem: string): string {
+  const prefix = `${problemHeading(problem)}. `;
+  return problem.startsWith(prefix) ? problem.slice(prefix.length) : problem;
+}
+
 export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
   const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
@@ -182,6 +188,7 @@ export function problemHeading(problem: string): string {
   // The tray's Stop shows the whole message, with no part-2 notice.
   const savingStoppedAt = /^saving stopped at ([0-9:]+)/i.exec(problem.trim());
   if (savingStoppedAt) return `Saving stopped at ${savingStoppedAt[1]}`;
+  if (lower.startsWith("the microphone did not start")) return "The microphone did not start";
   if (lower.includes("no microphone")) return "No microphone was found";
   if (lower.includes("unplugged") || lower.includes("microphone stopped")) {
     return "The microphone stopped";
@@ -450,12 +457,12 @@ function renderMicTestMeter(ui: PanelUiState): string {
       : state === "heard"
         ? Math.max(35, Math.min(100, Math.round((ui.micTestPeak ?? 0.6) * 100)))
         : 6;
-  const cls = state === "heard" ? " is-ok" : state === "silent" ? " is-warn" : "";
+  const cls = state === "heard" ? " is-ok" : state === "listening" ? "" : " is-warn";
   return `<div class="mic-meter${cls}" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
 }
 
 function renderOtherMicrophones(snapshot: AppSnapshotDto, ui: PanelUiState): string {
-  if (ui.micTestState !== "silent") return "";
+  if (ui.micTestState !== "silent" && ui.micTestState !== "failed") return "";
   const devices = ui.inputDevices ?? [];
   const current = snapshot.settings.input_device ?? "";
   const others = devices.filter((d) => d.name !== current);
@@ -607,11 +614,12 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
       </div>`;
     }
 
-    if (micState === "silent") {
+    if (micState === "silent" || micState === "failed") {
+      const failure = micState === "failed" ? (ui.micTestMessage ?? "") : "";
       return `<div class="welcome-hero">
         <div class="welcome-big-mic is-warn">${icon("triangle-alert")}</div>
-        <h1>No sound yet</h1>
-        <p aria-live="polite">Try another microphone, or check that this one is not muted.</p>
+        <h1>${escapeHtml(failure ? problemHeading(failure) : "No sound yet")}</h1>
+        <p aria-live="polite">${escapeHtml(failure ? problemAdvice(failure) : "Try another microphone, or check that this one is not muted.")}</p>
       </div>
       ${renderOtherMicrophones(snapshot, ui)}
       <div class="welcome-actions">
@@ -1151,7 +1159,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     const heading = problemHeading(problem);
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
-      <p class="notice-copy">${escapeHtml(problem)}</p>
+      <p class="notice-copy">${escapeHtml(problemAdvice(problem))}</p>
       <div class="actions notice-actions">
         <button class="btn btn-sm btn-primary" data-action="start-record">Record again</button>
         <button class="btn btn-sm" data-action="dismiss-problem">Dismiss</button>

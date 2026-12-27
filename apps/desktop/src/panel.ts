@@ -290,7 +290,7 @@ async function runMicrophoneTest(): Promise<void> {
     }
   } catch (e) {
     ui.micTested = false;
-    ui.micTestState = "silent";
+    ui.micTestState = "failed";
     ui.micTestMessage = String(e);
     render();
   }

@@ -199,8 +199,8 @@ test("a recording that stops keeping sound says so and offers to stop and save",
   assert.match(unsaved, /free space/);
 });
 
-test("no-microphone problem preserves TALA-7's exact error message", () => {
-  const exact = "microphone or speaker: no microphone was found";
+test("a missing microphone is said once as the heading, then what to do", () => {
+  const exact = "No microphone was found. Plug one in, then try again.";
   const html = renderPanelHtml(
     makeSnapshot({
       recording: {
@@ -216,7 +216,7 @@ test("no-microphone problem preserves TALA-7's exact error message", () => {
     makeUi({ problemMessage: exact }),
   );
   assert.match(html, /No microphone was found/);
-  assert.ok(html.includes(exact));
+  assert.match(html, /<p class="notice-copy">Plug one in, then try again\.<\/p>/);
   assert.equal(countPrimaryButtons(html), 1);
 });
 
@@ -372,7 +372,7 @@ test("describeTranscriptionError maps each failure to plain words saying the rec
 });
 
 test("problemHeading gives each panel problem its own heading", () => {
-  assert.equal(problemHeading("microphone or speaker: no microphone was found"), "No microphone was found");
+  assert.equal(problemHeading("No microphone was found. Plug one in, then try again."), "No microphone was found");
   assert.equal(problemHeading("The microphone stopped at 12:40. Everything up to then is saved."), "The microphone stopped at 12:40");
   assert.equal(problemHeading("This PC ran out of disk space."), "This PC ran out of disk space");
   assert.equal(problemHeading("This PC ran out of memory."), "This PC ran out of memory");
@@ -759,4 +759,21 @@ test("a panel menu wider than the room left of its button moves right to stay in
   const view = { width: 372, height: 620 };
   const devices = { width: 356, height: 186 };
   insideWindow(placeMenu({ top: 214, bottom: 266, right: 344 }, devices, view), devices, view);
+});
+
+// Intent: a microphone that cannot start says what happened once, then what to do.
+test("a microphone that cannot start is headed by what happened, on Record and on first open", () => {
+  const message = "The microphone did not start. Another app is using it. Close that app, then try again.";
+  const notice = renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: message }));
+  assert.match(notice, /<\/svg>The microphone did not start<\/div>/);
+  assert.match(notice, /<p class="notice-copy">Another app is using it\. Close that app, then try again\.<\/p>/);
+
+  const firstOpen = renderPanelHtml(
+    makeSnapshot({ jobs: [] }),
+    makeUi({ micTestState: "failed", micTestMessage: message }),
+  );
+  assert.match(firstOpen, /<h1>The microphone did not start<\/h1>/);
+  assert.match(firstOpen, /Another app is using it\. Close that app, then try again\.<\/p>/);
+  assert.match(firstOpen, /data-action="first-run-mic">Test again/);
+  assert.doesNotMatch(firstOpen, /No sound yet/);
 });

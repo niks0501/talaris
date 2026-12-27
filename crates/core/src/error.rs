@@ -16,6 +16,9 @@ pub enum Error {
     Audio(String),
     #[error("microphone or speaker: {0}")]
     Device(String),
+    /// Already in words for the person: what happened, then what to do.
+    #[error("{0}")]
+    Microphone(&'static str),
     #[error("transcription engine: {0}")]
     Engine(String),
     #[error("{0}")]

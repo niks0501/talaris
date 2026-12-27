@@ -4124,7 +4124,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = AppState::new(tmp.path().to_path_buf());
         let error = start_recording_inner(&state, None).unwrap_err();
-        assert_eq!(error, "microphone or speaker: no microphone was found");
+        assert_eq!(
+            error,
+            "No microphone was found. Plug one in, then try again."
+        );
         assert!(!state.recording_status().active);
         let jobs = fs::read_dir(jobs_root(tmp.path())).unwrap();
         assert_eq!(jobs.count(), 0);

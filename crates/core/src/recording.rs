@@ -144,12 +144,44 @@ fn open_or_direct<D, T>(
     }
 }
 
+/// Windows refuses a microphone turned off in its privacy settings with this
+/// HRESULT, which cpal files under `BackendError` and keeps only in the message.
+const ACCESS_DENIED: &str = "(os error -2147024891)";
+
+const UNSUPPORTED: &str = "The microphone did not start. Talaris cannot record from this one. Choose another microphone, then try again.";
+const NO_MICROPHONE: &str = "No microphone was found. Plug one in, then try again.";
+
+/// Puts the audio library's refusal into words. The panel takes the first
+/// sentence as the notice's heading (`problemHeading`).
+fn start_failure(error: &cpal::Error) -> Error {
+    let denied = error.kind() == ErrorKind::PermissionDenied
+        || error.message().is_some_and(|m| m.contains(ACCESS_DENIED));
+    Error::Microphone(match error.kind() {
+        _ if denied => {
+            "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again."
+        }
+        ErrorKind::DeviceBusy => {
+            "The microphone did not start. Another app is using it. Close that app, then try again."
+        }
+        ErrorKind::DeviceNotAvailable => {
+            "The microphone did not start. It is not connected or is turned off. Plug it in or choose another microphone, then try again."
+        }
+        ErrorKind::HostUnavailable => {
+            "The microphone did not start. Windows sound is not running. Restart this PC, then try again."
+        }
+        ErrorKind::UnsupportedConfig => UNSUPPORTED,
+        _ => {
+            "The microphone did not start. Unplug it and plug it back in, or choose another microphone. If it still fails, restart this PC."
+        }
+    })
+}
+
 /// A microphone that is delivering sound.
 struct OpenMic {
     stream: cpal::Stream,
     receive: mpsc::Receiver<Vec<f32>>,
     peak_bits: Arc<AtomicU32>,
-    stream_error: Arc<Mutex<Option<String>>>,
+    stream_error: Arc<Mutex<Option<cpal::Error>>>,
     heartbeat: Arc<Heartbeat>,
     input_rate: u32,
     input_channels: u16,
@@ -158,8 +190,7 @@ struct OpenMic {
 /// Starts the named (or default) microphone and returns its name with it.
 fn open_microphone(preferred: Option<&str>) -> Result<(String, OpenMic)> {
     let host = cpal::default_host();
-    let device = select_input_device(&host, preferred)
-        .ok_or_else(|| Error::Device("no microphone was found".into()))?;
+    let device = select_input_device(&host, preferred).ok_or(Error::Microphone(NO_MICROPHONE))?;
     let (device, mic) = open_or_direct(
         device,
         |refused| host.device_by_id(&refused.id().ok()?),
@@ -169,10 +200,9 @@ fn open_microphone(preferred: Option<&str>) -> Result<(String, OpenMic)> {
 }
 
 fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
-    let device_name = device_display_name(device);
     let supported = device
         .default_input_config()
-        .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+        .map_err(|e| start_failure(&e))?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let (input_rate, input_channels) = (config.sample_rate, config.channels);
@@ -184,11 +214,7 @@ fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
         SampleFormat::I16 => input_stream::<i16>,
         SampleFormat::I32 => input_stream::<i32>,
         SampleFormat::U16 => input_stream::<u16>,
-        other => {
-            return Err(Error::Device(format!(
-                "{device_name}: unsupported sample format {other}"
-            )));
-        }
+        _ => return Err(Error::Microphone(UNSUPPORTED)),
     };
     let heartbeat = Heartbeat::new();
     let stream = build(
@@ -199,9 +225,7 @@ fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
         stream_error.clone(),
         heartbeat.clone(),
     )?;
-    stream
-        .play()
-        .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+    stream.play().map_err(|e| start_failure(&e))?;
     Ok(OpenMic {
         stream,
         receive,
@@ -235,10 +259,10 @@ pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<
             break;
         }
         if let Ok(slot) = stream_error.lock()
-            && let Some(err) = slot.clone()
+            && let Some(err) = slot.as_ref()
         {
-            drop(stream);
-            return Err(Error::Device(format!("{device_name}: {err}")));
+            // WASAPI starts on its own thread, so a refused start arrives here.
+            return Err(start_failure(err));
         }
         std::thread::sleep(Duration::from_millis(80));
     }
@@ -424,7 +448,7 @@ pub struct MicRecorder {
     writer: JoinHandle<Result<RecordingState>>,
     samples: Arc<AtomicU64>,
     peak_bits: Arc<AtomicU32>,
-    stream_error: Arc<Mutex<Option<String>>>,
+    stream_error: Arc<Mutex<Option<cpal::Error>>>,
     heartbeat: Arc<Heartbeat>,
     write_failed: Arc<AtomicBool>,
     pub device_name: String,
@@ -518,7 +542,11 @@ impl MicRecorder {
             .writer
             .join()
             .map_err(|_| Error::Audio("the recording writer crashed".into()))??;
-        let fault = self.stream_error.lock().ok().and_then(|e| e.clone());
+        let fault = self
+            .stream_error
+            .lock()
+            .ok()
+            .and_then(|e| e.as_ref().map(ToString::to_string));
         let fault = fault.or_else(|| stalled.then(|| "the microphone stopped".into()));
         stopped(state, fault)
     }
@@ -539,7 +567,7 @@ fn input_stream<T>(
     config: cpal::StreamConfig,
     send: mpsc::Sender<Vec<f32>>,
     peak_bits: Arc<AtomicU32>,
-    stream_error: Arc<Mutex<Option<String>>>,
+    stream_error: Arc<Mutex<Option<cpal::Error>>>,
     heartbeat: Arc<Heartbeat>,
 ) -> Result<cpal::Stream>
 where
@@ -573,12 +601,12 @@ where
                     return;
                 }
                 if let Ok(mut slot) = stream_error.lock() {
-                    *slot = Some(e.to_string());
+                    *slot = Some(e);
                 }
             },
             None,
         )
-        .map_err(|e| Error::Device(e.to_string()))
+        .map_err(|e| start_failure(&e))
 }
 
 #[derive(Debug)]
@@ -749,6 +777,55 @@ mod tests {
         for direct in [Some("mic"), None] {
             let error = open_or_direct("default", |_| direct, open("neither")).unwrap_err();
             assert_eq!(error.to_string(), "microphone or speaker: default refused");
+        }
+    }
+
+    /// Intent: a microphone that cannot start says what happened and what to
+    /// do, never the text Windows or the audio library answered with.
+    #[test]
+    fn a_microphone_that_cannot_start_is_explained_in_plain_words() {
+        let said = |kind, code: u32| {
+            let windows = std::io::Error::from_raw_os_error(code as i32);
+            let message = format!("Failed to get audio client: {windows}");
+            start_failure(&cpal::Error::with_message(kind, message)).to_string()
+        };
+        for (kind, code, expected) in [
+            (
+                ErrorKind::BackendError,
+                0x8007_0005,
+                "Windows is blocking it.",
+            ),
+            (ErrorKind::PermissionDenied, 0, "Windows is blocking it."),
+            (
+                ErrorKind::DeviceBusy,
+                0x8889_000A,
+                "Another app is using it.",
+            ),
+            (ErrorKind::DeviceNotAvailable, 0x8889_0004, "not connected"),
+            (
+                ErrorKind::HostUnavailable,
+                0x8889_0010,
+                "Windows sound is not running.",
+            ),
+            (
+                ErrorKind::UnsupportedConfig,
+                0x8889_0008,
+                "cannot record from this one",
+            ),
+            (
+                ErrorKind::BackendError,
+                0x8001_0106,
+                "If it still fails, restart this PC.",
+            ),
+        ] {
+            let message = said(kind, code);
+            assert!(
+                message.starts_with("The microphone did not start. "),
+                "{message}"
+            );
+            assert!(message.contains(expected), "{message}");
+            assert!(!message.contains("os error"), "{message}");
+            assert!(!message.contains("audio client"), "{message}");
         }
     }
 
