@@ -135,7 +135,8 @@ export interface RecordingStatusDto {
   duration_ms: number;
   input_level: number;
   saved_banner: string | null;
-  problem: string | null;
+  /** Why a running recording is no longer keeping sound. */
+  problem: "microphone_lost" | "not_saved" | null;
 }
 
 export interface AppSnapshotDto {

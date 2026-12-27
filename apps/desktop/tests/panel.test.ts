@@ -172,6 +172,32 @@ test("recording collapses the panel into one capsule with timer, 17-bar level, M
   assert.doesNotMatch(html, /data-glass-piece="dock-tabs"/);
 });
 
+test("a recording that stops keeping sound says so and offers to stop and save", () => {
+  const recording = {
+    active: true,
+    job_id: "job-1",
+    interview_id: "INT-Market-02",
+    duration_ms: 15_000,
+    input_level: 0,
+    saved_banner: null,
+  };
+  const render = (problem: "microphone_lost" | "not_saved") =>
+    renderPanelHtml(makeSnapshot({ recording: { ...recording, problem } }), makeUi({ problemMessage: "Mark failed" }));
+
+  const lost = render("microphone_lost");
+  assert.match(lost, /role="alert"/);
+  assert.match(lost, /The microphone stopped at 0:15/);
+  assert.match(lost, /class="btn btn-sm btn-primary" data-action="stop-record">Stop and save</);
+  assert.match(lost, /class="glass island is-stopped"/);
+  assert.match(lost, /<button class="btn mark" disabled/);
+  assert.doesNotMatch(lost, /data-action="start-record"/);
+  assert.equal(countPrimaryButtons(lost), 1);
+
+  const unsaved = render("not_saved");
+  assert.match(unsaved, /Saving stopped at 0:15/);
+  assert.match(unsaved, /free space/);
+});
+
 test("no-microphone problem preserves TALA-7's exact error message", () => {
   const exact = "microphone or speaker: no microphone was found";
   const html = renderPanelHtml(
@@ -183,10 +209,10 @@ test("no-microphone problem preserves TALA-7's exact error message", () => {
         duration_ms: 0,
         input_level: 0,
         saved_banner: null,
-        problem: exact,
+        problem: null,
       },
     }),
-    makeUi(),
+    makeUi({ problemMessage: exact }),
   );
   assert.match(html, /No microphone was found/);
   assert.ok(html.includes(exact));

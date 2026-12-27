@@ -299,6 +299,8 @@ function page(theme: "light" | "dark"): string {
         <button class="btn mark">${icon("bookmark")}<span>9999</span></button><button class="stop" aria-label="Stop"><i></i></button></div>
         <div class="glass island island-wrap-demo"><div class="grow"><div class="timer">100:00:00</div></div>
         <button class="btn mark">${icon("bookmark")}<span>9999</span></button><button class="stop" aria-label="Stop"><i></i></button></div>` +
+        `<div class="glass island is-stopped"><div class="grow"><div class="timer">12:04</div><div class="level" aria-hidden="true">${"<i></i>".repeat(12)}</div></div>
+        <button class="btn mark" disabled>${icon("bookmark")}Mark</button><button class="stop" aria-label="Stop and save"><i></i></button></div>` +
         everyState((c, off) => `<button class="stop ${c}" aria-label="Stop" ${off}><i></i></button>`),
     ),
     group(
@@ -364,7 +366,9 @@ function page(theme: "light" | "dark"): string {
     ),
     group(
       "Notice, toast and alert",
-      `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:40</div><p>Everything up to then is saved. The rest becomes Interview 02, part 2.</p>
+      `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:04</div><p>Nothing is being recorded now. Everything up to then is saved. Stop and save, then record part 2.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Stop and save</button></div></div>
+      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:40</div><p>Everything up to then is saved. The rest becomes Interview 02, part 2.</p>
         <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button><button class="btn btn-sm">Change microphone</button></div></div>
       <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
         <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>

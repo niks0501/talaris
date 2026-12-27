@@ -1086,11 +1086,26 @@ function showsRecoveryReminder(snapshot: AppSnapshotDto, ui: PanelUiState): bool
 function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;
-  const problem = ui.problemMessage || rec.problem;
+  const problem = ui.problemMessage;
   const stoppedPart = ui.stoppedPart ?? null;
   const noteFailures = ui.voiceNoteFailures ?? [];
 
-  if (noteFailures.length > 0) {
+  // Nothing else matters as much as a recording that has stopped keeping sound.
+  if (rec.active && rec.problem) {
+    const lost = rec.problem === "microphone_lost";
+    const at = formatClock(rec.duration_ms);
+    const heading = lost ? `The microphone stopped at ${at}` : `Saving stopped at ${at}`;
+    const copy = lost
+      ? "Nothing is being recorded now. Everything up to then is saved. Stop and save, then record part 2."
+      : "Nothing is being recorded now. Stop to keep what was saved, then check the free space on this PC.";
+    html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
+      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
+      <p class="notice-copy">${escapeHtml(copy)}</p>
+      <div class="actions notice-actions">
+        <button class="btn btn-sm btn-primary" data-action="stop-record">Stop and save</button>
+      </div>
+    </div>`;
+  } else if (noteFailures.length > 0) {
     const first = noteFailures[0];
     const remaining = ui.voiceNotes?.length ?? 0;
     const heading = `${pluralize(noteFailures.length, "voice note")} did not open`;
@@ -1167,7 +1182,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
 function renderLatestChip(snapshot: AppSnapshotDto, ui: PanelUiState, view: PanelTab | PanelSubpage): string {
   if (view !== "rec") return "";
   if (isFirstRun(snapshot, ui)) return "";
-  if (ui.stoppedPart || ui.problemMessage || snapshot.recording.problem || snapshot.recovery.length > 0) return "";
+  if (ui.stoppedPart || ui.problemMessage || snapshot.recovery.length > 0) return "";
   if (snapshot.queue.status === "failed") return "";
   if (snapshot.recording.saved_banner && !ui.savedDismissed) return "";
   if (ui.dropping) return "";
@@ -1236,12 +1251,14 @@ function renderRecordingIsland(snapshot: AppSnapshotDto): string {
   const marks = activeJob?.mark_count ?? 0;
   const bars = "<i></i>".repeat(17);
 
-  return `<div class="glass island" data-glass-piece="recording-island" data-glass-kind="island">
+  const stopped = rec.problem !== null;
+
+  return `<div class="glass island${stopped ? " is-stopped" : ""}" data-glass-piece="recording-island" data-glass-kind="island">
     <div class="grow">
       <div class="timer" id="rec-timer" role="timer">${formatClock(rec.duration_ms)}</div>
-      <div class="level island-meter" id="rec-level" role="img" aria-label="Microphone level">${bars}</div>
+      <div class="level island-meter" id="rec-level" role="img" aria-label="${stopped ? "Not recording" : "Microphone level"}">${bars}</div>
     </div>
-    <button class="btn mark" data-action="mark-moment" aria-label="Mark a moment, ${marks} marked" title="Mark a moment (${escapeHtml(snapshot.settings.mark_shortcut)})">${icon("bookmark")}<span id="rec-marks">${marks > 0 ? marks : "Mark"}</span></button>
+    <button class="btn mark"${stopped ? " disabled" : ""} data-action="mark-moment" aria-label="Mark a moment, ${marks} marked" title="Mark a moment (${escapeHtml(snapshot.settings.mark_shortcut)})">${icon("bookmark")}<span id="rec-marks">${marks > 0 ? marks : "Mark"}</span></button>
     <button class="stop" data-action="stop-record" aria-label="Stop and save" title="Stop and save"><i></i></button>
   </div>`;
 }
