@@ -19,6 +19,7 @@ import {
   sameControl,
   parseStoppedPart,
   noticesAfter,
+  importedMessage,
 } from "./panel-view";
 import { handleProtectionAction } from "./protection-actions";
 import { createProtectionUi } from "./protection-view";
@@ -120,7 +121,7 @@ async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
   if (failures.length > 0) ui.voiceNoteFailures = failures;
   if (imported > 0) {
     showToast({
-      message: imported === 1 ? "Imported. Transcribing now" : `Imported ${imported} notes. Transcribing now`,
+      message: importedMessage(snapshot!, imported === 1 ? "Imported" : `Imported ${imported} notes`),
       iconName: "import",
     });
   } else {
@@ -535,7 +536,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
     if (jobId) {
       try {
         setSnapshot(await api.enqueueTranscription(jobId));
-        showToast({ message: "Recovered. Transcribing now", iconName: "circle-check" });
+        showToast({ message: importedMessage(snapshot!, "Recovered"), iconName: "circle-check" });
       } catch (e) {
         ui.problemMessage = String(e);
         render();
@@ -612,7 +613,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
     ui.tab = "rec";
     if (imported > 0) {
       showToast({
-        message: `Imported ${imported} ${imported === 1 ? "note" : "notes"}. Transcribing now`,
+        message: importedMessage(snapshot!, `Imported ${imported} ${imported === 1 ? "note" : "notes"}`),
         iconName: "import",
       });
     } else {
@@ -638,7 +639,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
       ui.tab = "rec";
       if (result.joined_count > 0) {
         showToast({
-          message: `Joined ${result.joined_count} voice notes. Transcribing now`,
+          message: importedMessage(result.snapshot, `Joined ${result.joined_count} voice notes`),
           iconName: "import",
         });
       } else {

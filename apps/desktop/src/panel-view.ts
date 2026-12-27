@@ -441,11 +441,6 @@ function renderSpeechFilesPage(
     </div>`;
   }).join("");
 
-  const actions = needsSpeechFile(snapshot)
-    ? `<button class="btn btn-primary" data-action="import-model"${ui.speechFileBusy ? " disabled" : ""}>${ui.speechFileBusy ? "Checking the file" : "Add file"}</button>
-      ${isFirstOpen ? `<button class="btn" data-action="skip-speech-files">Later</button>` : ""}`
-    : `<button class="btn btn-primary" data-action="close-speech-files">Done</button>`;
-
   const selected = selectedWay(snapshot);
   const other = SPEECH_FILES.find(
     (f) => f !== selected && speechFileAdded(snapshot, f.choice),
@@ -465,7 +460,22 @@ function renderSpeechFilesPage(
     ${switchWay}
     ${renderSpeechFileError(ui)}
     ${needsSpeechFile(snapshot) && !snapshot.speech_files_checking ? `<p class="footnote">Download opens huggingface.co in your browser, 1.06 GB for both. Then choose Add file. Talaris keeps its own checked copy.</p>` : ""}
-    <div class="welcome-actions">${actions}</div>`;
+    `;
+}
+
+// The page is taller than the panel while a file is missing, so its actions sit
+// in the sheet's footer, where Add file and Later never scroll out of sight.
+function renderSpeechFilesActions(snapshot: AppSnapshotDto, ui: PanelUiState, isFirstOpen: boolean): string {
+  const actions = needsSpeechFile(snapshot)
+    ? `${isFirstOpen ? `<button class="btn" data-action="skip-speech-files">Later</button>` : ""}
+      <button class="btn btn-primary" data-action="import-model"${ui.speechFileBusy ? " disabled" : ""}>${ui.speechFileBusy ? "Checking the file" : "Add file"}</button>`
+    : `<button class="btn btn-primary" data-action="close-speech-files">Done</button>`;
+  return `<div class="sheet-footer sheet-actions">${actions}</div>`;
+}
+
+/** What an import says it did. Without the speech file, nothing is transcribing. */
+export function importedMessage(snapshot: AppSnapshotDto, done = "Imported"): string {
+  return snapshot.selected_speech_ready || snapshot.speech_files_checking ? `${done}. Transcribing now` : done;
 }
 
 export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {
@@ -1608,6 +1618,10 @@ export function renderPanelHtml(
     else if (view === "help") inner = renderHelpPage(snapshot);
     else if (view === "voice-notes") inner = renderVoiceNotesPage(ui);
     else if (view === "recovery-key") inner = renderRecoveryKeyPage(snapshot, ui);
+
+    const firstOpenFiles = !!(
+      view === "rec" && isFirstRun(snapshot, ui) && snapshot.settings.mic_setup_done && needsSpeechFilesStep(snapshot));
+    if (view === "speech-files" || firstOpenFiles) footer = renderSpeechFilesActions(snapshot, ui, firstOpenFiles);
 
     mainPiece = `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
       <div class="sheet-inner${footer ? " has-footer" : ""}">${inner}</div>

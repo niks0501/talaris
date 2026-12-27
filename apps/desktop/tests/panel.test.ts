@@ -8,6 +8,7 @@ import {
   type PanelUiState,
   classifyMicTest,
   describeSpeechFileError,
+  importedMessage,
   sameControl,
   describeTranscriptionError,
   formatMeasuredDuration,
@@ -468,6 +469,23 @@ test("focus returns to the same Download after Speech files redraws", async (t) 
     await page.locator(sameControl(second)).first().getAttribute("aria-label"),
     "Download the More accurate file in your browser",
   );
+});
+
+// Intent: the person's ask for a setup that offers Add file and Later: both are in
+// sight on first open, at the panel size a Windows PC at 110% scaling gives.
+test("Add file and Later stay in sight while the speech files page scrolls", async (t) => {
+  const page = await desktopPage(t);
+  await page.setViewportSize({ width: 339, height: 565 });
+  const none = makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false, selected_speech_ready: false });
+  none.settings.mic_setup_done = true;
+  await renderView(page, renderPanelHtml(none, makeUi()), "panel-body");
+  await assertBarFits(page, ".sheet-footer", { "skip-speech-files": /^Later$/, "import-model": /^Add file$/ });
+});
+
+// Intent: without the speech file, an import does not claim to be transcribing.
+test("an import says it is transcribing only when its speech file is there", () => {
+  assert.equal(importedMessage(makeSnapshot({ selected_speech_ready: false })), "Imported");
+  assert.equal(importedMessage(makeSnapshot({ selected_speech_ready: true })), "Imported. Transcribing now");
 });
 
 // Intent: recording before setup stays possible and says what is missing.
