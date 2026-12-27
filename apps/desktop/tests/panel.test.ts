@@ -9,6 +9,7 @@ import {
   formatMeasuredDuration,
   listeningSummaryText,
   nextPartName,
+  parseStoppedPart,
   problemHeading,
   renderPanelHtml,
   suggestedListeningChoice,
@@ -444,6 +445,7 @@ test("microphone stopped mid-recording offers Record part 2 and names the contin
     makeSnapshot(),
     makeUi({
       stoppedPart: {
+        cause: "microphone",
         interviewName: "Interview 02",
         stoppedAtText: "12:40",
         nextName: "Interview 02, part 2",
@@ -455,6 +457,31 @@ test("microphone stopped mid-recording offers Record part 2 and names the contin
   assert.match(html, /Record part 2/);
   assert.match(html, /Change microphone/);
   assert.equal(countPrimaryButtons(html), 1);
+});
+
+test("a stop that fails to save says so and never blames the microphone", () => {
+  const message =
+    "Saving stopped at 12:40. What was saved before then is kept. Check the free space on this PC. The rest becomes Interview 02, part 2.";
+  const html = renderPanelHtml(makeSnapshot(), makeUi({ stoppedPart: parseStoppedPart(message) }));
+  assert.match(html, /Saving stopped at 12:40/);
+  assert.match(html, /What was saved before then is kept\. Check the free space on this PC\. The rest becomes Interview 02, part 2\./);
+  assert.match(html, /data-part-name="Interview 02, part 2">Record part 2</);
+  assert.doesNotMatch(html, /microphone stopped|Change microphone|Everything up to then/i);
+  assert.equal(countPrimaryButtons(html), 1);
+  assert.equal(problemHeading(message), "Saving stopped at 12:40");
+});
+
+test("a stop that loses the microphone is still read as one", () => {
+  const stoppedPart = parseStoppedPart(
+    "The microphone stopped at 1:02:03. Everything up to then is saved. The rest becomes Interview 02, part 2.",
+  );
+  assert.deepEqual(stoppedPart, {
+    cause: "microphone",
+    interviewName: "Interview 02, part 2",
+    stoppedAtText: "1:02:03",
+    nextName: "Interview 02, part 2",
+  });
+  assert.equal(parseStoppedPart("Mark failed"), null);
 });
 
 test("storage displays real jobs_bytes and waiting hides minutes left before first chunk", () => {

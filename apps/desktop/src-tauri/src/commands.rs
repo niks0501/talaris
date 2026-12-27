@@ -1010,6 +1010,28 @@ pub fn start_recording_inner(
     Ok(state.snapshot())
 }
 
+/// The panel reads the cause, the time and the next name back out of these
+/// words (`parseStoppedPart`).
+fn stop_failure_message(
+    error: &talaris_core::Error,
+    stopped_at_ms: u64,
+    interview_id: &str,
+) -> String {
+    let at = export::clock(stopped_at_ms);
+    let next = talaris_core::recording::next_part_name(interview_id);
+    // `Error::Device` is raised only once the audio has been saved whole.
+    // Anything else is the writer's, and may have lost the end of it.
+    if matches!(error, talaris_core::Error::Device(_)) {
+        format!(
+            "The microphone stopped at {at}. Everything up to then is saved. The rest becomes {next}."
+        )
+    } else {
+        format!(
+            "Saving stopped at {at}. What was saved before then is kept. Check the free space on this PC. The rest becomes {next}."
+        )
+    }
+}
+
 pub fn stop_recording_inner(
     state: &AppState,
     app: Option<&AppHandle>,
@@ -1056,13 +1078,8 @@ pub fn stop_recording_inner(
             }
             Ok(state.snapshot())
         }
-        Err(_e) => {
-            let next_part = talaris_core::recording::next_part_name(&active.interview_id);
-            let msg = format!(
-                "The microphone stopped at {}. Everything up to then is saved. The rest becomes {}.",
-                export::clock(stopped_at_ms),
-                next_part
-            );
+        Err(e) => {
+            let msg = stop_failure_message(&e, stopped_at_ms, &active.interview_id);
             *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Err(msg)
         }
@@ -3692,6 +3709,26 @@ pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use talaris_core::audio::write_wav;
+
+    /// A full disk must not send the person to check the microphone.
+    #[test]
+    fn a_failed_save_is_not_blamed_on_the_microphone() {
+        let full_disk = talaris_core::Error::Io {
+            path: "audio".into(),
+            source: std::io::ErrorKind::StorageFull.into(),
+        };
+        let saving = stop_failure_message(&full_disk, 760_000, "Interview 02");
+        assert!(saving.starts_with("Saving stopped at 12:40."), "{saving}");
+        assert!(!saving.contains("microphone"), "{saving}");
+        assert!(saving.ends_with("The rest becomes Interview 02, part 2."));
+
+        let unplugged = talaris_core::Error::Device("unplugged".into());
+        let lost = stop_failure_message(&unplugged, 760_000, "Interview 02");
+        assert!(
+            lost.starts_with("The microphone stopped at 12:40."),
+            "{lost}"
+        );
+    }
 
     /// Intent (the user's ask for visible recording and Stop): the tray says
     /// Talaris is recording and offers Stop, even while an error is showing.
