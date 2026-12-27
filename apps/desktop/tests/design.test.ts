@@ -1,8 +1,10 @@
 // DESIGN.md is the only source of design truth. Expected values here are read from it, so
 // a stylesheet that drifts fails, and so does a design change that no stylesheet follows.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import postcss, { type Root, type AtRule } from "postcss";
+import { icon, iconNames } from "../src/icons.ts";
 import { lensShape } from "../src/glass.ts";
 
 type Tree = { [key: string]: string & Tree };
@@ -222,7 +224,7 @@ test("website text keeps 4.5 to 1 on the page, its light and its thick glass", (
   assert.deepEqual(failures, []);
 });
 
-test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {
+test("DESIGN.md text keeps 4.5:1 and icons 3:1 on their backings over the worst background", () => {
   const failures: string[] = [];
   for (const theme of ["light", "dark"] as const) {
     const colour = (name: string) => rgba(design.colors[theme][name]);
@@ -251,6 +253,21 @@ test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {
       ["selected fill", colour("selected"), ["on-selected"]],
       ["highlighted quote", colour("highlight"), ["text"]],
     ];
+    // Bare glass needs the foreground role; status colours need a stronger backing.
+    const status = ["ok", "warn", "selected", "danger"];
+    const icons: [string, Rgba, string[]][] = [
+      ["glass", clearest, ["text"]],
+      ["plate on glass", over(colour("plate"), clearest), status],
+      ["notice glass", over(tint(design.glass["tint-notice"]), behind), [...status, "record"]],
+      ["thick glass", over(tint(design.glass[`tint-thick-${theme}`]), behind), [...status, "record"]],
+      ["canvas", colour("canvas"), [...status, "record"]],
+    ];
+    for (const [surface, ground, roles] of icons) {
+      for (const role of roles) {
+        const ratio = contrast(colour(role), ground);
+        if (ratio < 3) failures.push(`${theme} ${role} icon on ${surface}: ${ratio.toFixed(2)}`);
+      }
+    }
     for (const [surface, ground, texts] of surfaces) {
       for (const text of texts) {
         const ratio = contrast(colour(text), ground);
@@ -259,4 +276,177 @@ test("text keeps 4.5 to 1 on the clearest glass, whatever is behind it", () => {
     }
   }
   assert.deepEqual(failures, []);
+});
+
+const desktop = postcss.parse(componentsCss);
+const website = postcss.parse(siteCss);
+
+// Compare base rules, not the overrides for compact controls, media queries or states.
+function base(css: Root | AtRule, selector: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const rule of css.nodes) {
+    if (rule.type !== "rule" || !rule.selectors.includes(selector)) continue;
+    rule.walkDecls(({ prop, value }) => { values[prop] = value; });
+  }
+  return values;
+}
+
+test("DESIGN.md component geometry, type and colour references resolve to the desktop styles", () => {
+  const c = design.components;
+  const style = (selector: string) => base(desktop, selector);
+  const variable = (ref: string) => {
+    const [, family, name] = /^\{(colors\.(?:light|dark)|rounded|typography)\.([\w-]+)\}$/.exec(ref) ?? [];
+    assert.ok(name, `Invalid component reference: ${ref}`);
+    const key = (family === "rounded" ? "radius-" : family === "typography" ? "type-" : "") + name;
+    token(key);
+    return `var(--${key})`;
+  };
+  for (const [name, selector] of Object.entries({
+    button: ".btn", "button-primary": ".btn-primary", "button-primary-dark": ".btn-primary",
+    "record-button": ".record", "glass-sheet": ".sheet", dock: ".tabs", "dock-selected": ".tab",
+    "recording-island": ".island", plate: ".plate", tile: ".tile", player: ".player",
+    "checkbox-checked": 'input[type="checkbox"]',
+  })) {
+    const spec = c[name];
+    const css = { ...(name === "dock" ? style(".glass") : {}), ...(selector === ".btn-primary" ? style(".btn") : {}), ...style(selector) };
+    assert.equal(css["border-radius"], variable(spec.rounded), name);
+    if (spec.height) assert.equal(css[name === "recording-island" ? "min-height" : "height"], spec.height, name);
+    if (spec.size) for (const axis of ["width", "height"]) assert.equal(css[axis], spec.size, `${name} ${axis}`);
+    if (spec.padding) {
+      const padding = name === "glass-sheet" ? style(".sheet-inner").padding : css.padding;
+      assert.equal(padding.replace(/var\(--(space-\w+)\)/g, (_, key) => token(key)), spec.padding, name);
+    }
+  }
+  for (const button of [c["button-primary"], c["button-primary-dark"]]) {
+    assert.equal(style(".btn-primary").background, variable(button.backgroundColor));
+    assert.equal(style(".btn-primary").color, variable(button.textColor));
+    assert.equal(style(".btn").font, variable(button.typography));
+  }
+  assert.equal(style("body").color, variable(c.button.textColor));
+  assert.equal(style("body").font, variable(c["glass-sheet"].typography));
+  assert.equal(style(".btn").font, variable(c.button.typography));
+  assert.equal(style(".tab").font, variable(c.dock.typography));
+  assert.equal(style('.tab[aria-selected="true"]').color, variable(c["dock-selected"].textColor));
+  assert.equal(style(".island .timer").font, variable(c["recording-island"].typography));
+  assert.ok(style(".record > i").background.endsWith(variable(c["record-button"].backgroundColor)));
+  assert.ok(style("mark").background.includes(variable(c["quote-highlight"].backgroundColor)));
+  assert.equal(style(".rev-side").width, c["glass-sheet"].width);
+  const check = c["checkbox-checked"];
+  assert.equal(style('input[type="checkbox"]:checked').background, variable(check.backgroundColor));
+  assert.equal(style('input[type="checkbox"]:checked::after').background, variable(check.textColor));
+});
+
+test("DESIGN.md assets use system fonts and reference rather than copy the master wings", () => {
+  const wing = /<polygon points="([^"]+)"/.exec(read("../../../assets/brand/talaris-logo.svg"))![1];
+  const roots = ["../src", "../public", "../../site/src", "../../site/public", "../../../assets"];
+  for (const root of roots) {
+    const cwd = new URL(`${root}/`, import.meta.url);
+    for (const file of globSync("**/*", { cwd })) {
+      assert.doesNotMatch(file, /\.(?:woff2?|tt[fc]|otf|eot)$/i, `Use the system face instead of shipping ${file}`);
+      if (/\.(?:css|html|astro|tsx?|jsx?|svg)$/i.test(file)) {
+        const source = read(`${root}/${file}`);
+        if (!file.endsWith(".svg")) assert.ok(!source.includes(wing), `${file}: import the master logo instead of copying its wings`);
+        assert.doesNotMatch(source, /San Francisco|SF Pro|-apple-system|BlinkMacSystemFont|@font-face/i, `${file}: use --font`);
+      }
+    }
+  }
+});
+
+test("DESIGN.md type scale reserves 11px for dock tabs and the timer face for clocks", () => {
+  for (const [name, value] of tokens) {
+    if (!name.startsWith("type-")) continue;
+    assert.match(value, /^(400|600|700) /, name);
+    const size = /^(?:\d+) (?:clamp\()?(\d+(?:\.\d+)?)px/.exec(value);
+    assert.ok(size && (name === "type-tab" ? Number(size[1]) === 11 : Number(size[1]) > 11), name);
+  }
+  assert.ok(parseFloat(design.typography.answer.fontSize) > parseFloat(design.typography.question.fontSize));
+  for (const css of [desktop, website]) {
+    css.walkRules((rule) => {
+      rule.walkDecls(({ prop, value }) => {
+        if (prop === "font-weight") assert.match(value, /^(400|600|700)$/, rule.selector);
+        if (value.includes("--type-tab")) assert.equal(rule.selector, ".tab");
+        if (value.includes("--type-timer")) assert.equal(rule.selector, css === desktop ? ".island .timer" : ".timer");
+      });
+    });
+    const selectors = css === desktop
+      ? [".mono", ".island .timer", ".player time", ".rev-who time", ".rev-lib-state", ".rev-queue .rev-cap-btn"]
+      : [".num", ".timer"];
+    for (const selector of selectors) assert.equal(base(css, selector)["font-variant-numeric"], "tabular-nums", selector);
+  }
+});
+
+test("DESIGN.md motion keeps blur and backdrop distortion out of transitions and keyframes", () => {
+  for (const css of [desktop, website]) {
+    css.walkDecls(({ prop, value, parent }) => {
+      if (/^transition(-property)?$/.test(prop)) {
+        for (const part of postcss.list.comma(value)) {
+          assert.match(part, /^(?:none|transform|opacity|width|height|background|filter)(?:\s|$)/, `Name the moving property: ${part}`);
+        }
+      }
+      // Buttons transition brightness, so a blur on their filter would move too.
+      if (prop === "filter") assert.doesNotMatch(value, /blur\s*\(/i);
+      if (parent?.parent?.type === "atrule" && parent.parent.name.endsWith("keyframes")) {
+        assert.doesNotMatch(prop, /backdrop-filter|^--(?:blur|bend)/);
+      }
+    });
+  }
+});
+
+test("DESIGN.md wing orange is a wash, not text or a solid text backing", () => {
+  for (const css of [desktop, website]) {
+    css.walkDecls(({ prop, value }) => {
+      if (!value.includes("var(--wing)")) return;
+      assert.ok(prop.startsWith("--") || (prop === "background" && value.includes("color-mix(")), `${prop}: ${value}: use --selected instead`);
+    });
+  }
+});
+
+test("DESIGN.md Lucide icons use the 24-unit grid and round strokes at 18px on desktop and web", () => {
+  for (const name of iconNames) assert.match(icon(name), /<svg [^>]*viewBox="0 0 24 24"/, name);
+  for (const css of [desktop, website]) {
+    const style = base(css, ".icon");
+    assert.equal(style.width, "18px");
+    assert.equal(style.height, "18px");
+    assert.equal(style["stroke-width"], "1.8");
+    assert.equal(style["stroke-linecap"], "round");
+    assert.equal(style["stroke-linejoin"], "round");
+  }
+});
+
+test("DESIGN.md logo masters keep their colours, geometry and unmodified presentation", () => {
+  const light = read("../../../assets/brand/talaris-logo.svg");
+  const dark = read("../../../assets/brand/talaris-logo-dark.svg");
+  const geometry = (svg: string) => svg.replace(/#[0-9A-F]{6}|<title[^>]*>[^<]*/gi, "");
+  assert.equal(geometry(light), geometry(dark));
+  for (const [svg, colours] of [[light, ["#DA7A0C", "#1D2939"]], [dark, ["#F08A1A", "#F1F5F9"]]] as const) {
+    assert.deepEqual([...svg.matchAll(/fill="([^"]+)"/g)].map(m => m[1]), colours);
+    assert.doesNotMatch(svg, /<animate|<style|\b(?:stroke|filter|transform|style)=/i);
+  }
+  for (const css of [desktop, website]) {
+    css.walkRules(/logo|\.brand\b|\.mk\b/, rule => {
+      rule.walkDecls(decl => {
+        assert.doesNotMatch(decl.prop, /transform|rotate|scale|translate|animation|filter|stroke|outline|mask|fill/, rule.selector);
+      });
+    });
+  }
+  assert.equal(base(desktop, ".welcome-logo").width, "112px");
+  assert.equal(base(desktop, ".rev-logo").width, "26px");
+});
+
+test("DESIGN.md backs selected tabs and destructive buttons with canvas, not clear glass", () => {
+  for (const selector of ['.tab[aria-selected="true"]', '.btn-danger', '.btn-danger-ghost']) {
+    assert.equal(base(desktop, selector).background, "var(--canvas)", selector);
+  }
+  assert.equal(base(desktop, ".glass:not(.thick) :is(.btn-danger, .btn-danger-ghost)").color, "var(--text)");
+  assert.equal(base(desktop, ".glass")["--control"], "var(--plate)");
+  assert.equal(base(desktop, ".plate")["--control"], "var(--fill)");
+});
+
+test("DESIGN.md press and listening states survive reduced motion without waiting", () => {
+  assert.equal(base(desktop, ".btn.is-pressed").transform, "scale(0.95)");
+  assert.equal(base(desktop, ".is-listening .rev-turn:not(.is-now)").opacity, "0.3");
+  const media = postcss.parse(tokensCss).nodes.find(node => node.type === "atrule" && node.params === "(prefers-reduced-motion: reduce)");
+  assert.ok(media?.type === "atrule");
+  const reduced = base(media, ":root");
+  for (const name of Object.keys(design.motion)) assert.equal(reduced[`--${name}`], "0s", name);
 });

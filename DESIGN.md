@@ -291,36 +291,25 @@ The logo is a navy winged T. Its two colours are the interface's two signals, so
 - **The wings point.** Orange marks what is selected, checked, playing or in progress.
 - Light surfaces: navy T, orange wings. Dark surfaces: paper T, `orange-dark` wings. Navy on the dark canvas is only 1.2:1, so never use the light version there.
 - Clear space on every side is the width of the T's stem. The smallest full logo is 20px wide; below that use the simplified tray icon.
-- It appears in the tray, on the first-run page at 112px, in Review's top left on the Interviews page at 26px, and nowhere else inside the app. Never put it on a recording, working or error screen.
-- Never outline, tilt, recolour, animate or bend it.
-- Use the master vector files, `assets/brand/talaris-logo.svg` and `talaris-logo-dark.svg`, with their own colours. Do not trace them again.
 
 ## Colors
 
-Use roles, never raw values. Every role has a light and a dark value, and the app follows the Windows app colour setting.
-
-- **action** fills the one main button. If two things on a page are filled, one of them is wrong.
-- **selected** is the logo's orange, darkened for text on light. The logo's own orange is 3.1:1 against white, so it never carries white text and is never text on light.
 - **record** belongs to recording and marked moments. **danger** is for problems and deleting. **warn** always comes with a triangle and words, because it sits near the orange.
-- **speaker-0** is the interviewer; participants take blue, then teal, then repeat. The code is always written beside the colour.
 - Colour is never the only signal. Pair it with a word, a shape or an icon.
-- Text needs 4.5:1 and icons 3:1, in both themes, on the clearest glass over the worst background.
-- Red, green and amber go on the icon. Words beside it stay in the **text** role; **danger** words are allowed only on a solid surface or thick glass, as on Delete. A destructive button carries a solid canvas backing, never a wash.
-- **fill** is the wash of a quiet control on a solid page or a plate. On glass, straight or on a plate set into it, the same control takes the **plate** colour, because the grey wash would drop words below 4.5:1 on the clearest glass.
-- A selected tab sits on a solid **canvas** thumb, so **selected** text never rests on glass.
+- Icons need 3:1 in both themes on the clearest glass over the worst background.
+- Red, green and amber go on the icon. Words beside it stay in the **text** role.
 
 ## Typography
 
 Segoe UI Variable is the Windows 11 system face; Windows 10 falls back to Segoe UI. Neither is bundled. Never ship or name San Francisco: Apple licenses it for Apple platforms.
 
-- **answer** is what a participant said and is the largest running text in the app. **question** is the interviewer, smaller and quieter. That difference is the transcript's structure; it needs no boxes.
-- **display** appears once, on a Review page. **title** once per panel page. **timer** only on the recording clock.
-- Two weights carry hierarchy: 400 and 600. 700 is for titles. Nothing is smaller than 11px, and 11px is for dock labels only.
-- Timers, times and percentages use tabular numbers. Sentence case everywhere.
+- **answer** is what a participant said. **question** is the interviewer. The difference needs no boxes.
+- **display** appears once on a Review page, **title** once per panel page. Reserve 700 for titles.
+- Sentence case everywhere.
 
 ## Layout
 
-Space separates things before lines do. Gaps between glass pieces are 10, padding inside a sheet is 14, and the page margin in Review is at least 32.
+Space separates things before lines do.
 
 **Panel.** It fits above the taskbar without a title bar or window frame.
 
@@ -328,19 +317,9 @@ Space separates things before lines do. Gaps between glass pieces are 10, paddin
 - From top to bottom: a notice when something needs attention, one sheet, the latest interview, the dock.
 - The sheet is as tall as its page and grows or shrinks from the bottom. The dock never moves.
 - Talaris's own page heading is never cut: one too long for its line wraps onto a second. A name the person gave, such as an interview's, stays on one line and ends in an ellipsis.
-- The dock has Record, Interviews and Settings, and a separate round button that opens Review.
-- While recording, everything collapses into one island: time, level, Mark, Stop. In a narrow window, or past an hour on the clock, the island gives up its own padding before anything in it gets smaller, and wraps only when the clock, Mark and Stop still do not fit.
-- Words Talaris wrote itself in a row are never cut: a shortcut's button moves under its name, and a long value, such as a device or folder name, ends in an ellipsis.
-- A menu opens on the side of its button with more room, stays inside the window and scrolls when it is longer than that room. A long device name in it wraps. Closing the menu returns focus to its button.
-- A large Windows text size zooms the panel. A row's button then moves under its words, and the Review button gets smaller so the dock stays inside the window.
+- Let controls wrap before cutting words Talaris wrote.
+- Closing a menu returns focus to its button.
 - Empty desktop between the pieces stays clickable.
-
-**Review.** 1100 × 740, minimum 760 × 520. An interview is a page: a 600px reading column with quotes in the margin. There is no sidebar and no details pane.
-
-- Interviews is a page of its own, one click back.
-- Tools appear where the person points: a bubble under the chosen passage, a menu on the speaker code.
-- The player floats at the bottom with the whole interview drawn in it. Ask AI is a sheet that slides over the right side, and the page moves over for it.
-- Below 900px the margin notes move under their passage.
 
 Hide what does not apply; do not show it disabled. A control is disabled only when the person can see, right there, what would enable it.
 
@@ -350,17 +329,8 @@ Three layers, never more: what is behind, glass, and plates set into the glass.
 
 **Glass** bends most at the edge, easing to no shift at the inner rim. Notices use sheet blur; docks and buttons use control blur.
 
-| Part | Value |
-|---|---|
-| Bend over text, in Review | half the rim's width, so words never fold or mirror |
-| Tint, light | 0.50 clear to 0.97 tinted, 0.62 by default |
-| Tint, dark | 0.64 clear to 0.97 tinted, 0.72 by default |
-| Notices, menus, side sheet | tint at least 0.86 |
-| Light | a 1.4px bright rim (**rim-light** fading to **rim-low**) at the top left and bottom right, a hairline **edge**, one soft **shade** shadow |
-
 - Secondary text on glass sits on a **plate**. Straight on glass, use the text role only.
 - Never put glass on glass.
-- Review fades its page under the toolbar and the player, and washes the top of the page in two quiet colours so the glass has something to bend.
 
 **How it is made.** Web content cannot see the desktop, and no Windows toolkit bends it.
 
@@ -379,19 +349,16 @@ Layout does not change between these.
 
 ## Shapes
 
-Corners nest: an inner radius is the outer radius minus the gap. Buttons, dock and player are capsules. Sheets are 32, chips 26, menus 22, plates 20, fields 10. Review's own corners belong to Windows.
+Corners nest: an inner radius is the outer radius minus the gap. Review's own corners belong to Windows.
 
-Icons come from Lucide (ISC licence): 24-unit grid, drawn at 18px, 1.8 stroke, round ends. Never use SF Symbols or drawings that copy them. An icon without a visible label needs a tooltip and an accessible name.
+Icons come from Lucide (ISC licence): 24-unit grid, drawn at 18px, 1.8 stroke, round ends. Never use SF Symbols or drawings that copy them.
 
 ## Motion & Micro-interaction
 
 Glass moves like something with weight: it settles, once. Motion explains where something went and never delays input.
 
-- **press** for buttons, which shrink to 0.95. **move** for pages, the dock's selection and the sheet's height. **arrive** for pieces appearing, 40ms apart.
-- Animate only transform and opacity, except the sheet's height. Never animate a blur or a bend.
+- Animate only transform and opacity, except the sheet's height.
 - The level meter is the only thing that moves continuously, and only while recording. It steps ten times a second with no easing: smooth easing took 43% of a processor core in tests, stepping took about 2%.
-- While listening, other passages dim to 0.3 and the page follows the voice.
-- `prefers-reduced-motion` removes movement and keeps the state change.
 - Every press answers within 100ms. Work longer than one second shows progress; longer than ten shows a percentage and a way to pause.
 
 ## Voice & Content Strategy
@@ -501,6 +468,5 @@ One filled button on each page: Get Talaris. On the Get Talaris page, where that
 - Do let settings apply at once and follow Windows. Don't add a setting for something Windows already decides.
 - Do test both themes, both reduced settings, 200% scaling and keyboard only. Don't approve a screen from one screenshot.
 - Do use Apple's principles. Don't copy its logos, fonts, symbols, traffic-light buttons or wallpaper.
-- Don't add a blur, a shadow or a colour that is not in this file. Change this file first.
 
 Before a screen ships, answer yes to ten questions, one per usability heuristic: Can I see what is happening? Are the words mine? Can I back out? Does it behave like Windows and like the rest of Talaris? Is the mistake prevented? Can I recognise it without remembering? Is there a faster way for frequent use? Is anything here unnecessary? Does the error say how to recover? Is help one short line where it is needed?

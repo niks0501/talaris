@@ -1,4 +1,5 @@
 import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
+import { checkControls } from "./design-controls.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../src/api.ts";
@@ -167,6 +168,7 @@ test("recording collapses the panel into one capsule with timer, 17-bar level, M
     }),
     makeUi(),
   );
+  checkControls(html);
   assert.match(html, /data-glass-piece="recording-island"/);
   assert.match(html, /12:34/);
   assert.equal((html.match(/<i><\/i>/g) ?? []).length, 18); // 17 level bars + 1 stop square
@@ -319,6 +321,7 @@ test("all panel pages keep at most one filled button and report glass pieces", a
     const html = renderPanelHtml(snap, ui);
     await page.setContent(html);
     await assertGlassLayers(page, name);
+    checkControls(html);
     assert.ok(countPrimaryButtons(html) <= 1, `${name} had more than one primary button`);
     assert.match(html, /data-glass-piece="/, `${name} must report glass pieces`);
   }
@@ -404,6 +407,7 @@ test("failed queue notice shows reason, says recording is safe, and offers Go on
     }),
     makeUi({ tab: "rec" }),
   );
+  checkControls(html);
   assert.match(html, /This PC ran out of memory/);
   assert.match(html, /recording is safe/);
   assert.match(html, /data-action="queue-resume">Go on<\/button>/);
@@ -690,6 +694,7 @@ test("Settings shows Listening row and Listening subpage displays verification o
   assert.match(settingsHtml, /Fast, 30 min for 1 hour/);
 
   const listeningHtml = renderPanelHtml(snap, makeUi({ tab: "set", sub: ["listening"] }));
+  checkControls(listeningHtml);
   assert.match(listeningHtml, /Not enough free memory for More accurate right now/);
   assert.match(listeningHtml, /data-action="pick-listening" data-choice="fast"/);
   assert.match(listeningHtml, /data-action="pick-listening" data-choice="accurate"/);
