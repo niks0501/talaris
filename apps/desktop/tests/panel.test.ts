@@ -8,6 +8,7 @@ import {
   type PanelUiState,
   classifyMicTest,
   describeSpeechFileError,
+  sameControl,
   describeTranscriptionError,
   formatMeasuredDuration,
   listeningSummaryText,
@@ -406,6 +407,16 @@ test("a transcription short of memory for More accurate says so until Fast is ad
   assert.doesNotMatch(html, /speech file is ready/);
   assert.match(html, /data-action="queue-resume">Go on</);
 
+  // A Fast file that fails its check is no better than one never added.
+  const damaged = makeSnapshot({
+    queue: { ...queue, last_error: "Not enough free memory for More accurate. Model Small did not pass verification." },
+    fast_file_added: false,
+    selected_model: "Large v3 Turbo",
+  });
+  const retry = renderPanelHtml(damaged, makeUi({ tab: "list" }));
+  assert.match(retry, /Fast speech file is not added or is damaged/);
+  assert.doesNotMatch(retry, /speech file is ready/);
+
   const added = renderPanelHtml(makeSnapshot({ queue, selected_model: "Large v3 Turbo" }), makeUi({ tab: "list" }));
   assert.match(added, /The speech file is ready/);
 });
@@ -425,6 +436,38 @@ test("Speech model shows Checking, not Add file, for a speech file still being r
   assert.equal(reading.match(/data-action="import-model"/g)?.length, 1);
   assert.match(reading, /Checking/);
   assert.equal(renderPanelHtml(makeSnapshot(), ui()).match(/data-action="import-model"/g)?.length, 2);
+});
+
+// Intent, DESIGN.md: while the files are being read nothing is called missing.
+test("Listening and Speech files ask for no file while Talaris is still reading them", () => {
+  const reading = makeSnapshot({ speech_files_checking: true, fast_file_added: false, accurate_file_added: false });
+  for (const sub of ["listening", "speech-files"] as const) {
+    const html = renderPanelHtml(reading, makeUi({ tab: "set", sub: [sub] }));
+    assert.match(html, /Checking/);
+    assert.doesNotMatch(html, /missing speech file|Add More accurate|Download opens/);
+  }
+});
+
+// Intent: the Speech files row only reports the two files its page can repair.
+test("a damaged custom model does not send anyone to Speech files", () => {
+  const row = (file: string) =>
+    renderPanelHtml(makeSnapshot({ damaged_model_files: [file] }), makeUi({ tab: "set" }));
+  assert.doesNotMatch(row("ggml-base.bin"), /Check a file/);
+  assert.match(row("ggml-small.bin"), /Check a file/);
+});
+
+// Intent: a redraw keeps the keyboard on the same download, so Enter cannot
+// fetch the other file.
+test("focus returns to the same Download after Speech files redraws", async (t) => {
+  const page = await desktopPage(t);
+  const none = makeSnapshot({ fast_file_added: false, accurate_file_added: false, selected_speech_ready: false });
+  await renderView(page, renderPanelHtml(none, makeUi({ tab: "set", sub: ["speech-files"] })), "panel-body");
+  const downloads = page.locator('[data-action="open-web-page"]');
+  const second = await downloads.nth(1).evaluate((el) => ({ ...(el as HTMLElement).dataset }));
+  assert.equal(
+    await page.locator(sameControl(second)).first().getAttribute("aria-label"),
+    "Download the More accurate file in your browser",
+  );
 });
 
 // Intent: recording before setup stays possible and says what is missing.

@@ -16,6 +16,7 @@ import {
   currentPanelView,
   describeSpeechFileError,
   needsSpeechFilesStep,
+  sameControl,
   parseStoppedPart,
   noticesAfter,
 } from "./panel-view";
@@ -172,7 +173,7 @@ function render(): void {
 
   if (focusKey) {
     const restore =
-      root.querySelector<HTMLElement>(`[data-action="${focusKey}"]`) ??
+      (active?.dataset.action ? root.querySelector<HTMLElement>(sameControl(active.dataset)) : null) ??
       root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
     restore?.focus({ preventScroll: true });
   }
@@ -1085,6 +1086,18 @@ async function init(): Promise<void> {
   await api.onStateChanged((s) => {
     setSnapshot(s);
   });
+
+  const showAskedPage = async () => {
+    const page = await api.takeAskedPage();
+    if (!page) return;
+    ui.speechFileError = null;
+    ui.tab = "set";
+    ui.sub = [page];
+    render();
+    if (page === "models") void refreshModels();
+  };
+  await api.onPageAsked(() => void showAskedPage());
+  await showAskedPage();
 
   await api.onJobChanged((jobId) => {
     if (ui.selectedJobId === jobId) {

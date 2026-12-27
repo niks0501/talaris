@@ -159,7 +159,7 @@ export function describeTranscriptionError(raw: string | null | undefined): stri
     lower.includes("corrupt")
   ) {
     if (lower.includes("free memory for more accurate")) {
-      return "Not enough free memory for More accurate, and the Fast speech file is not added. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings.";
+      return "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings.";
     }
     return missingModelAdvice(lower);
   }
@@ -367,6 +367,16 @@ function selectedWay(snapshot: AppSnapshotDto) {
   return snapshot.selected_model === "Large v3 Turbo" ? SPEECH_FILES[1] : null;
 }
 
+/** Finds the focused control again after a redraw; an action alone can name several. */
+export function sameControl(data: Record<string, string | undefined>): string {
+  return Object.entries(data)
+    .map(([key, value]) => {
+      const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+      return `[data-${name}="${(value ?? "").replace(/["\\]/g, "\\$&")}"]`;
+    })
+    .join("");
+}
+
 export function needsSpeechFilesStep(snapshot: AppSnapshotDto): boolean {
   return (
     !snapshot.speech_files_checking &&
@@ -377,7 +387,8 @@ export function needsSpeechFilesStep(snapshot: AppSnapshotDto): boolean {
 
 function speechFilesSummary(snapshot: AppSnapshotDto): string {
   if (snapshot.speech_files_checking) return "Checking";
-  if ((snapshot.damaged_model_files ?? []).length > 0) return "Check a file";
+  const damaged = snapshot.damaged_model_files ?? [];
+  if (SPEECH_FILES.some((f) => damaged.includes(f.file))) return "Check a file";
   const added = SPEECH_FILES.filter((f) => speechFileAdded(snapshot, f.choice));
   if (added.length === SPEECH_FILES.length) return "Both added";
   return added.length === 0 ? "Not added" : `${added[0].name} added`;
@@ -453,7 +464,7 @@ function renderSpeechFilesPage(
     <div class="plate plate-stack">${rows}</div>
     ${switchWay}
     ${renderSpeechFileError(ui)}
-    ${needsSpeechFile(snapshot) ? `<p class="footnote">Download opens huggingface.co in your browser, 1.06 GB for both. Then choose Add file. Talaris keeps its own checked copy.</p>` : ""}
+    ${needsSpeechFile(snapshot) && !snapshot.speech_files_checking ? `<p class="footnote">Download opens huggingface.co in your browser, 1.06 GB for both. Then choose Add file. Talaris keeps its own checked copy.</p>` : ""}
     <div class="welcome-actions">${actions}</div>`;
 }
 
@@ -716,7 +727,9 @@ function renderListeningPage(
       fastTime,
       accAdded
         ? "For regular laptops. Text comes soon, then Talaris listens again to the parts you will quote."
-        : "For regular laptops. Text comes soon. Add More accurate for a second listen to your quotes.",
+        : snapshot.speech_files_checking
+          ? "For regular laptops. Text comes soon."
+          : "For regular laptops. Text comes soon. Add More accurate for a second listen to your quotes.",
     )}
     ${way(
       "accurate",
@@ -724,7 +737,7 @@ function renderListeningPage(
       accTime,
       "Listens carefully to every minute. Good for a night when the PC is plugged in.",
     )}
-    <p class="listen-foot">${fastAdded && accAdded ? "Both work offline." : "Add the missing speech file to pick that way."}</p>`;
+    <p class="listen-foot">${fastAdded && accAdded ? "Both work offline." : snapshot.speech_files_checking ? "Checking the speech files." : "Add the missing speech file to pick that way."}</p>`;
 }
 
 function renderMyWordsPage(

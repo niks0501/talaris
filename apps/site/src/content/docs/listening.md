@@ -12,7 +12,7 @@ lead: "Both choices are on your PC. One is quicker, and one hears more."
 
 Each choice needs its speech file, added under **Speech files**. Talaris tries each added one on your PC and shows the time for a 1-hour interview beside it. It marks one **Suggested for this PC**.
 
-Change it later in **Settings**, under **Listening**. If there is not enough free memory for More accurate, Talaris says so and uses Fast for that interview. If you have not added the Fast speech file, the interview waits: close other apps and choose **Go on**, or add Fast under **Speech files**.
+Change it later in **Settings**, under **Listening**. If there is not enough free memory for More accurate, Talaris says so and uses Fast for that interview. If the Fast speech file is not added or is damaged, the interview waits: close other apps and choose **Go on**, or add Fast under **Speech files**.
 
 ## Languages
 

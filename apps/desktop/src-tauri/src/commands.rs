@@ -387,6 +387,7 @@ pub struct AppState {
     pub tray_failure: Mutex<Option<String>>,
     pub bundled_check: Arc<Mutex<Option<storage::BundledModelCheck>>>,
     pub listening_notice: Mutex<Option<String>>,
+    pub asked_page: Mutex<Option<String>>,
     pub timing: crate::first_timing::Timing,
     pub second_listen: crate::second_listen::Runner,
     pub speaker_guess: crate::speaker_guess::Guesser,
@@ -546,6 +547,7 @@ impl AppState {
             instance: Mutex::new(startup.instance),
             bundled_check: Arc::default(),
             listening_notice: Mutex::new(None),
+            asked_page: Mutex::new(None),
             timing: crate::first_timing::Timing::default(),
             second_listen: crate::second_listen::Runner::default(),
             speaker_guess: crate::speaker_guess::Guesser::default(),
@@ -725,7 +727,14 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let listening_notice = runtime_notice.or_else(|| check.and_then(|c| c.notice));
+        let listening_notice =
+            runtime_notice
+                .or_else(|| check.and_then(|c| c.notice))
+                .map(|notice| match notice.split_once(" Using Fast") {
+                    // Memory or damage chose Fast before anyone knew its file was unusable.
+                    Some((why, _)) if !has_small => why.to_string(),
+                    _ => notice,
+                });
         let timing_in_progress = self
             .timing
             .in_progress
@@ -785,6 +794,10 @@ impl AppState {
     }
 
     pub fn engine_factory(&self) -> EngineFactory {
+        self.engine_factory_with(storage::available_memory_bytes())
+    }
+
+    fn engine_factory_with(&self, free_bytes: Option<u64>) -> EngineFactory {
         let settings = self
             .settings
             .lock()
@@ -801,7 +814,6 @@ impl AppState {
         let accurate_damaged = damaged
             .iter()
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
-        let free_bytes = storage::available_memory_bytes();
         let resolved_spec = select_model_for_settings(&settings, accurate_damaged, free_bytes);
         // More accurate was picked and is sound, so only memory chose Fast.
         let short_of_memory = !accurate_damaged
@@ -825,15 +837,15 @@ impl AppState {
                                 .to_string()
                         })?;
                 let spec = resolved_spec.0;
+                let unusable = |what: String| {
+                    if short_of_memory {
+                        format!("Not enough free memory for More accurate. {what}")
+                    } else {
+                        what
+                    }
+                };
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
-                    .ok_or_else(|| {
-                        let missing = format!("Model {} is not installed.", spec.name);
-                        if short_of_memory {
-                            format!("Not enough free memory for More accurate. {missing}")
-                        } else {
-                            missing
-                        }
-                    })?;
+                    .ok_or_else(|| unusable(format!("Model {} is not installed.", spec.name)))?;
                 // Reuse the prompt recorded on this job when resuming so a
                 // mid-job edit to My words never mixes prompts across chunks.
                 let recorded_prompt = Manifest::load(job_dir)
@@ -848,7 +860,8 @@ impl AppState {
                         .with_prompt(prompt);
                 if engine.model() != spec.sha256 {
                     reject(&check, spec);
-                    return Err(format!("Model {} did not pass verification.", spec.name));
+                    let what = format!("Model {} did not pass verification.", spec.name);
+                    return Err(unusable(what));
                 }
                 Ok(Box::new(engine) as Box<dyn TranscriptionEngine>)
             }
@@ -1369,6 +1382,29 @@ pub async fn open_review_window(
     ask: Option<bool>,
 ) -> Result<(), String> {
     crate::show_review_window(&app, job_id, ask.unwrap_or(false))
+}
+
+/// Shows the panel on the page that repairs a speech file.
+#[tauri::command]
+pub async fn open_speech_page(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    page: String,
+) -> Result<(), String> {
+    *state.asked_page.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
+    crate::show_panel_window(&app)?;
+    // A new panel is not listening yet and takes the page as it starts.
+    let _ = app.emit_to(crate::PANEL_LABEL, "talaris://open-page", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn take_asked_page(state: State<'_, AppState>) -> Option<String> {
+    state
+        .asked_page
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
 }
 
 #[tauri::command]
@@ -4154,6 +4190,40 @@ mod tests {
         assert!(refused.contains("did not pass verification"), "{refused}");
         assert!(state.speech_file(spec).is_none());
         assert!(!state.snapshot().selected_speech_ready);
+    }
+
+    /// Intent, DESIGN.md: when memory alone set More accurate aside and Fast
+    /// turns out damaged, the failure keeps saying so and Fast is not claimed.
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_fast_fallback_keeps_the_low_memory_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        let models = models_root(tmp.path());
+        fs::create_dir_all(&models).unwrap();
+        fs::File::create(models.join(models::SMALL.file))
+            .unwrap()
+            .set_len(models::SMALL.size)
+            .unwrap();
+        let exe = tmp.path().join("whisper-cli.exe");
+        fs::write(&exe, b"").unwrap();
+        {
+            let mut settings = state.settings.lock().unwrap();
+            settings.listening_choice = ListeningChoice::Accurate;
+            settings.whisper_cli_path = exe.to_string_lossy().into_owned();
+        }
+
+        let refused = state.engine_factory_with(Some(0))(tmp.path())
+            .err()
+            .unwrap();
+        assert_eq!(
+            refused,
+            "Not enough free memory for More accurate. Model Small did not pass verification."
+        );
+        assert_eq!(
+            state.snapshot().listening_notice.as_deref(),
+            Some("Not enough free memory for More accurate right now.")
+        );
     }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.

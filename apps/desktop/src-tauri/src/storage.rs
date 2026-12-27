@@ -185,10 +185,11 @@ fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
         return None;
     }
     let joined = check.damaged_files.join(", ");
-    let speech_file = check.damaged_files.iter().any(|f| {
+    // Speech model lists every model, so it repairs whatever Speech files cannot.
+    let speech_files_only = check.damaged_files.iter().all(|f| {
         f == talaris_core::models::SMALL.file || f == talaris_core::models::LARGE_V3_TURBO_Q5_0.file
     });
-    let page = if speech_file {
+    let page = if speech_files_only {
         "Speech files"
     } else {
         "Speech model"
@@ -827,6 +828,28 @@ mod tests {
             },
         );
         assert!(!usable(slot.as_ref()));
+    }
+
+    /// Intent: a damaged file's warning names a page that can replace it.
+    #[test]
+    fn a_damaged_custom_model_is_sent_to_speech_model() {
+        let mut check = BundledModelCheck::default();
+        check.rejected(talaris_core::models::SMALL.file);
+        assert!(
+            check
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("under Speech files")
+        );
+        check.rejected("ggml-base.bin");
+        assert!(
+            check
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("under Speech model")
+        );
     }
 
     /// Intent: TALA-28 part 2 names a damaged model file without blocking Fast.

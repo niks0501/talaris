@@ -261,6 +261,14 @@ export function renderGuideHint(): string {
   return `<span class="guide-hint" role="status"><span>Choose ? for a guide.</span><button class="round round-sm" data-action="dismiss-guide-hint" aria-label="Dismiss tip" title="Dismiss tip">${icon("x")}</button></span>`;
 }
 
+/** The page that repairs what stopped this interview, while a retry cannot work. */
+function repairStep(snapshot: AppSnapshotDto, jobId: string) {
+  if (snapshot.queue.status !== "failed" || snapshot.queue.paused_job_id !== jobId) return null;
+  const { next } = failedTranscription(snapshot);
+  if (next.action === "queue-resume") return null;
+  return { label: next.label, page: next.action === "go-models" ? "models" : "speech-files" };
+}
+
 function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: ReviewLogos): string {
   const roundHelp = `<button class="round rev-cap-icon" data-action="toggle-help" aria-label="Help" title="Help and guide" aria-pressed="${Boolean(ui.helpOpen)}">${icon("circle-help")}</button>`;
   const helpButton = ui.guideHint ? `<span class="guide-anchor">${roundHelp}${renderGuideHint()}</span>` : roundHelp;
@@ -350,6 +358,8 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       ? `<div class="glass rev-cap"><button class="rev-cap-btn" data-action="open-study" aria-label="Study cues" title="Study cues">${icon("list")}<span>Study cues</span></button></div>`
       : "";
 
+  const repair = d ? repairStep(snapshot, d.job_id) : null;
+
   const save = ui.study ? "btn" : "btn btn-primary";
   const marksWaiting = Boolean(d?.has_audio && ui.studyData?.contexts.length && !ui.isPractice);
   const retry = ui.study || marksWaiting ? "btn" : "btn btn-primary";
@@ -375,7 +385,8 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
           ${helpButton}
           <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
         </div>
-        ${showTranscribe ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
+        ${showTranscribe && repair ? `<button class="${retry} rev-single-primary" data-action="open-speech-page" data-page="${repair.page}">${repair.label}</button>` : ""}
+        ${showTranscribe && !repair ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
       : "";
 
   return `<div class="rev-bar${ready ? " is-reading" : ""}">
@@ -1218,6 +1229,7 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     const hasMarks = Boolean(ui.detail && ui.detail.marks.length > 0 && ui.detail.has_raw_transcript);
     const hasAudio = Boolean(ui.detail?.has_audio && !ui.detail.has_raw_transcript);
     const currentName = ui.detail ? jobDisplayName(ui.detail) : "";
+    const repair = ui.detail ? repairStep(snapshot, ui.detail.job_id) : null;
     body = `${
       ui.detail
         ? `<p class="section-label">Rename interview</p>
@@ -1231,8 +1243,9 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       <button role="menuitem" data-action="open-folder">${icon("folder")}<span>Open interview folder</span></button>
       <button role="menuitem" data-action="export-portable">${icon("copy")}<span>Copy interview to a folder</span></button>
       ${hasMarks ? `<button role="menuitem" data-action="toggle-marked-only">${ui.showMarkedOnly ? icon("check") : '<span class="panel-menu-icon-spacer"></span>'}<span>Marked moments only</span></button>` : ""}
-      ${hasAudio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe audio</span></button>` : ""}
-      ${ui.detail?.has_raw_transcript && ui.detail.has_audio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe again (clears fixes)</span></button>` : ""}
+      ${repair ? `<button role="menuitem" data-action="open-speech-page" data-page="${repair.page}">${icon("settings")}<span>${repair.label}</span></button>` : ""}
+      ${hasAudio && !repair ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe audio</span></button>` : ""}
+      ${!repair && ui.detail?.has_raw_transcript && ui.detail.has_audio ? `<button role="menuitem" data-action="transcribe-job">${icon("rotate-ccw")}<span>Transcribe again (clears fixes)</span></button>` : ""}
       <hr />
       <button role="menuitem" class="rev-menu-danger" data-action="open-delete">${icon("trash-2")}<span>Delete interview</span></button>`;
   } else if (ui.menu.type === "speaker" && ui.detail) {

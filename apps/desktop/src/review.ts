@@ -2795,6 +2795,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "open-speech-page") {
+    ui.menu = null;
+    render();
+    await api.openSpeechPage(el.dataset.page as "speech-files" | "models").catch((e) => showError(String(e)));
+    return;
+  }
+
   if (action === "transcribe-job") {
     ui.menu = null;
     if (!ui.detail) return;

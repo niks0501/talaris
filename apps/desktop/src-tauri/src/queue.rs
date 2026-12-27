@@ -86,7 +86,7 @@ pub fn describe_transcription_error(raw: &str) -> String {
         || lower.contains("corrupt")
     {
         if lower.contains("free memory for more accurate") {
-            return "Not enough free memory for More accurate, and the Fast speech file is not added. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings."
+            return "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings."
                 .into();
         }
         missing_model_advice(&lower)

@@ -427,6 +427,38 @@ test("Failed interview in Review waiting screen shows plain reason, says sound i
   assert.match(html, /Go on/);
 });
 
+// Intent, DESIGN.md: a transcription stopped for a missing file offers the page
+// that adds it as its one next step, and Go on once the file is ready.
+test("Review offers the speech file page, not a retry, until the file is added", () => {
+  const snapshot = (ready: boolean) =>
+    sampleSnapshot({
+      selected_speech_ready: ready,
+      queue: {
+        active_job_id: null,
+        active_interview_id: "Interview 02",
+        paused_job_id: "int-clinic-04",
+        status: "failed",
+        mode: "quiet",
+        done_chunks: 0,
+        total_chunks: 8,
+        queued_job_ids: [],
+        last_error: "Model Small is not installed.",
+        last_error_message: null,
+      },
+    });
+  const detail = sampleDetail({ job_id: "int-clinic-04", has_raw_transcript: false, turns: [], highlights: [] });
+  const ui = () => baseUi({ view: "detail", selectedJobId: "int-clinic-04", detail });
+  const withMenu = () => ({ ...ui(), menu: { type: "more" as const } });
+
+  for (const html of [renderReviewHtml(snapshot(false), ui()), renderReviewHtml(snapshot(false), withMenu())]) {
+    assert.match(html, /data-action="open-speech-page" data-page="speech-files"/);
+    assert.doesNotMatch(html, /data-action="transcribe-job"/);
+  }
+  const repaired = renderReviewHtml(snapshot(true), ui());
+  assert.match(repaired, /data-action="transcribe-job">Go on</);
+  assert.doesNotMatch(repaired, /open-speech-page/);
+});
+
 test("No interviews state shows Record, Bring in audio, and Practice first", () => {
   const emptySnap = sampleSnapshot();
   emptySnap.jobs = [];

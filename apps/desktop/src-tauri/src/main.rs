@@ -596,6 +596,8 @@ fn main() {
             commands::set_glass_pieces,
             commands::get_glass_status,
             commands::open_review_window,
+            commands::open_speech_page,
+            commands::take_asked_page,
             commands::close_review_window,
             commands::start_recording,
             commands::tray_failure_taken,
