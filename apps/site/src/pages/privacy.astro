@@ -29,8 +29,8 @@ const changed = "27 December 2026";
 
     <h2>Where it is kept</h2>
     <p>In one folder on your PC, <b class="path-name">%LOCALAPPDATA%\Talaris</b>. Each interview has its own folder there, with its sound and text. Your settings and My words are kept there too. So is each interview’s Ask AI history: what left this PC, the answers that came back, and a question you prepared without internet and have not sent yet. Talaris does not delete an interview on its own.</p>
-    <p>We have not yet tested what removing the app does to this folder, and it may remove your interviews with it.</p>
-    <p>If you installed Talaris from the Microsoft Store or as a Windows package, Windows may keep this folder inside the app’s own folder instead, under <b class="path-name">%LOCALAPPDATA%\Packages</b>, and removing Talaris then deletes it with your interviews. A test package built from the source code names its folder <b class="path-name">Talaris.LocalTest</b>. <b class="app">Open interviews folder</b> opens a folder named jobs: the folder that jobs is in is your Talaris folder. Copy the interviews you want to keep before you remove Talaris.</p>
+    <p>If you installed Talaris from the Microsoft Store or as a Windows package, Windows may keep this folder inside the app’s own folder instead, under <b class="path-name">%LOCALAPPDATA%\Packages</b>. <b>Removing Talaris then deletes every interview kept there, without asking you first.</b> A test package built from the source code names its folder <b class="path-name">Talaris.LocalTest</b>. <b class="app">Open interviews folder</b> opens a folder named jobs: the folder that jobs is in is your Talaris folder.</p>
+    <p>Before you remove Talaris, copy each interview you want to keep: in Review, under <b class="app">More</b>, choose <b class="app">Copy interview to a folder</b>. <b class="app">Import</b> takes only the sound from such a copy. To get its text and quotes back too, install Talaris again, quit it and paste the whole copied folder into the jobs folder.</p>
     <p>Talaris encrypts your saved interviews, your settings and your <b class="app">My words</b> on this PC. A copy of the folder, or another Windows account, cannot open them without your recovery key. Someone who uses your signed-in Windows account, or a program running in it, can still reach them, so lock your PC.</p>
     <p>Not everything is encrypted:</p>
     <ul class="bullets">
@@ -84,8 +84,9 @@ const changed = "27 December 2026";
     <p>Links to GitHub take you to GitHub, which has its own privacy statement.</p>
 
     <h2>Questions and changes</h2>
-    <p>Ask on <a href={`${repository}/issues`}>GitHub issues</a>. Everyone can read them, so never include a recording, a transcript or a participant’s name. See <a href={href("support/")}>Support</a> first.</p>
+    <p>Ask a question, or report a problem, a wrong or harmful AI answer or a privacy concern, on <a href={`${repository}/issues`}>GitHub issues</a>. There is no private way to report to us. You need a GitHub account, and everyone can read what you write, so never include a recording, a transcript or a participant’s name. See <a href={href("support/")}>Support</a> first.</p>
     <p class="quiet">Takes effect when this site opens. Last changed {changed}. If the app or this policy changes, the new date and what changed are written here.</p>
+    <p class="quiet">On 27 December 2026: this page now says that removing a packaged Talaris deletes the interviews kept with it, and that reports go to public GitHub issues.</p>
     <p class="quiet">On 27 December 2026: Claude now answers inside Talaris through Claude Code, and this page names it beside ChatGPT and Antigravity.</p>
     <p class="quiet">On 26 December 2026: Talaris began encrypting saved interviews, and this page now says what is not encrypted and what a Windows reset can cost.</p>
     <p class="quiet">On 26 December 2026: notifications stopped naming the interview, and this page now says how far a locked name reaches and what to do when consent is taken back.</p>

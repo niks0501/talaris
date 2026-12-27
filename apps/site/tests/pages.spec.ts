@@ -39,7 +39,14 @@ test("the privacy page stays at /privacy/ and answers what a person with recordi
   await expect(main).toContainText("Talaris encrypts your saved interviews");
   await expect(main).toContainText("Not everything is encrypted");
   await expect(main.getByRole("heading", { level: 2, name: "If Windows is reset" })).toBeVisible();
-  await expect(main).toContainText("We have not yet tested what removing the app does");
+  // Intent: the page is true about uninstalling: interviews go without a question, and Import
+  // brings back only the sound of a copy, while pasting the folder back brings the rest.
+  await expect(main).toContainText("Removing Talaris then deletes every interview kept there, without asking you first.");
+  await expect(main).toContainText("Import takes only the sound from such a copy.");
+  await expect(main).toContainText("paste the whole copied folder into the jobs folder");
+  // Intent: the user chose public GitHub issues as the only place reports go.
+  await expect(main.getByRole("link", { name: "GitHub issues" })).toHaveAttribute("href", "https://github.com/niks0501/talaris/issues");
+  await expect(main).toContainText("There is no private way to report to us.");
   await expect(main.getByRole("link", { name: "Read Vercel’s privacy notice" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" }).locator("[aria-current=page]")).toHaveText("Privacy");
 });
