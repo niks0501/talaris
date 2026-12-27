@@ -2,6 +2,7 @@
 //! everything a person changes goes into `transcript.json`.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -333,6 +334,11 @@ pub struct Review {
     /// Passages confirmed against the sound. Themes and exports read quotes, never these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<crate::checking::Passage>,
+    /// By quote id, the first and last of the engine's words it stood on before
+    /// an edit reached it, counted as in a transcript with no fixes. Edits move
+    /// a quote's bounds but never change these.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub quoted: BTreeMap<String, (usize, usize)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejected_word_matches: Vec<crate::my_words::RejectedWordMatch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -430,6 +436,7 @@ impl Review {
             pending_moments: Vec::new(),
             heard: Vec::new(),
             checks: Vec::new(),
+            quoted: BTreeMap::new(),
             rejected_word_matches: Vec::new(),
             applied_word_matches: Vec::new(),
             auto_word_matches_ran: false,
@@ -1027,6 +1034,7 @@ impl Review {
         if hunks.is_empty() {
             return Ok(Vec::new());
         }
+        self.record_quoted();
 
         let mut line_last = last;
         let mut added = Vec::with_capacity(hunks.len());
@@ -1593,7 +1601,81 @@ impl Review {
         for saved in &fix.saved_pending {
             merge_pending_fragment(&mut self.pending_moments, saved, &self.words);
         }
+        self.restore_quoted();
         Ok(fix)
+    }
+
+    /// Each fix as the live words `start..end` and the engine words `from..to`
+    /// they stand for, in order.
+    fn engine_runs(&self) -> Vec<(usize, usize, usize, usize)> {
+        let mut splices: Vec<_> = self.fixes.iter().map(fix_splice).collect();
+        splices.sort_by_key(|&(start, end, _)| (start, end));
+        let (mut live, mut engine) = (0, 0);
+        splices
+            .into_iter()
+            .map(|(start, end, was)| {
+                let from = engine + start.saturating_sub(live);
+                (live, engine) = (end, from + was.len());
+                (start, end, from, engine)
+            })
+            .collect()
+    }
+
+    /// Notes the engine's words under each quote not yet noted, while the fixes
+    /// still say where those are.
+    fn record_quoted(&mut self) {
+        let runs = self.engine_runs();
+        for hl in &self.highlights {
+            if hl.id.is_empty() || self.quoted.contains_key(&hl.id) {
+                continue;
+            }
+            // A deletion just before the quote is outside it, and so is one just
+            // after, hence the two different comparisons.
+            let first = match runs.iter().rfind(|r| r.1 <= hl.first || r.0 <= hl.first) {
+                Some(&(_, end, _, to)) if end <= hl.first => to + hl.first - end,
+                Some(&(_, _, from, _)) => from,
+                None => hl.first,
+            };
+            let after = hl.last + 1;
+            let after = match runs.iter().rfind(|r| r.0 < after) {
+                Some(&(_, end, _, to)) if end <= after => to + after - end,
+                Some(&(_, _, _, to)) => to,
+                None => after,
+            };
+            if first < after {
+                self.quoted.insert(hl.id.clone(), (first, after - 1));
+            }
+        }
+    }
+
+    /// Puts each quote back on its own engine words once no fix left touches
+    /// them. While one does, the fix's words stay with the quote as they are.
+    fn restore_quoted(&mut self) {
+        let runs = self.engine_runs();
+        for hl in &mut self.highlights {
+            let Some(&(first, last)) = self.quoted.get(&hl.id) else {
+                continue;
+            };
+            let touched = runs.iter().any(|&(_, _, from, to)| {
+                if from == to {
+                    // Added words, which may have joined the quote at an edge.
+                    first <= from && from <= last + 1
+                } else {
+                    from <= last && first < to
+                }
+            });
+            if touched {
+                continue;
+            }
+            let before = runs.iter().rfind(|r| r.3 <= first);
+            let live = before.map_or(first, |&(_, end, _, to)| end + first - to);
+            let bounds = (live, live + last - first);
+            if bounds.1 < self.words.len() && bounds != (hl.first, hl.last) {
+                (hl.first, hl.last) = bounds;
+                hl.checked = false;
+                hl.heard = false;
+            }
+        }
     }
 
     fn shift_after_splice(
@@ -2356,6 +2438,40 @@ mod tests {
             .iter()
             .map(|t| (t.speaker, t.text()))
             .collect()
+    }
+
+    /// Intent: undoing combined edits restores a quote to its original word
+    /// boundaries.
+    #[test]
+    fn undo_puts_a_quote_back_on_its_own_words() {
+        // A deletion beside the quote and a repeat in its place become one fix.
+        let mut review = jfk();
+        review.words.truncate(6);
+        let quote = review.add_highlight(2, 2).unwrap();
+        review
+            .replace_words(0, 5, "And so, my Americans, ask")
+            .unwrap();
+        review
+            .replace_words(0, 4, "And so, my my Americans, ask")
+            .unwrap();
+        review.undo_fix(0).unwrap();
+        let restored = &review.highlights[quote];
+        assert_eq!((restored.first, restored.last), (2, 2));
+
+        // Two fixes, the older undone first: the newer one saw the quote widened.
+        let mut review = jfk();
+        review.words.truncate(6);
+        let quote = review.add_highlight(2, 3).unwrap();
+        review
+            .replace_words(0, 5, "And so, my dear friends, ask")
+            .unwrap();
+        review
+            .replace_words(0, 5, "And so, dear friends, ask")
+            .unwrap();
+        review.undo_fix(0).unwrap();
+        review.undo_fix(0).unwrap();
+        let restored = &review.highlights[quote];
+        assert_eq!((restored.first, restored.last), (2, 3));
     }
 
     #[test]
