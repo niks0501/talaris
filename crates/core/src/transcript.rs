@@ -2,7 +2,8 @@
 //! everything a person changes goes into `transcript.json`.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -339,6 +340,11 @@ pub struct Review {
     /// a quote's bounds but never change these.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub quoted: BTreeMap<String, (usize, usize)>,
+    /// The engine's words, counted the same way, that an edit rewrote or stood
+    /// beside while they were shown, and nobody has hidden since. An edit of a hidden
+    /// word hides all its new words, so Undo may show these again and no others.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub shown: BTreeSet<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejected_word_matches: Vec<crate::my_words::RejectedWordMatch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -437,6 +443,7 @@ impl Review {
             heard: Vec::new(),
             checks: Vec::new(),
             quoted: BTreeMap::new(),
+            shown: BTreeSet::new(),
             rejected_word_matches: Vec::new(),
             applied_word_matches: Vec::new(),
             auto_word_matches_ran: false,
@@ -762,6 +769,7 @@ impl Review {
         if let Some(quote) = nearest {
             quote.hidden.push(index);
             quote.hidden.sort_unstable();
+            self.forget_shown(&[index]);
         }
     }
 
@@ -941,6 +949,12 @@ impl Review {
         }
         hidden.sort_unstable();
         hidden.dedup();
+        let added: Vec<usize> = hidden
+            .iter()
+            .copied()
+            .filter(|i| !self.highlights[highlight].hidden.contains(i))
+            .collect();
+        self.forget_shown(&added);
         self.highlights[highlight].hidden = hidden;
         Ok(())
     }
@@ -1007,6 +1021,7 @@ impl Review {
         {
             self.next_highlight_id = self.next_highlight_id.max(num.saturating_add(1));
         }
+        self.forget_shown(&highlight.hidden);
         let at = index.min(self.highlights.len());
         self.highlights.insert(at, highlight);
         Ok(())
@@ -1035,6 +1050,13 @@ impl Review {
             return Ok(Vec::new());
         }
         self.record_quoted();
+        // The word on each side too: a deletion's anchor can join a later fix.
+        let len = self.words.len();
+        self.record_shown(
+            hunks.iter().flat_map(|h| {
+                (first + h.old_start).saturating_sub(1)..len.min(first + h.old_end + 1)
+            }),
+        );
 
         let mut line_last = last;
         let mut added = Vec::with_capacity(hunks.len());
@@ -1136,14 +1158,20 @@ impl Review {
                                 &hl.hidden,
                                 &components,
                             )
-                            && !carried_saved.iter().any(|s| s.id == hl.id)
                         {
-                            carried_saved.push(SavedHighlightSpan {
-                                id: hl.id.clone(),
-                                first: mf,
-                                last: ml,
-                                hidden: mh,
-                            });
+                            // An older snapshot lacks what was hidden since it was taken.
+                            if let Some(saved) = carried_saved.iter_mut().find(|s| s.id == hl.id) {
+                                saved.hidden.extend(mh);
+                                saved.hidden.sort_unstable();
+                                saved.hidden.dedup();
+                            } else {
+                                carried_saved.push(SavedHighlightSpan {
+                                    id: hl.id.clone(),
+                                    first: mf,
+                                    last: ml,
+                                    hidden: mh,
+                                });
+                            }
                         }
                     }
                 }
@@ -1627,6 +1655,7 @@ impl Review {
             merge_pending_fragment(&mut self.pending_moments, saved, &self.words);
         }
         self.restore_quoted();
+        self.drop_spread_hidden();
         Ok(fix)
     }
 
@@ -1654,6 +1683,43 @@ impl Review {
                 (start, end, from, engine)
             })
             .collect()
+    }
+
+    /// Notes which of the live words in and beside an edit are shown. A
+    /// word already under a fix is skipped: its mask may be the edit's own.
+    fn record_shown(&mut self, rewritten: impl Iterator<Item = usize>) {
+        let runs = self.engine_runs();
+        for i in rewritten {
+            if let (false, words) = engine_words(&runs, i) {
+                if self.is_hidden(i) {
+                    self.shown.remove(&words.start);
+                } else {
+                    self.shown.insert(words.start);
+                }
+            }
+        }
+    }
+
+    /// Keeps hidden what a person hides now. Which engine word a rewritten one
+    /// stands for is unknown, so all of its fix's stay hidden.
+    fn forget_shown(&mut self, hidden: &[usize]) {
+        let runs = self.engine_runs();
+        for &i in hidden {
+            for word in engine_words(&runs, i).1 {
+                self.shown.remove(&word);
+            }
+        }
+    }
+
+    /// Shows again the restored words that only an edit's mask had covered.
+    fn drop_spread_hidden(&mut self) {
+        let runs = self.engine_runs();
+        for hl in &mut self.highlights {
+            hl.hidden.retain(|&i| {
+                let (fixed, words) = engine_words(&runs, i);
+                fixed || !self.shown.contains(&words.start)
+            });
+        }
     }
 
     /// Notes the engine's words under each quote not yet noted, while the fixes
@@ -2038,6 +2104,19 @@ fn fix_splice(fx: &Fix) -> (usize, usize, &[Word]) {
 fn deletion_slot(fx: &Fix) -> Option<usize> {
     let (start, end, _) = fix_splice(fx);
     (start == end).then_some(start)
+}
+
+/// Whether live word `i` is under one of `Review::engine_runs`, and the engine
+/// words it stands for: its fix's, or else its own.
+fn engine_words(runs: &[(usize, usize, usize, usize)], i: usize) -> (bool, Range<usize>) {
+    if let Some(&(_, _, from, to)) = runs.iter().find(|r| r.0 <= i && i < r.1) {
+        return (true, from..to);
+    }
+    let word = runs
+        .iter()
+        .rfind(|r| r.1 <= i)
+        .map_or(i, |&(_, end, _, to)| to + i - end);
+    (false, word..word + 1)
 }
 
 /// Translates an edit interval from live coordinates into a fix's restored
@@ -2620,6 +2699,63 @@ mod tests {
             assert_eq!(review.words, words, "{lines:?}");
             assert_eq!(review.highlights, original, "{lines:?}");
         }
+    }
+
+    /// Intent: Undo restores the hidden words a quote had, without unmasking
+    /// anything the person hid afterwards.
+    #[test]
+    fn undo_hides_what_the_quote_hid_and_what_was_hidden_since() {
+        let edit = |review: &mut Review, text: &str| {
+            let last = review.words.len() - 1;
+            review.replace_words(0, last, text).unwrap();
+        };
+        // "my" is hidden, then rewritten together with its neighbour.
+        let mut review = jfk();
+        review.words.truncate(6);
+        let quote = review.add_highlight(2, 3).unwrap();
+        review.set_hidden(quote, vec![2]).unwrap();
+        edit(&mut review, "And so, our dear Americans, ask");
+        edit(&mut review, "And so, our our dear Americans, ask");
+        review.undo_fix(0).unwrap();
+        assert!(review.fixes.is_empty());
+        assert_eq!(review.highlights[quote].hidden, [2]);
+
+        // The word a deletion is anchored on was never typed over itself.
+        let mut review = jfk();
+        review.words.truncate(6);
+        let quote = review.add_highlight(0, 4).unwrap();
+        review.set_hidden(quote, vec![3]).unwrap();
+        edit(&mut review, "And so, fellow Americans, ask");
+        edit(&mut review, "And well so, fellow Americans, ask");
+        edit(&mut review, "And well then dear Americans, ask");
+        while !review.fixes.is_empty() {
+            review.undo_fix(0).unwrap();
+        }
+        assert_eq!(review.highlights[quote].hidden, [3]);
+
+        // Hidden between two deletions, then taken out by the second.
+        let mut review = jfk();
+        review.words.truncate(6);
+        let quote = review.add_highlight(1, 4).unwrap();
+        edit(&mut review, "And so, my Americans, ask");
+        review.toggle_hidden(quote, 3).unwrap();
+        edit(&mut review, "And so, ask");
+        while !review.fixes.is_empty() {
+            review.undo_fix(0).unwrap();
+        }
+        assert!(review.highlights[quote].hidden.contains(&4));
+
+        // Hidden only after the rewrite, so which of the old words it names is
+        // unknown and both stay hidden.
+        let mut review = jfk();
+        review.words.truncate(6);
+        let quote = review.add_highlight(2, 3).unwrap();
+        edit(&mut review, "And so, our dear Americans, ask");
+        review.toggle_hidden(quote, 3).unwrap();
+        edit(&mut review, "And so, our our dear Americans, ask");
+        review.undo_fix(0).unwrap();
+        assert!(review.fixes.is_empty());
+        assert_eq!(review.highlights[quote].hidden, [2, 3]);
     }
 
     #[test]
