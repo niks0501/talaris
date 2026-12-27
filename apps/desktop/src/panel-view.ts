@@ -412,6 +412,11 @@ function renderSpeechFileError(ui: PanelUiState): string {
     : "";
 }
 
+// A refusal lands under the rows, which the footer's Add file never scrolls to.
+export function revealSpeechFileError(): void {
+  document.querySelector('.sheet-inner [role="alert"]')?.scrollIntoView({ block: "nearest" });
+}
+
 function renderSpeechFilesPage(
   snapshot: AppSnapshotDto,
   ui: PanelUiState,

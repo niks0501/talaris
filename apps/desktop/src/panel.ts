@@ -20,6 +20,7 @@ import {
   parseStoppedPart,
   noticesAfter,
   importedMessage,
+  revealSpeechFileError,
 } from "./panel-view";
 import { handleProtectionAction } from "./protection-actions";
 import { createProtectionUi } from "./protection-view";
@@ -1032,6 +1033,7 @@ async function handleAction(el: HTMLElement): Promise<void> {
     } finally {
       ui.speechFileBusy = false;
       render();
+      revealSpeechFileError();
     }
     return;
   }

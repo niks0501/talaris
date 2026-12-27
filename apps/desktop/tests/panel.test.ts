@@ -9,6 +9,7 @@ import {
   classifyMicTest,
   describeSpeechFileError,
   importedMessage,
+  revealSpeechFileError,
   sameControl,
   describeTranscriptionError,
   formatMeasuredDuration,
@@ -480,6 +481,21 @@ test("Add file and Later stay in sight while the speech files page scrolls", asy
   none.settings.mic_setup_done = true;
   await renderView(page, renderPanelHtml(none, makeUi()), "panel-body");
   await assertBarFits(page, ".sheet-footer", { "skip-speech-files": /^Later$/, "import-model": /^Add file$/ });
+});
+
+// Intent: a refused file says what happened where the person can see it.
+test("a refused speech file's reason is brought into sight", async (t) => {
+  const page = await desktopPage(t);
+  await page.setViewportSize({ width: 339, height: 565 });
+  const none = makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false, selected_speech_ready: false });
+  const refused = describeSpeechFileError("small.bin is not a multilingual model, or it is incomplete");
+  await renderView(page, renderPanelHtml(none, makeUi({ tab: "set", sub: ["speech-files"], speechFileError: refused })), "panel-body");
+  await page.evaluate(revealSpeechFileError);
+  assert.equal(await page.locator('.sheet-inner [role="alert"]').evaluate((alert) => {
+    const inner = alert.closest(".sheet-inner")!.getBoundingClientRect();
+    const box = alert.getBoundingClientRect();
+    return box.top >= inner.top && box.bottom <= inner.bottom;
+  }), true);
 });
 
 // Intent: without the speech file, an import does not claim to be transcribing.
