@@ -2399,20 +2399,6 @@ mod tests {
     }
 
     #[test]
-    fn a_highlight_can_be_removed_and_restored() {
-        let mut review = jfk();
-        let idx = review.add_highlight(0, 3).unwrap();
-        review.set_heard(idx).unwrap();
-        review.set_checked(idx, true).unwrap();
-        let removed = review.remove_highlight(idx).unwrap();
-        assert!(review.highlights.is_empty());
-        assert!(removed.checked);
-        assert!(review.remove_highlight(idx).is_err());
-        review.restore_highlight(idx, removed.clone()).unwrap();
-        assert_eq!(review.highlights, vec![removed]);
-    }
-
-    #[test]
     fn a_word_timed_differently_by_each_chunk_appears_once() {
         let merged = |first: &[(u64, u64)], second: &[(u64, u64)]| {
             let heard = |offset: u64, times: &[(u64, u64)]| {
@@ -3350,8 +3336,8 @@ mod tests {
         let hl_idx = review.add_highlight(0, 3).unwrap();
         review.highlights[hl_idx].labels = vec!["Theme".into()];
         review.highlights[hl_idx].note = "keep this note".into();
-        review.highlights[hl_idx].heard = true;
-        review.highlights[hl_idx].checked = true;
+        review.set_heard(hl_idx).unwrap();
+        review.set_checked(hl_idx, true).unwrap();
         review.set_hidden(hl_idx, vec![1, 2]).unwrap();
         let saved = review.highlights[hl_idx].clone();
         let masked_before: Vec<String> = review
@@ -3363,9 +3349,13 @@ mod tests {
         assert_eq!(masked_before[1], "[name]");
         assert_eq!(masked_before[2], "[name]");
 
-        review.remove_highlight(hl_idx).unwrap();
+        let removed = review.remove_highlight(hl_idx).unwrap();
         assert!(review.highlights.is_empty());
-        review.restore_highlight(0, saved.clone()).unwrap();
+        assert!(removed.heard && removed.checked);
+        assert_eq!(removed, saved);
+        assert!(review.remove_highlight(hl_idx).is_err());
+        review.restore_highlight(hl_idx, removed).unwrap();
+        assert_eq!(review.highlights.len(), 1);
         assert_eq!(review.highlights[0], saved);
 
         let dir = tempfile::tempdir().unwrap();
