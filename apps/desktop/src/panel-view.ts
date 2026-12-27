@@ -478,9 +478,11 @@ function renderSpeechFilesActions(snapshot: AppSnapshotDto, ui: PanelUiState, is
   return `<div class="sheet-footer sheet-actions">${actions}</div>`;
 }
 
-/** What an import says it did. Without the speech file, nothing is transcribing. */
+/** What an import says it did. An unverified file or a stopped queue starts nothing. */
 export function importedMessage(snapshot: AppSnapshotDto, done = "Imported"): string {
-  return snapshot.selected_speech_ready || snapshot.speech_files_checking ? `${done}. Transcribing now` : done;
+  const { status } = snapshot.queue;
+  const starts = snapshot.selected_speech_ready && status !== "failed" && status !== "paused";
+  return starts ? `${done}. Transcribing now` : done;
 }
 
 export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {

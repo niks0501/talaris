@@ -498,10 +498,17 @@ test("a refused speech file's reason is brought into sight", async (t) => {
   }), true);
 });
 
-// Intent: without the speech file, an import does not claim to be transcribing.
-test("an import says it is transcribing only when its speech file is there", () => {
-  assert.equal(importedMessage(makeSnapshot({ selected_speech_ready: false })), "Imported");
-  assert.equal(importedMessage(makeSnapshot({ selected_speech_ready: true })), "Imported. Transcribing now");
+// Intent: an import claims to be transcribing only when the work can start.
+test("an import says it is transcribing only when its work can start", () => {
+  const said = (more: Parameters<typeof makeSnapshot>[0], status = "idle") => {
+    const snapshot = makeSnapshot(more);
+    return importedMessage({ ...snapshot, queue: { ...snapshot.queue, status } } as typeof snapshot);
+  };
+  assert.equal(said({ selected_speech_ready: true }), "Imported. Transcribing now");
+  assert.equal(said({ selected_speech_ready: false }), "Imported");
+  assert.equal(said({ selected_speech_ready: false, speech_files_checking: true }), "Imported");
+  assert.equal(said({ selected_speech_ready: true }, "failed"), "Imported");
+  assert.equal(said({ selected_speech_ready: true }, "paused"), "Imported");
 });
 
 // Intent: recording before setup stays possible and says what is missing.
