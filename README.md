@@ -17,29 +17,12 @@ Designed for local speech recognition.
 - `crates/core` (`talaris-core`) is the offline engine for recording, recovery,
   bookmarks, import, local transcription, speaker review, and exports. It opens
   no network connection.
-- `apps/desktop` (`talaris-desktop`) is the Tauri 2 Windows system tray shell
-  with a compact on-demand panel (`Ctrl+Shift+Space`), live moment marking
-  (`Ctrl+Shift+M`), background queue controls, private Windows clipboard copy
-  (`ClipboardContentOptions`), Ask AI in Review, and an optional
-  expanded review view (marked-moments-first replay, boundary replay, word
-  shifting, coded quote copy, local model manager, portable export, and
-  explicit delete). Closing or hiding a window destroys its WebView2 instance so
-  the tray process stays lightweight.
-
-- Records the microphone to 16 kHz mono sound, saved encrypted on this PC about
-  once a second, and repairs an unfinished recording when saving it fails or on
-  the next start.
-- Keeps bookmarks made during an interview in `marks.json`.
-- Study cues: replay from ten seconds before a mark, list locked passages as
-  Revisit or Exam hint, and copy a masked preview privately. The list stays on
-  this PC and is left out of portable copies.
-- Imports WAV, M4A, AAC, MP4, MP3, FLAC, OGG, Opus and OGA.
-- Transcribes in five-minute chunks with a local `whisper-cli.exe`, and can
-  pause, resume or cancel.
-- Lets you label speakers and move words between them; the recognizer's
-  `raw_transcript.json` is never edited.
-- Writes Word, Markdown, TXT, JSON, SRT and VTT files and coded quotes.
-- Shares text with an AI app only when you ask. Claude, ChatGPT and
+- `apps/desktop` is the Windows tray app. It copies text privately and destroys
+  the WebView2 instance when you close or hide its window.
+- Talaris saves recordings encrypted on this PC about once a second and repairs
+  interrupted recordings. Study cues stay on this PC, outside portable copies.
+  Speaker edits never change the recognizer's `raw_transcript.json`.
+- Talaris shares text with an AI app only when you ask. Claude, ChatGPT and
   Antigravity answer inside Talaris, which starts each company's own program
   (`claude -p`, `codex app-server`, `agy acp`) for one question, refuses what it
   asks to do and stops it after the answer. Claude Code must be Anthropic's
@@ -71,33 +54,13 @@ not find names by itself, so read the preview before pasting it anywhere.
 
 ## Design
 
-[DESIGN.md](DESIGN.md) is the only source of design truth for the interface. To
-see every component in every state, in both themes:
-
-```
-cd apps/desktop
-npm run dev
-```
-
-Then open `http://localhost:1420/components.html`.
+See [DESIGN.md](DESIGN.md) and the [component gallery](apps/desktop/components.html)
+at `/components.html` on the desktop development server.
 
 ## Website
 
-`apps/site` is the product website, built with Astro as static files. It takes
-the app's `tokens.css`, icons and logo, so build it from inside this repository.
-
-```
-cd apps/site
-npm ci
-npm run dev
-```
-
-`npm test` there builds the site and its search index, then plays it in a browser
-(Edge on Windows). Search works in the built site (`npm run preview`), not in
-`npm run dev`.
-The sample voice is made by `apps/site/voice/make-voice.py`.
-The tab icons and the social picture are made by `npm run pictures`; run it after the
-logo or the top of the home page changes.
+The [site scripts](apps/site/package.json) use the desktop tokens, icons and logo.
+Build inside this repository. Search works in the built preview, not the dev server.
 
 ### How a change reaches the live site
 
@@ -114,47 +77,13 @@ Get page follows `storeUrl`) in a pull request, and merge that when the release 
 
 ## Build
 
-You need stable Rust on Windows with the MSVC build tools and Node.js 24+.
+Use stable Rust with MSVC on Windows and Node.js 24+. Follow the
+[Windows workflow](.github/workflows/ci.yml) for the desktop build and tests.
+Only run the ignored recording test on a machine without a microphone.
 
-```
-cd apps/desktop
-npm ci
-npm run build
-npx tauri build --no-bundle
-cd ../..
-```
+Run `target/release/talaris-desktop.exe`, not plain `cargo run`, which expects
+Vite on port 1420. For the engine alone, see the [CLI example](crates/core/examples/talaris-cli.rs).
 
-To make the Windows package (MSIX) instead, with the Windows SDK installed, run
-this from the repository root after `npm ci`:
-
-```
-node scripts/msix/package.mjs
-```
-
-[scripts/msix/README.md](scripts/msix/README.md) says what goes in it and how it
-is checked. To make the offline installer, run
-`scripts/prepare-bundled-speech.ps1`, then
+See [Windows packaging](scripts/msix/README.md) for MSIX. For the offline installer,
+run `scripts/prepare-bundled-speech.ps1`, then
 `npx tauri build --config src-tauri/tauri.conf.bundle.json` in `apps/desktop`.
-
-Then run `target/release/talaris-desktop.exe` (do not use plain `cargo run`,
-which expects the Vite development server on port 1420). For tests:
-
-```
-npm test --prefix apps/desktop
-cargo test --locked --workspace
-```
-
-One test is skipped by default because it needs a computer with no microphone.
-CI runs it; to run it yourself on such a computer:
-
-```
-cargo test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job
-```
-
-To try the core engine directly without the tray app:
-
-```
-cargo run --locked -p talaris-core --example talaris-cli
-```
-
-The last command lists what the example program can do.

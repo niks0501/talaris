@@ -1,7 +1,8 @@
 // Every intent here is the publishing brief: "the sitemap, page descriptions, the social picture
 // made from the real home page, and favicons from the Talaris logo", the address "in one settings
 // file", and "a preview for pull requests that touch the site".
-import { readdirSync } from "node:fs";
+import { pictureHashes } from "../scripts/picture-inputs.ts";
+import { readFileSync, readdirSync } from "node:fs";
 import { sitePaths, touchesSite } from "../scripts/skip-preview.ts";
 import { settings } from "../src/settings";
 import { expect, test } from "./test";
@@ -30,6 +31,11 @@ test("each page has its own description and names its one public address", async
   await page.goto("/no-such-page");
   await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
+});
+
+test("the published pictures match the logo and home page used to generate them", () => {
+  const generated = JSON.parse(readFileSync("scripts/pictures.json", "utf8"));
+  expect(pictureHashes(), "Run npm run pictures in apps/site and commit the pictures and scripts/pictures.json").toEqual(generated);
 });
 
 test("a shared link shows a 1200 by 630 picture, and the tab has its icons", async ({ page, request }) => {
