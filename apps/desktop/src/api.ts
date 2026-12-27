@@ -278,6 +278,7 @@ export const api = {
   askFound: (jobId: string, pressed: AskPressedQuote) =>
     invoke<AskStatusDto>("ask_found", { jobId, pressed }),
   askGetProgram: (app: AskAppKind) => invoke<void>("ask_get_program", { app }),
+  askReport: (app: AskAppKind) => invoke<void>("ask_report", { app }),
   askUse: (app: AskAppKind) => invoke<void>("ask_use", { app }),
   onOpenAsk: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
     listen<string>("talaris://open-ask", (event) => handler(event.payload)),

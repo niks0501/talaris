@@ -1013,3 +1013,25 @@ test("a fourth question at once is refused with the choices kept", async () => {
   assert.match(renderAskSheet(ask, detail), /Three interviews are already waiting/);
   assert.deepEqual([ask.screen, ask.hidden], ["share", ["Ate Liza"]]);
 });
+
+test("reporting an answer warns that it is public before anything opens, and names only the AI", async (t) => {
+  // Intent: TALA-121, a report of an AI answer is a public GitHub issue the
+  // person is warned about and sends themselves, with no interview text or names
+  // filled in (Store policy 11.16).
+  const opened = t.mock.method(api, "askReport", async () => {});
+  const ask = sharing();
+  ask.screen = "findings";
+  const answer = { app: "ChatGPT", at_unix_ms: 1, findings: [] };
+  ask.status = status({ record: { keep_on_pc: false, shares: [], answer, found: [] }, viewing: 1 });
+
+  await press(ask, "ask-report");
+  assert.match(renderAskSheet(ask, detail), /Your report will be public/);
+  await press(ask, "ask-report-cancel");
+  assert.doesNotMatch(renderAskSheet(ask, detail), /Your report will be public/);
+  assert.equal(opened.mock.callCount(), 0);
+
+  await press(ask, "ask-report");
+  await press(ask, "ask-report-open");
+  assert.deepEqual(opened.mock.calls.map((call) => call.arguments), [["chatgpt"]]);
+  assert.doesNotMatch(renderAskSheet(ask, detail), /Your report will be public/);
+});

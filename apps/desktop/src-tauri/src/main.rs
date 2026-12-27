@@ -603,6 +603,7 @@ fn main() {
             ask_ai::ask_paste,
             ask_ai::ask_found,
             ask_ai::ask_get_program,
+            ask_ai::ask_report,
             ask_ai::ask_use,
             commands::copy_privately,
             protection::recovery_key_create,

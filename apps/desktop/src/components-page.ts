@@ -168,6 +168,10 @@ function askSheets(theme: string): string {
       ask.screen = "findings";
     }),
     show((ask) => {
+      ask.screen = "findings";
+      ask.reporting = true;
+    }),
+    show((ask) => {
       ask.screen = "record";
       ask.shownTexts.add("one");
     }),
