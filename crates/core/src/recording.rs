@@ -127,21 +127,58 @@ fn select_input_device(host: &cpal::Host, preferred: Option<&str>) -> Option<cpa
     host.default_input_device()
 }
 
-/// Samples the chosen (or default) microphone for `duration` and reports whether
-/// a voice level was reached.
-pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<MicTestResult> {
+/// After the Windows audio service restarts, Windows can refuse its "default
+/// microphone" handle until the app is closed, while the microphone behind it
+/// still opens when asked for itself. The handle stays the first choice because
+/// only it follows a change of default microphone during a recording.
+fn open_or_direct<D, T>(
+    device: D,
+    direct: impl FnOnce(&D) -> Option<D>,
+    mut open: impl FnMut(&D) -> Result<T>,
+) -> Result<(D, T)> {
+    match open(&device) {
+        Ok(opened) => Ok((device, opened)),
+        Err(refused) => direct(&device)
+            .and_then(|other| open(&other).ok().map(|opened| (other, opened)))
+            .ok_or(refused),
+    }
+}
+
+/// A microphone that is delivering sound.
+struct OpenMic {
+    stream: cpal::Stream,
+    receive: mpsc::Receiver<Vec<f32>>,
+    peak_bits: Arc<AtomicU32>,
+    stream_error: Arc<Mutex<Option<String>>>,
+    heartbeat: Arc<Heartbeat>,
+    input_rate: u32,
+    input_channels: u16,
+}
+
+/// Starts the named (or default) microphone and returns its name with it.
+fn open_microphone(preferred: Option<&str>) -> Result<(String, OpenMic)> {
     let host = cpal::default_host();
     let device = select_input_device(&host, preferred)
         .ok_or_else(|| Error::Device("no microphone was found".into()))?;
-    let device_name = device_display_name(&device);
+    let (device, mic) = open_or_direct(
+        device,
+        |refused| host.device_by_id(&refused.id().ok()?),
+        start_stream,
+    )?;
+    Ok((device_display_name(&device), mic))
+}
+
+fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
+    let device_name = device_display_name(device);
     let supported = device
         .default_input_config()
         .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
+    let (input_rate, input_channels) = (config.sample_rate, config.channels);
+    let (send, receive) = mpsc::channel::<Vec<f32>>();
     let peak_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
     let stream_error = Arc::new(Mutex::new(None));
-    let (send, _receive) = mpsc::channel::<Vec<f32>>();
     let build = match format {
         SampleFormat::F32 => input_stream::<f32>,
         SampleFormat::I16 => input_stream::<i16>,
@@ -153,17 +190,40 @@ pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<
             )));
         }
     };
+    let heartbeat = Heartbeat::new();
     let stream = build(
-        &device,
+        device,
         config,
         send,
         peak_bits.clone(),
         stream_error.clone(),
-        Heartbeat::new(),
+        heartbeat.clone(),
     )?;
     stream
         .play()
         .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+    Ok(OpenMic {
+        stream,
+        receive,
+        peak_bits,
+        stream_error,
+        heartbeat,
+        input_rate,
+        input_channels,
+    })
+}
+
+/// Samples the chosen (or default) microphone for `duration` and reports whether
+/// a voice level was reached.
+pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<MicTestResult> {
+    let (device_name, mic) = open_microphone(preferred)?;
+    let OpenMic {
+        stream,
+        receive: _receive,
+        peak_bits,
+        stream_error,
+        ..
+    } = mic;
     let start = Instant::now();
     let mut max_peak = 0.0f32;
     while start.elapsed() < duration {
@@ -378,46 +438,19 @@ impl MicRecorder {
     }
 
     pub fn start_with_device(dir: &Path, preferred_device: Option<&str>) -> Result<Self> {
-        let host = cpal::default_host();
-        let device = select_input_device(&host, preferred_device)
-            .ok_or_else(|| Error::Device("no microphone was found".into()))?;
-        let device_name = device_display_name(&device);
-        let supported = device
-            .default_input_config()
-            .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
-        let format = supported.sample_format();
-        let config: cpal::StreamConfig = supported.into();
-        let (input_rate, input_channels) = (config.sample_rate, config.channels);
-
-        let (send, receive) = mpsc::channel::<Vec<f32>>();
-        let peak_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
-        let stream_error = Arc::new(Mutex::new(None));
-        let build = match format {
-            SampleFormat::F32 => input_stream::<f32>,
-            SampleFormat::I16 => input_stream::<i16>,
-            SampleFormat::I32 => input_stream::<i32>,
-            SampleFormat::U16 => input_stream::<u16>,
-            other => {
-                return Err(Error::Device(format!(
-                    "{device_name}: unsupported sample format {other}"
-                )));
-            }
-        };
         // The session is created only once the stream is running, so a refused
         // microphone leaves no empty recording behind. Audio heard before the
         // writer starts waits in the channel.
-        let heartbeat = Heartbeat::new();
-        let stream = build(
-            &device,
-            config,
-            send,
-            peak_bits.clone(),
-            stream_error.clone(),
-            heartbeat.clone(),
-        )?;
-        stream
-            .play()
-            .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
+        let (device_name, mic) = open_microphone(preferred_device)?;
+        let OpenMic {
+            stream,
+            receive,
+            peak_bits,
+            stream_error,
+            heartbeat,
+            input_rate,
+            input_channels,
+        } = mic;
         let mut session = RecordingSession::create(dir, input_rate)?;
         let samples = session.samples.clone();
         let write_failed = Arc::new(AtomicBool::new(false));
@@ -689,6 +722,34 @@ mod tests {
         assert!(heartbeat.silent_for() > STALLED_AFTER);
         heartbeat.beat();
         assert!(heartbeat.silent_for() < STALLED_AFTER);
+    }
+
+    /// Intent: Record works at once when Windows refuses its default handle, and
+    /// a microphone that cannot be opened either way reports the first refusal.
+    #[test]
+    fn a_refused_default_handle_falls_back_to_the_microphone_itself() {
+        let open = |usable: &'static str| {
+            move |device: &&'static str| {
+                if *device == usable {
+                    Ok(*device)
+                } else {
+                    Err(Error::Device(format!("{device} refused")))
+                }
+            }
+        };
+        let (device, _) = open_or_direct("default", |_| Some("mic"), open("mic")).unwrap();
+        assert_eq!(device, "mic");
+        let (device, _) = open_or_direct(
+            "default",
+            |_| panic!("a working handle is kept"),
+            open("default"),
+        )
+        .unwrap();
+        assert_eq!(device, "default");
+        for direct in [Some("mic"), None] {
+            let error = open_or_direct("default", |_| direct, open("neither")).unwrap_err();
+            assert_eq!(error.to_string(), "microphone or speaker: default refused");
+        }
     }
 
     /// Intent: the 4-second microphone test distinguishes silence from a spoken level.
