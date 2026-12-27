@@ -1,4 +1,4 @@
-import { assertGlassLayers, assertViewIcons, desktopPage } from "./rendered-page.ts";
+import { assertGlassLayers, assertViewContrast, desktopPage } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -17,7 +17,7 @@ import {
   renderPanelHtml,
   suggestedListeningChoice,
 } from "../src/panel-view.ts";
-import { NO_PROTECTION } from "../src/protection-view.ts";
+import { NO_PROTECTION, createProtectionUi } from "../src/protection-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
 
 function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
@@ -313,6 +313,25 @@ test("all panel pages keep at most one filled button and report glass pieces", a
         voiceNotes: [{ path: "a.opus", fileName: "a.opus", dateLabel: "12 May", durationMs: 42_000, source: "Messenger", sender: "me" }],
       }),
     ]),
+    ["empty list", makeSnapshot({ jobs: [] }), makeUi({ tab: "list", firstRunDismissed: true })],
+    ["no checked quotes", makeSnapshot(), makeUi({ tab: "list", sub: ["item", "quotes"], selectedDetail: null })],
+    ["listening", makeSnapshot(), makeUi({ tab: "set", sub: ["listening"] })],
+    ["listening suggested", makeSnapshot({ settings: { ...makeSnapshot().settings, measured_fast_seconds_per_hour: 600, measured_accurate_seconds_per_hour: 1800 } }), makeUi({ tab: "set", sub: ["listening"] })],
+    ["help", makeSnapshot(), makeUi({ tab: "set", sub: ["help"] })],
+    ["refused shortcut", makeSnapshot(), makeUi({ tab: "set", capturingShortcut: "mark", shortcutError: "Another action uses that shortcut." })],
+    ["welcome", makeSnapshot({ jobs: [] }), makeUi()],
+    ["first listening", makeSnapshot({ jobs: [], bundled_both_ready: true, settings: { ...makeSnapshot().settings, mic_setup_done: true, listening_setup_done: false } }), makeUi()],
+    ["first my words", makeSnapshot({ jobs: [], settings: { ...makeSnapshot().settings, mic_setup_done: true, listening_setup_done: true, my_words_setup_done: false } }), makeUi()],
+    ["recovery key shown", makeSnapshot(), makeUi({ tab: "set", sub: ["storage", "recovery-key"], protection: { ...createProtectionUi(), shownKey: "ABCD-EFGH-JKLM-NPQR" } })],
+    ["recovery key refused", makeSnapshot({ protection: { ...NO_PROTECTION, set_aside_interviews: 2 } }), makeUi({ tab: "set", sub: ["storage", "recovery-key"], protection: { ...createProtectionUi(), error: "That recovery key is not right." } })],
+    ["locked", makeSnapshot({ protection: { ...NO_PROTECTION, locked: true, can_unlock: true } }), makeUi({ protection: { ...createProtectionUi(), error: "That recovery key is not right." } })],
+    ["locked, start fresh", makeSnapshot({ protection: { ...NO_PROTECTION, locked: true } }), makeUi({ protection: { ...createProtectionUi(), confirmFresh: true } })],
+    ["preparing", makeSnapshot({ protection: { ...NO_PROTECTION, preparing: { done: 3, total: 8, percent: 40 } } }), makeUi()],
+    ["stopped recording", makeSnapshot({ recording: { active: true, job_id: "job-1", interview_id: "INT-Market-02", duration_ms: 15_000, input_level: 0, saved_banner: null, problem: "microphone_lost" } }), makeUi()],
+    ["failed notice", makeSnapshot(), makeUi({ problemMessage: "Mark failed" })],
+    ...(["fmt", "job", "lang", "mic"] as const).map((menu): [string, AppSnapshotDto, PanelUiState] => [
+      `${menu} menu`, makeSnapshot(), makeUi({ tab: "set", menu }),
+    ]),
     [
       "recovery",
       makeSnapshot({
@@ -333,10 +352,10 @@ test("all panel pages keep at most one filled button and report glass pieces", a
     const html = renderPanelHtml(snap, ui);
     await page.setContent(html);
     await assertGlassLayers(page, name);
-    checkControls(html);
+    checkControls(html, name === "welcome");
     assert.ok(countPrimaryButtons(html) <= 1, `${name} had more than one primary button`);
     assert.match(html, /data-glass-piece="/, `${name} must report glass pieces`);
-    await assertViewIcons(page, html, "panel-body", name);
+    await assertViewContrast(page, html, "panel-body", name);
   }
 });
 
