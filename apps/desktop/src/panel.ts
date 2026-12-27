@@ -15,6 +15,7 @@ import {
   renderPanelHtml,
   currentPanelView,
   parseStoppedPart,
+  noticesAfter,
 } from "./panel-view";
 import { handleProtectionAction } from "./protection-actions";
 import { createProtectionUi } from "./protection-view";
@@ -235,6 +236,7 @@ function setSnapshot(next: AppSnapshotDto): void {
   if (next.recording.saved_banner && wasRecording && !next.recording.active) {
     ui.savedDismissed = false;
   }
+  if (noticesAfter(ui, next, wasRecording)) void api.startRefusalTaken().catch(() => {});
   if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {
     ui.selectedJobId = null;
     ui.selectedDetail = null;

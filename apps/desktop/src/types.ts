@@ -152,6 +152,8 @@ export interface AppSnapshotDto {
   models_root: string;
   jobs_root_sync_warning: string | null;
   last_error: string | null;
+  /** Why the tray's Start was refused, until a panel has taken it. */
+  start_refusal?: string | null;
   protection?: ProtectionDto;
   bundled_speech_ready?: boolean;
   bundled_both_ready?: boolean;
