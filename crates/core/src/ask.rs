@@ -199,8 +199,12 @@ const ANSWER_RULE: &str = "Give up to 5 findings as a numbered list, with nothin
 /// The text never says which passages the student quoted, so without this an AI
 /// spends a finding on saying it was not given their quotes, or that it cannot
 /// check their wording against the source.
+///
+/// It also writes wording to use or to avoid, such as "students said", which in
+/// double marks is checked as a quote nobody said. Single marks are not read.
 const TEST_RULE: &str = "Take the passages below as my quotes. I check their wording against the \
-     recording myself.";
+     recording myself. Use double quotation marks only for words copied from the passages. Put \
+     wording you suggest, or tell me to avoid, in single quotation marks.";
 
 /// Antigravity is a coding agent: unasked, it starts by listing its working
 /// folder, which ends the run. It has no setting that takes its tools away.
@@ -1095,7 +1099,9 @@ mod tests {
         .unwrap();
         assert!(locked.text.ends_with(
             "word for word.\n\
-             Take the passages below as my quotes. I check their wording against the recording myself.\n\
+             Take the passages below as my quotes. I check their wording against the recording myself. \
+             Use double quotation marks only for words copied from the passages. Put wording you \
+             suggest, or tell me to avoid, in single quotation marks.\n\
              Labels you used: Quiet\n\
              \n\
              P02 0:04  It is quiet, and nobody asks me to help with the dishes."
@@ -1283,6 +1289,17 @@ mod tests {
             ]
         );
         assert_eq!(parse_answer("Your themes look sound.").unwrap(), Vec::new());
+    }
+
+    /// Intent: TALA-127, wording an AI suggests is not listed as a quote when it
+    /// stands in the marks the shared text asks for.
+    #[test]
+    fn wording_in_single_marks_is_not_read_as_a_quote() {
+        let findings = parse_answer(
+            "1. \"nobody asks me\" holds up. Write 'one participant said', not 'students want'.",
+        )
+        .unwrap();
+        assert_eq!(findings[0].quotes, vec!["nobody asks me"]);
     }
 
     /// Intent: TALA-72, a listed answer shows one finding per item, with no stray
