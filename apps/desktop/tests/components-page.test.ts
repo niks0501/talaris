@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Locator } from "playwright-core";
 import { createServer } from "vite";
 import { assertGlassLayers, assertWarningBanners, desktopPage, lowContrastIcons } from "./rendered-page.ts";
 
@@ -17,6 +18,30 @@ const groups = {
   "Theme table": 1, "Theme table saving and defense proof pack": 0, "Study cues": 0, "Screen guide": 0,
   "Screen guide tip": 0, "Ask AI": 0, "Ask AI status": 0, Icons: 0,
 };
+
+// Probes the clickable area: these controls extend it past their box, and pins are rotated.
+function shortTargets(column: Locator) {
+  // A pressed sample is scaled down only after the pointer has already landed.
+  return column.locator(":is(.seg-btn, input[type=checkbox], .pin, .who):not(.is-pressed)").evaluateAll(controls => {
+    const short: string[] = [];
+    for (const control of controls) {
+      // A checkbox's label takes its click too.
+      const target = control.closest("label") ?? control;
+      // DESIGN.md: 32px in the panel; pins, speaker codes and passage ticks belong to Review, at 28px.
+      const reach = (target.matches(".pin, .who, .ask-pick") ? 28 : 32) / 2 - 0.5;
+      target.scrollIntoView({ block: "center" });
+      const box = target.getBoundingClientRect();
+      const { a, b } = new DOMMatrix(getComputedStyle(target).transform);
+      const missed = [0, 1, 2, 3].some(side => {
+        const turn = Math.atan2(b, a) + side * Math.PI / 2;
+        return !target.contains(document.elementFromPoint(
+          box.x + box.width / 2 + reach * Math.cos(turn), box.y + box.height / 2 + reach * Math.sin(turn)));
+      });
+      if (missed) short.push(`${control.closest(".group")!.querySelector("h2")!.textContent}: ${control.outerHTML.slice(0, 80)}`);
+    }
+    return short;
+  });
+}
 
 test("DESIGN.md component gallery renders both themes, interaction states and separate glass layers", async (t) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
@@ -72,7 +97,7 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
             if (style.outline !== `2px solid ${selected}` || style.outlineOffset !== "2px") {
               problems.push(`${title}: use 2px solid --selected with 2px offset, got ${style.outline} at ${style.outlineOffset}`);
             }
-            // Compact selectors have smaller boxes; their live hit areas need separate verification.
+            // These draw smaller than they can be clicked, so hit testing measures them instead.
             if (control.matches(".seg-btn, input[type=checkbox], .pin, .who")) continue;
             const min = control.matches(".play, .rev-pair button, .sl-opt, .tt-handle") ? 28 : 32;
             if (Math.min(control.offsetWidth, control.offsetHeight) < min) {
@@ -91,6 +116,7 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
       surface: getComputedStyle(button).backgroundColor,
     }));
     assert.deepEqual(ring, { rim: true, glow: true, edge: true, surface: "rgba(0, 0, 0, 0)" }, `${theme}: keep the Record ring`);
+    assert.deepEqual(await shortTargets(column), [], `${theme}: enlarge these hit areas`);
     assert.equal(result.scheme, theme);
     assert.deepEqual(result.inventory, groups, `${theme}: restore missing demos or register new groups and state rows`);
     assert.deepEqual(result.problems, [], theme);
