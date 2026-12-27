@@ -1,4 +1,4 @@
-import { assertGlassLayers, assertViewContrast, desktopPage } from "./rendered-page.ts";
+import { assertBarFits, assertGlassLayers, assertViewContrast, desktopPage, renderView } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -175,6 +175,18 @@ test("recording collapses the panel into one capsule with timer, 17-bar level, M
   assert.match(html, /data-action="mark-moment"/);
   assert.match(html, /data-action="stop-record"/);
   assert.doesNotMatch(html, /data-glass-piece="dock-tabs"/);
+});
+
+// 6ff5d05: Windows text scaling left the hour clock running under Mark at this CSS size.
+test("recording island fits the hour clock, Mark and Stop at 339px", async (t) => {
+  const page = await desktopPage(t);
+  await page.setViewportSize({ width: 339, height: 565 });
+  const snapshot = makeSnapshot();
+  snapshot.recording = {
+    ...snapshot.recording, active: true, job_id: "job-2", interview_id: "INT-Market-03", duration_ms: 3_754_000,
+  };
+  await renderView(page, renderPanelHtml(snapshot, makeUi()), "panel-body");
+  await assertBarFits(page, ".island", { timer: /^1:02:34$/, "mark-moment": null, "stop-record": null });
 });
 
 test("a recording that stops keeping sound says so and offers to stop and save", () => {
