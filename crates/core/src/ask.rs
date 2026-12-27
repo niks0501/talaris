@@ -191,8 +191,10 @@ impl Spoken {
     }
 }
 
-const ANSWER_RULE: &str =
-    "Give up to 5 findings. Put each quote in double quotation marks, copied word for word.";
+/// The list is asked for by shape so that `without_closing_notes` can tell where
+/// the findings end.
+const ANSWER_RULE: &str = "Give up to 5 findings as a numbered list, with nothing before or \
+     after it. Put each quote in double quotation marks, copied word for word.";
 
 /// Antigravity is a coding agent: unasked, it starts by listing its working
 /// folder, which ends the run. It has no setting that takes its tools away.
@@ -541,6 +543,48 @@ fn items(block: &str) -> Vec<&str> {
     pieces
 }
 
+/// The pieces without what an AI adds after its numbered findings, asked not
+/// to or not: cautions, a summary, questions. Nothing is dropped unless most
+/// items of the list quote and no numbered item further on does, since a list
+/// split under headings goes on.
+fn without_closing_notes(mut pieces: Vec<&str>) -> Vec<&str> {
+    fn first_line(piece: &str) -> Option<&str> {
+        piece.lines().find(|line| !line.trim().is_empty())
+    }
+    let numbered =
+        |piece: &str| first_line(piece).is_some_and(|l| matches!(list_item(l), Some((true, _))));
+    let quotes = |piece: &str| !quoted(piece).spans.is_empty();
+    // An indented piece or a quote on its own belongs to the item above it.
+    let continues = |piece: &str| {
+        first_line(piece).is_none_or(|line| line.starts_with([' ', '\t']))
+            || (quotes(piece) && claim(piece, &quoted(piece).spans).is_empty())
+    };
+    let Some(start) = pieces.iter().position(|p| numbered(p)) else {
+        return pieces;
+    };
+    let Some(end) = pieces[start..]
+        .iter()
+        .position(|p| !numbered(p) && !continues(p))
+        .map(|length| start + length)
+    else {
+        return pieces;
+    };
+    let mut items: Vec<bool> = Vec::new();
+    for piece in &pieces[start..end] {
+        if numbered(piece) {
+            items.push(quotes(piece));
+        } else if let Some(item) = items.last_mut() {
+            *item |= quotes(piece);
+        }
+    }
+    let quoting = items.iter().filter(|quoting| **quoting).count();
+    let goes_on = pieces[end..].iter().any(|p| numbered(p) && quotes(p));
+    if items.len() >= 2 && quoting * 2 > items.len() && !goes_on {
+        pieces.truncate(end);
+    }
+    pieces
+}
+
 /// A line of an answer as it reads in a finding.
 fn plain(line: &str) -> String {
     let line = line.trim().trim_start_matches('#').trim_start();
@@ -555,10 +599,12 @@ fn plain(line: &str) -> String {
 }
 
 /// Reads an answer pasted back from any AI. Each block of lines is one finding,
-/// and each item of a list is one of its own.
+/// and each item of a list is one of its own. Notes after a numbered list of
+/// findings are not findings.
 pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
     let answer = unmarked(&answer.replace("\r\n", "\n"));
-    let mut findings = read_findings(answer.split("\n\n").flat_map(items))?;
+    let pieces = answer.split("\n\n").flat_map(items).collect();
+    let mut findings = read_findings(without_closing_notes(pieces).into_iter())?;
     // A list longer than the limit reads by its paragraphs rather than being refused.
     if findings.len() > MAX_FINDINGS {
         findings = read_findings(answer.split("\n\n"))?;
@@ -568,6 +614,28 @@ pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
     }
     within_limits(&findings)?;
     Ok(findings)
+}
+
+/// What a block says beside the lines that are only a quote, perhaps with its
+/// source.
+fn claim(block: &str, spans: &[(usize, usize, String)]) -> String {
+    let mut at = 0;
+    let lines: Vec<String> = block
+        .split('\n')
+        .filter(|line| {
+            let (from, to) = (at, at + line.len());
+            at = to + 1;
+            // A list item that goes on past its quote is the claim itself.
+            let says_more = list_item(line).is_some() && !only_a_quote(line);
+            says_more
+                || !spans.iter().any(|(open, close, _)| {
+                    starts_its_line(block, *open) && *open <= to && *close >= from
+                })
+        })
+        .map(plain)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join(" ")
 }
 
 /// One finding for each block that says something.
@@ -580,24 +648,7 @@ fn read_findings<'a>(blocks: impl Iterator<Item = &'a str>) -> Result<Vec<Findin
                 "A quotation mark is not closed. Fix it and check again.".into(),
             ));
         }
-        // Lines that are only a quote, perhaps with its source, are not the claim.
-        let mut at = 0;
-        let claim: Vec<String> = block
-            .split('\n')
-            .filter(|line| {
-                let (from, to) = (at, at + line.len());
-                at = to + 1;
-                // A list item that goes on past its quote is the claim itself.
-                let says_more = list_item(line).is_some() && !only_a_quote(line);
-                says_more
-                    || !found.spans.iter().any(|(open, close, _)| {
-                        starts_its_line(block, *open) && *open <= to && *close >= from
-                    })
-            })
-            .map(plain)
-            .filter(|line| !line.is_empty())
-            .collect();
-        let claim = claim.join(" ");
+        let claim = claim(block, &found.spans);
         let quotes: Vec<String> = found.spans.into_iter().map(|(_, _, words)| words).collect();
         if quotes.is_empty() {
             if claim.is_empty() || claim.ends_with(':') {
@@ -1008,7 +1059,8 @@ mod tests {
         assert_eq!(
             share.text,
             "Question: What did I miss?\n\
-             Give up to 5 findings. Put each quote in double quotation marks, copied word for word.\n\
+             Give up to 5 findings as a numbered list, with nothing before or after it. \
+             Put each quote in double quotation marks, copied word for word.\n\
              Labels you used: Quiet\n\
              \n\
              INT 0:00  What do you like about working in the library?\n\
@@ -1289,6 +1341,51 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Intent: TALA-116, an answer asked for up to 5 findings shows its
+    /// findings, not its closing advice or questions. The first two shapes are
+    /// real Claude answers on a made-up interview.
+    #[test]
+    fn notes_after_the_numbered_findings_are_not_findings() {
+        let count = |answer: &str| parse_answer(answer).unwrap().len();
+        let cautions = "I can't check yours yet. These are supported by exact quotes:\n\n\
+            1. **The library is better (0:03).** \"It is quiet\"\n\n\
+            2. **Home is shared (0:14).** \"ask me to help\"\n\n\
+            **Limits on what these quotes can support:**\n\
+            - They come from one participant, so say \"P01 said\", not \"students said\".\n\
+            - P01 doesn't say where.";
+        assert_eq!(count(cautions), 2);
+        let summary = "I can't tell what you already caught.\n\n\
+            1. **Space matters.** The table is shared.\n   \"It is quiet\"\n\n\
+            2. **Lighting too.** You could ask about it.\n   \"ask me to help\"\n\n\
+            **Overall:** P01 seems to lack a place, so treat these as leads.";
+        // Its opening line is not a closing note.
+        assert_eq!(count(summary), 3);
+        let questions = "1. Quiet: \"It is quiet\"\n\n2. Chores.\n\n\"ask me to help\"\n\n\
+            Questions to ask next:\n\n1. Was it once?\n2. Where now?\n\n\
+            Paste your quotes and I'll check them.";
+        assert_eq!(count(questions), 2);
+    }
+
+    /// Intent: TALA-116, only closing notes leave; findings under headings or
+    /// outside a list are all still read and checked.
+    #[test]
+    fn findings_that_are_not_one_numbered_list_are_all_read() {
+        let count = |answer: &str| parse_answer(answer).unwrap().len();
+        // Grouped under headings, the numbering going on or starting again.
+        for next in ["3", "1"] {
+            let grouped =
+                format!("1. A \"one\"\n2. B \"two\"\n\nWeak themes:\n\n{next}. C \"three\"");
+            assert_eq!(count(&grouped), 3, "{grouped}");
+        }
+        // Each item's explanation is a paragraph of its own.
+        let explained = "1. Quiet\n\nThey say \"it is quiet\".\n\n\
+            2. Chores\n\nThey say \"ask me\".\n\nThis is the thinnest.";
+        assert_eq!(count(explained), 5);
+        // A numbered list that quotes nothing is not the findings.
+        let steps = "Quiet: \"it is quiet\"\n\n1. Listen.\n2. Lock.\n\nChores: \"ask me\"";
+        assert_eq!(count(steps), 4);
     }
 
     /// Intent: TALA-62, every returned quote is checked, one over two lines too,
