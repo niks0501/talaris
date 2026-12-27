@@ -1,4 +1,5 @@
 import { assertGlassLayers, desktopPage } from "./rendered-page.ts";
+import { checkControls } from "./design-controls.ts";
 import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -191,6 +192,7 @@ test("All interviews page shows logo at top left, no sidebar, and removes Local 
     light: "/logo-light.svg",
     dark: "/logo-dark.svg",
   });
+  checkControls(html, true);
   assert.match(html, /class="rev-logo rev-logo-light"/);
   assert.match(html, /class="rev-logo rev-logo-dark"/);
   assert.match(html, /<h1 class="rev-display">Interviews<\/h1>/);
@@ -208,6 +210,7 @@ test("Reading page uses quiet questions, larger answers, margin quotes, Save as 
   const html = renderReviewHtml(sampleSnapshot(), baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail() }));
   await page.setContent(html);
   await assertGlassLayers(page, "Review");
+  checkControls(html);
   assert.match(html, /<h1 class="rev-display">INT-Market-02<\/h1>/);
   assert.match(html, /class="rev-turn is-ask"/);
   assert.match(html, /class="rev-text question rev-turn-words"/);
@@ -301,6 +304,7 @@ test("Still transcribing screen shows progress percentage and Listen while you w
     sampleSnapshot(),
     baseUi({ view: "detail", selectedJobId: "int-clinic-04", detail: pendingDetail }),
   );
+  checkControls(html);
   assert.match(html, /Transcribing, 63%/);
   assert.match(html, /Listen while you wait/);
 });
@@ -376,6 +380,7 @@ test("Failed interview in Review waiting screen shows plain reason, says sound i
     snap,
     baseUi({ view: "detail", selectedJobId: "int-clinic-04", detail: pendingDetail }),
   );
+  checkControls(html);
   assert.match(html, /disk space/);
   assert.match(html, /recording is safe/);
   assert.match(html, /Go on/);
