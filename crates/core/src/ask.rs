@@ -196,6 +196,12 @@ impl Spoken {
 const ANSWER_RULE: &str = "Give up to 5 findings as a numbered list, with nothing before or \
      after it. Put each quote in double quotation marks, copied word for word.";
 
+/// The text never says which passages the student quoted, so without this an AI
+/// spends a finding on saying it was not given their quotes, or that it cannot
+/// check their wording against the source.
+const TEST_RULE: &str = "Take the passages below as my quotes. I check their wording against the \
+     recording myself.";
+
 /// Antigravity is a coding agent: unasked, it starts by listing its working
 /// folder, which ends the run. It has no setting that takes its tools away.
 const NO_TOOLS_RULE: &str =
@@ -290,6 +296,9 @@ fn share_of(
     }
 
     let mut text = format!("Question: {question}\n{ANSWER_RULE}\n");
+    if request.question == Question::Test {
+        text.push_str(&format!("{TEST_RULE}\n"));
+    }
     // Only Antigravity is held to locked quotes.
     if locked_only {
         text.push_str(&format!("{NO_TOOLS_RULE}\n"));
@@ -1085,7 +1094,11 @@ mod tests {
         )
         .unwrap();
         assert!(locked.text.ends_with(
-            "Labels you used: Quiet\n\nP02 0:04  It is quiet, and nobody asks me to help with the dishes."
+            "word for word.\n\
+             Take the passages below as my quotes. I check their wording against the recording myself.\n\
+             Labels you used: Quiet\n\
+             \n\
+             P02 0:04  It is quiet, and nobody asks me to help with the dishes."
         ));
         let picked = build_share(
             &review(),
