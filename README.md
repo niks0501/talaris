@@ -27,7 +27,8 @@ Designed for local speech recognition.
   the tray process stays lightweight.
 
 - Records the microphone to 16 kHz mono sound, saved encrypted on this PC about
-  once a second, and repairs an unfinished recording on the next start.
+  once a second, and repairs an unfinished recording when saving it fails or on
+  the next start.
 - Keeps bookmarks made during an interview in `marks.json`.
 - Study cues: replay from ten seconds before a mark, list locked passages as
   Revisit or Exam hint, and copy a masked preview privately. The list stays on

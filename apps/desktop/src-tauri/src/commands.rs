@@ -1120,6 +1120,29 @@ fn stop_failure_message(
     }
 }
 
+fn is_unfinished(job_dir: &Path) -> bool {
+    let state_path = job_dir.join(STATE_FILE);
+    state_path.is_file()
+        && read_json::<RecordingState>(&state_path)
+            .is_ok_and(|s| s.status == RecordingStatus::Recording)
+}
+
+/// Makes the repair a restart would make, so a stop that could not save does not
+/// leave its interview waiting for one. A job still being recorded holds its
+/// lock and is refused untouched.
+fn repair_unfinished(job_dir: &Path) -> Result<(), String> {
+    if !is_unfinished(job_dir) {
+        return Ok(());
+    }
+    recover_job(job_dir).map_err(|_| {
+        "This recording could not be repaired yet. If this PC is low on space, free some and try again."
+    })?;
+    if is_unfinished(job_dir) {
+        return Err("the recording is still active; stop or recover it first".into());
+    }
+    Ok(())
+}
+
 pub fn stop_recording_inner(
     state: &AppState,
     app: Option<&AppHandle>,
@@ -1167,6 +1190,10 @@ pub fn stop_recording_inner(
             Ok(state.snapshot())
         }
         Err(e) => {
+            // The writer has ended and let go of the job. A disk still too full
+            // refuses the repair, which Transcribe then makes, so the stop's own
+            // words stand either way.
+            let _ = repair_unfinished(&active.job_dir);
             let msg = stop_failure_message(&e, stopped_at_ms, &active.interview_id);
             *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Err(msg)
@@ -1473,13 +1500,7 @@ pub fn enqueue_transcription(
     {
         return Err("stop recording before transcribing this job".into());
     }
-    let state_path = dir.join(STATE_FILE);
-    if state_path.is_file()
-        && read_json::<RecordingState>(&state_path)
-            .is_ok_and(|s| s.status == RecordingStatus::Recording)
-    {
-        return Err("the recording is still active; stop or recover it first".into());
-    }
+    repair_unfinished(&dir)?;
     if !audio_path(&dir).is_file() {
         return Err("this job has no audio file to transcribe".into());
     }
@@ -3797,6 +3818,30 @@ pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use talaris_core::audio::write_wav;
+    use talaris_core::recording::RecordingSession;
+
+    /// Intent: a recording whose save failed can be transcribed without
+    /// restarting Talaris, and one still being recorded is left alone.
+    #[test]
+    fn an_unfinished_recording_is_repaired_once_its_writer_lets_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let job = tmp.path().join("job-1");
+        let mut session = RecordingSession::create(&job, 16_000).unwrap();
+        for _ in 0..3 {
+            session.feed(&[0.1; 16_000]).unwrap();
+        }
+
+        assert!(repair_unfinished(&job).is_err());
+        assert!(is_unfinished(&job));
+
+        // A writer that fails drops its session without finishing it.
+        drop(session);
+        repair_unfinished(&job).unwrap();
+
+        let state: RecordingState = read_json(&job.join(STATE_FILE)).unwrap();
+        assert_eq!(state.status, RecordingStatus::Recovered);
+        assert!(state.duration_ms >= 2_000, "{}", state.duration_ms);
+    }
 
     /// A full disk must not send the person to check the microphone.
     #[test]
