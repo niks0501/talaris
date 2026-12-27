@@ -1165,6 +1165,13 @@ impl Review {
                                 hl.last = ml;
                                 hl.hidden = mh;
                             } else {
+                                // Only added words were left to it. Its own
+                                // words may be held by a deletion folded into
+                                // this one, or by one still standing.
+                                match carried_saved.iter().find(|s| s.id == hl.id) {
+                                    Some(saved) => carried_removed.push((hl_idx, held(hl, saved))),
+                                    None => hold_with_deletion(&mut self.fixes, hl_idx, hl),
+                                }
                                 continue;
                             }
                         }
@@ -1543,9 +1550,7 @@ impl Review {
                 if new_len == 0 {
                     // Undoing an insertion removes any quote covering only those
                     // words rather than clamping it onto an unrelated neighbor.
-                    let end = fix.last + 1;
-                    self.highlights
-                        .retain(|hl| !(hl.first >= fix.first && hl.last < end));
+                    self.drop_quotes_within(fix.first, fix.last);
                 }
                 let restored_end = fix.first + new_len;
                 let has_saved_in_restored = fix
@@ -1623,6 +1628,16 @@ impl Review {
         }
         self.restore_quoted();
         Ok(fix)
+    }
+
+    fn drop_quotes_within(&mut self, first: usize, last: usize) {
+        for (at, hl) in std::mem::take(&mut self.highlights).into_iter().enumerate() {
+            if hl.first < first || hl.last > last {
+                self.highlights.push(hl);
+                continue;
+            }
+            hold_with_deletion(&mut self.fixes, at, hl);
+        }
     }
 
     /// Each fix as the live words `start..end` and the engine words `from..to`
@@ -1980,6 +1995,30 @@ struct ComposedFixes {
     min_first: usize,
     max_end: usize,
     components: Vec<(usize, usize, usize)>,
+}
+
+/// Keeps a quote whose live words are going, if a deletion still holds words of
+/// its own, so that undoing the deletion brings it back. Call before the splice
+/// that takes those words away: it moves the held bounds along with the fix's
+/// other snapshots, which count as if that fix were undone.
+fn hold_with_deletion(fixes: &mut [Fix], at: usize, hl: Highlight) {
+    for fx in fixes {
+        if let Some(saved) = fx.saved_highlights.iter().find(|s| s.id == hl.id) {
+            let hl = held(hl, saved);
+            fx.removed_highlights.push((at, hl));
+            return;
+        }
+    }
+}
+
+/// `hl` as a deletion holds it: on the words it had before that deletion, and
+/// to be heard again.
+fn held(mut hl: Highlight, saved: &SavedHighlightSpan) -> Highlight {
+    (hl.first, hl.last) = (saved.first, saved.last);
+    hl.hidden.clone_from(&saved.hidden);
+    hl.checked = false;
+    hl.heard = false;
+    hl
 }
 
 fn fix_splice(fx: &Fix) -> (usize, usize, &[Word]) {
@@ -2519,6 +2558,68 @@ mod tests {
         review.undo_fix(0).unwrap();
         let restored = &review.highlights[quote];
         assert_eq!((restored.first, restored.last), (2, 3));
+    }
+
+    /// Intent: undoing every edit keeps each quote that was there before them.
+    #[test]
+    fn undo_keeps_a_quote_left_on_added_words() {
+        // In each, an added word joins the quote and the quote's own words are
+        // then deleted, so for a while it stands on the added word alone.
+        let cases: [((usize, usize), &[&str]); 4] = [
+            // The addition is undone first, after or before the quoted word.
+            (
+                (2, 2),
+                &[
+                    "And so, about my fellow Americans, ask",
+                    "And so, about fellow Americans, ask",
+                ],
+            ),
+            (
+                (2, 2),
+                &[
+                    "And so, my about fellow Americans, ask",
+                    "And so, about fellow Americans, ask",
+                ],
+            ),
+            // The added word is deleted too, while the first deletion stands.
+            (
+                (2, 3),
+                &[
+                    "And so, my fellow fellow Americans, ask",
+                    "And so, fellow Americans, ask",
+                    "And so, Americans, ask",
+                ],
+            ),
+            // The added word is deleted by an edit that absorbs that deletion.
+            (
+                (1, 2),
+                &[
+                    "And about so, my fellow Americans, ask",
+                    "And about fellow Americans, ask",
+                    "And fellow Americans, ask",
+                ],
+            ),
+        ];
+        for ((first, last), lines) in cases {
+            let mut review = jfk();
+            review.words.truncate(6);
+            let words = review.words.clone();
+            let quote = review.add_highlight(first, last).unwrap();
+            review.set_hidden(quote, vec![first]).unwrap();
+            review.highlights[quote].labels = vec!["Greeting".into()];
+            review.highlights[quote].note = "Opening words".into();
+            let original = review.highlights.clone();
+            for line in lines {
+                review
+                    .replace_words(0, review.words.len() - 1, line)
+                    .unwrap();
+            }
+            while !review.fixes.is_empty() {
+                review.undo_fix(0).unwrap();
+            }
+            assert_eq!(review.words, words, "{lines:?}");
+            assert_eq!(review.highlights, original, "{lines:?}");
+        }
     }
 
     #[test]
