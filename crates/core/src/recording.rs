@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -25,6 +25,9 @@ pub const MIC_TEST_DURATION_MS: u64 = 4_000;
 pub const MIC_TEST_VOICE_THRESHOLD: f32 = 0.03;
 pub(crate) const RECORDING_LOCK: &str = "recording.lock";
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// A working microphone delivers sound, silence included, many times a second.
+/// The gap allowed is long enough for a Bluetooth headset to switch on.
+const STALLED_AFTER: Duration = Duration::from_secs(3);
 
 /// The job's recording: the sealed one once there is one.
 pub fn audio_path(job_dir: &Path) -> PathBuf {
@@ -156,6 +159,7 @@ pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<
         send,
         peak_bits.clone(),
         stream_error.clone(),
+        Heartbeat::new(),
     )?;
     stream
         .play()
@@ -207,6 +211,64 @@ pub struct RecordingState {
     pub started_unix_ms: u64,
     /// Zero until the recording is finished or recovered.
     pub duration_ms: u64,
+}
+
+/// Why a running recording is no longer keeping sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingProblem {
+    MicrophoneLost,
+    NotSaved,
+}
+
+impl std::fmt::Display for RecordingProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::MicrophoneLost => "the microphone stopped",
+            Self::NotSaved => "the audio could not be saved",
+        })
+    }
+}
+
+/// A disk error comes first: it ends the writer, and the microphone may be fine.
+fn diagnose(
+    write_failed: bool,
+    stream_ended: bool,
+    silent_for: Duration,
+) -> Option<RecordingProblem> {
+    if write_failed {
+        Some(RecordingProblem::NotSaved)
+    } else if stream_ended || silent_for > STALLED_AFTER {
+        Some(RecordingProblem::MicrophoneLost)
+    } else {
+        None
+    }
+}
+
+/// When the microphone last delivered sound. Windows can stop delivering it
+/// without reporting an error.
+struct Heartbeat {
+    since: Instant,
+    last_ms: AtomicU64,
+}
+
+impl Heartbeat {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            since: Instant::now(),
+            last_ms: AtomicU64::new(0),
+        })
+    }
+
+    fn beat(&self) {
+        let now = self.since.elapsed().as_millis() as u64;
+        self.last_ms.store(now, Ordering::Relaxed);
+    }
+
+    fn silent_for(&self) -> Duration {
+        let last = Duration::from_millis(self.last_ms.load(Ordering::Relaxed));
+        self.since.elapsed().saturating_sub(last)
+    }
 }
 
 /// One recording being written. Feed it mono audio at the rate given to `create`.
@@ -303,6 +365,8 @@ pub struct MicRecorder {
     samples: Arc<AtomicU64>,
     peak_bits: Arc<AtomicU32>,
     stream_error: Arc<Mutex<Option<String>>>,
+    heartbeat: Arc<Heartbeat>,
+    write_failed: Arc<AtomicBool>,
     pub device_name: String,
     pub input_rate: u32,
     pub input_channels: u16,
@@ -342,26 +406,33 @@ impl MicRecorder {
         // The session is created only once the stream is running, so a refused
         // microphone leaves no empty recording behind. Audio heard before the
         // writer starts waits in the channel.
+        let heartbeat = Heartbeat::new();
         let stream = build(
             &device,
             config,
             send,
             peak_bits.clone(),
             stream_error.clone(),
+            heartbeat.clone(),
         )?;
         stream
             .play()
             .map_err(|e| Error::Device(format!("{device_name}: {e}")))?;
         let mut session = RecordingSession::create(dir, input_rate)?;
         let samples = session.samples.clone();
+        let write_failed = Arc::new(AtomicBool::new(false));
+        let failed = write_failed.clone();
         let writer = std::thread::spawn(move || {
             let mut mono = Vec::new();
-            for block in receive {
-                mono.clear();
-                downmix(&block, usize::from(input_channels), &mut mono);
-                session.feed(&mono)?;
-            }
-            session.finish()
+            let write = || {
+                for block in receive {
+                    mono.clear();
+                    downmix(&block, usize::from(input_channels), &mut mono);
+                    session.feed(&mono)?;
+                }
+                session.finish()
+            };
+            write().inspect_err(|_| failed.store(true, Ordering::Relaxed))
         });
         Ok(Self {
             stream,
@@ -369,6 +440,8 @@ impl MicRecorder {
             samples,
             peak_bits,
             stream_error,
+            heartbeat,
+            write_failed,
             device_name,
             input_rate,
             input_channels,
@@ -382,20 +455,30 @@ impl MicRecorder {
 
     /// Most recent microphone block peak amplitude in `0.0..=1.0`.
     pub fn input_level(&self) -> f32 {
+        // The last block's peak would otherwise stand for ever.
+        if self.problem().is_some() {
+            return 0.0;
+        }
         f32::from_bits(self.peak_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
 
-    /// A device fault or a stopped writer that the user should hear about now.
-    pub fn problem(&self) -> Option<String> {
-        if self.writer.is_finished() {
-            return Some("recording stopped: the audio could not be saved".into());
-        }
-        self.stream_error.lock().ok().and_then(|e| e.clone())
+    /// What the user should hear about now, while there is still an interview to save.
+    pub fn problem(&self) -> Option<RecordingProblem> {
+        // A stream thread that gives up drops the sender, which ends the writer.
+        let stream_ended =
+            self.writer.is_finished() || self.stream_error.lock().is_ok_and(|e| e.is_some());
+        diagnose(
+            self.write_failed.load(Ordering::Relaxed),
+            stream_ended,
+            self.heartbeat.silent_for(),
+        )
     }
 
     /// An error when the microphone failed, even though the audio that did
     /// arrive is saved, so a cut-off interview is never reported as complete.
     pub fn stop(self) -> Result<RecordingState> {
+        // Read while the stream still runs: once dropped it is silent by design.
+        let stalled = self.heartbeat.silent_for() > STALLED_AFTER;
         // Dropping the stream closes the channel, which ends the writer.
         drop(self.stream);
         let state = self
@@ -403,6 +486,7 @@ impl MicRecorder {
             .join()
             .map_err(|_| Error::Audio("the recording writer crashed".into()))??;
         let fault = self.stream_error.lock().ok().and_then(|e| e.clone());
+        let fault = fault.or_else(|| stalled.then(|| "the microphone stopped".into()));
         stopped(state, fault)
     }
 }
@@ -423,6 +507,7 @@ fn input_stream<T>(
     send: mpsc::Sender<Vec<f32>>,
     peak_bits: Arc<AtomicU32>,
     stream_error: Arc<Mutex<Option<String>>>,
+    heartbeat: Arc<Heartbeat>,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample,
@@ -432,6 +517,7 @@ where
         .build_input_stream(
             config,
             move |data: &[T], _: &_| {
+                heartbeat.beat();
                 let mut peak = 0.0f32;
                 let block: Vec<f32> = data
                     .iter()
@@ -572,6 +658,37 @@ mod tests {
             error.to_string(),
             "microphone or speaker: device unplugged; the 4200 ms recorded are saved"
         );
+    }
+
+    /// Intent: a lost microphone is reported while recording, with or without an
+    /// error from Windows, and is not mistaken for a disk that cannot be written.
+    #[test]
+    fn a_lost_microphone_is_told_apart_from_a_failed_save() {
+        let now = Duration::from_millis(20);
+        let silent = STALLED_AFTER + Duration::from_millis(1);
+        assert_eq!(diagnose(false, false, now), None);
+        assert_eq!(diagnose(false, false, STALLED_AFTER), None);
+        for (ended, gap) in [(true, now), (false, silent)] {
+            assert_eq!(
+                diagnose(false, ended, gap),
+                Some(RecordingProblem::MicrophoneLost)
+            );
+        }
+        assert_eq!(
+            diagnose(true, true, silent),
+            Some(RecordingProblem::NotSaved)
+        );
+    }
+
+    #[test]
+    fn a_block_of_sound_ends_the_silence() {
+        let heartbeat = Heartbeat {
+            since: Instant::now() - Duration::from_secs(10),
+            last_ms: AtomicU64::new(0),
+        };
+        assert!(heartbeat.silent_for() > STALLED_AFTER);
+        heartbeat.beat();
+        assert!(heartbeat.silent_for() < STALLED_AFTER);
     }
 
     /// Intent: the 4-second microphone test distinguishes silence from a spoken level.

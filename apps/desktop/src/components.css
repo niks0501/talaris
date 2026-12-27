@@ -364,6 +364,15 @@ textarea {
   transform: scaleY(0.2);
 }
 
+/* A recording that lost its sound must not look live. */
+.island.is-stopped .timer {
+  color: var(--text-secondary);
+}
+
+.island.is-stopped .level i {
+  background: var(--text-secondary);
+}
+
 .stop {
   appearance: none;
   border: 0;

@@ -231,9 +231,6 @@ function applyRecordingTelemetry(rec: RecordingStatusDto): void {
 function setSnapshot(next: AppSnapshotDto): void {
   const wasRecording = snapshot?.recording.active ?? false;
   snapshot = next;
-  if (next.recording.problem) {
-    ui.problemMessage = next.recording.problem;
-  }
   if (next.recording.saved_banner && wasRecording && !next.recording.active) {
     ui.savedDismissed = false;
   }
@@ -1067,7 +1064,10 @@ async function init(): Promise<void> {
     if (!snapshot?.recording.active) return;
     try {
       const rec = await api.getRecordingStatus();
+      // The clock and level move in place; a warning or an end needs the page redrawn.
+      const redraw = rec.problem !== snapshot.recording.problem || rec.active !== snapshot.recording.active;
       snapshot.recording = rec;
+      if (redraw) render();
       applyRecordingTelemetry(rec);
     } catch {
       // Ignore transient poll errors while closing

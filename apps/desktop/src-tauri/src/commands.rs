@@ -25,8 +25,8 @@ use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::my_words::MyWordEntry;
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
-    AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult, RecordingState,
-    RecordingStatus, SEALED_AUDIO_FILE, STATE_FILE, audio_path,
+    AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult,
+    RecordingProblem, RecordingState, RecordingStatus, SEALED_AUDIO_FILE, STATE_FILE, audio_path,
     list_input_devices as core_list_input_devices, new_audio_path, recover_job, test_input_device,
 };
 use talaris_core::second_listen::SecondListenWindowStatus;
@@ -72,7 +72,7 @@ pub struct RecordingStatusDto {
     pub duration_ms: u64,
     pub input_level: f32,
     pub saved_banner: Option<String>,
-    pub problem: Option<String>,
+    pub problem: Option<RecordingProblem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
