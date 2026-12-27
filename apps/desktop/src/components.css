@@ -114,6 +114,30 @@ textarea {
   box-shadow: var(--shadow-hairline);
 }
 
+/* DESIGN.md, Elevation: secondary words on glass sit on a plate. Thick glass is tinted enough to hold them. */
+.glass:not(.thick) :is(.record-hero p, .welcome-hero p, .drop-sub, .footnote, .storage-total, .listen-sub, .listen-foot, .gate-copy, .key-error, .help-links, .my-words-card) {
+  background: var(--card, var(--plate));
+  border-radius: var(--radius-plate);
+  box-shadow: var(--shadow-hairline);
+  padding: var(--space-sm) var(--space-md);
+}
+
+/* The plate's padding replaced the one that held these off the next control. */
+.glass:not(.thick) :is(.footnote, .gate-copy, .storage-total) {
+  margin-bottom: var(--space-gap);
+}
+
+/* The plate already insets the total, so it lines up with the rows below. */
+.glass:not(.thick) .storage-total > * {
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+
+.glass:not(.thick) .welcome-hero p {
+  width: fit-content;
+  margin-inline: auto;
+}
+
 /* Solid surfaces: no acceleration, or Windows transparency off. */
 .solid {
   --plate: var(--fill);
@@ -379,6 +403,14 @@ textarea {
 }
 
 /* A recording that lost its sound must not look live. */
+.island.is-stopped > .grow {
+  margin-left: calc(0px - var(--space-md));
+  padding: 0 var(--space-md);
+  background: var(--card, var(--plate));
+  border-radius: var(--radius-plate);
+  box-shadow: var(--shadow-hairline);
+}
+
 .island.is-stopped .timer {
   color: var(--text-secondary);
 }
@@ -1514,6 +1546,11 @@ mark {
   color: var(--text-secondary);
 }
 
+.chip .row-sub,
+.empty-state .btn {
+  color: var(--text);
+}
+
 .sheet-ribbon {
   padding: 6px var(--space-sm) 18px;
 }
@@ -1762,9 +1799,17 @@ mark {
   color: var(--danger);
 }
 
-.row-error {
-  display: block;
+/* DESIGN.md, Colors: the red goes on the icon and the words stay in the text role. */
+.row-error,
+.key-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
   font: var(--type-detail);
+  color: var(--text);
+}
+
+:is(.row-error, .key-error) > .icon {
   color: var(--danger);
 }
 
@@ -1822,7 +1867,6 @@ mark {
 .notice-error-text {
   margin-top: var(--space-xs);
   font: var(--type-detail);
-  color: var(--text-secondary);
 }
 
 .drop-panel {
@@ -1868,7 +1912,7 @@ mark {
   margin-left: auto;
   padding-left: var(--space-md);
   font: var(--type-detail);
-  color: var(--text-secondary);
+  color: var(--text);
 }
 
 .panel-menu button:is(:hover, :focus-visible, .is-hover, .is-focus):not(:disabled) small {
@@ -3050,7 +3094,6 @@ mark {
   justify-self: start;
   margin-top: 6px;
   font: var(--type-detail-strong);
-  color: var(--selected);
 }
 
 .listen-sub {
@@ -3744,10 +3787,6 @@ button.rev-word:focus-visible {
 
 .my-words-hint {
   margin: var(--space-sm) 0 0;
-  padding: var(--space-sm) var(--space-md);
-  background: var(--card, var(--plate));
-  border-radius: var(--radius-plate);
-  box-shadow: var(--shadow-hairline);
   font: var(--type-detail);
   color: var(--text-secondary);
 }
@@ -4937,9 +4976,20 @@ button.ask-quote:active {
 }
 
 .key-error {
-  font: var(--type-detail);
-  color: var(--danger);
   padding: 0 var(--space-xs) var(--space-sm);
+}
+
+.gate-plate {
+  display: grid;
+  gap: var(--space-gap);
+  padding: var(--space-md);
+  margin-bottom: var(--space-gap);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.gate-plate .gate-progress {
+  padding: 0;
 }
 
 .recovery-key {

@@ -92,7 +92,7 @@ test("a wrong recovery key stays in the field with the reason", async () => {
   assert.deepEqual(sent, [["unlock_with_recovery_key", { code: "AB12C-D34EF" }]]);
   const html = renderGate(LOCKED, ui) ?? "";
   assert.match(html, />AB12C-D34EF<\/textarea>/);
-  assert.match(html, /role="alert">That recovery key does not open these interviews\.</);
+  assert.match(html, /role="alert">[\s\S]*?<span>That recovery key does not open these interviews\.</);
   assert.deepEqual(said, []);
 });
 

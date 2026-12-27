@@ -20,22 +20,22 @@ const css = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta
 const stylesheet = `${css("tokens.css")}${css("components.css").replace(/@import[^;]+;/, "")}`;
 
 // An app view drawn with the app's own styles, at the clearest glass and at rest.
-export async function assertViewIcons(page: Page, html: string, bodyClass: "panel-body" | "review-body", view: string) {
+export async function assertViewContrast(page: Page, html: string, bodyClass: "panel-body" | "review-body", view: string) {
   const root = bodyClass === "panel-body" ? "panel-shell" : "rev-shell";
   await page.setContent(`<!doctype html><style>${stylesheet}
     *, ::before, ::after { transition: none !important; animation: none !important }</style>
     <body class="${bodyClass} clearest"><div class="${root}">${html}</div></body>`);
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
-    assert.deepEqual(await lowContrastIcons(page, theme), [], `${view}, ${theme}: icons need 3:1 on their backing`);
+    assert.deepEqual(await lowContrast(page, theme), [], `${view}, ${theme}: icons need 3:1 and words 4.5:1 on their backing`);
   }
 }
 
-export type LowIcon = { icon: string; on: string; ratio: number; html: string };
+export type LowContrast = { mark: string; on: string; ratio: number; html: string };
 
-// DESIGN.md, Colors: icons need 3:1 on the clearest glass over the worst background. Whatever
+// DESIGN.md: icons need 3:1 and words 4.5:1 on the clearest glass over the worst background. Whatever
 // lies behind a glass piece is therefore assumed to be black in light and white in dark.
-export function lowContrastIcons(page: Page, theme: "light" | "dark", scope = "body"): Promise<LowIcon[]> {
+export function lowContrast(page: Page, theme: "light" | "dark", scope = "body"): Promise<LowContrast[]> {
   return page.evaluate(([theme, scope]) => {
     type Rgba = [number, number, number, number];
     const rgba = (value: string): Rgba => {
@@ -66,18 +66,31 @@ export function lowContrastIcons(page: Page, theme: "light" | "dark", scope = "b
     };
     const describe = (element: Element) =>
       [element.tagName.toLowerCase(), ...element.classList].join(".");
-    const low: LowIcon[] = [];
-    const check = (element: Element, mark: string, colour: string, ground: Rgba) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--text-secondary)";
+    document.querySelector(scope)!.append(probe);
+    const secondary = getComputedStyle(probe).color;
+    probe.remove();
+    const low: LowContrast[] = [];
+    const check = (element: Element, mark: string, colour: string, ground: Rgba, needed = 3) => {
       const ink = rgba(colour);
       for (let node: Element | null = element; node; node = node.parentElement) {
         ink[3] *= Number(getComputedStyle(node).opacity);
       }
       const [dim, bright] = [luminance(over(ink, ground)), luminance(ground)].sort((a, b) => a - b);
       const ratio = (bright + 0.05) / (dim + 0.05);
-      if (ratio >= 3) return;
+      // DESIGN.md, Elevation: secondary words on glass sit on a plate, whatever the ratio.
+      let bare = false;
+      if (needed === 4.5 && colour === secondary) {
+        let node: Element | null = element;
+        while (node && !node.matches(".glass") && rgba(getComputedStyle(node).backgroundColor)[3] === 0) node = node.parentElement;
+        // Review's side sheets are thick glass, which holds them.
+        bare = node?.matches(".glass:not(.thick), .glass.menu") ?? false;
+      }
+      if (ratio >= needed && !bare) return;
       const parent = element.parentElement!;
       low.push({
-        icon: `${mark} ${colour}`,
+        mark: `${mark} ${colour}`,
         on: `${describe(parent)} in ${describe(parent.closest(".glass, .plate, .page, .banner") ?? document.body)}`,
         ratio: Math.round(ratio * 100) / 100,
         html: parent.outerHTML.replace(/<svg.*?<\/svg>/g, "<svg/>").slice(0, 100),
@@ -87,6 +100,17 @@ export function lowContrastIcons(page: Page, theme: "light" | "dark", scope = "b
       // A disabled control is exempt from the ratio, and a logo is not an icon.
       if (element.closest(":disabled") || !element.getClientRects().length) continue;
       if (getComputedStyle(element).visibility === "hidden") continue;
+      const words = [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)
+        .map(node => node.textContent!.trim()).join(" ").trim();
+      // A box one pixel wide holds words for a screen reader only.
+      if (words && !element.matches("option, textarea") && element.getBoundingClientRect().width > 1) {
+        check(element, `"${words.slice(0, 50)}"`, getComputedStyle(element).color, backing(element), 4.5);
+      }
+      if (element.matches("input:not([type=checkbox], [type=radio]), textarea")) {
+        const field = element as HTMLInputElement;
+        if (field.value) check(element, "value", getComputedStyle(element).color, backing(element), 4.5);
+        else if (field.placeholder) check(element, "placeholder", getComputedStyle(element, "::placeholder").color, backing(element), 4.5);
+      }
       if (element.matches("svg.icon")) {
         const style = getComputedStyle(element);
         check(element, "svg", style.stroke, backing(element));

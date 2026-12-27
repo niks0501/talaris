@@ -335,7 +335,7 @@ function page(theme: "light" | "dark"): string {
       `<div class="glass sheet sheet-demo narrow-demo"><div class="plate plate-stack">
         <button class="row"><div class="grow">Input device</div><span class="row-value">Microphone Array (Intel® Smart Sound Technology)</span><span class="row-chevron">${icon("chevron-down")}</span></button>
         <div class="row shortcut-row"><div class="grow"><span class="row-title">Show or hide Talaris</span></div><button class="btn btn-sm">Ctrl+Alt+Shift+Space</button></div>
-        <div class="row shortcut-row"><div class="grow"><span class="row-title">Mark a moment</span><span class="row-error">Another action uses that shortcut.</span></div><button class="btn btn-sm">Ctrl+Shift+M</button></div>
+        <div class="row shortcut-row"><div class="grow"><span class="row-title">Mark a moment</span><span class="row-error">${icon("triangle-alert")}Another action uses that shortcut.</span></div><button class="btn btn-sm">Ctrl+Shift+M</button></div>
       </div></div>`,
     ),
     group("Latest interview chip", `<div class="glass chip"><div class="grow"><div class="job-title">Ferry interview</div><div class="detail">Ready to read</div></div><button class="btn btn-sm">Open</button></div>`),
@@ -608,6 +608,7 @@ function page(theme: "light" | "dark"): string {
       "My words",
       `<div class="glass sheet sheet-demo">
         <div class="sheet-head"><h1>My words</h1></div>
+        <div class="plate my-words-card">
         <p class="my-words-sub">Paste your thesis title, places and names once.</p>
         <label class="my-words-label">Separate with commas or new lines</label>
         <textarea class="my-words-input" spellcheck="false">GCash, Ate Liwayway, Brgy. San Roque</textarea>
@@ -615,6 +616,7 @@ function page(theme: "light" | "dark"): string {
           <button class="tag" aria-pressed="false">GCash</button>
           <button class="tag" aria-pressed="true">${icon("lock")}Ate Liwayway</button>
           <button class="tag is-focus" aria-pressed="false">Brgy. San Roque</button>
+        </div>
         </div>
         <div class="my-words-actions">
           <button class="btn btn-primary">Save 3 words</button>

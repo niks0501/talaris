@@ -1,4 +1,4 @@
-import { assertGlassLayers, assertViewIcons, assertWarningBanners, desktopPage } from "./rendered-page.ts";
+import { assertGlassLayers, assertViewContrast, assertWarningBanners, desktopPage } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
@@ -231,7 +231,7 @@ test("Review's copy failure warns with a triangle and words, and its icons keep 
     sampleSnapshot(),
     baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), copyFailedText: "Kept text" }),
   );
-  await assertViewIcons(page, html, "review-body", "Review copy failure");
+  await assertViewContrast(page, html, "review-body", "Review copy failure");
   await assertWarningBanners(page, "Review copy failure");
   assert.match(await page.locator(".banner-warn").innerText(), /Windows did not accept the copy/);
 });

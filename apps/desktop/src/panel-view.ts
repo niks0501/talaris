@@ -566,11 +566,13 @@ function renderMyWordsPage(
       : `<span class="my-words-quiet">No words yet</span>`;
 
   return `${renderSheetHead("My words", isFirstOpen ? undefined : "back")}
+    <div class="plate my-words-card">
     <p class="my-words-sub">Paste your thesis title, places and names once. Talaris listens for them in every interview.</p>
     <label class="my-words-label" for="my-words-input">Separate with commas or new lines (up to 60)</label>
     <textarea id="my-words-input" class="my-words-input" data-field="my-words" spellcheck="false" placeholder="GCash, Brgy. San Roque, Ate Liwayway">${escapeHtml(raw)}</textarea>
     <div class="my-words-tags" aria-label="Words found">${tagsHtml}</div>
     <p class="my-words-hint">${icon("lock")} A locked name reads [name] in saved and copied text, and proof clips are silent there. Only the name as typed is found. Review and a copied interview folder keep it. Press a word to change it.</p>
+    </div>
     <div class="my-words-mode">
       <span>A word that sounds like yours</span>
       <div class="mode-toggle" role="group" aria-label="A word that sounds like yours">
@@ -811,11 +813,11 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
 
   const wakeError =
     ui.shortcutError && ui.capturingShortcut !== "mark"
-      ? `<span class="row-error">${escapeHtml(ui.shortcutError)}</span>`
+      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError)}</span>`
       : "";
   const markError =
     ui.shortcutError && ui.capturingShortcut === "mark"
-      ? `<span class="row-error">${escapeHtml(ui.shortcutError)}</span>`
+      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError)}</span>`
       : "";
 
   const micLabel = s.input_device?.trim() || "Windows default";
@@ -1022,8 +1024,10 @@ function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
 
   return `${renderSheetHead("Storage", "back")}
     ${renderEncryptionStatus(snapshot.protection ?? NO_PROTECTION)}
-    <h2 class="big-stat">${escapeHtml(formatBytes(totalBytes))}</h2>
-    <p class="big-sub">Everything Talaris keeps on this PC</p>
+    <div class="storage-total">
+      <h2 class="big-stat">${escapeHtml(formatBytes(totalBytes))}</h2>
+      <p class="big-sub">Everything Talaris keeps on this PC</p>
+    </div>
     <div class="plate plate-stack">
       <div class="row">
         <div class="grow">

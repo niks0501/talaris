@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
 import { createServer } from "vite";
-import { assertGlassLayers, assertWarningBanners, desktopPage, lowContrastIcons } from "./rendered-page.ts";
+import { assertGlassLayers, assertWarningBanners, desktopPage, lowContrast } from "./rendered-page.ts";
 
 // DESIGN.md: a group can contain several variants, each needing its own state row.
 const groups = {
@@ -141,7 +141,7 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
   await page.selectOption("#wall", "worst");
   await page.check("#clearest");
   for (const theme of ["light", "dark"] as const) {
-    assert.deepEqual(await lowContrastIcons(page, theme, `.column[data-theme="${theme}"]`), [], `${theme}: icons need 3:1 on their backing`);
+    assert.deepEqual(await lowContrast(page, theme, `.column[data-theme="${theme}"]`), [], `${theme}: icons need 3:1 and words 4.5:1 on their backing`);
   }
   assert.deepEqual(errors, []);
 });

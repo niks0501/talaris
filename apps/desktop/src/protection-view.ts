@@ -56,7 +56,7 @@ function warning(title: string, body: string): string {
 }
 
 export function renderKeyEntry(ui: ProtectionUi): string {
-  const error = ui.error ? `<p class="key-error" role="alert">${escapeHtml(ui.error)}</p>` : "";
+  const error = ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error)}</span></p>` : "";
   return `<div class="field key-field">
       <label for="recovery-code">Recovery key</label>
       <textarea id="recovery-code" class="mono" data-field="recovery-code" rows="2" autocomplete="off" autocapitalize="characters" spellcheck="false">${escapeHtml(ui.code)}</textarea>
@@ -78,7 +78,7 @@ export function renderLocked(protection: ProtectionDto, ui: ProtectionUi): strin
         <button class="btn btn-primary" data-action="start-fresh"${ui.busy ? " disabled" : ""}>Move them and start fresh</button>
         <button class="btn btn-quiet" data-action="keep-locked">Keep them</button>
       </div>
-      ${ui.error ? `<p class="key-error" role="alert">${escapeHtml(ui.error)}</p>` : ""}`;
+      ${ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error)}</span></p>` : ""}`;
   }
 
   const way = protection.can_unlock
@@ -99,10 +99,12 @@ export function renderPreparing(protection: ProtectionDto): string {
   const { done, total, percent } = protection.preparing ?? { done: 0, total: 0, percent: 0 };
   const count = total > 0 ? `${done} of ${total} ${total === 1 ? "interview" : "interviews"}` : "Starting";
   return `<h1 class="gate-title">${icon("lock")}<span>Protecting your interviews</span></h1>
-    <p class="gate-copy">Talaris is encrypting what you saved before. This happens once.</p>
+    <div class="plate gate-plate">
+    <p>Talaris is encrypting what you saved before. This happens once.</p>
     <div class="memory" role="progressbar" aria-label="Encrypting" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></div>
     <p class="gate-progress mono"><span>${percent}%</span><span>${escapeHtml(count)}</span></p>
-    <p class="gate-copy">You can close this. If you quit Talaris, it goes on next time.</p>`;
+    <p>You can close this. If you quit Talaris, it goes on next time.</p>
+    </div>`;
 }
 
 /** The screen that replaces a window's contents, or `null` for none. */
