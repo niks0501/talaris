@@ -294,7 +294,7 @@ function page(theme: "light" | "dark"): string {
       "Split button",
       everyState((c, off) => `<div class="split"><button class="btn btn-primary ${c}" ${off}>Save as Word</button><button class="btn btn-primary ${c}" title="Other formats" aria-label="Other formats" ${off}>${icon("chevron-down")}</button></div>`),
     ),
-    group("Record button", everyState((c, off) => `<button class="glass record ${c}" aria-label="Start recording" ${off}><i></i></button>`)),
+    group("Record button", everyState((c, off) => `<button class="record ${c}" aria-label="Start recording" ${off}><i></i></button>`)),
     group(
       "Recording island",
       `<div class="glass island"><div class="grow"><div class="timer">12:04</div><div class="level" aria-hidden="true">${[0.3, 0.6, 0.9, 0.5, 0.8, 0.4, 0.7, 1, 0.5, 0.3, 0.6, 0.2].map((v) => `<i style="transform:scaleY(${v})"></i>`).join("")}</div></div>

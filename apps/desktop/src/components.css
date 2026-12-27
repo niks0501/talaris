@@ -74,7 +74,9 @@ textarea {
   box-shadow: var(--shadow-glass);
 }
 
-.glass::before {
+/* The Record ring is a rim and shadow drawn on the sheet: no surface or blur of its own. */
+.glass::before,
+.record::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -86,7 +88,8 @@ textarea {
   pointer-events: none;
 }
 
-.glass::after {
+.glass::after,
+.record::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -117,13 +120,15 @@ textarea {
 }
 
 .solid .glass,
-.solid.glass {
+.solid.glass,
+.solid .record {
   background: var(--canvas);
   backdrop-filter: none !important;
 }
 
 .solid .glass::after,
-.solid.glass::after {
+.solid.glass::after,
+.solid .record::after {
   display: none;
 }
 
@@ -132,12 +137,14 @@ textarea {
     --plate: var(--fill);
   }
 
-  .glass {
+  .glass,
+  .record {
     background: var(--canvas);
     backdrop-filter: none !important;
   }
 
-  .glass::after {
+  .glass::after,
+  .record::after {
     display: none;
   }
 }
@@ -286,9 +293,11 @@ textarea {
 /* ---------- Record button and recording island ---------- */
 
 .record {
-  --surface: transparent;
   appearance: none;
   border: 0;
+  position: relative;
+  background: transparent;
+  box-shadow: var(--shadow-glass);
   width: 104px;
   height: 104px;
   display: grid;

@@ -83,6 +83,14 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
       }
       return { inventory, problems, scheme: getComputedStyle(root).colorScheme, selected };
     });
+    // DESIGN.md: the Record button is a lens in a glass ring, drawn without a second glass piece.
+    const ring = await column.locator("button.record").first().evaluate(button => ({
+      rim: getComputedStyle(button, "::before").backgroundImage.startsWith("linear-gradient"),
+      glow: getComputedStyle(button, "::after").boxShadow !== "none",
+      edge: getComputedStyle(button).boxShadow !== "none",
+      surface: getComputedStyle(button).backgroundColor,
+    }));
+    assert.deepEqual(ring, { rim: true, glow: true, edge: true, surface: "rgba(0, 0, 0, 0)" }, `${theme}: keep the Record ring`);
     assert.equal(result.scheme, theme);
     assert.deepEqual(result.inventory, groups, `${theme}: restore missing demos or register new groups and state rows`);
     assert.deepEqual(result.problems, [], theme);

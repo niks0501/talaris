@@ -674,7 +674,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
   }
 
   return `<div class="record-hero">
-    <button class="glass record" data-action="start-record" aria-label="Start recording"${ui.recordTransitionInFlight ? " disabled" : ""}><i></i></button>
+    <button class="record" data-action="start-record" aria-label="Start recording"${ui.recordTransitionInFlight ? " disabled" : ""}><i></i></button>
     <h1>${ui.recordTransitionInFlight ? "Starting" : "Start recording"}</h1>
     <p>${ui.recordTransitionInFlight ? "Opening the microphone" : "The microphone is off. Ask before you record."}</p>
     <button class="btn" data-action="import-audio">${icon("import")}Import audio</button>
