@@ -88,6 +88,33 @@ test("every colour token is the colour DESIGN.md gives that theme", () => {
   assert.deepEqual(lower(actual), lower(expected));
 });
 
+test("native glass optics and panel placement match DESIGN.md", () => {
+  function check(file: string, expected: Record<string, string>) {
+    const source = read(`../src-tauri/src/${file}`);
+    const constants = new Map(
+      [...source.matchAll(/^(?:pub )?const (\w+): f(?:32|64) = (\d+(?:\.\d+)?);/gm)].map((m) => [m[1], Number(m[2])]),
+    );
+    for (const [name, value] of Object.entries(expected)) {
+      const actual = constants.get(name);
+      assert.notEqual(actual, undefined, `${file}: missing numeric constant ${name}`);
+      const unit = name === "SATURATION" ? "" : "px";
+      assert.equal(`${actual}${unit}`, value, `${file}: set ${name} to DESIGN.md's ${value}`);
+    }
+  }
+
+  check("desktop_glass.rs", {
+    BEND_PX: design.glass.bend,
+    RIM_PX: design.glass.rim,
+    BLUR_SHEET_PX: design.glass["blur-sheet"],
+    BLUR_CONTROL_PX: design.glass["blur-control"],
+    SATURATION: design.glass.saturation,
+  });
+  check("panel_place.rs", {
+    WIDTH: design.components["glass-sheet"].width,
+    RIGHT_GAP: design.panel["right-gap"],
+  });
+});
+
 test("the glass tokens are the glass colour at DESIGN.md's tints", () => {
   const glass = design.glass;
   const tinted = (theme: Theme, alpha: string) => {

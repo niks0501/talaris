@@ -154,6 +154,8 @@ rounded:
   notice: 28px
   sheet: 32px
   full: 999px
+panel:
+  right-gap: 16px
 spacing:
   xs: 4px
   sm: 8px
@@ -320,7 +322,7 @@ Segoe UI Variable is the Windows 11 system face; Windows 10 falls back to Segoe 
 
 Space separates things before lines do. Gaps between glass pieces are 10, padding inside a sheet is 14, and the page margin in Review is at least 32.
 
-**Panel.** 372 wide, 16 from the right edge, just above the taskbar, and never taller than the space there. No title bar, no window frame.
+**Panel.** It fits above the taskbar without a title bar or window frame.
 
 - It opens on the screen whose taskbar holds the tray, and goes back to that place each time it is shown. Its window rests on the taskbar; the page's own padding keeps the pieces just above it.
 - From top to bottom: a notice when something needs attention, one sheet, the latest interview, the dock.
@@ -346,14 +348,11 @@ Hide what does not apply; do not show it disabled. A control is disabled only wh
 
 Three layers, never more: what is behind, glass, and plates set into the glass.
 
-**Glass** bends at the rim and softens in the middle.
+**Glass** bends most at the edge, easing to no shift at the inner rim. Notices use sheet blur; docks and buttons use control blur.
 
 | Part | Value |
 |---|---|
-| Bend | up to 46px of shift at the edge, easing to none over a 26px rim |
 | Bend over text, in Review | half the rim's width, so words never fold or mirror |
-| Softness | 9px blur in sheets and notices, 4px in docks and buttons |
-| Colour | 1.5 times the saturation behind it |
 | Tint, light | 0.50 clear to 0.97 tinted, 0.62 by default |
 | Tint, dark | 0.64 clear to 0.97 tinted, 0.72 by default |
 | Notices, menus, side sheet | tint at least 0.86 |
