@@ -330,6 +330,8 @@ fn step(
                 Ok(new) if new.model() == LARGE_V3_TURBO_Q5_0.sha256 => new,
                 other => {
                     let reason = if other.is_ok() {
+                        state.reject_speech_file(&LARGE_V3_TURBO_Q5_0);
+                        state.emit_state(app);
                         "missing_accurate_model"
                     } else {
                         "missing_engine"

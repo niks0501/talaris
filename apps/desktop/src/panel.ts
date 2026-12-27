@@ -235,7 +235,13 @@ function applyRecordingTelemetry(rec: RecordingStatusDto): void {
 
 function setSnapshot(next: AppSnapshotDto): void {
   const wasRecording = snapshot?.recording.active ?? false;
+  // The model list says which files are usable, so it follows these two.
+  const filesChanged =
+    snapshot !== null &&
+    (snapshot.speech_files_checking !== next.speech_files_checking ||
+      String(snapshot.damaged_model_files) !== String(next.damaged_model_files));
   snapshot = next;
+  if (filesChanged) void refreshModels();
   if (next.recording.saved_banner && wasRecording && !next.recording.active) {
     ui.savedDismissed = false;
   }

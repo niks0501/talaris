@@ -395,6 +395,38 @@ test("a missing speech file leads to the page that adds it, then to Go on", () =
   assert.equal(countPrimaryButtons(added), 1);
 });
 
+// Intent: when memory, not the person, chose Fast and Fast is not added, the
+// failure says how to go on instead of calling everything ready.
+test("a transcription short of memory for More accurate says so until Fast is added", () => {
+  const queue = { ...MISSING_FAST, last_error: "Not enough free memory for More accurate. Model Small is not installed." };
+  const short = makeSnapshot({ queue, fast_file_added: false, selected_model: "Large v3 Turbo" });
+  const html = renderPanelHtml(short, makeUi({ tab: "list" }));
+  assert.match(html, /Not enough memory for More accurate/);
+  assert.match(html, /Close other apps and go on, or add Fast under Speech files/);
+  assert.doesNotMatch(html, /speech file is ready/);
+  assert.match(html, /data-action="queue-resume">Go on</);
+
+  const added = renderPanelHtml(makeSnapshot({ queue, selected_model: "Large v3 Turbo" }), makeUi({ tab: "list" }));
+  assert.match(added, /The speech file is ready/);
+});
+
+// Intent, DESIGN.md: a file still being read is not asked for again.
+test("Speech model shows Checking, not Add file, for a speech file still being read", () => {
+  const models = ["Small", "Base"].map((name) => ({
+    name,
+    file: "",
+    size: 1,
+    sha256: "",
+    installed: false,
+    installed_path: null,
+  }));
+  const ui = () => makeUi({ tab: "set", sub: ["models"], modelsLoaded: true, models });
+  const reading = renderPanelHtml(makeSnapshot({ speech_files_checking: true }), ui());
+  assert.equal(reading.match(/data-action="import-model"/g)?.length, 1);
+  assert.match(reading, /Checking/);
+  assert.equal(renderPanelHtml(makeSnapshot(), ui()).match(/data-action="import-model"/g)?.length, 2);
+});
+
 // Intent: recording before setup stays possible and says what is missing.
 test("Record with no speech file records and links to Speech files", () => {
   const none = makeSnapshot({

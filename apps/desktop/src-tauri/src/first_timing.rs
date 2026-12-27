@@ -130,6 +130,7 @@ fn measure(
                 .ok_or(())?;
             let new = WhisperCli::new(&cli, &model, CLIP_LANGUAGE).map_err(|_| ())?;
             if new.model() != spec.sha256 {
+                state.reject_speech_file(spec);
                 return Err(());
             }
             engine = Some(new);

@@ -158,6 +158,9 @@ export function describeTranscriptionError(raw: string | null | undefined): stri
     lower.includes("ggml") ||
     lower.includes("corrupt")
   ) {
+    if (lower.includes("free memory for more accurate")) {
+      return "Not enough free memory for More accurate, and the Fast speech file is not added. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings.";
+    }
     return missingModelAdvice(lower);
   }
   if (
@@ -201,6 +204,7 @@ export function problemAdvice(problem: string): string {
 
 export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
+  if (lower.includes("free memory for more accurate")) return "Not enough memory for More accurate";
   const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
   if (stoppedAt) return `The microphone stopped at ${stoppedAt[1]}`;
   const savingStoppedAt = /^saving stopped at ([0-9:]+)/i.exec(problem.trim());
@@ -539,10 +543,12 @@ export function failedTranscription(snapshot: AppSnapshotDto) {
   const q = snapshot.queue;
   const reason = q.last_error_message ?? describeTranscriptionError(q.last_error);
   const goOn = { action: "queue-resume", label: "Go on" };
-  if (!/speech (model|file) is missing/i.test(reason)) {
+  // Short of memory, Go on tries again; only adding Fast makes the file the news.
+  const fastAdded = /free memory for more accurate/i.test(reason) && snapshot.fast_file_added;
+  if (!fastAdded && !/speech (model|file) is missing/i.test(reason)) {
     return { heading: problemHeading(reason), reason, next: goOn };
   }
-  if (snapshot.selected_speech_ready) {
+  if (fastAdded || snapshot.selected_speech_ready) {
     return {
       heading: "Ready to go on",
       reason: "The speech file is ready. The recording is safe. Go on to finish turning it into text.",
@@ -1167,7 +1173,9 @@ function renderModelsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       if (m.installed) {
         return `<button class="row" role="radio" aria-checked="${selected}" data-action="select-model" data-model="${escapeHtml(m.name)}">${body}<span class="row-value">${escapeHtml(sizeText)}</span>${selected ? `<span class="row-icon-ok">${icon("check")}</span>` : `<span class="panel-menu-icon-spacer"></span>`}</button>`;
       }
-      return `<div class="panel-model-row">${body}<button class="btn btn-sm" data-action="import-model">Add file</button></div>`;
+      const reading =
+        snapshot.speech_files_checking && (m.name === "Small" || m.name === "Large v3 Turbo");
+      return `<div class="panel-model-row">${body}${reading ? `<span class="row-value">Checking</span>` : `<button class="btn btn-sm" data-action="import-model">Add file</button>`}</div>`;
     })
     .join("");
 

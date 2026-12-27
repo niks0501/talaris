@@ -85,6 +85,10 @@ pub fn describe_transcription_error(raw: &str) -> String {
         || lower.contains("ggml")
         || lower.contains("corrupt")
     {
+        if lower.contains("free memory for more accurate") {
+            return "Not enough free memory for More accurate, and the Fast speech file is not added. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings."
+                .into();
+        }
         missing_model_advice(&lower)
     } else if lower.contains("out of memory")
         || lower.contains("cannot allocate")
@@ -707,6 +711,10 @@ mod tests {
             (
                 "Model Base is not installed.",
                 "Add it under Speech model in Settings",
+            ),
+            (
+                "Not enough free memory for More accurate. Model Small is not installed.",
+                "Close other apps and go on, or add Fast",
             ),
             ("failed: out of memory allocating buffer", "out of memory"),
             ("write error: no space left on device", "disk space"),

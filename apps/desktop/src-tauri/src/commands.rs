@@ -385,7 +385,7 @@ pub struct AppState {
     /// Apart from `last_error`, which also holds failures the panel puts no
     /// notice up for.
     pub tray_failure: Mutex<Option<String>>,
-    pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
+    pub bundled_check: Arc<Mutex<Option<storage::BundledModelCheck>>>,
     pub listening_notice: Mutex<Option<String>>,
     pub timing: crate::first_timing::Timing,
     pub second_listen: crate::second_listen::Runner,
@@ -544,7 +544,7 @@ impl AppState {
             tray_failure: Mutex::new(None),
             migration,
             instance: Mutex::new(startup.instance),
-            bundled_check: Mutex::new(None),
+            bundled_check: Arc::default(),
             listening_notice: Mutex::new(None),
             timing: crate::first_timing::Timing::default(),
             second_listen: crate::second_listen::Runner::default(),
@@ -779,6 +779,11 @@ impl AppState {
         )
     }
 
+    /// See `BundledModelCheck::rejected`.
+    pub fn reject_speech_file(&self, spec: &ModelSpec) {
+        reject(&self.bundled_check, spec);
+    }
+
     pub fn engine_factory(&self) -> EngineFactory {
         let settings = self
             .settings
@@ -798,6 +803,11 @@ impl AppState {
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
         let free_bytes = storage::available_memory_bytes();
         let resolved_spec = select_model_for_settings(&settings, accurate_damaged, free_bytes);
+        // More accurate was picked and is sound, so only memory chose Fast.
+        let short_of_memory = !accurate_damaged
+            && settings.listening_choice == ListeningChoice::Accurate
+            && resolved_spec.1.is_some();
+        let check = self.bundled_check.clone();
         if resolved_spec.1.is_some() {
             *self
                 .listening_notice
@@ -816,7 +826,14 @@ impl AppState {
                         })?;
                 let spec = resolved_spec.0;
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
-                    .ok_or_else(|| format!("Model {} is not installed.", spec.name))?;
+                    .ok_or_else(|| {
+                        let missing = format!("Model {} is not installed.", spec.name);
+                        if short_of_memory {
+                            format!("Not enough free memory for More accurate. {missing}")
+                        } else {
+                            missing
+                        }
+                    })?;
                 // Reuse the prompt recorded on this job when resuming so a
                 // mid-job edit to My words never mixes prompts across chunks.
                 let recorded_prompt = Manifest::load(job_dir)
@@ -830,13 +847,21 @@ impl AppState {
                         .map_err(|e| e.to_string())?
                         .with_prompt(prompt);
                 if engine.model() != spec.sha256 {
+                    reject(&check, spec);
                     return Err(format!("Model {} did not pass verification.", spec.name));
                 }
                 Ok(Box::new(engine) as Box<dyn TranscriptionEngine>)
             }
             #[cfg(not(windows))]
             {
-                let _ = (&settings, &m_root, &resolved_spec, job_dir);
+                let _ = (
+                    &settings,
+                    &m_root,
+                    &resolved_spec,
+                    &check,
+                    short_of_memory,
+                    job_dir,
+                );
                 Err("local whisper-cli.exe transcription is only supported on Windows".into())
             }
         })
@@ -1041,6 +1066,14 @@ pub fn spawn_bundled_verification(app: AppHandle) {
         wake_waiting_listens(&app, &state);
         crate::first_timing::run(&app);
     });
+}
+
+fn reject(check: &Mutex<Option<storage::BundledModelCheck>>, spec: &ModelSpec) {
+    check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .rejected(spec.file);
 }
 
 fn wake_waiting_listens(app: &AppHandle, state: &AppState) {
@@ -4092,6 +4125,35 @@ mod tests {
         );
         state.drop_tray_failure();
         assert_eq!(state.snapshot().tray_failure, None);
+    }
+
+    /// Intent, from the approved recovery flow: a model that fails its hash on
+    /// use stops counting as ready, so a replacement is offered, not Go on.
+    #[cfg(windows)]
+    #[test]
+    fn a_model_that_fails_its_hash_on_use_stops_counting_as_ready() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        let spec = find_model("Tiny").unwrap();
+        let models = models_root(tmp.path());
+        fs::create_dir_all(&models).unwrap();
+        fs::File::create(models.join(spec.file))
+            .unwrap()
+            .set_len(spec.size)
+            .unwrap();
+        let exe = tmp.path().join("whisper-cli.exe");
+        fs::write(&exe, b"").unwrap();
+        {
+            let mut settings = state.settings.lock().unwrap();
+            settings.model_name = spec.name.to_string();
+            settings.whisper_cli_path = exe.to_string_lossy().into_owned();
+        }
+        assert!(state.speech_file(spec).is_some());
+
+        let refused = state.engine_factory()(tmp.path()).err().unwrap();
+        assert!(refused.contains("did not pass verification"), "{refused}");
+        assert!(state.speech_file(spec).is_none());
+        assert!(!state.snapshot().selected_speech_ready);
     }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.

@@ -64,6 +64,8 @@ function Start-App {
     Write-Host "Talaris running: $running; debugging port open: $listening"
     throw
   }
+  # A speech file counts only once its bytes have been read.
+  Wait-For "the speech files to be read" 600 { -not (Invoke-App "get_snapshot").speech_files_checking } | Out-Null
 }
 
 function Stop-App {
@@ -137,7 +139,7 @@ function Get-CommandLines([datetime]$Since) {
 # words in a clean clip, so only this tells which one ran.
 function Get-Models([datetime]$Since) {
   @(Get-CommandLines $Since | Where-Object { $_ -match "whisper-cli" } |
-    ForEach-Object { if ($_ -match "ggml-[a-z0-9_.-]+\\.bin") { $Matches[0] } } | Sort-Object -Unique)
+    ForEach-Object { if ($_ -match "ggml-[a-z0-9_.-]+[.]bin") { $Matches[0] } } | Sort-Object -Unique)
 }
 
 # The port lets drive.mjs call the app's commands, as the window itself does.
@@ -277,7 +279,8 @@ if ($results.secondListenBefore -ne "missing_accurate_model") {
 }
 $quoted = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.quote_windows)
 if (-not $quoted.Count) { throw "The quote was not set aside for a second listen." }
-$listenState = Join-Path $inside "jobs\\$pairJob\\second_listen.json"
+$listenState = Join-Path $inside "jobs\$pairJob\second_listen.json"
+$otherState = Join-Path $inside "jobs\$singleJob\second_listen.json"
 $named = Wait-For "speaker names" 600 {
   $detail = Invoke-App "get_job_detail" @{ jobId = $pairJob }
   if (@($detail.speakers).Count -ge 2) { $detail }
@@ -297,18 +300,21 @@ $results.accurateSecondsPerHour = Wait-For "More accurate to be timed" 1800 { (I
 Wait-For "the second listen to start by itself" 900 {
   (Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt
 } | Out-Null
-$results.secondListenWindows = Wait-For "the quote to be heard again" 1800 {
-  $windows = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.windows)
-  $waiting = @($windows | Where-Object { $_.status -in "pending", "running" })
-  $done = @($windows | Where-Object { $quoted -contains $_.id -and $_.status -eq "done" })
-  if (-not $waiting.Count -and $done.Count -eq $quoted.Count) { $windows.Count }
-}
-# The first interview's own second listen runs too; let it end before the next
-# check reads which file ran.
-Wait-For "the other second listen to end" 1800 {
-  -not @((Invoke-App "get_job_detail" @{ jobId = $singleJob }).second_listen.windows |
-    Where-Object { $_.status -in "pending", "running" }).Count
+# A read would also finish a listen left waiting, so nothing is asked until the
+# recognizer has been idle and both files unwritten for a minute.
+Wait-For "the second listens to go quiet" 3600 {
+  $since = (Get-Date).ToUniversalTime().AddSeconds(-60)
+  -not (Get-Process whisper-cli -ErrorAction SilentlyContinue) -and
+    -not (Get-Item -LiteralPath $listenState, $otherState | Where-Object { $_.LastWriteTimeUtc -gt $since })
 } | Out-Null
+$windows = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.windows)
+$unheard = @($quoted | Where-Object { $id = $_; -not ($windows | Where-Object { $_.id -eq $id -and $_.status -eq "done" }) })
+$others = @((Invoke-App "get_job_detail" @{ jobId = $singleJob }).second_listen.windows)
+$waiting = @(($windows + $others) | Where-Object { $_.status -in "pending", "running" })
+if ($unheard.Count -or $waiting.Count) {
+  throw "The second listen did not finish by itself: $($unheard.Count) quoted and $($waiting.Count) other windows left."
+}
+$results.secondListenWindows = $windows.Count
 Set-Listening "accurate"
 $heardSince = Get-Date
 $accurateJob = Import-Recording $single

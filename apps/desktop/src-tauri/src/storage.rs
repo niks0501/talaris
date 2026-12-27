@@ -154,6 +154,9 @@ pub fn settle_check(slot: &mut Option<BundledModelCheck>, mut check: BundledMode
         if imported.accurate_ok {
             check.passed(talaris_core::models::LARGE_V3_TURBO_Q5_0.file);
         }
+        for file in &imported.damaged_files {
+            check.rejected(file);
+        }
     }
     *slot = Some(check);
 }
@@ -173,7 +176,8 @@ pub fn usable_model_path(
         }
         _ => true,
     };
-    resolve_model_path(models_dir, bundled_dir, spec).filter(|_| verified)
+    let rejected = check.is_some_and(|c| c.damaged_files.iter().any(|f| f == spec.file));
+    resolve_model_path(models_dir, bundled_dir, spec).filter(|_| verified && !rejected)
 }
 
 fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
@@ -181,16 +185,35 @@ fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
         return None;
     }
     let joined = check.damaged_files.join(", ");
+    let speech_file = check.damaged_files.iter().any(|f| {
+        f == talaris_core::models::SMALL.file || f == talaris_core::models::LARGE_V3_TURBO_Q5_0.file
+    });
+    let page = if speech_file {
+        "Speech files"
+    } else {
+        "Speech model"
+    };
     Some(if check.small_ok {
         format!("A speech file did not pass verification ({joined}). Fast is still ready to use.")
     } else {
         format!(
-            "A speech file did not pass verification ({joined}). Add the file again under Speech files in Settings."
+            "A speech file did not pass verification ({joined}). Add the file again under {page} in Settings."
         )
     })
 }
 
 impl BundledModelCheck {
+    /// The recognizer read `file` and found other bytes, so it stays unused
+    /// until an import passes.
+    pub fn rejected(&mut self, file: &str) {
+        if !self.damaged_files.iter().any(|f| f == file) {
+            self.damaged_files.push(file.to_string());
+        }
+        self.small_ok &= file != talaris_core::models::SMALL.file;
+        self.accurate_ok &= file != talaris_core::models::LARGE_V3_TURBO_Q5_0.file;
+        self.notice = damaged_notice(self);
+    }
+
     /// An import replaced `file` with a copy whose checksum was just matched.
     pub fn passed(&mut self, file: &str) {
         self.damaged_files.retain(|f| f != file);
@@ -789,8 +812,21 @@ mod tests {
         assert!(usable(slot.as_ref()));
         settle_check(&mut slot, damaged);
         assert!(usable(slot.as_ref()));
-        let settled = slot.unwrap();
+        let settled = slot.clone().unwrap();
         assert!(settled.complete && settled.damaged_files.is_empty());
+
+        // Other bytes found on use keep it out, even past a late startup check.
+        slot.as_mut().unwrap().rejected(fast.file);
+        assert!(!usable(slot.as_ref()));
+        settle_check(
+            &mut slot,
+            BundledModelCheck {
+                small_ok: true,
+                complete: true,
+                ..BundledModelCheck::default()
+            },
+        );
+        assert!(!usable(slot.as_ref()));
     }
 
     /// Intent: TALA-28 part 2 names a damaged model file without blocking Fast.
