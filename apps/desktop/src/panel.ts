@@ -14,6 +14,7 @@ import {
   type PanelUiState,
   renderPanelHtml,
   currentPanelView,
+  parseStoppedPart,
 } from "./panel-view";
 import { handleProtectionAction } from "./protection-actions";
 import { createProtectionUi } from "./protection-view";
@@ -467,13 +468,9 @@ async function handleAction(el: HTMLElement): Promise<void> {
       setSnapshot(next);
     } catch (e) {
       const msg = String(e);
-      const match = /^The microphone stopped at ([0-9:]+)\.[\s\S]*?becomes (.+)\.?$/i.exec(msg.trim());
-      if (match) {
-        ui.stoppedPart = {
-          interviewName: match[2].replace(/\.$/, ""),
-          stoppedAtText: match[1],
-          nextName: match[2].replace(/\.$/, ""),
-        };
+      const stopped = parseStoppedPart(msg);
+      if (stopped) {
+        ui.stoppedPart = stopped;
       } else {
         ui.problemMessage = msg;
       }

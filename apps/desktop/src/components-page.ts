@@ -374,6 +374,8 @@ function page(theme: "light" | "dark"): string {
         <div class="actions"><button class="btn btn-sm btn-primary">Stop and save</button></div></div>
       <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:40</div><p>Everything up to then is saved. The rest becomes Interview 02, part 2.</p>
         <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button><button class="btn btn-sm">Change microphone</button></div></div>
+      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}Saving stopped at 12:40</div><p>What was saved before then is kept. Check the free space on this PC. The rest becomes Interview 02, part 2.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button></div></div>
       <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
         <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>
       <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote removed</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>

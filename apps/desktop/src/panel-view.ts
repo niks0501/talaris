@@ -44,6 +44,7 @@ export type PanelSubpage = "item" | "quotes" | "models" | "storage" | "help" | "
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
+  cause: "microphone" | "saving";
   interviewName: string;
   stoppedAtText: string;
   nextName: string;
@@ -162,10 +163,25 @@ export function describeTranscriptionError(raw: string | null | undefined): stri
   return "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on.";
 }
 
+/** Reads the words a failed stop answers with; null for any other error. */
+export function parseStoppedPart(message: string): StoppedPartState | null {
+  const match = /^(The microphone|Saving) stopped at ([0-9:]+)\.[\s\S]*?becomes (.+?)\.?$/i.exec(message.trim());
+  if (!match) return null;
+  return {
+    cause: match[1].toLowerCase() === "saving" ? "saving" : "microphone",
+    interviewName: match[3],
+    stoppedAtText: match[2],
+    nextName: match[3],
+  };
+}
+
 export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
   const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
   if (stoppedAt) return `The microphone stopped at ${stoppedAt[1]}`;
+  // The tray's Stop shows the whole message, with no part-2 notice.
+  const savingStoppedAt = /^saving stopped at ([0-9:]+)/i.exec(problem.trim());
+  if (savingStoppedAt) return `Saving stopped at ${savingStoppedAt[1]}`;
   if (lower.includes("no microphone")) return "No microphone was found";
   if (lower.includes("unplugged") || lower.includes("microphone stopped")) {
     return "The microphone stopped";
@@ -1118,12 +1134,17 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       </div>
     </div>`;
   } else if (stoppedPart) {
+    const saving = stoppedPart.cause === "saving";
+    const heading = `${saving ? "Saving" : "The microphone"} stopped at ${stoppedPart.stoppedAtText}`;
+    const kept = saving
+      ? "What was saved before then is kept. Check the free space on this PC."
+      : "Everything up to then is saved.";
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
-      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(`The microphone stopped at ${stoppedPart.stoppedAtText}`)}</div>
-      <p class="notice-copy">${escapeHtml(`Everything up to then is saved. The rest becomes ${stoppedPart.nextName}.`)}</p>
+      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
+      <p class="notice-copy">${escapeHtml(`${kept} The rest becomes ${stoppedPart.nextName}.`)}</p>
       <div class="actions notice-actions">
         <button class="btn btn-sm btn-primary" data-action="record-part-2" data-part-name="${escapeHtml(stoppedPart.nextName)}">Record part 2</button>
-        <button class="btn btn-sm" data-action="change-mic">Change microphone</button>
+        ${saving ? "" : `<button class="btn btn-sm" data-action="change-mic">Change microphone</button>`}
       </div>
     </div>`;
   } else if (problem) {
