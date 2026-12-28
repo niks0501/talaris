@@ -1136,8 +1136,13 @@ float4 PSMain(VSOut input) : SV_TARGET {
         }
 
         pub fn update_pieces(&self, pieces: Vec<GlassPiece>) {
-            let dpi_scale = f32::from_bits(self.shared.dpi_bits.load(Ordering::Acquire));
             let panel_hwnd = HWND(self.panel_hwnd as *mut c_void);
+            // Read the window DPI directly so a live scaling change cannot apply a stale region.
+            let dpi = unsafe { GetDpiForWindow(panel_hwnd) };
+            let dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+            self.shared
+                .dpi_bits
+                .store(dpi_scale.to_bits(), Ordering::Release);
             apply_panel_region(panel_hwnd, &pieces, dpi_scale);
             *self.shared.pieces.lock().unwrap_or_else(|e| e.into_inner()) = pieces;
             self.shared.pieces_dirty.store(true, Ordering::Release);
