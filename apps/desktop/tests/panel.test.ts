@@ -657,7 +657,7 @@ test("all panel pages keep at most one filled button and report glass pieces", a
   }
 });
 
-test("a shortcut field saves a combination pressed with Space, the default included", async (t) => {
+test("shortcut fields save Space and shifted keys and explain refusals in place", async (t) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
   t.after(() => server.close());
   await server.listen();
@@ -668,6 +668,7 @@ test("a shortcut field saves a combination pressed with Space, the default inclu
     const invoke = async (command: string, args: { settings: typeof snapshot.settings }) => {
       if (command === "get_snapshot") return structuredClone(snapshot);
       if (command === "save_settings") {
+        if (args.settings.mark_shortcut === "Ctrl+Shift+2") throw "could not register mark shortcut";
         snapshot.settings = args.settings;
         return structuredClone(snapshot);
       }
@@ -681,12 +682,26 @@ test("a shortcut field saves a combination pressed with Space, the default inclu
   for (const [which, keys, saved] of [
     ["wake", "Control+Shift+Space", "Ctrl+Shift+Space"],
     ["mark", "Control+Alt+Space", "Ctrl+Alt+Space"],
+    ["wake", "Control+Shift+Digit1", "Ctrl+Shift+1"],
+    ["mark", "Alt+Shift+Slash", "Alt+Shift+/"],
+    ["mark", "Control+Shift+Equal", "Ctrl+Shift+="],
   ]) {
     const field = page.locator(`[data-action="capture-shortcut"][data-which="${which}"]`);
     await field.click();
     await page.keyboard.press(keys);
     await field.filter({ hasText: saved }).waitFor({ timeout: 5000 });
   }
+
+  const mark = page.locator('[data-action="capture-shortcut"][data-which="mark"]');
+  await mark.click();
+  await page.keyboard.press("Control+Shift+Digit1");
+  const error = mark.locator("..").locator(".row-error");
+  assert.equal(await error.innerText(), "Another action uses that shortcut.");
+  await page.keyboard.press("Control+Shift+Digit2");
+  await error.filter({ hasText: "Try different keys." }).waitFor({ timeout: 5000 });
+  assert.equal(await error.innerText(), "Talaris couldn’t save this shortcut. Try different keys.");
+  await page.keyboard.press("Escape");
+  assert.equal(await mark.innerText(), "Ctrl+Shift+=");
 });
 
 test("clampCornerRadius never exceeds half the shortest side", () => {

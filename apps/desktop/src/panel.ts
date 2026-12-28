@@ -311,6 +311,21 @@ async function runMicrophoneTest(): Promise<void> {
   }
 }
 
+const shortcutSymbols: Record<string, string> = {
+  Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\",
+  Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/",
+};
+
+function shortcutKey(event: KeyboardEvent): string {
+  // Shift is already a modifier. The parser needs the base key, not the resulting character (like ! or +).
+  if (event.shiftKey) {
+    if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(-1);
+    if (shortcutSymbols[event.code]) return shortcutSymbols[event.code];
+  }
+  if (event.key === " ") return "Space";
+  return event.key.length === 1 ? event.key.toUpperCase() : event.key;
+}
+
 async function saveSettingsNow(patch: Partial<SettingsDto>): Promise<boolean> {
   if (!snapshot) return false;
   try {
@@ -319,7 +334,12 @@ async function saveSettingsNow(patch: Partial<SettingsDto>): Promise<boolean> {
     setSnapshot(updated);
     return true;
   } catch (e) {
-    ui.shortcutError = String(e);
+    if (patch.wake_shortcut || patch.mark_shortcut) {
+      ui.capturingShortcut = patch.wake_shortcut ? "wake" : "mark";
+      ui.shortcutError = "Talaris couldn’t save this shortcut. Try different keys.";
+    } else {
+      ui.shortcutError = String(e);
+    }
     render();
     return false;
   }
@@ -1247,13 +1267,11 @@ async function init(): Promise<void> {
         render();
         return;
       }
-      // Space arrives as a blank character, which the shortcut parser refuses; it needs the key's name.
-      const key = event.key === " " ? "Space" : event.key.length === 1 ? event.key.toUpperCase() : event.key;
       const combo = [
         event.ctrlKey ? "Ctrl" : "",
         event.altKey ? "Alt" : "",
         event.shiftKey ? "Shift" : "",
-        key,
+        shortcutKey(event),
       ]
         .filter(Boolean)
         .join("+");
