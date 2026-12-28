@@ -74,6 +74,7 @@ const ui: PanelUiState = {
   stoppedPart: null,
   dropping: false,
   menu: null,
+  solid: window.__TALARIS_SOLID__,
   toast: null,
   problemMessage: null,
   savedDismissed: false,

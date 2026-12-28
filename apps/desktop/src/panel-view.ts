@@ -58,6 +58,8 @@ export interface PanelToast {
 }
 
 export interface PanelUiState {
+  /** The PC has no graphics acceleration, so the glass switch changes nothing. */
+  solid?: boolean;
   tab: PanelTab;
   sub: PanelSubpage[];
   selectedJobId: string | null;
@@ -1184,7 +1186,7 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
       <div class="row">
         <div class="grow">
           <span class="row-title">Liquid glass</span>
-          <span class="row-sub">${s.desktop_glass ? "Bend the desktop behind the panel" : "Uses the frosted window instead"}</span>
+          <span class="row-sub">${ui.solid ? "Surfaces stay solid: no graphics acceleration" : s.desktop_glass ? "Bend the desktop behind the panel" : "Uses the frosted window instead"}</span>
         </div>
         <div class="mode-toggle" role="group" aria-label="Liquid glass">
           <button class="seg-btn${s.desktop_glass ? " seg-active" : ""}" data-action="set-desktop-glass" data-enabled="true" aria-pressed="${s.desktop_glass}">On</button>
