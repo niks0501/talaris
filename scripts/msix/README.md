@@ -88,7 +88,8 @@ interviews in it included.** Upgrading keeps it.
 speech model, refuses damaged ones, adds the pinned ones that
 [fetch-models.mjs](fetch-models.mjs) downloads, transcribes with its programs
 blocked from the network, upgrades it and removes it. It needs administrator rights and changes the machine, so it runs
-only in the **Release build** workflow, on a hosted runner that is thrown away.
+only in the **Release build** and **Alpha release** workflows, on hosted runners
+that are thrown away.
 That proves a Windows Server machine, not a freshly set up Windows 11 PC.
 It records the installed size and the disk each install takes, at its peak and
 afterwards. The disk figures are observed estimates: they are sampled from the

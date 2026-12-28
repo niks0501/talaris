@@ -5,8 +5,8 @@ Installs the unsigned test package, uses it, upgrades it and removes it.
 .DESCRIPTION
 For a disposable Windows machine only: it needs administrator rights, which
 installing an unsigned package takes, turns on process auditing and leaves speech
-and interview files behind if it stops early. The release workflow runs it on a
-hosted runner.
+and interview files behind if it stops early. The release and alpha workflows run it on
+hosted runners.
 #>
 param(
   [Parameter(Mandatory)][string]$Package,
