@@ -76,7 +76,7 @@ export function github({ repository, token, url = "https://api.github.com" }) {
 
 const VERSION_TAG = /^v?(\d+\.\d+\.\d+)(?:-alpha\.(\d+))?$/;
 
-const compare = (a, b) => {
+export const compare = (a, b) => {
   const left = a.split(".").map(Number);
   const right = b.split(".").map(Number);
   return left.map((part, i) => part - right[i]).find((difference) => difference !== 0) ?? 0;
@@ -112,7 +112,7 @@ function newestAlpha(releases) {
   return newest;
 }
 
-const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+export const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const gitSays = (root, ...args) => {
   try {
     git(root, ...args);
@@ -125,8 +125,8 @@ const gitSays = (root, ...args) => {
 
 export const fileAt = (root, commit, path) => git(root, "show", `${commit}:${path}`);
 
-function checkSource({ root, request, mainRef, previewBase }) {
-  const { commit, base } = request;
+/** A commit either release may be cut from. */
+export function checkCommit({ root, commit, mainRef, previewBase }) {
   if (!gitSays(root, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`) || !gitSays(root, "merge-base", "--is-ancestor", commit, mainRef)) {
     refuse(`${commit} is not a commit on main.`);
   }
@@ -138,11 +138,18 @@ function checkSource({ root, request, mainRef, previewBase }) {
   if (!gitSays(root, "diff", "--quiet", commit, mainRef, "--", ".github/workflows")) {
     refuse(`The workflow files changed on main after ${commit}, so GitHub would not let this run tag it. Choose a newer commit.`);
   }
+}
+
+function checkSource({ root, request, mainRef, previewBase }) {
+  const { commit, base } = request;
+  checkCommit({ root, commit, mainRef, previewBase });
   const source = packageVersion(root, (path) => fileAt(root, commit, path)).replace(/\.0$/, "");
   if (source !== base) refuse(`${commit} holds version ${source}, so its alpha is ${source}-alpha.N, not ${request.version}.`);
 }
 
-async function checkPassed(api, commit) {
+/** The newest push run of each required workflow, all of which must have passed. */
+export async function checkPassed(api, commit) {
+  const passed = [];
   for (const workflow of REQUIRED_WORKFLOWS) {
     const { workflow_runs: runs } = await api.call(
       "GET",
@@ -152,7 +159,9 @@ async function checkPassed(api, commit) {
     if (newest?.conclusion !== "success") {
       refuse(`${workflow} has not passed for ${commit} on main (${newest ? `${newest.status}, ${newest.conclusion}` : "no run"}).`);
     }
+    passed.push({ workflow, runId: newest.id, attempt: newest.run_attempt });
   }
+  return passed;
 }
 
 async function checkNewer(api, request) {

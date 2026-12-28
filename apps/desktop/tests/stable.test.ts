@@ -1,0 +1,578 @@
+// Intent (the approved release plan): only a person starts a stable release, from
+// main; the Store package has the Partner Center identity and is never readable
+// by the public; GitHub announces it only after a free public Store launch of that
+// very package in the Philippines is on record, under a protected approval; and a
+// retry never moves a tag, replaces a release or builds again.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { github } from "../../../scripts/msix/alpha.mjs";
+import { TEST_PUBLISHER } from "../../../scripts/msix/checks.mjs";
+// @ts-expect-error The release script is plain JavaScript with no declarations.
+import { candidateName, gate, keygen, open, parsePublicKey, publish, rehearse, sealBuild, writeRecord } from "../../../scripts/msix/stable.mjs";
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const scratch = mkdtempSync(join(tmpdir(), "talaris-stable-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+// A small history of this repository's shape, with its real inputs and notes.
+const root = join(scratch, "repo");
+const git = (...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", ...args], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+const commit = (files: Record<string, string>) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  git("add", "-A");
+  git("commit", "-q", "--allow-empty", "-m", "change");
+  return git("rev-parse", "HEAD");
+};
+const real = (path: string) => readFileSync(join(repo, path), "utf8").replace(/\r\n/g, "\n");
+const inputs = JSON.parse(real("scripts/release-inputs.json"));
+const versioned = (version: string) => ({
+  "apps/desktop/src-tauri/tauri.conf.json": JSON.stringify({ version }),
+  "apps/desktop/src-tauri/Cargo.toml": `[package]\nversion = "${version}"\n`,
+  "apps/desktop/package.json": JSON.stringify({ version }),
+});
+mkdirSync(root);
+git("init", "-q", "-b", "main");
+const notesText = real("scripts/msix/release-notes.md");
+const tooOld = commit({ ...versioned("1.0.0"), "scripts/msix/release-notes.md": notesText });
+const previewBase = commit({});
+const oldWorkflows = commit({ "apps/x": "1" });
+const good = commit({ ".github/workflows/stable.yml": "name: Stable release\n" });
+const unchecked = commit({ "apps/x": "2" });
+git("switch", "-q", "-c", "side");
+const offMain = commit({ "apps/x": "3" });
+git("switch", "-q", "main");
+const notes = notesText.split("## 1.0.0\n\n")[1].trim();
+
+// The shapes Partner Center gives; the reserved values do not exist yet.
+const identity = {
+  name: "12345ExamplePublisher.Talaris",
+  publisher: "CN=1A2B3C4D-1111-2222-3333-444455556666",
+  publisherDisplayName: "Example Publisher",
+};
+const keys = join(scratch, "keys");
+keygen(keys);
+const publicKey = readFileSync(join(keys, "candidate-public.pem"), "utf8");
+const privateKey = readFileSync(join(keys, "candidate-private.pem"), "utf8");
+const env = {
+  GITHUB_SHA: "d".repeat(40),
+  STORE_PRODUCT_ID: "9NBLGGH4R315",
+  GITHUB_EVENT_NAME: "workflow_dispatch",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_RUN_ATTEMPT: "1",
+  GITHUB_REPOSITORY: "o/r",
+  STORE_IDENTITY_NAME: identity.name,
+  STORE_PUBLISHER: identity.publisher,
+  STORE_PUBLISHER_DISPLAY_NAME: identity.publisherDisplayName,
+  STORE_CANDIDATE_KEY: publicKey,
+};
+const packageSha = sha("the package the Store was given");
+const asked = { step: "promote", commit: good, version: "1.0.0" };
+
+const checks = [
+  { workflow: "ci.yml", runId: 5001, attempt: 1 },
+  { workflow: "release.yml", runId: 5002, attempt: 1 },
+];
+
+const record = () => ({
+  version: "1.0.0",
+  commit: good,
+  checks: checks.map((check) => ({ ...check })),
+  identity: { ...identity },
+  package: { file: "Talaris_1.0.0.0_x64.msix", sha256: packageSha, bytes: 50_864_872 },
+  notesSha256: sha(notes),
+  candidateRunId: 7001,
+  store: {
+    productId: "9NBLGGH4R315",
+    submissionId: "1152921505695000000",
+    market: "PH",
+    audience: "public",
+    price: "free",
+    availability: "published",
+  },
+  installed: {
+    name: identity.name,
+    publisher: identity.publisher,
+    version: "1.0.0.0",
+    packageFamilyName: `${identity.name}_8wekyb3d8bbwe`,
+    signatureKind: "Store",
+  },
+});
+let branches = 0;
+/** A main whose tip holds these records, as merged pull requests would leave it. */
+const mainWith = (files: Record<string, unknown> = { "1.0.0": record() }) => {
+  const branch = `main-${++branches}`;
+  git("switch", "-q", "-c", branch, unchecked);
+  commit(Object.fromEntries(Object.entries(files).map(([v, value]) => [`release-records/v${v}.json`, JSON.stringify(value)])));
+  git("switch", "-q", "main");
+  return branch;
+};
+const recorded = mainWith();
+
+type Release = { id: number; tag_name: string; name?: string; body?: string; draft: boolean; prerelease: boolean; target_commitish?: string; assets: unknown[] };
+const protectedEnvironment = {
+  can_admins_bypass: false,
+  protection_rules: [{ type: "required_reviewers", reviewers: [{ type: "User" }] }, { type: "branch_policy" }],
+  deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+};
+type World = {
+  releases?: Release[];
+  tags?: Record<string, string>;
+  checks?: Record<string, string>;
+  environment?: object | null;
+  branches?: string[];
+  run?: object;
+  artifacts?: string[];
+  pulls?: object[];
+  expired?: boolean;
+  /** Candidate runs of this workflow, and the first attempt of a rerun one. */
+  builds?: object[];
+  first?: object;
+  checkRun?: object;
+  main?: string;
+  draftDrift?: object;
+  shownDrift?: object;
+};
+
+/** Stands for the GitHub routes the release reads and writes. */
+async function standIn(world: World = {}) {
+  const state = {
+    releases: world.releases ?? [],
+    tags: world.tags ?? {},
+    writes: [] as string[],
+    failOnce: "",
+    latest: null as number | null,
+  };
+  let next = 100;
+  const run = {
+    id: 7001, path: ".github/workflows/stable.yml", event: "workflow_dispatch", head_branch: "main", run_attempt: 1,
+    conclusion: "success", head_repository: { full_name: "o/r" }, ...world.run,
+  };
+  const artifacts = world.artifacts ?? [candidateName(asked, packageSha)];
+  const environment = world.environment === undefined ? protectedEnvironment : world.environment;
+  const read = async (request: IncomingMessage) => {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(part as Buffer);
+    return parts.length ? JSON.parse(Buffer.concat(parts).toString()) : null;
+  };
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url!, "http://stand.in");
+    const path = url.pathname.replace("/repos/o/r/", "");
+    const body = await read(request);
+    const send = (status: number, value: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    if (request.method !== "GET") {
+      const write = `${request.method} ${path.replace(/\d+/g, "N")}`;
+      if (state.failOnce === write) {
+        state.failOnce = "";
+        return send(502, { message: "Server Error" });
+      }
+      state.writes.push(write);
+    }
+    let found: RegExpExecArray | null;
+    if (path === "releases" && request.method === "GET") return send(200, state.releases);
+    if (path === "releases") {
+      const release = { ...body, id: next++, assets: [] };
+      state.releases.push(release);
+      return send(201, { ...release, ...world.draftDrift });
+    }
+    if (path === "releases/latest") return state.latest ? send(200, { id: state.latest }) : send(404, {});
+    if ((found = /^releases\/(\d+)$/.exec(path))) {
+      const release = state.releases.find((r) => r.id === Number(found![1]))!;
+      if (request.method === "PATCH") {
+        Object.assign(release, body);
+        if (body.make_latest === "true") state.latest = release.id;
+        state.tags[release.tag_name] ??= release.target_commitish!;
+      }
+      return send(200, request.method === "GET" ? { ...release, ...world.shownDrift } : release);
+    }
+    if (path === "git/ref/heads/main") return send(200, { object: { sha: world.main ?? env.GITHUB_SHA } });
+    if (path === "actions/workflows/stable.yml/runs") return send(200, { workflow_runs: world.builds ?? [] });
+    if (path === "actions/runs/6001/attempts/1") return send(200, world.first);
+    if (path === `actions/runs/${run.id}/attempts/1`) return send(200, { ...run, run_attempt: 1, ...world.first });
+    if ((found = /^actions\/runs\/(500[12])\/attempts\/1$/.exec(path))) {
+      const workflow = found[1] === "5001" ? "ci.yml" : "release.yml";
+      return send(200, {
+        path: `.github/workflows/${workflow}`, head_sha: good, event: "push", head_branch: "main", conclusion: "success",
+        ...world.checkRun,
+      });
+    }
+    if (path === "git/matching-refs/tags/") {
+      return send(200, Object.entries(state.tags).map(([tag, at]) => ({ ref: `refs/tags/${tag}`, object: { sha: at, type: "commit" } })));
+    }
+    if (path === "git/refs") {
+      const tag = body.ref.replace("refs/tags/", "");
+      if (tag in state.tags) return send(422, { message: "Reference already exists" });
+      state.tags[tag] = body.sha;
+      return send(201, {});
+    }
+    if ((found = /^git\/ref\/tags\/(.+)$/.exec(path))) return send(200, { object: { sha: state.tags[found[1]] } });
+    if ((found = /^actions\/workflows\/(.+)\/runs$/.exec(path))) {
+      const head_sha = url.searchParams.get("head_sha")!;
+      const conclusion = world.checks?.[`${found[1]} ${head_sha}`] ?? (head_sha === unchecked ? undefined : "success");
+      const id = found[1] === "ci.yml" ? 5001 : 5002;
+      return send(200, { workflow_runs: conclusion ? [{ id, run_attempt: 1, head_sha, run_number: 7, status: "completed", conclusion }] : [] });
+    }
+    if (path === "environments/stable-release") return environment ? send(200, environment) : send(404, {});
+    if (path === "environments/stable-release/deployment-branch-policies") {
+      return send(200, { branch_policies: (world.branches ?? ["main"]).map((name) => ({ name, type: "branch" })) });
+    }
+    if (path === `actions/runs/${run.id}`) return send(200, run);
+    if (path === `actions/runs/${run.id}/artifacts`) {
+      return send(200, { artifacts: artifacts.map((name) => ({ name, expired: world.expired ?? false })) });
+    }
+    if (/^commits\/[0-9a-f]{40}\/pulls$/.test(path)) {
+      return send(200, world.pulls ?? [{ merged_at: "2026-12-28T00:00:00Z", base: { ref: "main" } }]);
+    }
+    send(404, {});
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  server.unref();
+  const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { state, api: github({ repository: "o/r", token: "t", url: address }) };
+}
+
+type Ask = { change?: object; world?: World; run?: object; live?: boolean; mainRef?: string; now?: number };
+const ask = async ({ change = {}, world = {}, run = {}, live = true, mainRef = recorded, now }: Ask = {}) => {
+  const { api, state } = await standIn(world);
+  try {
+    return await gate({ api, root, asked: { ...asked, ...change }, env: { ...env, ...run }, live, mainRef, previewBase, now });
+  } finally {
+    assert.deepEqual(state.writes, [], "a check must write nothing");
+  }
+};
+const candidate = (options: Ask = {}) =>
+  ask({ mainRef: unchecked, ...options, change: { step: "candidate", ...options.change } });
+
+test("only a first manual run from main is obeyed", async () => {
+  await assert.rejects(ask({ run: { GITHUB_EVENT_NAME: "push" } }), /Only a manual run/);
+  await assert.rejects(ask({ run: { GITHUB_EVENT_NAME: "pull_request" } }), /Only a manual run/);
+  await assert.rejects(ask({ run: { GITHUB_REF: "refs/heads/side" } }), /from main/);
+  await assert.rejects(ask({ run: { GITHUB_RUN_ATTEMPT: "2" } }), /rerun/);
+});
+
+test("a run that main has moved past is refused", async () => {
+  await assert.rejects(ask({ world: { main: "e".repeat(40) } }), /main moved to e{40} after this run started/);
+});
+
+test("the version is a stable X.Y.Z and the commit is typed in full", async () => {
+  for (const version of ["1.0.0.1", "1.0.0.0", "1.0.0-alpha.1", "v1.0.0", "0.9.0", "1.00.0", "1.0.65536", ""]) {
+    await assert.rejects(candidate({ change: { version } }), /A stable version is X\.Y\.Z/, version);
+  }
+  await assert.rejects(candidate({ change: { commit: good.slice(0, 7) } }), /all 40 characters/);
+  await assert.rejects(candidate({ change: { step: "publish" } }), /candidate or promote/);
+});
+
+test("a stale or unchecked commit is refused", async () => {
+  await assert.rejects(candidate({ change: { commit: offMain } }), /not a commit on main/);
+  await assert.rejects(candidate({ change: { commit: tooOld } }), /older than preview packaging/);
+  await assert.rejects(candidate({ change: { commit: oldWorkflows } }), /workflow files changed on main/);
+  await assert.rejects(candidate({ change: { version: "1.0.1" } }), /holds version 1\.0\.0/);
+  await assert.rejects(candidate({ change: { commit: unchecked } }), /ci\.yml has not passed .*no run/);
+  await assert.rejects(candidate({ world: { checks: { [`release.yml ${good}`]: "failure" } } }), /release\.yml has not passed .*failure/);
+});
+
+test("a live candidate takes only Partner Center's identity and a public key", async () => {
+  const wrong: [object, RegExp][] = [
+    [{ STORE_IDENTITY_NAME: "Talaris.LocalTest" }, /STORE_IDENTITY_NAME/],
+    [{ STORE_IDENTITY_NAME: "" }, /STORE_IDENTITY_NAME/],
+    [{ STORE_PUBLISHER: TEST_PUBLISHER }, /STORE_PUBLISHER must/],
+    [{ STORE_PUBLISHER: "CN=Example" }, /STORE_PUBLISHER must/],
+    [{ STORE_PUBLISHER_DISPLAY_NAME: "Talaris Local Test" }, /DISPLAY_NAME/],
+    [{ STORE_CANDIDATE_KEY: privateKey }, /public key/],
+    [{ STORE_CANDIDATE_KEY: undefined }, /public key/],
+  ];
+  for (const [run, reason] of wrong) await assert.rejects(candidate({ run }), reason);
+  assert.deepEqual((await candidate()).identity, identity);
+  // A rehearsal needs none of them.
+  assert.equal((await candidate({ live: false, run: { STORE_IDENTITY_NAME: "", STORE_CANDIDATE_KEY: "" } })).request.windows, "1.0.0.0");
+});
+
+test("a version already released or passed is not built again", async () => {
+  await assert.rejects(candidate({ world: { tags: { "v1.0.0": good } } }), /already exists\. Raise the version/);
+  await assert.rejects(candidate({ world: { tags: { "v1.2.0": good } } }), /v1\.2\.0 is newer/);
+  // Alphas of this version do not stand in its way.
+  await candidate({ world: { tags: { "v1.0.0-alpha.1": good } } });
+});
+
+test("a version that was built once is not built again, even when its artifact is gone", async () => {
+  const run = { id: 6001, run_attempt: 1, conclusion: "success", display_title: "Stable candidate 1.0.0 live" };
+  await assert.rejects(candidate({ world: { builds: [run] } }), /already has a candidate, from run 6001/);
+  // A later rerun's failure does not hide that the first attempt built.
+  const rerun = { ...run, run_attempt: 2, conclusion: "failure" };
+  await assert.rejects(candidate({ world: { builds: [rerun], first: run } }), /already has a candidate, from run 6001/);
+  await assert.rejects(candidate({ mainRef: recorded }), /already has a release record/);
+  await assert.rejects(candidate({ now: Date.now() + 81 * 86_400_000 }), /set more than 80 days ago/);
+  // Rehearsals, failed builds and other versions use up nothing.
+  await candidate({
+    world: {
+      builds: [
+        { ...run, display_title: "Stable candidate 1.0.0" },
+        { ...run, display_title: "Stable candidate 1.0.1 live" },
+        { ...run, conclusion: "failure" },
+      ],
+    },
+  });
+});
+
+test("a promotion rehearsal runs every check, shows the Store link and writes nothing", async () => {
+  const { request, body } = await ask({ live: false });
+  assert.equal(request.tag, "v1.0.0");
+  assert.ok(body.includes("https://apps.microsoft.com/detail/9NBLGGH4R315"));
+  await assert.rejects(ask({ live: false, run: { STORE_PRODUCT_ID: "" } }), /STORE_PRODUCT_ID must be/);
+  await assert.rejects(ask({ live: false, mainRef: unchecked }), /missing or is not JSON/);
+});
+
+test("promotion needs an approval that cannot be skipped", async () => {
+  const wrong: [World, RegExp][] = [
+    [{ environment: null }, /does not exist/],
+    [{ environment: { ...protectedEnvironment, protection_rules: [] } }, /asks for no reviewer/],
+    [{ environment: { ...protectedEnvironment, can_admins_bypass: true } }, /can bypass/],
+    [{ environment: { ...protectedEnvironment, deployment_branch_policy: null } }, /from main only/],
+    [{ branches: ["main", "release/*"] }, /from main only/],
+  ];
+  for (const [world, reason] of wrong) await assert.rejects(ask({ world }), reason);
+});
+
+test("a record that does not show the public Store launch of this candidate is refused", async () => {
+  const wrong: [RegExp, (r: ReturnType<typeof record>) => void][] = [
+    [/another version/, (r) => (r.version = "1.0.1")],
+    [/another commit/, (r) => (r.commit = unchecked)],
+    [/another identity than/, (r) => (r.identity.name = "Other.Talaris")],
+    [/no package SHA-256/, (r) => (r.package.sha256 = "")],
+    [/size outside the limit/, (r) => (r.package.bytes = 100_000_000)],
+    [/other release notes/, (r) => (r.notesSha256 = sha("other words"))],
+    [/another Store product/, (r) => (r.store.productId = "9WZDNCRFHVN5")],
+    [/lacks the checks/, (r) => r.checks.pop()],
+    [/launch market, PH/, (r) => (r.store.market = "US")],
+    [/not of a public submission/, (r) => (r.store.audience = "private")],
+    [/not of a free product/, (r) => (r.store.price = "paid")],
+    [/not published/, (r) => (r.store.availability = "held")],
+    [/no submission ID/, (r) => (r.store.submissionId = "")],
+    [/the Store did not sign/, (r) => (r.installed.signatureKind = "None")],
+    [/another installed identity/, (r) => (r.installed.publisher = TEST_PUBLISHER)],
+    [/installed version 1\.0\.1\.0/, (r) => (r.installed.version = "1.0.1.0")],
+    [/holds no available package/, (r) => (r.package.sha256 = sha("another package"))],
+    [/no successful candidate run/, (r) => (r.candidateRunId = 1)],
+  ];
+  for (const [reason, change] of wrong) {
+    const changed = record();
+    change(changed);
+    await assert.rejects(ask({ mainRef: mainWith({ "1.0.0": changed }) }), reason, String(reason));
+  }
+  await assert.rejects(ask({ mainRef: unchecked }), /missing or is not JSON/);
+  await assert.rejects(ask({ world: { expired: true } }), /holds no available package/);
+  for (const checkRun of [{ conclusion: "failure" }, { head_sha: unchecked }, { event: "pull_request" }]) {
+    await assert.rejects(ask({ world: { checkRun } }), /names a ci\.yml run that did not pass/, JSON.stringify(checkRun));
+  }
+  // The Store may set the fourth part of the version it delivers.
+  const delivered = record();
+  delivered.installed.version = "1.0.0.7";
+  await ask({ mainRef: mainWith({ "1.0.0": delivered }) });
+});
+
+test("evidence used twice, unreviewed or from another run is refused", async () => {
+  const earlier = { ...record(), version: "0.9.0" };
+  await assert.rejects(ask({ mainRef: mainWith({ "1.0.0": record(), "0.9.0": earlier }) }), /repeats the package, submission or run/);
+  await assert.rejects(ask({ world: { pulls: [] } }), /merged pull request/);
+  await assert.rejects(ask({ world: { pulls: [{ merged_at: null, base: { ref: "main" } }] } }), /merged pull request/);
+  for (const run of [
+    { event: "pull_request" }, { head_branch: "side" }, { conclusion: "failure" },
+    { path: ".github/workflows/release.yml" }, { head_repository: { full_name: "fork/r" } },
+  ]) {
+    await assert.rejects(ask({ world: { run } }), /no successful candidate run/, JSON.stringify(run));
+  }
+  // A rerun is judged by the first attempt, the only one that could have built.
+  const rerun = { run_attempt: 2, conclusion: "success" };
+  await assert.rejects(ask({ world: { run: rerun, first: { conclusion: "failure" } } }), /no successful candidate run/);
+  await ask({ world: { run: { ...rerun, conclusion: "failure" }, first: { conclusion: "success" } } });
+});
+
+const send = (api: ReturnType<typeof github>, step = "promote") =>
+  publish({ api, root, asked: { ...asked, step }, env, mainRef: recorded, previewBase, log: () => {} });
+
+test("an approved promotion tags the commit and publishes Latest with the Store link and no file", async () => {
+  const { api, state } = await standIn();
+  await send(api);
+  const [release] = state.releases;
+  assert.deepEqual(
+    [release.tag_name, release.name, release.draft, release.prerelease, release.assets, state.tags["v1.0.0"], state.latest],
+    ["v1.0.0", "Talaris 1.0.0", false, false, [], good, release.id],
+  );
+  assert.deepEqual(state.writes, ["POST releases", "POST git/refs", "PATCH releases/N"]);
+  for (const words of ["https://apps.microsoft.com/detail/9NBLGGH4R315", good, notes, "no installer to download"]) {
+    assert.ok(release.body!.includes(words), words);
+  }
+  // Asking again finds it done.
+  await send(api);
+  assert.equal(state.writes.length, 3);
+  await assert.rejects(send(api, "candidate"), /Only the promote step publishes/);
+});
+
+test("a publication that stops partway is finished by doing only what is missing", async () => {
+  const cases: [string, string[], RegExp][] = [
+    ["POST git/refs", ["POST git/refs", "PATCH releases/N"], /is left unpublished/],
+    ["PATCH releases/N", ["PATCH releases/N"], /Tag v1\.0\.0 exists/],
+  ];
+  for (const [fault, rest, left] of cases) {
+    const { api, state } = await standIn();
+    state.failOnce = fault;
+    await assert.rejects(send(api), left);
+    assert.equal(state.releases[0].draft, true);
+    state.writes.length = 0;
+    await send(api);
+    assert.deepEqual(state.writes, rest, fault);
+    assert.equal(state.releases.length, 1);
+  }
+});
+
+test("a release or tag that differs is left as it is", async () => {
+  const first = await standIn();
+  await send(first.api);
+  const [published] = first.state.releases;
+  const wrong: [RegExp, World][] = [
+    [/never moved/, { tags: { "v1.0.0": unchecked } }],
+    [/another notes/, { releases: [{ ...published, draft: true, body: "Other words" }] }],
+    [/attached files/, { releases: [{ ...published, assets: [{ name: "Talaris.msix" }] }], tags: { "v1.0.0": good } }],
+    [/target commit/, { releases: [{ ...published, draft: true, target_commitish: "main" }] }],
+    [/holds 2 releases/, { releases: [{ ...published, draft: true }, { ...published, id: 2, draft: true }] }],
+    [/public without the tag/, { releases: [published] }],
+    [/v1\.0\.1 is newer/, { tags: { "v1.0.1": unchecked } }],
+  ];
+  for (const [reason, world] of wrong) {
+    const { api, state } = await standIn(world);
+    await assert.rejects(send(api), reason);
+    assert.deepEqual(state.writes, [], String(reason));
+  }
+});
+
+test("a release GitHub answers back differently is never taken as published", async () => {
+  for (const draftDrift of [{ body: "Other words" }, { name: "Talaris" }, { tag_name: "v9.0.0" }]) {
+    const { api, state } = await standIn({ draftDrift });
+    await assert.rejects(send(api), /has another \w+.*\n.*is left unpublished/, JSON.stringify(draftDrift));
+    // Stopped after the draft, before any tag or publication.
+    assert.deepEqual(state.writes, ["POST releases"]);
+  }
+  // Read back only once public, so every write has happened by then.
+  const { api, state } = await standIn({ shownDrift: { body: "Other words" } });
+  await assert.rejects(send(api), /has another notes/);
+  assert.deepEqual(state.writes, ["POST releases", "POST git/refs", "PATCH releases/N"]);
+});
+
+test("a pull request's trial writes nothing and says what promotion still lacks", async () => {
+  const { api, state } = await standIn({ environment: null });
+  const said: string[] = [];
+  await rehearse({ api, root, commit: offMain, log: (line: string) => said.push(line) });
+  assert.match(said.join("\n"), /Promotion would be refused: The stable-release environment does not exist/);
+  assert.deepEqual(state.writes, []);
+});
+
+/** A built package, its symbols and report, as package.mjs leaves them. */
+function built(change: (report: any) => void = () => {}, bytes = Buffer.from("the package the Store was given")) {
+  const folder = mkdtempSync(join(scratch, "built-"));
+  const name = "Talaris_1.0.0.0_x64";
+  const symbols = Buffer.from("line tables");
+  const report = {
+    commit: good,
+    uncommittedChanges: false,
+    version: "1.0.0.0",
+    identity: { name: identity.name, publisher: identity.publisher },
+    signed: false,
+    package: { file: `${name}.msix`, bytes: bytes.length, sha256: sha(bytes) },
+    symbols: { file: `${name}.appxsym`, sha256: sha(symbols) },
+    releaseNotes: notes,
+    files: [{ path: "talaris-desktop.exe" }, { path: "speaker/embedding.onnx" }],
+  };
+  change(report);
+  writeFileSync(join(folder, `${name}.msix`), bytes);
+  writeFileSync(join(folder, `${name}.appxsym`), symbols);
+  writeFileSync(join(folder, `${name}.report.json`), JSON.stringify(report));
+  return folder;
+}
+const sealIn = (folder: string) =>
+  sealBuild({
+    folder, out: mkdtempSync(join(scratch, "sealed-")), request: { commit: good, version: "1.0.0", windows: "1.0.0.0" },
+    checks, identity, inputs, publicKey: parsePublicKey(publicKey),
+  });
+
+test("the candidate opens only with the private key and yields the package and its record", () => {
+  const sealed = sealIn(built());
+  assert.equal(sealed.name, `stable-candidate-1.0.0-${good}-${packageSha}`);
+  const held = readFileSync(sealed.file);
+  for (const plain of ["the package the Store was given", "line tables", identity.publisher]) {
+    assert.ok(!held.includes(plain), plain);
+  }
+
+  const out = join(mkdtempSync(join(scratch, "opened-")), "files");
+  open({ sealed: sealed.file, privateKey, out });
+  assert.equal(readFileSync(join(out, "Talaris_1.0.0.0_x64.msix"), "utf8"), "the package the Store was given");
+  if (process.platform === "win32") assert.ok(existsSync(join(out, "Talaris_1.0.0.0_x64.msixupload")));
+  assert.throws(() => open({ sealed: sealed.file, privateKey, out }), /is not empty/);
+
+  const other = join(scratch, "other-keys");
+  keygen(other);
+  const elsewhere = () => join(mkdtempSync(join(scratch, "no-")), "files");
+  assert.throws(() => open({ sealed: sealed.file, privateKey: readFileSync(join(other, "candidate-private.pem")), out: elsewhere() }), /does not open/);
+  held[held.length - 1] ^= 1;
+  const changed = join(scratch, "changed.candidate");
+  writeFileSync(changed, held);
+  assert.throws(() => open({ sealed: changed, privateKey, out: elsewhere() }), /was changed/);
+
+  // The record takes what was built from the candidate and what Windows reports.
+  const proof = join(scratch, "proof.json");
+  writeFileSync(proof, `\uFEFF${JSON.stringify(record().installed)}`);
+  const { store } = record();
+  const entry = { root: join(scratch, "records"), opened: out, proof, ...store, runId: "7001" };
+  const path = writeRecord(entry);
+  const expected = record();
+  expected.package.bytes = "the package the Store was given".length;
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), expected);
+  assert.throws(() => writeRecord(entry), /EEXIST/);
+});
+
+const script = (args: string[], run: object = {}) =>
+  execFileSync(process.execPath, [join(repo, "scripts/msix/stable.mjs"), ...args], {
+    env: { ...process.env, ...env, ...run },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+test("a rerun seals nothing, and a record needs every fact of the launch", () => {
+  assert.throws(
+    () => script(["seal", built(), join(scratch, "never")], { STEP: "candidate", COMMIT: good, VERSION: "1.0.0", GITHUB_RUN_ATTEMPT: "2" }),
+    /This is a rerun/,
+  );
+  assert.throws(() => script(["record", "opened", "proof.json", "--market", "PH"]), /record takes/);
+});
+
+test("a package that is not this stable release is never sealed", () => {
+  const wrong: [RegExp, (r: any) => void][] = [
+    [/was built from/, (r) => (r.commit = unchecked)],
+    [/uncommitted/, (r) => (r.uncommittedChanges = true)],
+    [/is version 1\.0\.0\.1/, (r) => (r.version = "1.0.0.1")],
+    [/another identity/, (r) => (r.identity.publisher = TEST_PUBLISHER)],
+    [/does not match its report/, (r) => (r.package.sha256 = "0".repeat(64))],
+    [/other symbols/, (r) => (r.symbols.sha256 = "0".repeat(64))],
+    [/carries a speech model/, (r) => r.files.push({ path: `speech/${inputs.models[0].file}` })],
+  ];
+  for (const [reason, change] of wrong) assert.throws(() => sealIn(built(change)), reason);
+  assert.throws(() => sealIn(built(() => {}, Buffer.alloc(100_000_000))), /over the 100000000 limit/);
+});
