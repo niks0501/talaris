@@ -7,7 +7,7 @@ lead: "Talaris sets itself up in a few small steps, and a practice interview is 
 
 <!--soon-->
 
-Talaris has no public download yet. These steps describe the app as it is built today.
+Talaris is not released yet. These steps describe the app as it is built today.
 
 1. Open the installer. It does not carry the speech files that turn sound into text.
 2. Press **Test** and say a few words. Talaris answers **Talaris hears you** or **No sound yet**.
@@ -27,3 +27,22 @@ Talaris lives beside the clock, in the Windows tray. Press <kbd>Ctrl+Shift+Space
 | Free space | About 1.2 GB once set up, and about 2.3 GB while you add both speech files, until you delete the downloads |
 | Microphone | Only for recording. Audio files work without one |
 | Internet | Only to download Talaris and the speech files |
+
+## Try an alpha test build
+
+For technical testers. An alpha is an early, unsigned build, listed under [GitHub pre-releases](https://github.com/niks0501/talaris/releases). If none is listed, there is nothing to try yet. It is not the released Talaris, and Windows names it Talaris Preview.
+
+Use made-up interviews only, never a real participant's recording.
+
+Windows cannot tell who published it. Installing needs an administrator, can affect every user of the PC, and the app is not sandboxed.
+
+If you tried an earlier test build, save any recording and close it first. A newer one can repair or encrypt the older test files.
+
+Uninstalling deletes its interviews, settings and speech files, and a recovery key cannot bring the interviews back. Never force an uninstall or a downgrade.
+
+1. Download the `.msix` file from the pre-release.
+2. In PowerShell, in that folder, run `Get-FileHash .\the-file.msix` and compare the result with the SHA-256 on the pre-release page. Stop if they differ.
+3. In PowerShell as administrator, run `Add-AppxPackage -Path .\the-file.msix -AllowUnsigned`.
+4. Add the speech files with the steps above.
+
+A newer alpha installed the same way keeps your test data. Talaris does not update itself.

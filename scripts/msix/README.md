@@ -29,6 +29,32 @@ package.
 
 The package report includes the matching [release notes](release-notes.md).
 
+## Publishing an alpha
+
+The **Alpha release** workflow publishes one unsigned preview as a GitHub
+pre-release, never as Latest. Nothing publishes on a merge or a schedule. In
+Actions, run it from `main` and give:
+
+- **commit**: all 40 characters of a commit on `main`. **CI** and **Release
+  build** must have passed for its push, it must be no older than preview
+  packaging, and `.github/workflows` must not have changed since (GitHub refuses
+  the workflow a tag on such a commit).
+- **version**: `X.Y.Z-alpha.N`, where X.Y.Z is the version in that commit and N is
+  1 to 65535. It must be higher than every alpha before it. Windows shows
+  `X.Y.Z.N`.
+- **publish**: leave unticked to run every check and publish nothing.
+
+It builds the package, installs, upgrades and removes it on a hosted runner, and
+also upgrades to it from the last published alpha when there is one. Only then
+does a separate job make a draft, compare what GitHub holds byte for byte, create
+the tag `vX.Y.Z-alpha.N` and show the pre-release, with the notes from
+[alpha-notes.md](alpha-notes.md).
+
+A rerun is refused: start a new run. If publishing stops partway, the error names
+the draft or tag left behind. Nothing is deleted or overwritten, so look before
+asking again, with a higher number if the tag exists. A tag `vX.Y.Z` marks that
+version as released: it takes no more alphas.
+
 ## What stops a build
 
 [checks.mjs](checks.mjs) checks versions and DLLs. It verifies files and SHA-256 pins against

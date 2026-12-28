@@ -1,0 +1,203 @@
+name: Alpha release
+
+# Publishes one unsigned test build as a GitHub pre-release, and only when a
+# person asks: the commit and the version are both typed in, on main. A pull
+# request that changes this workflow runs the same build and install as a trial
+# and publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit on main to publish (all 40 characters). CI and Release build must have passed on it."
+        required: true
+        type: string
+      version:
+        description: "Version, such as 1.0.0-alpha.1. Higher than every alpha before it."
+        required: true
+        type: string
+      publish:
+        description: "Publish to everyone. Leave unticked to rehearse."
+        required: true
+        default: false
+        type: boolean
+  pull_request:
+    paths:
+      - ".github/workflows/alpha.yml"
+      - "scripts/msix/alpha*"
+
+permissions:
+  contents: read
+
+# One publication at a time, so two runs cannot both find a number free.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'alpha-release' || format('alpha-rehearsal-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Check the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.gate.outputs.commit }}
+      version: ${{ steps.gate.outputs.version }}
+      windows: ${{ steps.gate.outputs.windows }}
+      previous_tag: ${{ steps.gate.outputs.previous_tag }}
+      previous_asset: ${{ steps.gate.outputs.previous_asset }}
+      previous_digest: ${{ steps.gate.outputs.previous_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check the request
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}
+          VERSION: ${{ inputs.version }}
+        run: node scripts/msix/alpha.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}
+
+  build:
+    name: Build and install the preview
+    needs: gate
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # No cache: what is published is built from downloads checked against their pins.
+      - name: Build the package
+        id: package
+        shell: pwsh
+        env:
+          WINDOWS_VERSION: ${{ needs.gate.outputs.windows }}
+        run: |
+          node scripts/msix/package.mjs --preview-version $env:WINDOWS_VERSION --upgrade-fixture --download-dir target/release-downloads
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content -Raw (Get-Item target/msix/*.report.json) | ConvertFrom-Json
+          "sha256=$($report.package.sha256)" >> $env:GITHUB_OUTPUT
+      - name: Speech files to test with
+        run: node scripts/msix/fetch-models.mjs target/release-downloads
+      - name: Install, upgrade and uninstall
+        shell: powershell
+        run: |
+          $package = (Get-Item target/msix/*.msix).FullName
+          $upgrade = (Get-Item target/msix/upgrade/*.msix).FullName
+          scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade -Models target/release-downloads
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alpha-checks
+          path: |
+            target/msix/*.report.json
+            target/msix/verify/results.json
+          if-no-files-found: warn
+      # Only the package and its report: never the symbols or the upgrade fixture.
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish || needs.gate.outputs.previous_tag != ''
+        with:
+          name: alpha-package
+          path: |
+            target/msix/*.msix
+            target/msix/*.report.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  upgrade:
+    name: Upgrade from the last alpha
+    needs: [gate, build]
+    if: needs.gate.outputs.previous_tag != ''
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # drive.mjs reaches the app with a package from here.
+      - run: npm ci
+        working-directory: apps/desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: alpha-package
+          path: target/candidate
+      - name: Fetch the last alpha
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.previous_tag }}
+          ASSET: ${{ needs.gate.outputs.previous_asset }}
+          DIGEST: ${{ needs.gate.outputs.previous_digest }}
+        run: |
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $env:ASSET --dir target/previous
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash "target/previous/$env:ASSET" -Algorithm SHA256).Hash.ToLower()
+          if ("sha256:$hash" -ne $env:DIGEST) { throw "$env:ASSET is not the file GitHub published: $hash" }
+      - name: Speech files to test with
+        run: node scripts/msix/fetch-models.mjs target/release-downloads
+      - name: Upgrade from it to this package
+        shell: powershell
+        run: |
+          $previous = (Get-Item target/previous/*.msix).FullName
+          $candidate = (Get-Item target/candidate/*.msix).FullName
+          scripts/msix/verify-install.ps1 -Package $previous -Upgrade $candidate -Models target/release-downloads
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alpha-upgrade-checks
+          path: target/msix/verify/results.json
+          if-no-files-found: warn
+
+  publish:
+    name: Publish the pre-release
+    needs: [gate, build, upgrade]
+    # The first alpha has nothing to upgrade from, so that job may be skipped.
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+      && needs.gate.result == 'success' && needs.build.result == 'success'
+      && (needs.upgrade.result == 'success' || needs.upgrade.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      # The publishing code is main's, never the chosen commit's.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: alpha-package
+          path: target/candidate
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+          BUILT_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: node scripts/msix/alpha.mjs publish target/candidate
