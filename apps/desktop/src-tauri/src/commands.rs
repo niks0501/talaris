@@ -4123,7 +4123,14 @@ mod tests {
         assert!(fs::read(&settings).unwrap().starts_with(b"{"));
 
         let state = AppState::new(root.to_path_buf());
+        // Startup stops waiting after a moment and may still be sealing.
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        while state.migration.preparing().is_some() {
+            assert!(Instant::now() < deadline, "sealing did not end");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
 
+        assert_eq!(state.migration.failed(), 0);
         assert_eq!(*state.last_error.lock().unwrap(), None);
         assert_eq!(*state.settings.lock().unwrap(), chosen);
         assert!(!job.join(AUDIO_FILE).exists());
