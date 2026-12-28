@@ -3902,17 +3902,29 @@ pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_windows_sound_settings() -> Result<(), String> {
+    open_windows_settings("ms-settings:sound")
+}
+
+/// The page with the switches that lift a blocked microphone. The sound page has none.
+#[tauri::command]
+pub fn open_windows_microphone_settings() -> Result<(), String> {
+    open_windows_settings("ms-settings:privacy-microphone")
+}
+
+fn open_windows_settings(page: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         std::process::Command::new("cmd")
-            .args(["/c", "start", "", "ms-settings:sound"])
+            .args(["/c", "start", "", page])
             .spawn()
-            .map_err(|e| format!("cannot open Windows sound settings: {e}"))?;
+            .map_err(|e| format!("cannot open Windows Settings: {e}"))?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        Err("Windows sound settings are only available on Windows".into())
+        Err(format!(
+            "cannot open {page}: Windows Settings is only on Windows"
+        ))
     }
 }
 

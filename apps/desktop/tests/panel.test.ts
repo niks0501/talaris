@@ -1118,6 +1118,34 @@ test("a microphone that cannot start is headed by what happened, on Record and o
   assert.doesNotMatch(firstOpen, /No sound yet/);
 });
 
+// Intent: a microphone Windows blocks offers the page with the switch, not the sound page.
+test("a blocked microphone offers the Windows microphone privacy page", () => {
+  const message = "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again.";
+  const open = /data-action="open-microphone-settings">Open microphone settings</;
+
+  const notice = renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: message }));
+  assert.match(notice, open);
+  assert.match(notice, /data-action="dismiss-problem"/);
+  assert.doesNotMatch(notice, /Record again/);
+  assert.equal(countPrimaryButtons(notice), 1);
+
+  const failed = makeUi({ micTestState: "failed", micTestMessage: message });
+  const firstOpen = renderPanelHtml(makeSnapshot({ jobs: [] }), failed);
+  assert.match(firstOpen, open);
+  assert.doesNotMatch(firstOpen, /open-sound-settings/);
+
+  assert.match(renderPanelHtml(makeSnapshot(), makeUi({ ...failed, tab: "set" })), open);
+
+  const busy = "The microphone did not start. Another app is using it. Close that app, then try again.";
+  for (const html of [
+    renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: busy })),
+    renderPanelHtml(makeSnapshot({ jobs: [] }), makeUi({ micTestState: "failed", micTestMessage: busy })),
+    renderPanelHtml(makeSnapshot(), makeUi({ tab: "set", micTestState: "failed", micTestMessage: busy })),
+  ]) {
+    assert.doesNotMatch(html, /open-microphone-settings/);
+  }
+});
+
 test("a refused tray start raises the reason, and a later start takes it down", () => {
   const ui = makeUi({ stoppedPart: parseStoppedPart("Saving stopped at 0:05. The rest becomes INT-1 part 2.") });
   const reason = "No microphone was found. Plug one in, then try again.";

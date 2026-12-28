@@ -202,6 +202,11 @@ export function problemAdvice(problem: string): string {
   return problem.startsWith(prefix) ? problem.slice(prefix.length) : problem;
 }
 
+/** Matches the words `start_failure` in the core gives a refusal by Windows privacy settings. */
+function microphoneBlocked(problem: string): boolean {
+  return problem.includes("Windows is blocking it.");
+}
+
 export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
   if (lower.includes("free memory for more accurate")) return "Not enough memory for More accurate";
@@ -864,7 +869,11 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
       ${renderOtherMicrophones(snapshot, ui)}
       <div class="welcome-actions">
         <button class="btn btn-primary" data-action="first-run-mic">Test again</button>
-        <button class="btn btn-quiet" data-action="open-sound-settings">Open Windows sound settings</button>
+        ${
+          microphoneBlocked(failure)
+            ? `<button class="btn btn-quiet" data-action="open-microphone-settings">Open microphone settings</button>`
+            : `<button class="btn btn-quiet" data-action="open-sound-settings">Open Windows sound settings</button>`
+        }
         <button class="btn btn-quiet" data-action="skip-first-run">Skip for now</button>
       </div>`;
     }
@@ -1090,6 +1099,7 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
           <span class="row-title">Check microphone</span>
           <span class="row-sub">${escapeHtml(micSub)}</span>
           ${renderMicTestMeter(ui)}
+          ${microphoneBlocked(micSub) ? `<div class="mic-device-list"><button class="btn btn-sm" data-action="open-microphone-settings">Open microphone settings</button></div>` : ""}
           ${renderOtherMicrophones(snapshot, ui)}
         </div>
         <button class="btn btn-sm" data-action="test-mic"${micState === "listening" ? " disabled" : ""}>${micState === "listening" ? "Listening" : "Test"}</button>
@@ -1429,7 +1439,11 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
       <p class="notice-copy">${escapeHtml(problemAdvice(problem))}</p>
       <div class="actions notice-actions">
-        <button class="btn btn-sm btn-primary" data-action="start-record">Record again</button>
+        ${
+          microphoneBlocked(problem)
+            ? `<button class="btn btn-sm btn-primary" data-action="open-microphone-settings">Open microphone settings</button>`
+            : `<button class="btn btn-sm btn-primary" data-action="start-record">Record again</button>`
+        }
         <button class="btn btn-sm" data-action="dismiss-problem">Dismiss</button>
       </div>
     </div>`;

@@ -37,6 +37,7 @@ export const api = {
   openJobFolder: () => invoke<void>("open_job_folder"),
   openNotesFolder: () => invoke<void>("open_notes_folder"),
   openWindowsSoundSettings: () => invoke<void>("open_windows_sound_settings"),
+  openWindowsMicrophoneSettings: () => invoke<void>("open_windows_microphone_settings"),
   openWebPage: (page: WebPage) => invoke<void>("open_web_page", { page }),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
