@@ -234,6 +234,7 @@ fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), St
     let window = builder
         .build()
         .map_err(|e| format!("cannot open desktop-glass panel: {e}"))?;
+    panel_place::watch(&window);
     open_at_its_place(&window, opening);
     let hwnd = window
         .hwnd()
@@ -288,6 +289,7 @@ fn build_frosted_or_solid_panel(
     let window = builder
         .build()
         .map_err(|e| format!("cannot open compact panel: {e}"))?;
+    panel_place::watch(&window);
     open_at_its_place(&window, opening);
     Ok(())
 }
