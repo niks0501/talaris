@@ -116,7 +116,7 @@ function baseUi(detail: JobDetailDto): ReviewUiState {
     showMarkedOnly: false,
     aiOpen: false,
     ask: createAskState(),
-    copyFailedText: null,
+    copyRefusal: null,
     menu: null,
     menuStyle: "",
     deleteDialogOpen: false,

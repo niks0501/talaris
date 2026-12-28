@@ -173,7 +173,7 @@ function makeUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     suggestedLabels: ["Cost", "Waiting"],
     askingWhoForTurn: null,
     audioLengthWarning: null,
-    copyFailedText: null,
+    copyRefusal: null,
     menu: null,
     menuStyle: "",
     deleteDialogOpen: false,

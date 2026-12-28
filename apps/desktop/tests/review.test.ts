@@ -177,7 +177,7 @@ function baseUi(overrides: Partial<ReviewUiState> = {}): ReviewUiState {
     showMarkedOnly: false,
     aiOpen: false,
     ask: createAskState(),
-    copyFailedText: null,
+    copyRefusal: null,
     menu: null,
     menuStyle: "",
     deleteDialogOpen: false,
@@ -255,15 +255,31 @@ test("Review reading bar fits every action with pending checks and the longest S
   }
 });
 
-test("Review's copy failure warns with a triangle and words, and its icons keep 3:1", async (t) => {
+test("A Copy that cannot copy says why in the quote's card, and its icons keep 3:1", async (t) => {
   const page = await desktopPage(t);
-  const html = renderReviewHtml(
-    sampleSnapshot(),
-    baseUi({ view: "detail", selectedJobId: "int-market-02", detail: sampleDetail(), copyFailedText: "Kept text" }),
-  );
-  await assertViewContrast(page, html, "review-body", "Review copy failure");
-  await assertWarningBanners(page, "Review copy failure");
-  assert.match(await page.locator(".banner-warn").innerText(), /Windows did not accept the copy/);
+  const view = (message: string, text: string | null, jobId = "int-market-02") =>
+    renderReviewHtml(
+      sampleSnapshot(),
+      baseUi({
+        view: "detail",
+        selectedJobId: "int-market-02",
+        detail: sampleDetail(),
+        copyRefusal: { jobId, highlightIndex: 0, message, text },
+      }),
+    );
+  const card = page.locator(".rev-card", { has: page.locator('[data-action="copy-quote"]') });
+
+  await page.setContent(view("Give this speaker a participant code first.", null));
+  assert.equal(await card.getByRole("alert").innerText(), "Give this speaker a participant code first.");
+  assert.equal(await card.getByRole("textbox", { name: /copy failure/ }).count(), 0);
+
+  const refused = view("Windows did not accept the copy. Select the text below and press Ctrl+C.", "Kept text");
+  await assertViewContrast(page, refused, "review-body", "Review copy refusal");
+  assert.match(await card.getByRole("alert").innerText(), /^Windows did not accept the copy/);
+  assert.equal(await card.getByRole("textbox", { name: /copy failure/ }).inputValue(), "Kept text");
+
+  await page.setContent(view("Stale.", null, "another-interview"));
+  assert.equal(await page.getByRole("alert").count(), 0);
 });
 
 test("One passage bubble shows Listen, Quote and Fix the change below; fixing swaps to word shift actions", () => {

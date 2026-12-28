@@ -144,7 +144,8 @@ export interface ReviewUiState {
   askingWhoForTurn?: number | null;
   audioLengthWarning?: string | null;
   ask: AskState;
-  copyFailedText: string | null;
+  /** Why the last Copy did not copy; `text` is what to copy by hand when Windows refused it. */
+  copyRefusal: { jobId: string; highlightIndex: number; message: string; text: string | null } | null;
   menu: ReviewMenuKind;
   menuStyle: string;
   deleteDialogOpen: boolean;
@@ -878,6 +879,21 @@ function renderMarginCard(
       ? `<button class="btn btn-sm btn-quiet" data-action="toggle-hiding" data-turn-index="${turn.index}" aria-pressed="${hiding}">${icon("lock")}<span>Hide a name</span></button>`
       : "";
 
+  const refusal =
+    isLocked && ui.copyRefusal?.jobId === detail.job_id && ui.copyRefusal.highlightIndex === hl!.index
+      ? ui.copyRefusal
+      : null;
+  const refusalHtml = refusal
+    ? `<div class="rev-copy-refusal">
+        <p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(refusal.message)}</span></p>
+        ${
+          refusal.text
+            ? `<textarea readonly rows="4" aria-label="Text kept visible after copy failure">${escapeHtml(refusal.text)}</textarea>`
+            : ""
+        }
+      </div>`
+    : "";
+
   const actionsHtml = hl
     ? `<div class="rev-margin-actions">
         ${isLocked ? `<button class="btn btn-sm btn-quiet rev-margin-copy" data-action="copy-quote" data-highlight-index="${hl.index}">${icon("copy")}<span>Copy</span></button>` : ""}
@@ -897,6 +913,7 @@ function renderMarginCard(
     ${hideBtn ? `<div class="rev-margin-actions">${hideBtn}</div>` : ""}
     ${hideHint}
     ${actionsHtml}
+    ${refusalHtml}
   </div>`;
 }
 
@@ -1372,20 +1389,6 @@ function renderErrorBanner(ui: ReviewUiState): string {
   </div>`;
 }
 
-function renderCopyFallback(ui: ReviewUiState): string {
-  if (!ui.copyFailedText) return "";
-  return `<div class="rev-error-wrap">
-    <div class="banner banner-warn" role="alert">
-      <span class="banner-title">Windows did not accept the copy</span>
-      <span>The text stays visible below so you can copy it manually.</span>
-      <textarea readonly rows="3" aria-label="Text kept visible after copy failure">${escapeHtml(ui.copyFailedText)}</textarea>
-      <div class="banner-actions">
-        <button class="btn btn-sm" data-action="dismiss-copy-fallback">Dismiss</button>
-      </div>
-    </div>
-  </div>`;
-}
-
 export function renderGuideSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   const guide = guideFor(snapshot, ui);
   const at = Math.min(Math.max(0, ui.guide?.step ?? 0), guide.steps.length - 1);
@@ -1717,7 +1720,6 @@ export function renderReviewHtml(
 
   return `<div class="${scrollClasses.join(" ")}">
       ${renderErrorBanner(ui)}
-      ${renderCopyFallback(ui)}
       ${pageBody}
     </div>
     ${renderTopBar(snapshot, ui, logos)}
