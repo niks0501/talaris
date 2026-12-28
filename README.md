@@ -46,7 +46,10 @@ A build you make yourself has none of this until you run
 you can add your own engine and models in Settings, and speakers are not
 guessed. An engine you add has to read the sound from its input,
 as `whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
-There is no public download yet.
+Talaris is not released yet. Technical testers can try an unsigned
+[alpha pre-release](https://github.com/niks0501/talaris/releases), when one is listed;
+read [how to install one](apps/site/src/content/docs/install.md#try-an-alpha-test-build)
+first.
 
 How to do each task in the app is written in the
 [docs pages](apps/site/src/content/docs), which the website shows with search.

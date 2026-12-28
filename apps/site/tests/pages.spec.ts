@@ -21,13 +21,19 @@ const appSource = ["../desktop/src", "../desktop/src-tauri/src"]
 
 const inApp = (words: string) => new RegExp(`(?<![A-Za-z])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`).test(appSource);
 
-test("the Get page says Talaris is not released and offers nothing to download", async ({ page }) => {
+// Intent: an honest download page. Alpha builds are listed on GitHub, with their risks
+// said first; the page itself offers no file and no Store listing before there is one.
+test("the Get page says Talaris is not released and sends testers to the alpha list with its risks", async ({ page }) => {
   await page.goto("/get/");
   const main = page.getByRole("main");
   await expect(main.getByText("Not released yet")).toBeVisible();
   await expect(main.getByRole("link", { name: "Read the docs" })).toBeVisible();
   const targets = await main.getByRole("link").evaluateAll((links) => links.map((a) => (a as HTMLAnchorElement).href));
-  expect(targets.filter((to) => /\.(exe|msi|msix|zip)$|microsoft\.com|\/releases/.test(to))).toEqual([]);
+  expect(targets.filter((to) => /\.(exe|msi|msix|zip)$|microsoft\.com/.test(to))).toEqual([]);
+  await expect(main.getByRole("link", { name: "GitHub pre-releases" })).toHaveAttribute("href", "https://github.com/niks0501/talaris/releases");
+  await expect(main).toContainText("unsigned, installing it needs an administrator, and uninstalling it deletes its interviews");
+  await main.getByRole("link", { name: "How to install an alpha" }).click();
+  await expect(page.getByRole("heading", { name: "Try an alpha test build" })).toBeInViewport();
 });
 
 test("the privacy page stays at /privacy/ and answers what a person with recordings asks", async ({ page }) => {

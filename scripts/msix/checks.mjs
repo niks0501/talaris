@@ -156,8 +156,8 @@ const VERSIONED = [
  * The one release version as the four parts Windows wants. The Store refuses a
  * first part of zero and keeps the fourth for itself.
  */
-export function packageVersion(repoRoot) {
-  const found = VERSIONED.map(([file, read]) => [file, read(readFileSync(join(repoRoot, file), "utf8"))]);
+export function packageVersion(repoRoot, textOf = (file) => readFileSync(join(repoRoot, file), "utf8")) {
+  const found = VERSIONED.map(([file, read]) => [file, read(textOf(file))]);
   const version = found[0][1];
   const differing = found.filter(([, v]) => v !== version);
   if (differing.length) {

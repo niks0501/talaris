@@ -20,7 +20,7 @@ import { href, repository, settings } from "../settings";
       ) : (
         <div class="state">
           <p class="st warn"><Icon name="circle-dashed" /><span>Not released yet</span></p>
-          <p>There is no public download yet. Talaris is being prepared for the Microsoft Store, and this page will link to it on the day it opens.</p>
+          <p>Talaris is being prepared for the Microsoft Store, and this page will link to it on the day it opens.</p>
           <p class="acts">
             <a class="btn main big" href={href("docs/start/")}>Read the docs</a>
             <a class="link" href={repository}>See the source</a>
@@ -28,6 +28,9 @@ import { href, repository, settings } from "../settings";
         </div>
       )
     }
+    <h2>Alpha test builds</h2>
+    <p>Technical testers can try an early build, when one is listed under <a href={`${repository}/releases`}>GitHub pre-releases</a>. It is unsigned, installing it needs an administrator, and uninstalling it deletes its interviews. Use made-up interviews only.</p>
+    <p><a class="link" href={href("docs/install/#try-an-alpha-test-build")}>How to install an alpha</a></p>
     <h2>What your PC needs</h2>
     <div class="facts">
       <div><Icon name="app-window" /><b>Windows 11</b><p>64-bit</p></div>
