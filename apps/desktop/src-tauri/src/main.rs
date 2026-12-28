@@ -695,6 +695,7 @@ fn main() {
             commands::open_job_folder,
             commands::open_notes_folder,
             commands::open_windows_sound_settings,
+            commands::open_windows_microphone_settings,
             commands::open_web_page,
         ])
         .on_window_event(|window, event| {

@@ -987,6 +987,14 @@ async function handleAction(el: HTMLElement): Promise<void> {
     return;
   }
 
+  if (action === "open-microphone-settings") {
+    await api.openWindowsMicrophoneSettings().catch((e) => {
+      ui.problemMessage = String(e);
+      render();
+    });
+    return;
+  }
+
   if (action === "open-practice") {
     await api.openReviewWindow(PRACTICE_JOB_ID).catch((e) => {
       ui.problemMessage = String(e);
