@@ -506,7 +506,9 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert!(SetWindowSubclass(hwnd, Some(win::subclass_proc), win::SUBCLASS_ID, 0).as_bool());
+            assert!(
+                SetWindowSubclass(hwnd, Some(win::subclass_proc), win::SUBCLASS_ID, 0).as_bool()
+            );
 
             let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
             let mut info = MONITORINFO {
