@@ -45,6 +45,15 @@ export function assertTrustedRun(env) {
   if (env.GITHUB_RUN_ATTEMPT !== "1") refuse("This is a rerun of an earlier request. Start a new run and choose again.");
 }
 
+/**
+ * A checkout shows main as it was when the run was started, which a build or an
+ * approval can outlast, so only GitHub knows whether main has moved since.
+ */
+export async function assertMainUnmoved(api, env) {
+  const head = (await api.call("GET", "git/ref/heads/main")).object.sha;
+  if (head !== env.GITHUB_SHA) refuse(`main moved to ${head} after this run started. Start a new run.`);
+}
+
 export function github({ repository, token, url = "https://api.github.com" }) {
   async function call(method, path, { body, headers = {}, raw = false, allow = [] } = {}) {
     const response = await fetch(path.startsWith("http") ? path : `${url}/repos/${repository}/${path}`, {
@@ -181,6 +190,7 @@ async function checkNewer(api, request) {
 
 export async function gate({ api, root, asked, env, mainRef = "origin/main", previewBase = PREVIEW_BASE }) {
   assertTrustedRun(env);
+  await assertMainUnmoved(api, env);
   const request = parseRequest(asked);
   checkSource({ root, request, mainRef, previewBase });
   await checkPassed(api, request.commit);

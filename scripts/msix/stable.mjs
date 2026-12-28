@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { assertTrustedRun, checkCommit, checkPassed, compare, fileAt, git, github, PREVIEW_BASE, Refused, REQUIRED_WORKFLOWS } from "./alpha.mjs";
+import { assertMainUnmoved, assertTrustedRun, checkCommit, checkPassed, compare, fileAt, git, github, PREVIEW_BASE, Refused, REQUIRED_WORKFLOWS } from "./alpha.mjs";
 import { packageVersion, releaseNotes, TEST_PUBLISHER } from "./checks.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -283,10 +283,7 @@ async function checkUnbuilt({ api, root, request, mainRef, now }) {
 /** Every check of a manual request. Writes nothing. */
 export async function gate({ api, root, asked, env, live, mainRef = "origin/main", previewBase = PREVIEW_BASE, now = Date.now() }) {
   assertTrustedRun(env);
-  // The checkout shows main as it was when the run was started, which an
-  // approval can outlast.
-  const head = (await api.call("GET", "git/ref/heads/main")).object.sha;
-  if (head !== env.GITHUB_SHA) refuse(`main moved to ${head} after this run started. Start a new run.`);
+  await assertMainUnmoved(api, env);
   const request = parseRequest(asked);
   checkSource({ root, request, mainRef, previewBase });
   const checks = await checkPassed(api, request.commit);

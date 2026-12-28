@@ -57,7 +57,7 @@ type Release = { id: number; tag_name: string; draft: boolean; prerelease: boole
 
 /** Stands for GitHub's release, tag and run routes, keeping what was asked of it. */
 async function standIn({ releases = [] as Release[], tags = {} as Record<string, string>, runs = {} as Record<string, string> } = {}) {
-  const state = { releases, tags, writes: [] as string[], corrupt: false, takeTag: false, moveLatest: false, latest: null as number | null };
+  const state = { releases, tags, head: unchecked, writes: [] as string[], corrupt: false, takeTag: false, moveLatest: false, latest: null as number | null };
   let next = 100;
   const read = async (request: IncomingMessage) => {
     const parts: Buffer[] = [];
@@ -104,6 +104,7 @@ async function standIn({ releases = [] as Release[], tags = {} as Record<string,
       }
       return send(200, shown(release));
     }
+    if (path === "git/ref/heads/main") return send(200, { object: { sha: state.head } });
     if (path === "git/matching-refs/tags/") return send(200, Object.keys(state.tags).map((tag) => ({ ref: `refs/tags/${tag}` })));
     if (path === "git/refs") {
       const { ref, sha } = JSON.parse(body.toString());
@@ -126,7 +127,13 @@ async function standIn({ releases = [] as Release[], tags = {} as Record<string,
   return { state, api: github({ repository: "o/r", token: "t", url: address }) };
 }
 
-const env = { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_RUN_ATTEMPT: "1" };
+const env = {
+  GITHUB_EVENT_NAME: "workflow_dispatch",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_RUN_ATTEMPT: "1",
+  // The run was started from main's tip.
+  GITHUB_SHA: unchecked,
+};
 const asked = { commit: good, version: "1.0.0-alpha.3" };
 const released = (tag_name: string, extra: Partial<Release> = {}): Release => ({
   id: 1, tag_name, draft: false, prerelease: true, assets: [], ...extra,
@@ -278,6 +285,14 @@ test("changed bytes on GitHub or a tag taken meanwhile leave nothing public", as
     assert.ok(!state.writes.some((w) => w.startsWith("PATCH") || w.startsWith("DELETE")), fault);
     if (fault === "takeTag") assert.equal(state.tags["v1.0.0-alpha.3"], "f".repeat(40));
   }
+});
+
+test("a run that main has moved past publishes nothing, though its checkout still holds the commit", async () => {
+  const { api, state } = await standIn();
+  // As when the commit is withdrawn from main while the package is tested.
+  state.head = previewBase;
+  await assert.rejects(send(api, built()), /main moved to [0-9a-f]{40} after this run started/);
+  assert.deepEqual(state.writes, []);
 });
 
 test("a publication that moved Latest is reported as public and wrong", async () => {

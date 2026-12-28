@@ -50,7 +50,9 @@ does a separate job make a draft, compare what GitHub holds byte for byte, creat
 the tag `vX.Y.Z-alpha.N` and show the pre-release, with the notes from
 [alpha-notes.md](alpha-notes.md).
 
-A rerun is refused: start a new run. If publishing stops partway, the error names
+A rerun is refused: start a new run. So is a run that `main` has moved past,
+checked at the start and again before publishing: nothing should merge while a
+run is under way. If publishing stops partway, the error names
 the draft or tag left behind. Nothing is deleted or overwritten, so look before
 asking again, with a higher number if the tag exists. A tag `vX.Y.Z` marks that
 version as released: it takes no more alphas.
