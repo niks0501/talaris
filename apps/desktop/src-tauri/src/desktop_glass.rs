@@ -62,6 +62,13 @@ pub fn blur_for_kind(kind: &str) -> f32 {
     }
 }
 
+/// Microsoft's Basic Render Driver shades every pixel on the processor, which takes that time
+/// from a running transcription. Windows makes it the first adapter when no graphics driver works.
+pub fn is_software_adapter(vendor_id: u32, device_id: u32, flags: u32) -> bool {
+    const SOFTWARE: u32 = 2; // DXGI_ADAPTER_FLAG_SOFTWARE
+    flags & SOFTWARE != 0 || (vendor_id, device_id) == (0x1414, 0x8c)
+}
+
 /// Clamp a corner radius to at most half the shorter edge.
 pub fn clamp_radius(radius: f32, width: f32, height: f32) -> f32 {
     if !radius.is_finite() || radius <= 0.0 {
@@ -146,6 +153,11 @@ pub fn is_transparency_enabled() -> bool {
     false
 }
 
+#[cfg(not(windows))]
+pub fn has_graphics_acceleration() -> bool {
+    true
+}
+
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
@@ -179,10 +191,11 @@ mod win {
         DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
     };
     use windows::Win32::Graphics::Dxgi::{
-        DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
-        DXGI_OUTDUPL_MOVE_RECT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-        DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter,
-        IDXGIDevice, IDXGIFactory2, IDXGIOutput1, IDXGIOutputDuplication, IDXGISwapChain1,
+        CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT,
+        DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, DXGI_SCALING_STRETCH,
+        DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIFactory2, IDXGIOutput1,
+        IDXGIOutputDuplication, IDXGISwapChain1,
     };
     use windows::Win32::Graphics::Gdi::{
         ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_OR,
@@ -203,7 +216,7 @@ mod win {
 
     use super::{
         BEND_PX, GlassLayerStatus, GlassPiece, MAX_GLASS_PIECES, PhysRect, RIM_PX, SATURATION,
-        any_rect_intersects, scale_piece, select_best_output_index,
+        any_rect_intersects, is_software_adapter, scale_piece, select_best_output_index,
     };
 
     const CLASS_NAME: windows::core::PCWSTR = w!("TalarisDesktopGlassBackdrop");
@@ -370,6 +383,19 @@ float4 PSMain(VSOut input) : SV_TARGET {
             return true;
         }
         value != 0
+    }
+
+    /// Looks at the adapter a default Direct3D device would use. A failed query counts as
+    /// accelerated: the glass layer and the page each still fall back when they cannot draw.
+    pub fn has_graphics_acceleration() -> bool {
+        let desc = unsafe {
+            CreateDXGIFactory1::<IDXGIFactory1>()
+                .and_then(|factory| factory.EnumAdapters1(0))
+                .and_then(|adapter| adapter.GetDesc1())
+        };
+        desc.map_or(true, |d| {
+            !is_software_adapter(d.VendorId, d.DeviceId, d.Flags)
+        })
     }
 
     unsafe extern "system" fn wnd_proc(
@@ -1405,7 +1431,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
 }
 
 #[cfg(windows)]
-pub use win::{DesktopGlassController, is_transparency_enabled};
+pub use win::{DesktopGlassController, has_graphics_acceleration, is_transparency_enabled};
 
 #[cfg(test)]
 mod tests {
@@ -1508,6 +1534,15 @@ mod tests {
             select_best_output_index(straddling, &[primary, secondary]),
             Some(1)
         );
+    }
+
+    /// Intent: a PC without a graphics driver is not asked to draw glass, and a real one still is.
+    #[test]
+    fn only_a_software_adapter_counts_as_unaccelerated() {
+        assert!(is_software_adapter(0x1414, 0x8c, 2));
+        assert!(is_software_adapter(0x1414, 0x8c, 0));
+        assert!(!is_software_adapter(0x8086, 0x9bc4, 0));
+        assert!(!is_software_adapter(0x10de, 0x1f99, 0));
     }
 
     /// Intent: clamp corner radius to at most half the shorter edge.

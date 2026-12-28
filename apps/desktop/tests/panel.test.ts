@@ -690,6 +690,10 @@ test("Settings shows the Liquid glass switch reflecting the saved setting", () =
   const offHtml = renderPanelHtml(offSnap, makeUi({ tab: "set" }));
   assert.match(offHtml, /Uses the frosted window instead/);
   assert.match(offHtml, /data-action="set-desktop-glass" data-enabled="false" aria-pressed="true"/);
+
+  const solidHtml = renderPanelHtml(makeSnapshot(), makeUi({ tab: "set", solid: true }));
+  assert.match(solidHtml, /Surfaces stay solid: no graphics acceleration/);
+  assert.doesNotMatch(solidHtml, /Bend the desktop behind the panel/);
 });
 
 test("describeTranscriptionError maps each failure to plain words saying the recording is safe", () => {

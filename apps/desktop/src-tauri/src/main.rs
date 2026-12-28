@@ -171,6 +171,9 @@ fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
                 .desktop_glass
         })
         .unwrap_or(true);
+    if !desktop_glass::has_graphics_acceleration() {
+        return build_frosted_or_solid_panel(app, opening, false);
+    }
     #[cfg(windows)]
     if want_glass
         && windows_version::OsVersion::current().build >= 22000
@@ -183,7 +186,7 @@ fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
         destroy_panel_window(app);
     }
     let _ = want_glass;
-    build_frosted_or_solid_panel(app, opening)
+    build_frosted_or_solid_panel(app, opening, true)
 }
 
 pub fn reopen_panel_window(app: &AppHandle) -> Result<(), String> {
@@ -251,7 +254,14 @@ fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), St
     Ok(())
 }
 
-fn build_frosted_or_solid_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
+// Said by the app because the page's own WebGL probe can pass on a software adapter.
+const SOLID_SCRIPT: &str = "window.__TALARIS_SOLID__ = true;";
+
+fn build_frosted_or_solid_panel(
+    app: &AppHandle,
+    opening: Opening,
+    accelerated: bool,
+) -> Result<(), String> {
     // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
     // title bar is hidden. DWM frosts no window that lacks those frame styles.
     let builder = apply_webview_args(WebviewWindowBuilder::new(
@@ -267,8 +277,14 @@ fn build_frosted_or_solid_panel(app: &AppHandle, opening: Opening) -> Result<(),
     .decorations(false)
     .focused(opening == Opening::Focused)
     .visible(false);
-    #[cfg(windows)]
-    let builder = frosted(builder);
+    // Frost is a live blur of the desktop, so a PC without graphics acceleration gets none.
+    let builder = if accelerated {
+        #[cfg(windows)]
+        let builder = frosted(builder);
+        builder
+    } else {
+        builder.initialization_script(SOLID_SCRIPT)
+    };
     let window = builder
         .build()
         .map_err(|e| format!("cannot open compact panel: {e}"))?;
@@ -359,7 +375,7 @@ pub fn show_review_window(
         Some(id) => format!("review.html?job={id}"),
         None => "review.html".to_string(),
     };
-    apply_webview_args(WebviewWindowBuilder::new(
+    let builder = apply_webview_args(WebviewWindowBuilder::new(
         app,
         REVIEW_LABEL,
         WebviewUrl::App(url.into()),
@@ -367,9 +383,15 @@ pub fn show_review_window(
     .title("Talaris Review")
     .inner_size(1100.0, 740.0)
     .min_inner_size(760.0, 520.0)
-    .resizable(true)
-    .build()
-    .map_err(|e| format!("cannot open review window: {e}"))?;
+    .resizable(true);
+    let builder = if desktop_glass::has_graphics_acceleration() {
+        builder
+    } else {
+        builder.initialization_script(SOLID_SCRIPT)
+    };
+    builder
+        .build()
+        .map_err(|e| format!("cannot open review window: {e}"))?;
     Ok(())
 }
 
