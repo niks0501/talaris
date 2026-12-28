@@ -15,7 +15,7 @@ lead: "Talaris records an interview, turns it into text on your own PC, and help
 4. Hear each quote to the end, then lock it with a label.
 5. Your locked quotes fill a table of themes you can save for Word.
 
-> Talaris does its own work on your PC, with no internet after the download. Only [Ask AI](../ai-chat/) needs the internet, and it sends text out only when you ask.
+> Talaris does its own work on your PC, with no internet once its speech files are added. Only [Ask AI](../ai-chat/) needs the internet, and it sends text out only when you ask.
 
 Talaris encrypts what it saves. A Windows reset can lose or lock your interviews, so make a recovery key and keep copies: see [Files and storage](../files/#if-windows-is-reset).
 

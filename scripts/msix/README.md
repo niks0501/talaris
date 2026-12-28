@@ -3,8 +3,11 @@
 `package.mjs` builds the Windows 11 x64 package that the Microsoft Store takes.
 It needs no account and uploads nothing.
 
+The package carries the speech engine and the speaker files but no speech model.
+The people who install it add the models under **Speech files**.
+
 You need the [build prerequisites](../../README.md#build), the Windows SDK and
-about 7 GB of free disk. See the [release workflow](../../.github/workflows/release.yml)
+about 7 GB of free disk for the build. See the [release workflow](../../.github/workflows/release.yml)
 for the build commands and [package.mjs](package.mjs) for options and outputs.
 
 ## Identity
@@ -19,6 +22,11 @@ allows this is accepted only with the name `Talaris.LocalTest`, whose package
 keeps to its own folder and ignores `TALARIS_DATA_DIR`.
 
 The Store requires a major version of at least 1 and a fourth part of zero.
+`--preview-version X.Y.Z.N`, where X.Y.Z is the version in the source and N is 1
+to 65535, makes a numbered preview that Windows names **Talaris Preview**. It is
+accepted only with the test identity and publisher above, so it is never a Store
+package.
+
 The package report includes the matching [release notes](release-notes.md).
 
 ## What stops a build
@@ -50,8 +58,10 @@ interviews in it included.** Upgrading keeps it.
 
 ## Proving an install
 
-`verify-install.ps1` installs the unsigned package, transcribes with it, upgrades it
-and removes it. It needs administrator rights and changes the machine, so it runs
+`verify-install.ps1` installs the unsigned package, checks that it came with no
+speech model, refuses damaged ones, adds the pinned ones that
+[fetch-models.mjs](fetch-models.mjs) downloads, transcribes with its programs
+blocked from the network, upgrades it and removes it. It needs administrator rights and changes the machine, so it runs
 only in the **Release build** workflow, on a hosted runner that is thrown away.
 That proves a Windows Server machine, not a freshly set up Windows 11 PC.
 It records the installed size and the disk each install takes, at its peak and

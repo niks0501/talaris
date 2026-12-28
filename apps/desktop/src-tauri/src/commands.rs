@@ -97,6 +97,12 @@ pub struct AppSnapshotDto {
     pub engine_ready: bool,
     pub listening_notice: Option<String>,
     pub damaged_model_files: Vec<String>,
+    pub fast_file_added: bool,
+    pub accurate_file_added: bool,
+    pub speech_files_checking: bool,
+    /// The model the next transcription would use, and whether it can.
+    pub selected_model: String,
+    pub selected_speech_ready: bool,
     pub timing_in_progress: bool,
     pub timing_failed: bool,
 }
@@ -379,8 +385,9 @@ pub struct AppState {
     /// Apart from `last_error`, which also holds failures the panel puts no
     /// notice up for.
     pub tray_failure: Mutex<Option<String>>,
-    pub bundled_check: Mutex<Option<storage::BundledModelCheck>>,
+    pub bundled_check: Arc<Mutex<Option<storage::BundledModelCheck>>>,
     pub listening_notice: Mutex<Option<String>>,
+    pub asked_page: Mutex<Option<String>>,
     pub timing: crate::first_timing::Timing,
     pub second_listen: crate::second_listen::Runner,
     pub speaker_guess: crate::speaker_guess::Guesser,
@@ -538,8 +545,9 @@ impl AppState {
             tray_failure: Mutex::new(None),
             migration,
             instance: Mutex::new(startup.instance),
-            bundled_check: Mutex::new(None),
+            bundled_check: Arc::default(),
             listening_notice: Mutex::new(None),
+            asked_page: Mutex::new(None),
             timing: crate::first_timing::Timing::default(),
             second_listen: crate::second_listen::Runner::default(),
             speaker_guess: crate::speaker_guess::Guesser::default(),
@@ -693,11 +701,8 @@ impl AppState {
         let bundled = storage::bundled_speech_dir();
         let engine_ready =
             storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref()).is_some();
-        let has_small =
-            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::SMALL).is_some();
-        let has_accurate =
-            storage::resolve_model_path(&m_root, bundled.as_deref(), &models::LARGE_V3_TURBO_Q5_0)
-                .is_some();
+        let has_small = self.speech_file(&models::SMALL).is_some();
+        let has_accurate = self.speech_file(&models::LARGE_V3_TURBO_Q5_0).is_some();
         let check = self
             .bundled_check
             .lock()
@@ -707,20 +712,29 @@ impl AppState {
             .as_ref()
             .map(|c| c.damaged_files.clone())
             .unwrap_or_default();
-        let small_damaged = damaged_model_files.iter().any(|f| f == models::SMALL.file);
         let accurate_damaged = damaged_model_files
             .iter()
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
-        let bundled_speech_ready = storage::bundled_engine_path(bundled.as_deref()).is_some()
-            && has_small
-            && !small_damaged;
-        let bundled_both_ready = bundled_speech_ready && has_accurate && !accurate_damaged;
+        let bundled_speech_ready =
+            storage::bundled_engine_path(bundled.as_deref()).is_some() && has_small;
+        let bundled_both_ready = bundled_speech_ready && has_accurate;
+        let speech_files_checking = check.as_ref().is_none_or(|c| !c.complete);
+        // Memory is left out: it changes by the minute and is no missing file.
+        let selected = select_model_for_settings(&settings, accurate_damaged, None).0;
+        let selected_speech_ready = self.speech_file(selected).is_some();
         let runtime_notice = self
             .listening_notice
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let listening_notice = runtime_notice.or_else(|| check.and_then(|c| c.notice));
+        let listening_notice =
+            runtime_notice
+                .or_else(|| check.and_then(|c| c.notice))
+                .map(|notice| match notice.split_once(" Using Fast") {
+                    // Memory or damage chose Fast before anyone knew its file was unusable.
+                    Some((why, _)) if !has_small => why.to_string(),
+                    _ => notice,
+                });
         let timing_in_progress = self
             .timing
             .in_progress
@@ -749,12 +763,41 @@ impl AppState {
             engine_ready,
             listening_notice,
             damaged_model_files,
+            fast_file_added: has_small,
+            accurate_file_added: has_accurate,
+            speech_files_checking,
+            selected_model: selected.name.to_string(),
+            selected_speech_ready,
             timing_in_progress,
             timing_failed,
         }
     }
 
+    /// See `storage::usable_model_path`.
+    pub fn speech_file(&self, spec: &ModelSpec) -> Option<PathBuf> {
+        let check = self
+            .bundled_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        storage::usable_model_path(
+            &models_root(&self.app_root),
+            storage::bundled_speech_dir().as_deref(),
+            spec,
+            check.as_ref(),
+        )
+    }
+
+    /// See `BundledModelCheck::rejected`.
+    pub fn reject_speech_file(&self, spec: &ModelSpec) {
+        reject(&self.bundled_check, spec);
+    }
+
     pub fn engine_factory(&self) -> EngineFactory {
+        self.engine_factory_with(storage::available_memory_bytes())
+    }
+
+    fn engine_factory_with(&self, free_bytes: Option<u64>) -> EngineFactory {
         let settings = self
             .settings
             .lock()
@@ -771,8 +814,12 @@ impl AppState {
         let accurate_damaged = damaged
             .iter()
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
-        let free_bytes = storage::available_memory_bytes();
         let resolved_spec = select_model_for_settings(&settings, accurate_damaged, free_bytes);
+        // More accurate was picked and is sound, so only memory chose Fast.
+        let short_of_memory = !accurate_damaged
+            && settings.listening_choice == ListeningChoice::Accurate
+            && resolved_spec.1.is_some();
+        let check = self.bundled_check.clone();
         if resolved_spec.1.is_some() {
             *self
                 .listening_notice
@@ -790,13 +837,15 @@ impl AppState {
                                 .to_string()
                         })?;
                 let spec = resolved_spec.0;
+                let unusable = |what: String| {
+                    if short_of_memory {
+                        format!("Not enough free memory for More accurate. {what}")
+                    } else {
+                        what
+                    }
+                };
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
-                    .ok_or_else(|| {
-                        format!(
-                            "Model {} is not installed. Add it in Settings under Speech model.",
-                            spec.name
-                        )
-                    })?;
+                    .ok_or_else(|| unusable(format!("Model {} is not installed.", spec.name)))?;
                 // Reuse the prompt recorded on this job when resuming so a
                 // mid-job edit to My words never mixes prompts across chunks.
                 let recorded_prompt = Manifest::load(job_dir)
@@ -809,11 +858,23 @@ impl AppState {
                     talaris_core::engine::WhisperCli::new(&exe, &model_path, &settings.language)
                         .map_err(|e| e.to_string())?
                         .with_prompt(prompt);
+                if engine.model() != spec.sha256 {
+                    reject(&check, spec);
+                    let what = format!("Model {} did not pass verification.", spec.name);
+                    return Err(unusable(what));
+                }
                 Ok(Box::new(engine) as Box<dyn TranscriptionEngine>)
             }
             #[cfg(not(windows))]
             {
-                let _ = (&settings, &m_root, &resolved_spec, job_dir);
+                let _ = (
+                    &settings,
+                    &m_root,
+                    &resolved_spec,
+                    &check,
+                    short_of_memory,
+                    job_dir,
+                );
                 Err("local whisper-cli.exe transcription is only supported on Windows".into())
             }
         })
@@ -1006,16 +1067,34 @@ pub fn spawn_bundled_verification(app: AppHandle) {
         };
         let m_root = models_root(&state.app_root);
         let bundled = storage::bundled_speech_dir();
-        if bundled.is_some() {
-            let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
-            *state
+        let check = storage::verify_bundled_models(&m_root, bundled.as_deref());
+        storage::settle_check(
+            &mut state
                 .bundled_check
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(check);
-            state.emit_state(&app);
-        }
+                .unwrap_or_else(|e| e.into_inner()),
+            check,
+        );
+        state.emit_state(&app);
+        wake_waiting_listens(&app, &state);
         crate::first_timing::run(&app);
     });
+}
+
+fn reject(check: &Mutex<Option<storage::BundledModelCheck>>, spec: &ModelSpec) {
+    check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .rejected(spec.file);
+}
+
+fn wake_waiting_listens(app: &AppHandle, state: &AppState) {
+    if let Ok(root) = ensure_safe_jobs_root(&state.app_root) {
+        for job_id in crate::second_listen::waiting_for_files(&root) {
+            state.second_listen.wake(app, &job_id);
+        }
+    }
 }
 
 fn find_model(name: &str) -> Option<&'static ModelSpec> {
@@ -1303,6 +1382,29 @@ pub async fn open_review_window(
     ask: Option<bool>,
 ) -> Result<(), String> {
     crate::show_review_window(&app, job_id, ask.unwrap_or(false))
+}
+
+/// Shows the panel on the page that repairs a speech file.
+#[tauri::command]
+pub async fn open_speech_page(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    page: String,
+) -> Result<(), String> {
+    *state.asked_page.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
+    crate::show_panel_window(&app)?;
+    // A new panel is not listening yet and takes the page as it starts.
+    let _ = app.emit_to(crate::PANEL_LABEL, "talaris://open-page", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn take_asked_page(state: State<'_, AppState>) -> Option<String> {
+    state
+        .asked_page
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
 }
 
 #[tauri::command]
@@ -1993,11 +2095,12 @@ pub fn choose_second_listen(
 fn listen_to_quote(state: &AppState, dir: &Path, review: &Review, first: usize, last: usize) {
     use talaris_core::second_listen::{hold, load_second_listen, save_second_listen};
 
-    let wanted = {
-        let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-        settings.second_listen_enabled
-            && settings.listening_choice != crate::settings::ListeningChoice::Accurate
-    };
+    let wanted = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .second_listen_enabled
+        && !crate::second_listen::heard_by_accurate(dir);
     let Ok(duration_ms) = wav_len(&audio_path(dir)).map(samples_to_ms) else {
         return;
     };
@@ -3466,12 +3569,10 @@ pub fn copy_privately(text: String) -> CopyResultDto {
 
 #[tauri::command]
 pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
-    let m_root = models_root(&state.app_root);
-    let bundled = storage::bundled_speech_dir();
     MODELS
         .into_iter()
         .map(|spec| {
-            let path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec);
+            let path = state.speech_file(spec);
             ModelInfoDto {
                 name: spec.name.to_string(),
                 file: spec.file.to_string(),
@@ -3486,12 +3587,13 @@ pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
 
 #[tauri::command]
 pub async fn import_local_model(
+    app: AppHandle,
     state: State<'_, AppState>,
     src_path: String,
 ) -> Result<ModelInfoDto, String> {
     let m_root = models_root(&state.app_root);
     storage::preflight_no_network(&m_root)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<ModelInfoDto, String> {
+    let added = tauri::async_runtime::spawn_blocking(move || -> Result<ModelInfoDto, String> {
         let spec =
             models::import_model(Path::new(&src_path), &m_root).map_err(|e| e.to_string())?;
         let path = models::installed_path(&m_root, spec);
@@ -3505,7 +3607,28 @@ pub async fn import_local_model(
         })
     })
     .await
-    .map_err(|e| format!("model import failed: {e}"))?
+    .map_err(|e| format!("model import failed: {e}"))??;
+    speech_file_added(&app, &state, &added.file);
+    Ok(added)
+}
+
+/// What was decided while the file was missing or damaged is decided again, so
+/// nothing waits for a restart.
+fn speech_file_added(app: &AppHandle, state: &AppState, file: &str) {
+    state
+        .bundled_check
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .passed(file);
+    *state
+        .listening_notice
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    state.emit_state(app);
+    wake_waiting_listens(app, state);
+    let app = app.clone();
+    std::thread::spawn(move || crate::first_timing::run(&app));
 }
 
 #[tauri::command]
@@ -3794,10 +3917,12 @@ pub fn open_windows_sound_settings() -> Result<(), String> {
 }
 
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum WebPage {
     Privacy,
     Support,
+    FastSpeechFile,
+    AccurateSpeechFile,
 }
 
 /// The page picks from fixed addresses, so nothing on screen or in an interview
@@ -3806,6 +3931,14 @@ fn web_page_url(page: WebPage) -> &'static str {
     match page {
         WebPage::Privacy => "https://talaris-app.vercel.app/privacy/",
         WebPage::Support => "https://talaris-app.vercel.app/support/",
+        // The revision pinned in scripts/release-inputs.json, whose bytes are
+        // the ones an import accepts.
+        WebPage::FastSpeechFile => {
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin"
+        }
+        WebPage::AccurateSpeechFile => {
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+        }
     }
 }
 
@@ -3951,6 +4084,25 @@ mod tests {
         assert_eq!(web_page_url(WebPage::Support), format!("{site}/support/"));
     }
 
+    /// Intent: Download opens the very file the release inputs pin, whose bytes
+    /// are what an import accepts.
+    #[test]
+    fn speech_file_downloads_are_the_pinned_files() {
+        let inputs: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../scripts/release-inputs.json"))
+                .expect("release inputs are JSON");
+        for (page, spec) in [
+            (WebPage::FastSpeechFile, &models::SMALL),
+            (WebPage::AccurateSpeechFile, &models::LARGE_V3_TURBO_Q5_0),
+        ] {
+            let pinned = inputs["models"]
+                .as_array()
+                .and_then(|all| all.iter().find(|m| m["file"] == spec.file))
+                .expect("the release inputs pin both speech files");
+            assert_eq!(web_page_url(page), pinned["url"].as_str().unwrap());
+        }
+    }
+
     /// Intent, from the approved encryption plan: starting Talaris seals what an
     /// earlier version saved, keeping the student's settings; after a Windows
     /// reset it says why and changes nothing.
@@ -4009,6 +4161,69 @@ mod tests {
         );
         state.drop_tray_failure();
         assert_eq!(state.snapshot().tray_failure, None);
+    }
+
+    /// Intent, from the approved recovery flow: a model that fails its hash on
+    /// use stops counting as ready, so a replacement is offered, not Go on.
+    #[cfg(windows)]
+    #[test]
+    fn a_model_that_fails_its_hash_on_use_stops_counting_as_ready() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        let spec = find_model("Tiny").unwrap();
+        let models = models_root(tmp.path());
+        fs::create_dir_all(&models).unwrap();
+        fs::File::create(models.join(spec.file))
+            .unwrap()
+            .set_len(spec.size)
+            .unwrap();
+        let exe = tmp.path().join("whisper-cli.exe");
+        fs::write(&exe, b"").unwrap();
+        {
+            let mut settings = state.settings.lock().unwrap();
+            settings.model_name = spec.name.to_string();
+            settings.whisper_cli_path = exe.to_string_lossy().into_owned();
+        }
+        assert!(state.speech_file(spec).is_some());
+
+        let refused = state.engine_factory()(tmp.path()).err().unwrap();
+        assert!(refused.contains("did not pass verification"), "{refused}");
+        assert!(state.speech_file(spec).is_none());
+        assert!(!state.snapshot().selected_speech_ready);
+    }
+
+    /// Intent, DESIGN.md: when memory alone set More accurate aside and Fast
+    /// turns out damaged, the failure keeps saying so and Fast is not claimed.
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_fast_fallback_keeps_the_low_memory_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        let models = models_root(tmp.path());
+        fs::create_dir_all(&models).unwrap();
+        fs::File::create(models.join(models::SMALL.file))
+            .unwrap()
+            .set_len(models::SMALL.size)
+            .unwrap();
+        let exe = tmp.path().join("whisper-cli.exe");
+        fs::write(&exe, b"").unwrap();
+        {
+            let mut settings = state.settings.lock().unwrap();
+            settings.listening_choice = ListeningChoice::Accurate;
+            settings.whisper_cli_path = exe.to_string_lossy().into_owned();
+        }
+
+        let refused = state.engine_factory_with(Some(0))(tmp.path())
+            .err()
+            .unwrap();
+        assert_eq!(
+            refused,
+            "Not enough free memory for More accurate. Model Small did not pass verification."
+        );
+        assert_eq!(
+            state.snapshot().listening_notice.as_deref(),
+            Some("Not enough free memory for More accurate right now.")
+        );
     }
 
     /// Intent: repeated Stop and idle tray Quit return cleanly without deadlocking.

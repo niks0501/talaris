@@ -37,12 +37,14 @@ Designed for local speech recognition.
   open and you are online; Talaris turns off its update, configuration and
   proxy lookups.
 
-The Windows package and the offline installer bring the speech files with them:
-`whisper-cli.exe`, two models, one for Fast and one for More accurate, and the
-program and models that guess who is speaking. A build you make yourself has none
-of them until you run `scripts/prepare-bundled-speech.ps1`, which downloads and
-verifies them. Without it you can add your own engine and models in Settings, and
-speakers are not guessed. An engine you add has to read the sound from its input,
+The Windows package brings `whisper-cli.exe` and the program and models that
+guess who is speaking, but no speech model: after the microphone test, or later
+under **Speech files** in Settings, you download the Fast and More accurate files
+in your browser and add them. The offline installer brings both speech files too.
+A build you make yourself has none of this until you run
+`scripts/prepare-bundled-speech.ps1`, which downloads and verifies it. Without it
+you can add your own engine and models in Settings, and speakers are not
+guessed. An engine you add has to read the sound from its input,
 as `whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
 There is no public download yet.
 

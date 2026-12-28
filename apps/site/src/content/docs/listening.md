@@ -2,7 +2,7 @@
 title: "Fast or More accurate"
 group: Text
 order: 8
-lead: "Both choices are on your PC. One is quicker, and one hears more."
+lead: "Each choice runs on your PC once its speech file is added. One is quicker, and one hears more."
 ---
 
 | Choice | What it does |
@@ -10,9 +10,9 @@ lead: "Both choices are on your PC. One is quicker, and one hears more."
 | Fast | The text comes sooner. Good for a regular laptop and a first read |
 | More accurate | A slower, closer listen to the whole interview. Good for a night when the PC is plugged in |
 
-Talaris tries both on your PC and shows the time for a 1-hour interview beside each one. It marks one **Suggested for this PC**.
+Each choice needs its speech file, added under **Speech files**. Talaris tries each added one on your PC and shows the time for a 1-hour interview beside it. Once it has timed More accurate, it marks one **Suggested for this PC**.
 
-Change it later in **Settings**, under **Listening**. If there is not enough free memory for More accurate, Talaris says so and uses Fast for that interview.
+Change it later in **Settings**, under **Listening**. If there is not enough free memory for More accurate, Talaris says so and uses Fast for that interview. If the Fast speech file is not added or is damaged, the interview waits: close other apps and choose **Go on**, or add Fast under **Speech files**.
 
 ## Languages
 

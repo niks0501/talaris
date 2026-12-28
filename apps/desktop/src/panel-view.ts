@@ -40,7 +40,7 @@ export interface PanelLogos {
 const DEFAULT_LOGOS: PanelLogos = { light: "", dark: "" };
 
 export type PanelTab = "rec" | "list" | "set";
-export type PanelSubpage = "item" | "quotes" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes" | "recovery-key";
+export type PanelSubpage = "item" | "quotes" | "models" | "storage" | "help" | "listening" | "my-words" | "voice-notes" | "recovery-key" | "speech-files";
 export type PanelMenuKind = "fmt" | "job" | "lang" | "mic" | null;
 
 export interface StoppedPartState {
@@ -67,6 +67,8 @@ export interface PanelUiState {
   pendingCopyQuoteIndex: number | null;
   models: ModelInfoDto[];
   modelsLoaded: boolean;
+  speechFileBusy?: boolean;
+  speechFileError?: string | null;
   inputDevices?: InputDeviceInfoDto[];
   firstRunDismissed: boolean;
   micTested: boolean;
@@ -112,6 +114,22 @@ export function nextPartName(base: string): string {
   return trimmed ? `${trimmed}, part 2` : "Interview, part 2";
 }
 
+/** Says which file is wanted and the page that adds it, as the app's own mapper does. */
+function missingModelAdvice(lower: string): string {
+  const [what, page] = lower.includes("model large v3 turbo")
+    ? ["The More accurate speech file", "Speech files"]
+    : lower.includes("model small")
+      ? ["The Fast speech file", "Speech files"]
+      : lower.includes("model tiny")
+        ? ["The Tiny speech model", "Speech model"]
+        : lower.includes("model base")
+          ? ["The Base speech model", "Speech model"]
+          : lower.includes("model medium")
+            ? ["The Medium speech model", "Speech model"]
+            : ["The speech model", "Speech files"];
+  return `${what} is missing or damaged. The recording is safe. Add it under ${page} in Settings, then go on.`;
+}
+
 export function describeTranscriptionError(raw: string | null | undefined): string {
   const lower = (raw ?? "").toLowerCase();
   if (
@@ -140,7 +158,10 @@ export function describeTranscriptionError(raw: string | null | undefined): stri
     lower.includes("ggml") ||
     lower.includes("corrupt")
   ) {
-    return "The speech model is missing or damaged. The recording is safe. Add it in Settings, then go on.";
+    if (lower.includes("free memory for more accurate")) {
+      return "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings.";
+    }
+    return missingModelAdvice(lower);
   }
   if (
     lower.includes("out of memory") ||
@@ -183,6 +204,7 @@ export function problemAdvice(problem: string): string {
 
 export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
+  if (lower.includes("free memory for more accurate")) return "Not enough memory for More accurate";
   const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
   if (stoppedAt) return `The microphone stopped at ${stoppedAt[1]}`;
   const savingStoppedAt = /^saving stopped at ([0-9:]+)/i.exec(problem.trim());
@@ -201,7 +223,7 @@ export function problemHeading(problem: string): string {
   if (lower.includes("speech engine") || lower.includes("whisper-cli")) {
     return "The speech engine is missing";
   }
-  if (lower.includes("speech model") || lower.includes("model is missing") || lower.includes("not installed")) {
+  if (/speech (model|file) is missing|model is missing|not installed/.test(lower)) {
     return "The speech model is missing";
   }
   if (lower.includes("audio file could not be read") || lower.includes("unreadable")) {
@@ -312,9 +334,161 @@ export function listeningSummaryText(settings: SettingsDto): string {
   return measured ? `${label}, ${measured} for 1 hour` : label;
 }
 
+const SPEECH_FILES = [
+  {
+    choice: "fast",
+    name: "Fast",
+    file: "ggml-small.bin",
+    size: "488 MB",
+    use: "Turns sound into text",
+    page: "fast-speech-file",
+  },
+  {
+    choice: "accurate",
+    name: "More accurate",
+    file: "ggml-large-v3-turbo-q5_0.bin",
+    size: "574 MB",
+    use: "Adds More accurate and second listens",
+    page: "accurate-speech-file",
+  },
+] as const;
+
+function speechFileAdded(snapshot: AppSnapshotDto, choice: ListeningChoice): boolean {
+  return Boolean(choice === "fast" ? snapshot.fast_file_added : snapshot.accurate_file_added);
+}
+
+function needsSpeechFile(snapshot: AppSnapshotDto): boolean {
+  return SPEECH_FILES.some((f) => !speechFileAdded(snapshot, f.choice));
+}
+
+/** The way whose file the next interview needs; null when a custom model is picked. */
+function selectedWay(snapshot: AppSnapshotDto) {
+  if (snapshot.selected_model === "Small") return SPEECH_FILES[0];
+  return snapshot.selected_model === "Large v3 Turbo" ? SPEECH_FILES[1] : null;
+}
+
+/** Finds the focused control again after a redraw; an action alone can name several. */
+export function sameControl(data: Record<string, string | undefined>): string {
+  return Object.entries(data)
+    .map(([key, value]) => {
+      const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+      return `[data-${name}="${(value ?? "").replace(/["\\]/g, "\\$&")}"]`;
+    })
+    .join("");
+}
+
+export function needsSpeechFilesStep(snapshot: AppSnapshotDto): boolean {
+  return (
+    !snapshot.speech_files_checking &&
+    needsSpeechFile(snapshot) &&
+    !snapshot.settings.speech_files_setup_done
+  );
+}
+
+function speechFilesSummary(snapshot: AppSnapshotDto): string {
+  if (snapshot.speech_files_checking) return "Checking";
+  const damaged = snapshot.damaged_model_files ?? [];
+  if (SPEECH_FILES.some((f) => damaged.includes(f.file))) return "Check a file";
+  const added = SPEECH_FILES.filter((f) => speechFileAdded(snapshot, f.choice));
+  if (added.length === SPEECH_FILES.length) return "Both added";
+  return added.length === 0 ? "Not added" : `${added[0].name} added`;
+}
+
+/** Plain words for a refused file. The text from Windows holds paths. */
+export function describeSpeechFileError(error: string): string {
+  const lower = error.toLowerCase();
+  if (lower.includes("os error 112") || lower.includes("not enough space") || lower.includes("no space")) {
+    return "There is not enough free space for this file. Nothing changed. Free some space, then add it again.";
+  }
+  if (lower.includes("incomplete")) {
+    return "That is not a speech file Talaris knows, or it did not finish downloading. Nothing changed. Download it again, then add it.";
+  }
+  return "Talaris could not add that file. Nothing changed. Try again.";
+}
+
+function renderSpeechFileError(ui: PanelUiState): string {
+  return ui.speechFileError
+    ? `<div class="plate plate-stack" role="alert"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(ui.speechFileError)}</span></div></div></div>`
+    : "";
+}
+
+// A refusal lands under the rows, which the footer's Add file never scrolls to.
+export function revealSpeechFileError(): void {
+  document.querySelector('.sheet-inner [role="alert"]')?.scrollIntoView({ block: "nearest" });
+}
+
+function renderSpeechFilesPage(
+  snapshot: AppSnapshotDto,
+  ui: PanelUiState,
+  isFirstOpen: boolean,
+): string {
+  const damaged = snapshot.damaged_model_files ?? [];
+  const rows = SPEECH_FILES.map((f) => {
+    const added = speechFileAdded(snapshot, f.choice);
+    const checking = !added && snapshot.speech_files_checking;
+    const state = added
+      ? "Added"
+      : checking
+        ? "Checking"
+        : damaged.includes(f.file)
+          ? "Damaged, add it again"
+          : "Not added";
+    const mark = added ? "circle-check" : damaged.includes(f.file) ? "triangle-alert" : "circle-dashed";
+    return `<div class="row">
+      <span class="${added ? "row-icon-ok" : ""}">${icon(mark)}</span>
+      <div class="grow">
+        <span class="row-title">${f.name}</span>
+        <span class="row-sub">${f.use}</span>
+        <span class="row-sub">${f.size} · ${state}</span>
+        ${added ? "" : `<span class="row-sub mono">${f.file}</span>`}
+      </div>
+      ${added || checking ? "" : `<button class="btn btn-sm" data-action="open-web-page" data-page="${f.page}" aria-label="Download the ${f.name} file in your browser">Download</button>`}
+    </div>`;
+  }).join("");
+
+  const selected = selectedWay(snapshot);
+  const other = SPEECH_FILES.find(
+    (f) => f !== selected && speechFileAdded(snapshot, f.choice),
+  );
+  // The other file is never used in its place without this press.
+  const switchWay =
+    selected && other && !snapshot.selected_speech_ready && !snapshot.speech_files_checking
+      ? `<div class="plate plate-stack"><div class="row">
+      <div class="grow"><span class="row-sub">Talaris is set to ${selected.name}, whose file is not added.</span></div>
+      <button class="btn btn-sm" data-action="use-speech-way" data-choice="${other.choice}">Use ${other.name}</button>
+    </div></div>`
+      : "";
+
+  return `${renderSheetHead("Speech files", isFirstOpen ? undefined : "back")}
+    <p class="listen-sub">Talaris needs a speech file to turn sound into text. Recording works without one.</p>
+    <div class="plate plate-stack">${rows}</div>
+    ${switchWay}
+    ${renderSpeechFileError(ui)}
+    ${needsSpeechFile(snapshot) && !snapshot.speech_files_checking ? `<p class="footnote">Download opens huggingface.co in your browser, 1.06 GB for both. Then choose Add file. Talaris keeps its own checked copy.</p>` : ""}
+    `;
+}
+
+// The page is taller than the panel while a file is missing, so its actions sit
+// in the sheet's footer, where Add file and Later never scroll out of sight.
+function renderSpeechFilesActions(snapshot: AppSnapshotDto, ui: PanelUiState, isFirstOpen: boolean): string {
+  const actions = needsSpeechFile(snapshot)
+    ? `${isFirstOpen ? `<button class="btn" data-action="skip-speech-files">Later</button>` : ""}
+      <button class="btn btn-primary" data-action="import-model"${ui.speechFileBusy ? " disabled" : ""}>${ui.speechFileBusy ? "Checking the file" : "Add file"}</button>`
+    : `<button class="btn btn-primary" data-action="close-speech-files">Done</button>`;
+  return `<div class="sheet-footer sheet-actions">${actions}</div>`;
+}
+
+/** What an import says it did. An unverified file or a stopped queue starts nothing. */
+export function importedMessage(snapshot: AppSnapshotDto, done = "Imported"): string {
+  const { status } = snapshot.queue;
+  const starts = snapshot.selected_speech_ready && status !== "failed" && status !== "paused";
+  return starts ? `${done}. Transcribing now` : done;
+}
+
 export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean {
   if (ui.firstRunDismissed || snapshot.recording.active || snapshot.jobs.length > 0) return false;
   if (!snapshot.settings.mic_setup_done) return true;
+  if (needsSpeechFilesStep(snapshot)) return true;
   if (snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) return true;
   if (!snapshot.settings.my_words_setup_done) return true;
   return false;
@@ -392,6 +566,29 @@ function jobStatusText(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
   return formatClock(job.duration_ms);
 }
 
+/** Why a transcription stopped, and the one step that moves it on. */
+export function failedTranscription(snapshot: AppSnapshotDto) {
+  const q = snapshot.queue;
+  const reason = q.last_error_message ?? describeTranscriptionError(q.last_error);
+  const goOn = { action: "queue-resume", label: "Go on" };
+  // Short of memory, Go on tries again; only adding Fast makes the file the news.
+  const fastAdded = /free memory for more accurate/i.test(reason) && snapshot.fast_file_added;
+  if (!fastAdded && !/speech (model|file) is missing/i.test(reason)) {
+    return { heading: problemHeading(reason), reason, next: goOn };
+  }
+  if (fastAdded || snapshot.selected_speech_ready) {
+    return {
+      heading: "Ready to go on",
+      reason: "The speech file is ready. The recording is safe. Go on to finish turning it into text.",
+      next: goOn,
+    };
+  }
+  const next = reason.includes("under Speech model")
+    ? { action: "go-models", label: "Speech model" }
+    : { action: "go-speech-files", label: "Speech files" };
+  return { heading: problemHeading(reason), reason, next };
+}
+
 function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
   const q = snapshot.queue;
   const active = activeJobSummary(snapshot);
@@ -401,8 +598,9 @@ function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
   const isPaused = q.status === "paused" || (!active?.transcribing && Boolean(active?.paused));
   const isQueued = q.status === "queued";
   const eta = !isPaused && !isQueued && !isFailed && q.done_chunks > 0 ? formatMinutesLeft(q.estimated_minutes_left) : null;
-  const statusLine = isFailed
-    ? q.last_error_message ?? describeTranscriptionError(q.last_error)
+  const failed = isFailed ? failedTranscription(snapshot) : null;
+  const statusLine = failed
+    ? failed.reason
     : isPaused
       ? `Paused · ${pct}%`
       : isQueued
@@ -411,14 +609,14 @@ function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
           ? `Turning into text, ${eta}`
           : `Transcribing · ${pct}%`;
 
-  if (isFailed) {
+  if (failed) {
     return `<div class="row">
       <span class="danger-icon">${icon("triangle-alert")}</span>
       <div class="grow">
         <span class="row-title is-name">${escapeHtml(title)}</span>
         <span class="row-sub">${escapeHtml(statusLine)}</span>
       </div>
-      <button class="btn btn-sm btn-primary" data-action="queue-resume">Go on</button>
+      <button class="btn btn-sm" data-action="${failed.next.action}">${failed.next.label}</button>
     </div>`;
   }
 
@@ -481,7 +679,10 @@ function renderListeningPage(
   const s = snapshot.settings;
   const fastTime = formatMeasuredDuration(s.measured_fast_seconds_per_hour);
   const accTime = formatMeasuredDuration(s.measured_accurate_seconds_per_hour);
-  const suggested = suggestedListeningChoice(s.measured_accurate_seconds_per_hour);
+  const fastAdded = speechFileAdded(snapshot, "fast");
+  const accAdded = speechFileAdded(snapshot, "accurate");
+  const measuredChoice = suggestedListeningChoice(s.measured_accurate_seconds_per_hour);
+  const suggested = measuredChoice === "accurate" && !accAdded ? null : measuredChoice;
   const autoChoice: ListeningChoice = suggested ?? "fast";
 
   if (isFirstOpen && s.first_open_listening === "none") {
@@ -495,8 +696,10 @@ function renderListeningPage(
   }
 
   const notTimed = Boolean(snapshot.timing_failed);
+  const allTimed =
+    (!fastAdded || Boolean(fastTime)) && (!accAdded || Boolean(accTime)) && Boolean(fastTime || accTime);
   const subText =
-    fastTime && accTime
+    allTimed
       ? "Time for a 1-hour interview, tried on this PC just now."
       : notTimed
         ? "Talaris could not time this PC. You can still pick."
@@ -510,6 +713,14 @@ function renderListeningPage(
     const isSuggested = suggested === choice;
     const isCurrent = !isFirstOpen && (s.listening_choice ?? "fast") === choice;
     const cls = isSuggested || isCurrent ? "listen-way is-rec" : "listen-way";
+    if (!speechFileAdded(snapshot, choice)) {
+      const missing = snapshot.speech_files_checking ? "Checking" : "Not added";
+      return `<button class="listen-way" data-action="go-speech-files">
+        <b>${escapeHtml(name)}</b>
+        <span class="listen-way-min">${missing}</span>
+        <span class="listen-way-desc">${escapeHtml(desc)}</span>
+      </button>`;
+    }
     const minText = time ?? (notTimed ? "Not timed" : "Timing this PC");
     const badge = isSuggested
       ? `<span class="listen-way-tag">Suggested for this PC</span>`
@@ -531,7 +742,11 @@ function renderListeningPage(
       "fast",
       "Fast",
       fastTime,
-      "For regular laptops. Text comes soon, then Talaris listens again to the parts you will quote.",
+      accAdded
+        ? "For regular laptops. Text comes soon, then Talaris listens again to the parts you will quote."
+        : snapshot.speech_files_checking
+          ? "For regular laptops. Text comes soon."
+          : "For regular laptops. Text comes soon. Add More accurate for a second listen to your quotes.",
     )}
     ${way(
       "accurate",
@@ -539,7 +754,7 @@ function renderListeningPage(
       accTime,
       "Listens carefully to every minute. Good for a night when the PC is plugged in.",
     )}
-    <p class="listen-foot">Both are already on this PC. Nothing is downloaded.</p>`;
+    <p class="listen-foot">${fastAdded && accAdded ? "Both work offline." : snapshot.speech_files_checking ? "Checking the speech files." : "Add the missing speech file to pick that way."}</p>`;
 }
 
 function renderMyWordsPage(
@@ -586,8 +801,34 @@ function renderMyWordsPage(
     </div>`;
 }
 
+/** Shown when the next interview could not be turned into text. */
+function renderNoSpeechFile(snapshot: AppSnapshotDto): string {
+  if (snapshot.selected_speech_ready || snapshot.speech_files_checking) return "";
+  const way = selectedWay(snapshot);
+  const custom = !way && snapshot.selected_model;
+  const anyAdded = SPEECH_FILES.some((f) => speechFileAdded(snapshot, f.choice));
+  const title = custom
+    ? `The ${custom} speech model is not added`
+    : way && anyAdded
+      ? `The ${way.name} speech file is not added`
+      : "No speech file yet";
+  const [action, label] = custom ? ["go-models", "Speech model"] : ["go-speech-files", "Speech files"];
+  return `<div class="plate plate-stack">
+    <div class="row">
+      <div class="grow">
+        <span class="row-title">${escapeHtml(title)}</span>
+        <span class="row-sub">Recordings are kept. Add one to get text.</span>
+      </div>
+      <button class="btn btn-sm" data-action="${action}">${label}</button>
+    </div>
+  </div>`;
+}
+
 function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: PanelLogos): string {
   if (isFirstRun(snapshot, ui)) {
+    if (snapshot.settings.mic_setup_done && needsSpeechFilesStep(snapshot)) {
+      return renderSpeechFilesPage(snapshot, ui, true);
+    }
     if (snapshot.settings.mic_setup_done && snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) {
       return renderListeningPage(snapshot, true);
     }
@@ -598,9 +839,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
     ) {
       return renderMyWordsPage(snapshot, ui, true);
     }
-    const hasModel = Boolean(
-      snapshot.bundled_speech_ready || ui.models.some((m) => m.installed),
-    );
+    const hasModel = Boolean(snapshot.selected_speech_ready);
     const micState = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
 
     if (micState === "heard") {
@@ -610,7 +849,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         <p aria-live="polite">This microphone is ready for the interview.</p>
       </div>
       <div class="welcome-actions">
-        <button class="btn btn-primary" data-action="finish-first-run">${snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done ? "Go on" : "Done"}</button>
+        <button class="btn btn-primary" data-action="finish-first-run">${needsSpeechFilesStep(snapshot) || (snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) ? "Go on" : "Done"}</button>
         <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Try a practice interview</span></button>
       </div>`;
     }
@@ -635,19 +874,19 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         ? "Listening for four seconds. Say a few words"
         : ui.micTestMessage
           ? ui.micTestMessage
-          : hasModel
-            ? "4-second test, not kept"
-            : "After speech to text is ready";
+          : "4-second test, not kept";
     const speechSub = hasModel
-      ? "Came with Talaris, ready to use"
-      : "Turns speech into text here";
-    const showMicTip = hasModel && micState === "idle" && isTipVisible(snapshot.settings, TIP_IDS.setupMic);
+      ? "Ready to use"
+      : snapshot.speech_files_checking
+        ? "Checking the speech files"
+        : "Add it after the microphone check";
+    const showMicTip = micState === "idle" && isTipVisible(snapshot.settings, TIP_IDS.setupMic);
 
     return `<div class="welcome-hero">
       <img class="welcome-logo welcome-logo-light" src="${escapeHtml(logos.light)}" alt="Talaris" />
       <img class="welcome-logo welcome-logo-dark" src="${escapeHtml(logos.dark)}" alt="Talaris" />
       <h1>Welcome to Talaris</h1>
-      <p>${hasModel ? "One check, then you can record." : "Two steps, then you can record."} Ask people before you record them.</p>
+      <p>One check, then you can record. Ask people before you record them.</p>
     </div>
     <div class="plate plate-stack">
       <div class="row">
@@ -656,7 +895,6 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
           <span class="row-title">Speech to text</span>
           <span class="row-sub">${escapeHtml(speechSub)}</span>
         </div>
-        ${hasModel ? "" : `<button class="btn btn-sm btn-primary" data-action="first-run-model">Choose file</button>`}
       </div>
       <div class="row">
         <span class="${micState === "listening" ? "row-icon-warn" : ""}">${icon("mic")}</span>
@@ -665,7 +903,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
           <span class="row-sub">${escapeHtml(micSub)}</span>
           ${renderMicTestMeter(ui)}
         </div>
-        <button class="btn btn-sm${hasModel ? " btn-primary" : ""}" data-action="first-run-mic"${hasModel && micState !== "listening" ? "" : " disabled"}>${micState === "listening" ? "Listening" : "Test"}</button>
+        <button class="btn btn-sm btn-primary" data-action="first-run-mic"${micState !== "listening" ? "" : " disabled"}>${micState === "listening" ? "Listening" : "Test"}</button>
       </div>
     </div>
     ${showMicTip ? `<div class="welcome-center"><p class="tip-pill">${icon("mic")}<span>Press Test and say a few words.</span></p></div>` : ""}
@@ -680,7 +918,8 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
     <h1>${ui.recordTransitionInFlight ? "Starting" : "Start recording"}</h1>
     <p>${ui.recordTransitionInFlight ? "Opening the microphone" : "The microphone is off. Ask before you record."}</p>
     <button class="btn" data-action="import-audio">${icon("import")}Import audio</button>
-  </div>`;
+  </div>
+  ${renderNoSpeechFile(snapshot)}`;
 }
 
 function renderListPage(snapshot: AppSnapshotDto): string {
@@ -889,6 +1128,11 @@ function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string 
         </div>
         <span class="row-chevron">${icon("chevron-right")}</span>
       </button>
+      <button class="row" data-action="go-speech-files">
+        <div class="grow">Speech files</div>
+        <span class="row-value">${escapeHtml(speechFilesSummary(snapshot))}</span>
+        <span class="row-chevron">${icon("chevron-right")}</span>
+      </button>
       <button class="row" data-action="go-models">
         <div class="grow">Speech model</div>
         <span class="row-value">${escapeHtml(s.model_name)}</span>
@@ -959,12 +1203,15 @@ function renderModelsPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       if (m.installed) {
         return `<button class="row" role="radio" aria-checked="${selected}" data-action="select-model" data-model="${escapeHtml(m.name)}">${body}<span class="row-value">${escapeHtml(sizeText)}</span>${selected ? `<span class="row-icon-ok">${icon("check")}</span>` : `<span class="panel-menu-icon-spacer"></span>`}</button>`;
       }
-      return `<div class="panel-model-row">${body}<button class="btn btn-sm" data-action="import-model">Add file</button></div>`;
+      const reading =
+        snapshot.speech_files_checking && (m.name === "Small" || m.name === "Large v3 Turbo");
+      return `<div class="panel-model-row">${body}${reading ? `<span class="row-value">Checking</span>` : `<button class="btn btn-sm" data-action="import-model">Add file</button>`}</div>`;
     })
     .join("");
 
   return `${renderSheetHead("Speech model", "back")}
     <div class="plate plate-stack" role="radiogroup" aria-label="Speech model">${rows}</div>
+    ${renderSpeechFileError(ui)}
     <p class="footnote">Larger models hear more and use more memory.</p>`;
 }
 
@@ -1200,14 +1447,20 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       </div>
     </div>`;
   } else if (snapshot.queue.status === "failed") {
-    const reason =
-      snapshot.queue.last_error_message ?? describeTranscriptionError(snapshot.queue.last_error);
+    const { heading, reason, next } = failedTranscription(snapshot);
+    const view: string = ui.sub[ui.sub.length - 1] ?? ui.tab;
+    const firstRun = view === "rec" && isFirstRun(snapshot, ui);
+    // Setup pages bring their own filled button, and only one is filled.
+    const setup = view === "speech-files" || firstRun;
+    const onDestination =
+      (next.action === "go-models" && view === "models") ||
+      (next.action === "go-speech-files" && (view === "speech-files" || (firstRun && needsSpeechFilesStep(snapshot))));
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-failed" data-glass-kind="notice">
-      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(problemHeading(reason))}</div>
+      <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
       <p class="notice-copy">${escapeHtml(reason)}</p>
-      <div class="actions notice-actions">
-        <button class="btn btn-sm btn-primary" data-action="queue-resume">Go on</button>
-      </div>
+      ${onDestination ? "" : `<div class="actions notice-actions">
+        <button class="btn btn-sm${setup ? "" : " btn-primary"}" data-action="${next.action}">${next.label}</button>
+      </div>`}
     </div>`;
   } else if (rec.saved_banner && !ui.savedDismissed) {
     html += `<div class="glass notice" role="status" data-glass-piece="notice-saved" data-glass-kind="notice">
@@ -1365,12 +1618,17 @@ export function renderPanelHtml(
     else if (view === "quotes") inner = renderQuotesPage(ui);
     else if (view === "set") inner = renderSettingsPage(snapshot, ui);
     else if (view === "models") inner = renderModelsPage(snapshot, ui);
+    else if (view === "speech-files") inner = renderSpeechFilesPage(snapshot, ui, false);
     else if (view === "listening") inner = renderListeningPage(snapshot, false);
     else if (view === "my-words") inner = renderMyWordsPage(snapshot, ui, false);
     else if (view === "storage") inner = renderStoragePage(snapshot, ui);
     else if (view === "help") inner = renderHelpPage(snapshot);
     else if (view === "voice-notes") inner = renderVoiceNotesPage(ui);
     else if (view === "recovery-key") inner = renderRecoveryKeyPage(snapshot, ui);
+
+    const firstOpenFiles = !!(
+      view === "rec" && isFirstRun(snapshot, ui) && snapshot.settings.mic_setup_done && needsSpeechFilesStep(snapshot));
+    if (view === "speech-files" || firstOpenFiles) footer = renderSpeechFilesActions(snapshot, ui, firstOpenFiles);
 
     mainPiece = `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
       <div class="sheet-inner${footer ? " has-footer" : ""}">${inner}</div>

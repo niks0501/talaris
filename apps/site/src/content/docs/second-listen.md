@@ -5,6 +5,8 @@ order: 10
 lead: "After a Fast listen, Talaris hears your key moments and every quote again with the better speech file."
 ---
 
+It needs both speech files. Without the More accurate one there is no second listen until you add it.
+
 It runs by itself, and you can go on checking while it does. It waits while you record and while the battery is low.
 
 Where the two listens agree, you will see that they do. Where they differ, both versions wait side by side once you have heard the passage to the end.

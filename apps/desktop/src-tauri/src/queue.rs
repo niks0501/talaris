@@ -40,6 +40,26 @@ pub struct QueueSnapshotDto {
 
 /// Maps raw transcription failures to plain-word messages that reassure the
 /// student their recording is safe and tell them what to do next.
+/// Says which file is wanted and the page that adds it.
+fn missing_model_advice(lower: &str) -> String {
+    let (what, page) = if lower.contains("model large v3 turbo") {
+        ("The More accurate speech file", "Speech files")
+    } else if lower.contains("model small") {
+        ("The Fast speech file", "Speech files")
+    } else if lower.contains("model tiny") {
+        ("The Tiny speech model", "Speech model")
+    } else if lower.contains("model base") {
+        ("The Base speech model", "Speech model")
+    } else if lower.contains("model medium") {
+        ("The Medium speech model", "Speech model")
+    } else {
+        ("The speech model", "Speech files")
+    };
+    format!(
+        "{what} is missing or damaged. The recording is safe. Add it under {page} in Settings, then go on."
+    )
+}
+
 pub fn describe_transcription_error(raw: &str) -> String {
     let lower = raw.to_lowercase();
     if lower.contains("whisper-cli")
@@ -65,8 +85,11 @@ pub fn describe_transcription_error(raw: &str) -> String {
         || lower.contains("ggml")
         || lower.contains("corrupt")
     {
-        "The speech model is missing or damaged. The recording is safe. Add it in Settings, then go on."
-            .into()
+        if lower.contains("free memory for more accurate") {
+            return "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings."
+                .into();
+        }
+        missing_model_advice(&lower)
     } else if lower.contains("out of memory")
         || lower.contains("cannot allocate")
         || lower.contains("not enough memory")
@@ -677,7 +700,22 @@ mod tests {
                 "Set the path to local whisper-cli.exe in Settings",
                 "speech engine is missing",
             ),
-            ("Model Small is not installed", "speech model is missing"),
+            (
+                "Model Small is not installed.",
+                "The Fast speech file is missing",
+            ),
+            (
+                "Model Large v3 Turbo is not installed.",
+                "The More accurate speech file is missing",
+            ),
+            (
+                "Model Base is not installed.",
+                "Add it under Speech model in Settings",
+            ),
+            (
+                "Not enough free memory for More accurate. Model Small is not installed.",
+                "Close other apps and go on, or add Fast",
+            ),
             ("failed: out of memory allocating buffer", "out of memory"),
             ("write error: no space left on device", "disk space"),
             ("corrupt audio.wav header", "audio file could not be read"),

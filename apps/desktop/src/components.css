@@ -1546,6 +1546,10 @@ mark {
   color: var(--text-secondary);
 }
 
+.sheet-actions .btn {
+  flex: 1;
+}
+
 .chip .row-sub,
 .empty-state .btn {
   color: var(--text);

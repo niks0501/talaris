@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
-import { fillManifest, inventoryProblems, missingDlls, packageVersion, pinProblems, releaseNotes, upgradeVersion } from "../../../scripts/msix/checks.mjs";
+import { fillManifest, inventoryProblems, missingDlls, packageVersion, pinProblems, previewVersion, releaseNotes, upgradeVersion } from "../../../scripts/msix/checks.mjs";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { allowed } from "../../../scripts/msix/licences.mjs";
 
@@ -137,6 +137,19 @@ test("an asset, a notice or a backend that is not named stops the package or is 
   assert.deepEqual(inventoryProblems(withoutBaseline, inputs.components), ["speech/ggml-cpu-x64.dll is missing"]);
 });
 
+// Intent: neither speech model ships in the package, so one that slips into the
+// staged files stops it, and its licence still travels with the engine.
+test("a speech model in the package stops it", () => {
+  const shipped: string[] = [...new Set<string>(inputs.components.flatMap((c: { files: string[]; notices: string[] }) => [
+    ...c.files,
+    ...c.notices.map((n) => `licenses/${n}`),
+  ]))];
+  assert.ok(shipped.includes("licenses/WHISPER-MODEL-LICENSE.txt"));
+  for (const model of ["speech/ggml-small.bin", "speech/ggml-large-v3-turbo-q5_0.bin"]) {
+    assert.deepEqual(inventoryProblems([...shipped, model], inputs.components), [`${model} has no listed licence`]);
+  }
+});
+
 /** A copy of the three files that carry the release version. */
 function versioned(t: TestContext, change: (file: string, text: string) => string): string {
   const root = scratch(t);
@@ -176,6 +189,31 @@ test("the unsigned test publisher goes only with the test identity name", () => 
   assert.throws(() => fillManifest(template, { ...values, identityName: "Talaris.Other" }), /only with the identity name/);
 });
 
+// Intent: a hand-numbered preview is X.Y.Z.N of the version in the source, reads
+// Talaris Preview in Windows, and exists only for the unsigned test identity.
+test("a preview version goes only with the unsigned test identity and publisher", () => {
+  assert.equal(previewVersion("2.3.4.0", "2.3.4.7"), "2.3.4.7");
+  for (const wrong of ["2.3.4.0", "2.3.5.1", "2.3.4", "2.3.4.01", "2.3.4.65536", "2.3.4.1.2", "2.3.4.x"]) {
+    assert.throws(() => previewVersion("2.3.4.0", wrong), /must be 2\.3\.4\.N/, wrong);
+  }
+  const template = readFileSync(join(repo, "scripts", "msix", "AppxManifest.xml"), "utf8");
+  const test = {
+    identityName: "Talaris.LocalTest",
+    publisher: "CN=Talaris Local Test, OID.2.25.311729368913984317654407730594956997722=1",
+    publisherDisplayName: "Talaris Local Test",
+  };
+  const preview = fillManifest(template, { ...test, version: "2.3.4.7" });
+  assert.match(preview, /Version="2\.3\.4\.7"/);
+  assert.equal(preview.match(/DisplayName>Talaris Preview<|DisplayName="Talaris Preview"/g)?.length, 2);
+  assert.doesNotMatch(fillManifest(template, { ...test, version: "2.3.4.0" }), /Talaris Preview/);
+  for (const other of [
+    { identityName: "Talaris.Store", publisher: "CN=Someone" },
+    { identityName: "Talaris.LocalTest", publisher: "CN=Someone" },
+  ]) {
+    assert.throws(() => fillManifest(template, { ...test, ...other, version: "2.3.4.7" }), /preview version goes only with/);
+  }
+});
+
 test("only licences Talaris can ship under are accepted", () => {
   assert.equal(allowed("MIT OR Apache-2.0"), true);
   assert.equal(allowed("(MIT OR GPL-3.0-only) AND Unicode-3.0"), true);
@@ -192,6 +230,9 @@ test("a release the notes pass over is not made", () => {
   }
 });
 
-test("the upgrade to try is one build later and keeps the fourth part zero", () => {
+test("the upgrade to try is one build later, in the fourth part only for a preview", () => {
   assert.equal(upgradeVersion("2.3.9.0"), "2.3.10.0");
+  assert.equal(upgradeVersion("2.3.9.4"), "2.3.9.5");
+  // A part stops at 65535, so the highest preview's upgrade is the next build.
+  assert.equal(upgradeVersion("1.0.0.65535"), "1.0.1.65535");
 });

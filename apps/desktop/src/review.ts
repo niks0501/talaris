@@ -8,7 +8,7 @@ import { handleProtectionAction } from "./protection-actions";
 import { createProtectionUi } from "./protection-view";
 import { chapterNoteText } from "./chapter-note";
 import { applyAppearance } from "./appearance";
-import { jobDisplayName } from "./panel-view";
+import { importedMessage, jobDisplayName } from "./panel-view";
 import { bendGlass } from "./glass";
 import {
   activeQueue,
@@ -2361,7 +2361,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     for (const p of paths) {
       try {
         snapshot = await api.importAudio(p, true);
-        showToast({ message: "Imported. Transcribing now", iconName: "circle-check" });
+        showToast({ message: importedMessage(snapshot!), iconName: "circle-check" });
       } catch (e) {
         showError(String(e));
       }
@@ -2792,6 +2792,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       ui.selectedWordRange = null;
       render();
     }
+    return;
+  }
+
+  if (action === "open-speech-page") {
+    ui.menu = null;
+    render();
+    await api.openSpeechPage(el.dataset.page as "speech-files" | "models").catch((e) => showError(String(e)));
     return;
   }
 

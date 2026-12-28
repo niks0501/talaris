@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  WebPage,
   AskAppKind,
   AskPressedQuote,
   AskShareDto,
@@ -36,7 +37,7 @@ export const api = {
   openJobFolder: () => invoke<void>("open_job_folder"),
   openNotesFolder: () => invoke<void>("open_notes_folder"),
   openWindowsSoundSettings: () => invoke<void>("open_windows_sound_settings"),
-  openWebPage: (page: "privacy" | "support") => invoke<void>("open_web_page", { page }),
+  openWebPage: (page: WebPage) => invoke<void>("open_web_page", { page }),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
   setGlassPieces: (pieces: unknown[]) => invoke<void>("set_glass_pieces", { pieces }),
@@ -49,6 +50,8 @@ export const api = {
       skipped_frames: number;
       dpi_scale: number;
     }>("get_glass_status"),
+  openSpeechPage: (page: "speech-files" | "models") => invoke<void>("open_speech_page", { page }),
+  takeAskedPage: () => invoke<"speech-files" | "models" | null>("take_asked_page"),
   openReviewWindow: (jobId?: string, ask = false) =>
     invoke<void>("open_review_window", { jobId: jobId ?? null, ask }),
   closeReviewWindow: () => invoke<void>("close_review_window"),
@@ -299,6 +302,7 @@ export const api = {
     invoke<string>("export_portable_job", { jobId, destDir }),
   deleteJob: (jobId: string) => invoke<AppSnapshotDto>("delete_job", { jobId }),
 
+  onPageAsked: (handler: () => void): Promise<UnlistenFn> => listen("talaris://open-page", () => handler()),
   onStateChanged: (handler: (snapshot: AppSnapshotDto) => void): Promise<UnlistenFn> =>
     listen<AppSnapshotDto>("talaris://state", (event) => handler(event.payload)),
   onJobChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>

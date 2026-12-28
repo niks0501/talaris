@@ -214,15 +214,7 @@
         "speech/ggml-cpu-x64.dll"
       ],
       "notices": [
-        "WHISPER-CPP-LICENSE.txt"
-      ]
-    },
-    {
-      "files": [
-        "speech/ggml-small.bin",
-        "speech/ggml-large-v3-turbo-q5_0.bin"
-      ],
-      "notices": [
+        "WHISPER-CPP-LICENSE.txt",
         "WHISPER-MODEL-LICENSE.txt"
       ]
     },

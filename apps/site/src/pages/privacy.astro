@@ -4,7 +4,7 @@ import Page from "../layouts/Page.astro";
 import { href, repository } from "../settings";
 
 // The Microsoft Store is given this page's address, so it stays at /privacy/.
-const changed = "27 December 2026";
+const changed = "28 December 2026";
 ---
 
 <Page title="Privacy · Talaris" description="What Talaris uses, where it keeps it, when anything leaves your PC, and how to delete it." here="privacy">
@@ -51,7 +51,7 @@ const changed = "27 December 2026";
     <p>Talaris never deletes a locked folder. <a class="link" href={href("docs/files/#if-windows-is-reset")}>See how to get interviews back</a>.</p>
 
     <h2>When something leaves your PC</h2>
-    <p>Talaris sends nothing itself. Text or sound goes somewhere else when you do one of these:</p>
+    <p>Talaris sends nothing itself. It does not download the speech files either: when you press <b class="app">Download</b>, your browser fetches the file from huggingface.co, and that site’s rules apply. Text or sound goes somewhere else when you do one of these:</p>
     <ul class="bullets">
       <li><b>You save or copy files.</b> A Word document, a theme table, a copy of an interview or a proof pack goes where you choose. If OneDrive or another service syncs that folder, the service uploads it. Clips in a proof pack are your participants’ real voices.</li>
       <li><b>You copy a quote.</b> What Talaris’s copy buttons put on the clipboard is kept out of Windows clipboard history and cloud sync. Other programs on your PC can still read the clipboard, and text you select and copy yourself is not protected this way.</li>

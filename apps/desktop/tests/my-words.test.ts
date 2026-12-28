@@ -64,6 +64,8 @@ function baseSnapshot(settings: SettingsDto, bundledBothReady = true): AppSnapsh
     last_error: null,
     bundled_speech_ready: true,
     bundled_both_ready: bundledBothReady,
+    fast_file_added: true,
+    accurate_file_added: bundledBothReady,
   };
 }
 
@@ -115,8 +117,8 @@ test("parseMyWordsText handles limits, deduplication, and title hiding", () => {
   assert.ok(estimatePromptTokens("GCash, Brgy. San Roque") <= MAX_PROMPT_TOKENS);
 });
 
-// Intent: First open shows My words after listening choice (when both models exist),
-// and directly after microphone test when only one model is bundled.
+// Intent: First open shows My words after the listening choice (when both speech
+// files are here), and after Later on Speech files when one is missing.
 test("first open orders My words after listening picker or mic test", () => {
   const afterMicBoth = baseSnapshot(
     baseSettings({ mic_setup_done: true, listening_setup_done: false, my_words_setup_done: false }),
@@ -135,7 +137,12 @@ test("first open orders My words after listening picker or mic test", () => {
   assert.match(htmlMyWords, /data-action="skip-my-words"/);
 
   const afterMicSingle = baseSnapshot(
-    baseSettings({ mic_setup_done: true, listening_setup_done: false, my_words_setup_done: false }),
+    baseSettings({
+      mic_setup_done: true,
+      listening_setup_done: false,
+      my_words_setup_done: false,
+      speech_files_setup_done: true,
+    }),
     false,
   );
   const htmlSingleMyWords = renderPanelHtml(afterMicSingle, basePanelUi());

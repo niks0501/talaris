@@ -11,6 +11,8 @@ hosted runner.
 param(
   [Parameter(Mandatory)][string]$Package,
   [Parameter(Mandatory)][string]$Upgrade,
+  # The pinned speech files, from fetch-models.mjs. The package carries neither.
+  [Parameter(Mandatory)][string]$Models,
   [string]$Evidence = "target\msix\verify"
 )
 
@@ -62,6 +64,8 @@ function Start-App {
     Write-Host "Talaris running: $running; debugging port open: $listening"
     throw
   }
+  # A speech file counts only once its bytes have been read.
+  Wait-For "the speech files to be read" 600 { -not (Invoke-App "get_snapshot").speech_files_checking } | Out-Null
 }
 
 function Stop-App {
@@ -105,7 +109,38 @@ function Install-Measured([string]$Path) {
   }
 }
 
+function Add-SpeechFile([string]$File) {
+  return Invoke-App "import_local_model" @{ srcPath = $File }
+}
+
+function Assert-Refused([string]$File, [string]$What) {
+  $refused = $false
+  try { Add-SpeechFile $File | Out-Null } catch { $refused = $true }
+  if (-not $refused) { throw "$What was accepted as a speech file." }
+  $now = Invoke-App "get_snapshot"
+  if ($now.fast_file_added -or $now.accurate_file_added) { throw "$What left a speech file behind." }
+}
+
+# The settings the app holds, with one value changed, as the panel saves them.
+function Set-Listening([string]$Choice) {
+  $settings = (Invoke-App "get_snapshot").settings
+  $settings.listening_choice = $Choice
+  Invoke-App "save_settings" @{ settings = $settings } | Out-Null
+}
+
 function Get-Words($Detail) { ($Detail.words | ForEach-Object { $_.text }) -join " " }
+
+function Get-CommandLines([datetime]$Since) {
+  Get-WinEvent -FilterHashtable @{ LogName = "Security"; Id = 4688; StartTime = $Since } -ErrorAction SilentlyContinue |
+    ForEach-Object { ([xml]$_.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq "CommandLine" } | ForEach-Object { $_."#text" } }
+}
+
+# The speech files the recognizer was started with. Both ways hear the same
+# words in a clean clip, so only this tells which one ran.
+function Get-Models([datetime]$Since) {
+  @(Get-CommandLines $Since | Where-Object { $_ -match "whisper-cli" } |
+    ForEach-Object { if ($_ -match "ggml-[a-z0-9_.-]+[.]bin") { $Matches[0] } } | Sort-Object -Unique)
+}
 
 # The port lets drive.mjs call the app's commands, as the window itself does.
 # The policy is machine-wide because WebView2 drops the current user's policy for
@@ -155,7 +190,14 @@ function Assert-OutsideUntouched([string]$When) {
   if (Test-Path -LiteralPath $unpackaged) { throw "$When wrote to $unpackaged, outside the package." }
 }
 
+# Every process started from here on is recorded with its command line.
+auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null
+$audit = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit"
+New-Item -Path $audit -Force | Out-Null
+Set-ItemProperty -Path $audit -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -Type DWord
+
 Note "Install"
+$started = Get-Date
 $install = Install-Measured $Package
 $script:app = $install.package
 $inside = Join-Path $env:LOCALAPPDATA "Packages\$($app.PackageFamilyName)\LocalCache\Local\Talaris.LocalTest"
@@ -166,18 +208,79 @@ $results.installed = @{
 Save-Results
 Start-App
 $snapshot = Invoke-App "get_snapshot"
-$results.bundledSpeechReady = $snapshot.bundled_speech_ready
-$results.bundledBothReady = $snapshot.bundled_both_ready
-if (-not ($snapshot.bundled_speech_ready -and $snapshot.bundled_both_ready)) { throw "The installed app does not find both models." }
+$carried = @(Get-ChildItem -LiteralPath $app.InstallLocation -Recurse -File -Filter "*.bin" | ForEach-Object { $_.Name })
+if ($carried.Count -or $snapshot.fast_file_added -or $snapshot.accurate_file_added) {
+  throw "The package came with a speech file: $($carried -join ', ')."
+}
+
+# Only loopback, which drive.mjs uses, gets past these: what works from here on
+# works without the internet.
+Set-NetFirewallProfile -All -Enabled True
+foreach ($program in "talaris-desktop.exe", "speech\whisper-cli.exe", "speaker\talaris-speaker.exe") {
+  New-NetFirewallRule -DisplayName "Talaris check $program" -Direction Outbound -Action Block -Program (Join-Path $app.InstallLocation $program) | Out-Null
+}
+
+Note "Before any speech file"
+$singleJob = Import-Recording $single
+$results.errorWithoutSpeechFile = Wait-For "the missing speech file to be said" 120 {
+  $queue = (Invoke-App "get_snapshot").queue
+  if ($queue.status -eq "failed") { $queue.last_error_message }
+}
+if ($results.errorWithoutSpeechFile -notmatch "Fast speech file") { throw "Unexpected reason: $($results.errorWithoutSpeechFile)" }
+
+Note "Refused files"
+$fastFile = (Resolve-Path -LiteralPath (Join-Path $Models "ggml-small.bin")).Path
+$accurateFile = (Resolve-Path -LiteralPath (Join-Path $Models "ggml-large-v3-turbo-q5_0.bin")).Path
+$partial = Join-Path $work "partial.bin"
+$source = [IO.File]::OpenRead($fastFile)
+$head = New-Object byte[] (1MB)
+$source.Read($head, 0, $head.Length) | Out-Null
+$source.Dispose()
+[IO.File]::WriteAllBytes($partial, $head)
+$corrupt = Join-Path $work "corrupt.bin"
+Copy-Item -LiteralPath $fastFile -Destination $corrupt
+$damage = [IO.File]::Open($corrupt, "Open", "ReadWrite")
+$damage.Position = 1000
+$byte = $damage.ReadByte()
+$damage.Position = 1000
+$damage.WriteByte($byte -bxor 0xFF)
+$damage.Dispose()
+Assert-Refused (Join-Path $work "absent.bin") "A missing file"
+Assert-Refused $partial "A cut-off download"
+Assert-Refused $corrupt "A file of the right size with a changed byte"
+Assert-Refused $single "A sound file"
+Remove-Item -Force -LiteralPath $corrupt
+$results.refusedFiles = "missing, cut off, changed and unrelated"
+
+Note "Add Fast"
+Add-SpeechFile $fastFile | Out-Null
+$snapshot = Invoke-App "get_snapshot"
+if (-not $snapshot.fast_file_added -or $snapshot.accurate_file_added) { throw "Adding Fast did not take effect at once." }
+$results.fastSecondsPerHour = Wait-For "Fast to be timed" 900 { (Invoke-App "get_snapshot").settings.measured_fast_seconds_per_hour }
+$heardSince = Get-Date
+Invoke-App "resume_queue" | Out-Null
 
 Note "Transcribe"
-$singleJob = Import-Recording $single
 $first = Wait-Transcript $singleJob
 $results.singleVoice = Get-Words $first
 if ($results.singleVoice -notmatch "country") { throw "The transcript is not the recording's words: $($results.singleVoice)" }
+$results.fastRan = Get-Models $heardSince
+if ($results.fastRan -notcontains "ggml-small.bin") { throw "Fast did not transcribe with its own file: $($results.fastRan -join ', ')." }
 
 $pairJob = Import-Recording $pair
 Wait-Transcript $pairJob | Out-Null
+# A quote gives the second listen something definite to do later.
+Invoke-App "add_highlight" @{ jobId = $pairJob; first = 0; last = 5; checked = $false } | Out-Null
+$results.secondListenBefore = Wait-For "the second listen to say what it lacks" 120 {
+  (Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.skipped_reason
+}
+if ($results.secondListenBefore -ne "missing_accurate_model") {
+  throw "The second listen gave another reason: $($results.secondListenBefore)"
+}
+$quoted = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.quote_windows)
+if (-not $quoted.Count) { throw "The quote was not set aside for a second listen." }
+$listenState = Join-Path $inside "jobs\$pairJob\second_listen.json"
+$otherState = Join-Path $inside "jobs\$singleJob\second_listen.json"
 $named = Wait-For "speaker names" 600 {
   $detail = Invoke-App "get_job_detail" @{ jobId = $pairJob }
   if (@($detail.speakers).Count -ge 2) { $detail }
@@ -185,16 +288,69 @@ $named = Wait-For "speaker names" 600 {
 $results.speakers = @($named.speakers)
 $results.turns = @($named.turns | ForEach-Object { "$($_.speaker): $($_.text)" })
 $words = Get-Words $named
+
+Note "Add More accurate"
+$addedAt = (Get-Date).ToUniversalTime()
+Add-SpeechFile $accurateFile | Out-Null
+$snapshot = Invoke-App "get_snapshot"
+if (-not ($snapshot.bundled_speech_ready -and $snapshot.bundled_both_ready)) { throw "Both ways are not ready after adding both files." }
+$results.accurateSecondsPerHour = Wait-For "More accurate to be timed" 1800 { (Invoke-App "get_snapshot").settings.measured_accurate_seconds_per_hour }
+# Reading the interview would itself wake the second listen, so its file is
+# watched until the app has written it unasked.
+Wait-For "the second listen to start by itself" 900 {
+  (Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt
+} | Out-Null
+# A read would also finish a listen left waiting, so nothing is asked until the
+# recognizer has been idle and both files unwritten for a minute.
+Wait-For "the second listens to go quiet" 3600 {
+  $since = (Get-Date).ToUniversalTime().AddSeconds(-60)
+  -not (Get-Process whisper-cli -ErrorAction SilentlyContinue) -and
+    -not (Get-Item -LiteralPath $listenState, $otherState | Where-Object { $_.LastWriteTimeUtc -gt $since })
+} | Out-Null
+$windows = @((Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.windows)
+$unheard = @($quoted | Where-Object { $id = $_; -not ($windows | Where-Object { $_.id -eq $id -and $_.status -eq "done" }) })
+$others = @((Invoke-App "get_job_detail" @{ jobId = $singleJob }).second_listen.windows)
+$waiting = @(($windows + $others) | Where-Object { $_.status -in "pending", "running" })
+if ($unheard.Count -or $waiting.Count) {
+  throw "The second listen did not finish by itself: $($unheard.Count) quoted and $($waiting.Count) other windows left."
+}
+$results.secondListenWindows = $windows.Count
+Set-Listening "accurate"
+$heardSince = Get-Date
+$accurateJob = Import-Recording $single
+$results.accurateWords = Get-Words (Wait-Transcript $accurateJob)
+if ($results.accurateWords -notmatch "country") { throw "More accurate did not hear the words: $($results.accurateWords)" }
+$results.accurateRan = Get-Models $heardSince
+if (($results.accurateRan -join ",") -ne "ggml-large-v3-turbo-q5_0.bin") {
+  throw "More accurate did not transcribe with its own file alone: $($results.accurateRan -join ', ')."
+}
+Set-Listening "fast"
+
+# The request only; the window it opens is the person's browser. Its download
+# is stopped, since this machine already has the file.
+Note "Download link"
+function Get-Asked([datetime]$Since, [string]$Pattern) {
+  Get-WinEvent -FilterHashtable @{ LogName = "Security"; Id = 4688; StartTime = $Since } -ErrorAction SilentlyContinue |
+    ForEach-Object { ([xml]$_.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq "CommandLine" } | ForEach-Object { $_."#text" } } |
+    Where-Object { $_ -match "explorer" -and $_ -match $Pattern } | Select-Object -First 1
+}
+if (Get-Asked $started "huggingface") { throw "A browser address was opened before anyone asked." }
+$asked = Get-Date
+Invoke-App "open_web_page" @{ page = "fast-speech-file" } | Out-Null
+$results.browserAskedFor = Wait-For "the browser to be asked" 30 { Get-Asked $asked "huggingface" }
+$pinned = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "..\release-inputs.json") | ConvertFrom-Json).models |
+  Where-Object { $_.file -eq "ggml-small.bin" }
+if (-not ($results.browserAskedFor -replace '"', '').TrimEnd().EndsWith(" $($pinned.url)")) {
+  throw "The browser was not asked for the pinned file: $($results.browserAskedFor)"
+}
+Start-Sleep -Seconds 5
+Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 $results.dataInPackageFolder = Test-Path -LiteralPath $inside
 if (-not $results.dataInPackageFolder) { throw "No interview files under $inside." }
 Assert-OutsideUntouched "Using the installed app"
 Save-Results
 
 Note "Open interviews folder"
-auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null
-$audit = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit"
-New-Item -Path $audit -Force | Out-Null
-Set-ItemProperty -Path $audit -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -Type DWord
 $asked = Get-Date
 Invoke-App "open_job_folder" | Out-Null
 $results.explorerAskedFor = Wait-For "Explorer to be started" 30 {
@@ -260,6 +416,12 @@ $again = Invoke-App "get_job_detail" @{ jobId = $pairJob }
 $results.sameTranscriptAfterUpgrade = (Get-Words $again) -ceq $words
 if ($results.upgraded -eq $results.installed.version) { throw "The upgrade did not change the version." }
 if (-not $results.sameTranscriptAfterUpgrade) { throw "The interview reads differently after the upgrade." }
+$snapshot = Invoke-App "get_snapshot"
+$results.speechFilesKeptByUpgrade = [bool]($snapshot.fast_file_added -and $snapshot.accurate_file_added)
+if (-not $results.speechFilesKeptByUpgrade) { throw "The upgrade lost an added speech file." }
+if ($snapshot.settings.measured_fast_seconds_per_hour -ne $results.fastSecondsPerHour) { throw "The upgrade lost a setting." }
+$afterUpgrade = Import-Recording $single
+if ((Get-Words (Wait-Transcript $afterUpgrade)) -notmatch "country") { throw "Transcription does not work after the upgrade." }
 Save-Results
 
 Note "Uninstall"
