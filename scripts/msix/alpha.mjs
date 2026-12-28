@@ -96,7 +96,7 @@ async function takenVersions(api) {
 
 /** The newest alpha anyone can have installed, to prove the upgrade from it. */
 function newestAlpha(releases) {
-  return releases
+  const newest = releases
     .flatMap((release) => {
       const parts = VERSION_TAG.exec(release.tag_name);
       const asset = release.assets.find((a) => a.name.endsWith(".msix"));
@@ -105,6 +105,11 @@ function newestAlpha(releases) {
     })
     .sort((a, b) => compare(a.base, b.base) || a.number - b.number)
     .at(-1) ?? null;
+  // The upgrade job compares the download with this, after a long build.
+  if (newest && !/^sha256:[0-9a-f]{64}$/.test(newest.digest)) {
+    refuse(`GitHub gives no SHA-256 for ${newest.asset} in ${newest.tag}, so the upgrade from it cannot be proven.`);
+  }
+  return newest;
 }
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });

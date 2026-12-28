@@ -32,13 +32,9 @@ Talaris lives beside the clock, in the Windows tray. Press <kbd>Ctrl+Shift+Space
 
 For technical testers. An alpha is an early, unsigned build, listed under [GitHub pre-releases](https://github.com/niks0501/talaris/releases). If none is listed, there is nothing to try yet. It is not the released Talaris, and Windows names it Talaris Preview.
 
-Use made-up interviews only, never a real participant's recording.
+> [!warn] Use made-up interviews only, never a real participant's recording. Windows cannot tell who published this build, installing needs an administrator and can affect every user of the PC, and the app is not sandboxed. Uninstalling deletes its interviews, settings and speech files, and a recovery key cannot bring the interviews back.
 
-Windows cannot tell who published it. Installing needs an administrator, can affect every user of the PC, and the app is not sandboxed.
-
-If you tried an earlier test build, save any recording and close it first. A newer one can repair or encrypt the older test files.
-
-Uninstalling deletes its interviews, settings and speech files, and a recovery key cannot bring the interviews back. Never force an uninstall or a downgrade.
+If you tried an earlier test build, save any recording and close it first. A newer one can repair or encrypt the older test files. Never force an uninstall or a downgrade.
 
 1. Download the `.msix` file from the pre-release.
 2. In PowerShell, in that folder, run `Get-FileHash .\the-file.msix` and compare the result with the SHA-256 on the pre-release page. Stop if they differ.

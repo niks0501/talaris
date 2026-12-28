@@ -57,7 +57,7 @@ type Release = { id: number; tag_name: string; draft: boolean; prerelease: boole
 
 /** Stands for GitHub's release, tag and run routes, keeping what was asked of it. */
 async function standIn({ releases = [] as Release[], tags = {} as Record<string, string>, runs = {} as Record<string, string> } = {}) {
-  const state = { releases, tags, writes: [] as string[], corrupt: false, takeTag: false, latest: null as number | null };
+  const state = { releases, tags, writes: [] as string[], corrupt: false, takeTag: false, moveLatest: false, latest: null as number | null };
   let next = 100;
   const read = async (request: IncomingMessage) => {
     const parts: Buffer[] = [];
@@ -97,7 +97,11 @@ async function standIn({ releases = [] as Release[], tags = {} as Record<string,
     if (path === "releases/latest") return state.latest ? send(200, { id: state.latest }) : send(404, {});
     if ((found = /^releases\/(\d+)$/.exec(path))) {
       const release = state.releases.find((r) => r.id === Number(found![1]))!;
-      if (request.method === "PATCH") Object.assign(release, JSON.parse(body.toString()));
+      if (request.method === "PATCH") {
+        const change = JSON.parse(body.toString());
+        Object.assign(release, change);
+        if (change.make_latest === "true" || state.moveLatest) state.latest = release.id;
+      }
       return send(200, shown(release));
     }
     if (path === "git/matching-refs/tags/") return send(200, Object.keys(state.tags).map((tag) => ({ ref: `refs/tags/${tag}` })));
@@ -170,7 +174,7 @@ test("nothing already taken, older or closed is published", async () => {
 });
 
 test("a higher number is accepted, naming the last published alpha to upgrade from", async () => {
-  const msix = (name: string) => [{ id: 5, name, digest: "sha256:abc", bytes: Buffer.alloc(0) }];
+  const msix = (name: string) => [{ id: 5, name, digest: `sha256:${"a".repeat(64)}`, bytes: Buffer.alloc(0) }];
   const result = await ask({}, {
     tags: { "v0.9.0": good, unrelated: good },
     releases: [
@@ -181,10 +185,13 @@ test("a higher number is accepted, naming the last published alpha to upgrade fr
   assert.equal(result.windows, "1.0.0.3");
   assert.deepEqual([result.previous?.tag, result.previous?.asset], ["v1.0.0-alpha.2", "Talaris_1.0.0.2_x64.msix"]);
   assert.equal((await ask()).previous, null);
+  // Without GitHub's checksum the upgrade from it could not be proven.
+  const unhashed = [{ id: 5, name: "a.msix", digest: "", bytes: Buffer.alloc(0) }];
+  await assert.rejects(ask({}, { releases: [released("v1.0.0-alpha.2", { assets: unhashed })] }), /no SHA-256 for a\.msix/);
 });
 
 test("a pull request's trial is numbered above the last alpha", async () => {
-  const assets = [{ id: 5, name: "a.msix", digest: "", bytes: Buffer.alloc(0) }];
+  const assets = [{ id: 5, name: "a.msix", digest: `sha256:${"a".repeat(64)}`, bytes: Buffer.alloc(0) }];
   const { api } = await standIn({ releases: [released("v1.0.0-alpha.8", { assets })] });
   const trial = await rehearse({ api, root, commit: offMain });
   assert.deepEqual([trial.windows, trial.previous?.tag], ["1.0.0.9", "v1.0.0-alpha.8"]);
@@ -271,4 +278,10 @@ test("changed bytes on GitHub or a tag taken meanwhile leave nothing public", as
     assert.ok(!state.writes.some((w) => w.startsWith("PATCH") || w.startsWith("DELETE")), fault);
     if (fault === "takeTag") assert.equal(state.tags["v1.0.0-alpha.3"], "f".repeat(40));
   }
+});
+
+test("a publication that moved Latest is reported as public and wrong", async () => {
+  const { api, state } = await standIn();
+  state.moveLatest = true;
+  await assert.rejects(send(api, built()), /Latest release changed[\s\S]*is PUBLIC/);
 });
