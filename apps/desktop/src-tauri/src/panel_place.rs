@@ -228,7 +228,7 @@ mod win {
         {
             let scale_override = if msg == WM_DPICHANGED {
                 let dpi = (wparam.0 & 0xFFFF) as u32;
-                (dpi > 0).then(|| dpi as f64 / 96.0)
+                (dpi > 0).then_some(dpi as f64 / 96.0)
             } else {
                 None
             };
