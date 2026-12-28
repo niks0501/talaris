@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-// Reports the bounding box and corner radius of every visible floating glass piece so a
-// native desktop-glass layer can align beneath each piece.
+// Windows clips both solid and desktop-glass panels to these pieces. The frosted
+// fallback instead uses one continuous backdrop.
 
 export type GlassPieceKind =
   | "notice"
@@ -69,7 +69,7 @@ export function observeGlassPieces(root: HTMLElement): () => void {
     const pieces = collectGlassPieces(root);
     window.__TALARIS_GLASS_PIECES__ = pieces;
     window.dispatchEvent(new CustomEvent<GlassPieceRect[]>("talaris:glass-pieces", { detail: pieces }));
-    if (window.__TALARIS_DESKTOP_GLASS__) {
+    if (window.__TALARIS_DESKTOP_GLASS__ || window.__TALARIS_SOLID__) {
       invoke("set_glass_pieces", { pieces }).catch(() => {});
     }
   };
