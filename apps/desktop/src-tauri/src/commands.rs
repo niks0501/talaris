@@ -1359,7 +1359,10 @@ pub fn set_glass_pieces(
     // The solid panel still needs a window region, but no capture or shader thread.
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        crate::desktop_glass::fit_panel_to_pieces(windows::Win32::Foundation::HWND(hwnd.0), &pieces);
+        crate::desktop_glass::fit_panel_to_pieces(
+            windows::Win32::Foundation::HWND(hwnd.0),
+            &pieces,
+        );
     }
 }
 
