@@ -207,6 +207,7 @@ async function standIn(world: World = {}) {
     if (path === "git/ref/heads/main") return send(200, { object: { sha: world.main ?? env.GITHUB_SHA } });
     if (path === "actions/workflows/stable.yml/runs") return send(200, { workflow_runs: world.builds ?? [] });
     if (path === "actions/runs/6001/attempts/1") return send(200, world.first);
+    if (path === `actions/runs/${run.id}/attempts/1`) return send(200, { ...run, run_attempt: 1, ...world.first });
     if ((found = /^actions\/runs\/(500[12])\/attempts\/1$/.exec(path))) {
       const workflow = found[1] === "5001" ? "ci.yml" : "release.yml";
       return send(200, {
@@ -394,11 +395,15 @@ test("evidence used twice, unreviewed or from another run is refused", async () 
   await assert.rejects(ask({ world: { pulls: [] } }), /merged pull request/);
   await assert.rejects(ask({ world: { pulls: [{ merged_at: null, base: { ref: "main" } }] } }), /merged pull request/);
   for (const run of [
-    { event: "pull_request" }, { head_branch: "side" }, { conclusion: "failure" }, { run_attempt: 2 },
+    { event: "pull_request" }, { head_branch: "side" }, { conclusion: "failure" },
     { path: ".github/workflows/release.yml" }, { head_repository: { full_name: "fork/r" } },
   ]) {
     await assert.rejects(ask({ world: { run } }), /no successful candidate run/, JSON.stringify(run));
   }
+  // A rerun is judged by the first attempt, the only one that could have built.
+  const rerun = { run_attempt: 2, conclusion: "success" };
+  await assert.rejects(ask({ world: { run: rerun, first: { conclusion: "failure" } } }), /no successful candidate run/);
+  await ask({ world: { run: { ...rerun, conclusion: "failure" }, first: { conclusion: "success" } } });
 });
 
 const send = (api: ReturnType<typeof github>, step = "promote") =>
@@ -463,10 +468,13 @@ test("a release GitHub answers back differently is never taken as published", as
   for (const draftDrift of [{ body: "Other words" }, { name: "Talaris" }, { tag_name: "v9.0.0" }]) {
     const { api, state } = await standIn({ draftDrift });
     await assert.rejects(send(api), /has another \w+.*\n.*is left unpublished/, JSON.stringify(draftDrift));
+    // Stopped after the draft, before any tag or publication.
     assert.deepEqual(state.writes, ["POST releases"]);
   }
-  const { api } = await standIn({ shownDrift: { body: "Other words" } });
+  // Read back only once public, so every write has happened by then.
+  const { api, state } = await standIn({ shownDrift: { body: "Other words" } });
   await assert.rejects(send(api), /has another notes/);
+  assert.deepEqual(state.writes, ["POST releases", "POST git/refs", "PATCH releases/N"]);
 });
 
 test("a pull request's trial writes nothing and says what promotion still lacks", async () => {

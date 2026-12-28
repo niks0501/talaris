@@ -194,9 +194,10 @@ export async function checkRecord({ api, root, request, identity, productId, mai
     if (!passed) refuse(`${path} names a ${workflow} run that did not pass for ${request.commit} on main.`);
   }
 
-  const run = Number.isSafeInteger(record.candidateRunId)
+  const found = Number.isSafeInteger(record.candidateRunId)
     ? await api.call("GET", `actions/runs/${record.candidateRunId}`, { allow: [404] })
     : null;
+  const run = found && (await firstAttempt(api, found));
   const trusted =
     run?.path === WORKFLOW && run.event === "workflow_dispatch" && run.head_branch === "main" && run.run_attempt === 1 &&
     run.conclusion === "success" && run.head_repository?.full_name === repository;
@@ -219,6 +220,11 @@ export function stableNotes({ root, request, record }) {
   return readFileSync(join(here, "stable-notes.md"), "utf8")
     .replace(/\r\n/g, "\n")
     .replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] ?? refuse(`The notes ask for ${key}, which was not given.`));
+}
+
+/** A candidate is built by a run's first attempt alone, whatever a rerun did later. */
+async function firstAttempt(api, run) {
+  return run.run_attempt > 1 ? api.call("GET", `actions/runs/${run.id}/attempts/1`) : run;
 }
 
 /** A release GitHub holds must be the one asked for, down to its words. */
@@ -265,11 +271,11 @@ async function checkUnbuilt({ api, root, request, mainRef, now }) {
   if (!(now - Number(set) * 1000 < BUILD_DAYS * 86_400_000)) {
     refuse(`${version} was set more than ${BUILD_DAYS} days ago, past what the run history can vouch for. Raise the version.`);
   }
-  // The workflow's run-name. Only a first attempt can build, whatever a rerun did later.
+  // The workflow's run-name.
   const title = `Stable candidate ${version} live`;
   const runs = await listed(api, "actions/workflows/stable.yml/runs?event=workflow_dispatch&branch=main", "workflow_runs");
   for (const run of runs.filter((each) => each.display_title === title)) {
-    const first = run.run_attempt > 1 ? await api.call("GET", `actions/runs/${run.id}/attempts/1`) : run;
+    const first = await firstAttempt(api, run);
     if (first.conclusion === "success") refuse(`${version} already has a candidate, from run ${run.id}.`);
   }
 }
@@ -362,8 +368,9 @@ export async function publish({ log = console.log, ...options }) {
 }
 
 /**
- * A pull request's trial: sample notes for its own head and whether the settings
- * are in place. It runs none of the promotion's checks.
+ * A pull request's trial: sample notes for its own head, what GitHub shows of its
+ * releases and whether the environment is protected. It asks for no commit
+ * check, Store value or release record.
  */
 export async function rehearse({ api, root, commit, log = console.log }) {
   const version = packageVersion(root, (path) => fileAt(root, commit, path)).replace(/\.0$/, "");

@@ -4,8 +4,8 @@ name: Stable release
 # GitHub release. Only a person starts either, from main, and both are rehearsals
 # unless "live" is ticked. No Store sign-in or secret is used here: submissions
 # are made by hand in Partner Center. A pull request that changes this runs the
-# build as a trial that keeps and publishes nothing and runs none of a
-# promotion's checks. See scripts/msix/STABLE.md.
+# build as a trial that keeps and publishes nothing. Of a promotion's checks it
+# only looks at the environment's protection. See scripts/msix/STABLE.md.
 
 # The guard against building a version twice reads this title.
 run-name: Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}

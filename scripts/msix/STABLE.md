@@ -20,10 +20,16 @@ merge to main -> checks pass -> candidate -> Partner Center -> certified and rel
    -> install from the Store -> release record merged -> promote -> GitHub Latest
 ```
 
-Every run is a rehearsal unless **live** is ticked. A rehearsal started by hand
-runs the checks of its step, writes nothing and keeps nothing. A pull request's
-trial is narrower: it builds, seals with a throwaway key and prints sample notes,
-and runs none of a promotion's checks.
+Every run is a rehearsal unless **live** is ticked. A rehearsal writes nothing
+and keeps nothing, and checks less than the live run:
+
+- a **candidate** rehearsal does not check the Store identity, the key or whether
+  the version was built before;
+- a **promote** rehearsal cannot see a draft release, which only a token that may
+  write can;
+- a pull request's trial builds, seals with a throwaway key, prints sample notes
+  and says whether the `stable-release` environment is protected. It checks no
+  commit, Store value or release record.
 
 ## Once, before the first release
 
@@ -109,6 +115,7 @@ page and check that it opens. From the root of a clone:
 
 ```powershell
 $release = "$HOME\talaris-release\X.Y.Z"
+New-Item -ItemType Directory -Force $release | Out-Null
 powershell -ExecutionPolicy Bypass -File scripts\msix\store-proof.ps1 -IdentityName <STORE_IDENTITY_NAME> -Out "$release\proof.json"
 ```
 
@@ -128,8 +135,9 @@ Store signature alone is not either: a private install has one too.
 ### 5. Promote
 
 Run **Stable release** from `main`: step **promote**, the same commit and
-version. The rehearsal runs every check of a promotion and shows the notes. Then run it with
-**live** ticked and approve the `stable-release` deployment.
+version. The rehearsal checks the request and the record and shows the notes, but
+cannot see a draft an earlier attempt left. Then run it with **live** ticked and
+approve the `stable-release` deployment.
 
 The workflow makes a draft, creates the tag `vX.Y.Z` on the commit and publishes
 the release as Latest. It attaches no file.
