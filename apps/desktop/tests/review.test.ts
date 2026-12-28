@@ -394,6 +394,23 @@ test("Review displays display_name when renamed, offers Take back on quotes, and
   assert.match(detailHtml, /data-action="rename-job"/);
 });
 
+test("Review's More and speaker menus keep their fields usable beside Save", async (t) => {
+  const page = await desktopPage(t);
+  const detail = sampleDetail();
+  for (const [menu, field, minimum] of [
+    [{ type: "more" }, "#rev-rename-input", 180],
+    [{ type: "speaker", turnIndex: detail.turns[0].index }, "#rev-speaker-code-input", 90],
+  ] as const) {
+    const ui = baseUi({ view: "detail", selectedJobId: "int-market-02", detail, menu });
+    await renderView(page, renderReviewHtml(sampleSnapshot(), ui), "review-body");
+    const input = (await page.locator(field).boundingBox())!;
+    const save = (await page.locator(".rev-menu-field button").boundingBox())!;
+    assert.ok(input.width >= minimum, `${field} is ${input.width}px wide`);
+    assert.ok(save.x >= input.x + input.width && save.y < input.y + input.height, `Save sits beside ${field}`);
+    assert.ok(save.width < input.width, `Save is ${save.width}px wide beside ${field}`);
+  }
+});
+
 test("Failed interview in Review waiting screen shows plain reason, says sound is safe, and offers Go on", () => {
   const snap = sampleSnapshot({
     queue: {

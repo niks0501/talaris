@@ -2831,6 +2831,17 @@ mark {
   width: 90px;
 }
 
+/* The menu is only as wide as its rows ask, so a name needs its own width. */
+#rev-rename-input {
+  width: 180px;
+}
+
+/* Menu rows fill the menu; a button sharing a line with a field must not. */
+.rev-menu-field button {
+  width: auto;
+  flex: none;
+}
+
 .mic-meter {
   height: 6px;
   border-radius: var(--radius-full);
