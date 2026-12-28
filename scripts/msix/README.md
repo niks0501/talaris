@@ -65,6 +65,12 @@ download the exact source of each part under the Mozilla Public License 2.0.
 To change an input, change its address and SHA-256 together, and read the new
 file's licence.
 
+## Publishing a stable release
+
+The **Stable release** workflow builds the Store package and, after a Store
+install of it is on record, publishes the matching GitHub release.
+[STABLE.md](STABLE.md) walks through it.
+
 ## Capabilities the Store asks about
 
 - `runFullTrust`: Talaris is a desktop program. It puts an icon in the tray,

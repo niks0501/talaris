@@ -113,7 +113,7 @@ function newestAlpha(releases) {
 }
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const gitSays = (root, ...args) => {
+export const gitSays = (root, ...args) => {
   try {
     git(root, ...args);
     return true;
@@ -142,7 +142,7 @@ function checkSource({ root, request, mainRef, previewBase }) {
   if (source !== base) refuse(`${commit} holds version ${source}, so its alpha is ${source}-alpha.N, not ${request.version}.`);
 }
 
-async function checkPassed(api, commit) {
+export async function checkPassed(api, commit) {
   for (const workflow of REQUIRED_WORKFLOWS) {
     const { workflow_runs: runs } = await api.call(
       "GET",

@@ -1,0 +1,182 @@
+name: Stable release
+
+# Builds the package the Microsoft Store takes, and later publishes the matching
+# GitHub release. Only a person starts either, from main, and both are rehearsals
+# unless "live" is ticked. No Store sign-in or secret is used here: submissions
+# are made by hand in Partner Center. A pull request that changes this runs the
+# build as a trial that keeps and publishes nothing. See scripts/msix/STABLE.md.
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "candidate builds the Store package; promote publishes the GitHub release"
+        required: true
+        type: choice
+        options: [candidate, promote]
+        default: candidate
+      commit:
+        description: "Commit on main (all 40 characters). CI and Release build must have passed on it."
+        required: true
+        type: string
+      version:
+        description: "Stable version in that commit, such as 1.0.1"
+        required: true
+        type: string
+      live:
+        description: "Do it for real. Leave unticked to rehearse."
+        required: true
+        default: false
+        type: boolean
+  pull_request:
+    paths:
+      - ".github/workflows/stable.yml"
+      - "scripts/msix/stable*"
+      - "scripts/msix/alpha.mjs"
+
+permissions:
+  contents: read
+
+# One release at a time, so two runs cannot both find a version free.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'stable-release' || format('stable-rehearsal-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Check the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.gate.outputs.commit }}
+      version: ${{ steps.gate.outputs.version }}
+      windows: ${{ steps.gate.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check the request
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEP: ${{ inputs.step }}
+          COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}
+          VERSION: ${{ inputs.version }}
+          LIVE: ${{ inputs.live }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_CANDIDATE_KEY: ${{ vars.STORE_CANDIDATE_KEY }}
+        run: node scripts/msix/stable.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}
+
+  # Runs the chosen commit's code, so it can write nothing to the repository.
+  candidate:
+    name: Build the Store package
+    needs: gate
+    if: github.event_name == 'pull_request' || inputs.step == 'candidate'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # The sealing and checking code is the workflow's own, the source is the chosen commit's.
+      - uses: actions/checkout@v4
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+        working-directory: source/apps/desktop
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # No cache: what is submitted is built from downloads checked against their pins.
+      - name: Build the package
+        shell: pwsh
+        working-directory: source
+        env:
+          REAL: ${{ inputs.live }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $identity = @()
+          if ($env:REAL -eq "true") {
+            $identity = @("--identity-name", $env:STORE_IDENTITY_NAME, "--publisher", $env:STORE_PUBLISHER, "--publisher-display-name", $env:STORE_PUBLISHER_DISPLAY_NAME)
+          }
+          node scripts/msix/package.mjs --download-dir target/release-downloads @identity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Try sealing it
+        if: ${{ !inputs.live }}
+        env:
+          STEP: candidate
+          COMMIT: ${{ needs.gate.outputs.commit }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: node tooling/scripts/msix/stable.mjs seal-trial source/target/msix
+      - name: Seal it
+        id: seal
+        if: github.event_name == 'workflow_dispatch' && inputs.live
+        env:
+          STEP: candidate
+          COMMIT: ${{ needs.gate.outputs.commit }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_CANDIDATE_KEY: ${{ vars.STORE_CANDIDATE_KEY }}
+        run: node tooling/scripts/msix/stable.mjs seal source/target/msix sealed
+      # Only the sealed file: never the package, symbols or report in the open.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.live
+        with:
+          name: ${{ steps.seal.outputs.name }}
+          path: ${{ steps.seal.outputs.file }}
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub release
+    needs: gate
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && inputs.step == 'promote' && inputs.live
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Waits for a person's approval. The gate refuses unless the environment asks for it.
+    environment: stable-release
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      # The publishing code is main's, never the chosen commit's, and nothing of that commit runs.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEP: ${{ inputs.step }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+        run: node scripts/msix/stable.mjs publish
