@@ -20,13 +20,15 @@ merge to main -> checks pass -> candidate -> Partner Center -> certified and rel
    -> install from the Store -> release record merged -> promote -> GitHub Latest
 ```
 
-Every run is a rehearsal unless **live** is ticked. A rehearsal writes nothing
-and keeps nothing.
+Every run is a rehearsal unless **live** is ticked. A rehearsal started by hand
+runs the checks of its step, writes nothing and keeps nothing. A pull request's
+trial is narrower: it builds, seals with a throwaway key and prints sample notes,
+and runs none of a promotion's checks.
 
 ## Once, before the first release
 
 1. **Publisher.** A verified Microsoft Store developer account, and the Talaris
-   name reserved. Partner Center shows three values under **Product identity**.
+   name reserved. Partner Center shows these values under **Product identity**.
 2. **Key.** Built packages wait in a workflow artifact, which anyone signed in to
    GitHub can download from a public repository, so they are encrypted. Make the
    key pair outside the repository and keep the private half, with a backup:
@@ -44,6 +46,7 @@ and keeps nothing.
    | `STORE_PUBLISHER` | Package/Identity/Publisher, `CN=…` |
    | `STORE_PUBLISHER_DISPLAY_NAME` | Publisher display name |
    | `STORE_CANDIDATE_KEY` | all of `candidate-public.pem` |
+   | `STORE_PRODUCT_ID` | Store ID, 12 characters starting with 9 |
 
 4. **Environment** named `stable-release` (Settings, Environments), with all of:
    - a required reviewer. With a single maintainer, leave **Prevent self-review**
@@ -52,6 +55,9 @@ and keeps nothing.
    - deployment branches limited to the one branch `main`.
 
    Promotion is refused while any of these is missing.
+
+5. **Retention** (Settings, Actions, General): keep artifacts and logs for 90
+   days. A version's earlier build is found in that history.
 
 ## Each release
 
@@ -68,8 +74,8 @@ section in [release-notes.md](release-notes.md). Merge it and let **CI** and
 In Actions, run **Stable release** from `main`: step **candidate**, the commit and
 the version. Rehearse first, then run it again with **live** ticked.
 
-One version is built once. To retry anything later, download the same candidate
-again. If the package itself must change, raise the version. The artifact is kept
+One version is built once, within 80 days of the commit that set it. To retry
+anything later, download the same candidate again. If the package itself must change, raise the version. The artifact is kept
 for 90 days.
 
 Download it and open it, from a clone of the repository into a private folder
@@ -91,34 +97,38 @@ submission ID and the product's Store ID. After certification, select **Publish
 now** when you decide to launch.
 
 Before the first public submission, prove a private baseline and a higher private
-upgrade with a private audience. Those versions are never promoted. A public
-submission cannot go back to a private audience.
+upgrade with a private audience. The baseline is never promoted. Submit the
+tested upgrade to the public unchanged, launch it free in the Philippines, then
+promote that version. A public submission cannot go back to a private audience.
 
-### 4. Record the Store install
+### 4. Record the public install
 
-On a Windows 11 PC, install Talaris from the Store, check that it opens, and run
-this from a copy of this folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\msix\store-proof.ps1 -IdentityName <STORE_IDENTITY_NAME> -Out proof.json
-```
-
-Copy `proof.json` into the release folder if that was another PC. Then, in the
-clone:
+After **Publish now**, on a Windows 11 PC in the Philippines signed in with an
+account outside the private audience, get Talaris free from its public Store
+page and check that it opens. From the root of a clone:
 
 ```powershell
-node scripts/msix/stable.mjs record "$release\opened" "$release\proof.json" <store-id> <submission-id> <candidate-run-id> <market>
+$release = "$HOME\talaris-release\X.Y.Z"
+powershell -ExecutionPolicy Bypass -File scripts\msix\store-proof.ps1 -IdentityName <STORE_IDENTITY_NAME> -Out "$release\proof.json"
 ```
 
-`<market>` is the two-letter market of the install, such as `PH`. The command
-writes `release-records/vX.Y.Z.json`. Open a pull request with only that file,
-read it against Partner Center, and merge it. A web page that answers is not
-proof; an install the Store signed is.
+If that was another PC, copy `proof.json` into the release folder. Then, in the
+clone that holds it:
+
+```powershell
+node scripts/msix/stable.mjs record "$release\opened" "$release\proof.json" --product-id <store-id> --submission-id <submission-id> --run-id <candidate-run-id> --market PH --audience public --price free --availability published
+```
+
+`--market`, `--audience`, `--price` and `--availability` state what you saw. Do
+not write them for a private or held submission. The command writes
+`release-records/vX.Y.Z.json`. Open a pull request with only that file, read it
+against Partner Center, and merge it. A web page that answers is not proof, and a
+Store signature alone is not either: a private install has one too.
 
 ### 5. Promote
 
 Run **Stable release** from `main`: step **promote**, the same commit and
-version. The rehearsal runs every check and shows the notes. Then run it with
+version. The rehearsal runs every check of a promotion and shows the notes. Then run it with
 **live** ticked and approve the `stable-release` deployment.
 
 The workflow makes a draft, creates the tag `vX.Y.Z` on the commit and publishes
@@ -143,12 +153,12 @@ one was merged, revert it until the release is out.
 
 ## What is and is not proven
 
-The workflow checks that the record names the commit, version, identity, notes
-and the package its own run built, and that it reached `main` through a pull
-request. It holds no Store sign-in, so it cannot ask Microsoft what the Store
-serves: the install and the submission ID are what the person who merged the
-record says. The Store signs the package again, so its bytes differ from the
-upload.
+The workflow checks that the record names the commit and its passing checks, the
+version, identity, product, notes and the package its own run built, and that it
+reached `main` through a pull request. It holds no Store sign-in, so it cannot ask
+Microsoft what the Store serves: the submission ID, market, audience, price and
+availability are what the person who merged the record says. The Store signs the
+package again, so its bytes differ from the upload.
 
 An installer downloaded from GitHub would need its own signing and update design
 first. The unsigned [alpha](README.md#publishing-an-alpha) builds are never part

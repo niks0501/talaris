@@ -1,8 +1,8 @@
 // Intent (the approved release plan): only a person starts a stable release, from
 // main; the Store package has the Partner Center identity and is never readable
-// by the public; GitHub announces it only after a Store install of that very
-// package is on record, under a protected approval; and a retry never moves a
-// tag, replaces a release or builds again.
+// by the public; GitHub announces it only after a free public Store launch of that
+// very package in the Philippines is on record, under a protected approval; and a
+// retry never moves a tag, replaces a release or builds again.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -71,6 +71,8 @@ keygen(keys);
 const publicKey = readFileSync(join(keys, "candidate-public.pem"), "utf8");
 const privateKey = readFileSync(join(keys, "candidate-private.pem"), "utf8");
 const env = {
+  GITHUB_SHA: "d".repeat(40),
+  STORE_PRODUCT_ID: "9NBLGGH4R315",
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_RUN_ATTEMPT: "1",
@@ -83,14 +85,27 @@ const env = {
 const packageSha = sha("the package the Store was given");
 const asked = { step: "promote", commit: good, version: "1.0.0" };
 
+const checks = [
+  { workflow: "ci.yml", runId: 5001, attempt: 1 },
+  { workflow: "release.yml", runId: 5002, attempt: 1 },
+];
+
 const record = () => ({
   version: "1.0.0",
   commit: good,
+  checks: checks.map((check) => ({ ...check })),
   identity: { ...identity },
   package: { file: "Talaris_1.0.0.0_x64.msix", sha256: packageSha, bytes: 50_864_872 },
   notesSha256: sha(notes),
   candidateRunId: 7001,
-  store: { productId: "9NBLGGH4R315", submissionId: "1152921505695000000", market: "PH" },
+  store: {
+    productId: "9NBLGGH4R315",
+    submissionId: "1152921505695000000",
+    market: "PH",
+    audience: "public",
+    price: "free",
+    availability: "published",
+  },
   installed: {
     name: identity.name,
     publisher: identity.publisher,
@@ -125,6 +140,14 @@ type World = {
   run?: object;
   artifacts?: string[];
   pulls?: object[];
+  expired?: boolean;
+  /** Candidate runs of this workflow, and the first attempt of a rerun one. */
+  builds?: object[];
+  first?: object;
+  checkRun?: object;
+  main?: string;
+  draftDrift?: object;
+  shownDrift?: object;
 };
 
 /** Stands for the GitHub routes the release reads and writes. */
@@ -169,7 +192,7 @@ async function standIn(world: World = {}) {
     if (path === "releases") {
       const release = { ...body, id: next++, assets: [] };
       state.releases.push(release);
-      return send(201, release);
+      return send(201, { ...release, ...world.draftDrift });
     }
     if (path === "releases/latest") return state.latest ? send(200, { id: state.latest }) : send(404, {});
     if ((found = /^releases\/(\d+)$/.exec(path))) {
@@ -179,7 +202,17 @@ async function standIn(world: World = {}) {
         if (body.make_latest === "true") state.latest = release.id;
         state.tags[release.tag_name] ??= release.target_commitish!;
       }
-      return send(200, release);
+      return send(200, request.method === "GET" ? { ...release, ...world.shownDrift } : release);
+    }
+    if (path === "git/ref/heads/main") return send(200, { object: { sha: world.main ?? env.GITHUB_SHA } });
+    if (path === "actions/workflows/stable.yml/runs") return send(200, { workflow_runs: world.builds ?? [] });
+    if (path === "actions/runs/6001/attempts/1") return send(200, world.first);
+    if ((found = /^actions\/runs\/(500[12])\/attempts\/1$/.exec(path))) {
+      const workflow = found[1] === "5001" ? "ci.yml" : "release.yml";
+      return send(200, {
+        path: `.github/workflows/${workflow}`, head_sha: good, event: "push", head_branch: "main", conclusion: "success",
+        ...world.checkRun,
+      });
     }
     if (path === "git/matching-refs/tags/") {
       return send(200, Object.entries(state.tags).map(([tag, at]) => ({ ref: `refs/tags/${tag}`, object: { sha: at, type: "commit" } })));
@@ -194,16 +227,16 @@ async function standIn(world: World = {}) {
     if ((found = /^actions\/workflows\/(.+)\/runs$/.exec(path))) {
       const head_sha = url.searchParams.get("head_sha")!;
       const conclusion = world.checks?.[`${found[1]} ${head_sha}`] ?? (head_sha === unchecked ? undefined : "success");
-      return send(200, { workflow_runs: conclusion ? [{ head_sha, run_number: 7, status: "completed", conclusion }] : [] });
+      const id = found[1] === "ci.yml" ? 5001 : 5002;
+      return send(200, { workflow_runs: conclusion ? [{ id, run_attempt: 1, head_sha, run_number: 7, status: "completed", conclusion }] : [] });
     }
     if (path === "environments/stable-release") return environment ? send(200, environment) : send(404, {});
     if (path === "environments/stable-release/deployment-branch-policies") {
       return send(200, { branch_policies: (world.branches ?? ["main"]).map((name) => ({ name, type: "branch" })) });
     }
     if (path === `actions/runs/${run.id}`) return send(200, run);
-    if (path === `actions/runs/${run.id}/artifacts` || path === "actions/artifacts") {
-      const held = path === "actions/artifacts" && !world.artifacts ? [] : artifacts;
-      return send(200, { artifacts: held.map((name) => ({ name, workflow_run: { id: run.id } })) });
+    if (path === `actions/runs/${run.id}/artifacts`) {
+      return send(200, { artifacts: artifacts.map((name) => ({ name, expired: world.expired ?? false })) });
     }
     if (/^commits\/[0-9a-f]{40}\/pulls$/.test(path)) {
       return send(200, world.pulls ?? [{ merged_at: "2026-12-28T00:00:00Z", base: { ref: "main" } }]);
@@ -216,22 +249,27 @@ async function standIn(world: World = {}) {
   return { state, api: github({ repository: "o/r", token: "t", url: address }) };
 }
 
-type Ask = { change?: object; world?: World; run?: object; live?: boolean; mainRef?: string };
-const ask = async ({ change = {}, world = {}, run = {}, live = true, mainRef = recorded }: Ask = {}) => {
+type Ask = { change?: object; world?: World; run?: object; live?: boolean; mainRef?: string; now?: number };
+const ask = async ({ change = {}, world = {}, run = {}, live = true, mainRef = recorded, now }: Ask = {}) => {
   const { api, state } = await standIn(world);
   try {
-    return await gate({ api, root, asked: { ...asked, ...change }, env: { ...env, ...run }, live, mainRef, previewBase });
+    return await gate({ api, root, asked: { ...asked, ...change }, env: { ...env, ...run }, live, mainRef, previewBase, now });
   } finally {
     assert.deepEqual(state.writes, [], "a check must write nothing");
   }
 };
-const candidate = (options: Ask = {}) => ask({ ...options, change: { step: "candidate", ...options.change } });
+const candidate = (options: Ask = {}) =>
+  ask({ mainRef: unchecked, ...options, change: { step: "candidate", ...options.change } });
 
 test("only a first manual run from main is obeyed", async () => {
   await assert.rejects(ask({ run: { GITHUB_EVENT_NAME: "push" } }), /Only a manual run/);
   await assert.rejects(ask({ run: { GITHUB_EVENT_NAME: "pull_request" } }), /Only a manual run/);
   await assert.rejects(ask({ run: { GITHUB_REF: "refs/heads/side" } }), /from main/);
   await assert.rejects(ask({ run: { GITHUB_RUN_ATTEMPT: "2" } }), /rerun/);
+});
+
+test("a run that main has moved past is refused", async () => {
+  await assert.rejects(ask({ world: { main: "e".repeat(40) } }), /main moved to e{40} after this run started/);
 });
 
 test("the version is a stable X.Y.Z and the commit is typed in full", async () => {
@@ -244,8 +282,8 @@ test("the version is a stable X.Y.Z and the commit is typed in full", async () =
 
 test("a stale or unchecked commit is refused", async () => {
   await assert.rejects(candidate({ change: { commit: offMain } }), /not a commit on main/);
-  await assert.rejects(candidate({ change: { commit: tooOld } }), /older than small packages/);
-  await assert.rejects(candidate({ change: { commit: oldWorkflows } }), /workflow files on main differ/);
+  await assert.rejects(candidate({ change: { commit: tooOld } }), /older than preview packaging/);
+  await assert.rejects(candidate({ change: { commit: oldWorkflows } }), /workflow files changed on main/);
   await assert.rejects(candidate({ change: { version: "1.0.1" } }), /holds version 1\.0\.0/);
   await assert.rejects(candidate({ change: { commit: unchecked } }), /ci\.yml has not passed .*no run/);
   await assert.rejects(candidate({ world: { checks: { [`release.yml ${good}`]: "failure" } } }), /release\.yml has not passed .*failure/);
@@ -267,12 +305,39 @@ test("a live candidate takes only Partner Center's identity and a public key", a
   assert.equal((await candidate({ live: false, run: { STORE_IDENTITY_NAME: "", STORE_CANDIDATE_KEY: "" } })).request.windows, "1.0.0.0");
 });
 
-test("a version already released, passed or built is not built again", async () => {
+test("a version already released or passed is not built again", async () => {
   await assert.rejects(candidate({ world: { tags: { "v1.0.0": good } } }), /already exists\. Raise the version/);
   await assert.rejects(candidate({ world: { tags: { "v1.2.0": good } } }), /v1\.2\.0 is newer/);
-  await assert.rejects(candidate({ world: { artifacts: [candidateName(asked, packageSha)] } }), /already has a candidate, from run 7001/);
   // Alphas of this version do not stand in its way.
   await candidate({ world: { tags: { "v1.0.0-alpha.1": good } } });
+});
+
+test("a version that was built once is not built again, even when its artifact is gone", async () => {
+  const run = { id: 6001, run_attempt: 1, conclusion: "success", display_title: "Stable candidate 1.0.0 live" };
+  await assert.rejects(candidate({ world: { builds: [run] } }), /already has a candidate, from run 6001/);
+  // A later rerun's failure does not hide that the first attempt built.
+  const rerun = { ...run, run_attempt: 2, conclusion: "failure" };
+  await assert.rejects(candidate({ world: { builds: [rerun], first: run } }), /already has a candidate, from run 6001/);
+  await assert.rejects(candidate({ mainRef: recorded }), /already has a release record/);
+  await assert.rejects(candidate({ now: Date.now() + 81 * 86_400_000 }), /set more than 80 days ago/);
+  // Rehearsals, failed builds and other versions use up nothing.
+  await candidate({
+    world: {
+      builds: [
+        { ...run, display_title: "Stable candidate 1.0.0" },
+        { ...run, display_title: "Stable candidate 1.0.1 live" },
+        { ...run, conclusion: "failure" },
+      ],
+    },
+  });
+});
+
+test("a promotion rehearsal runs every check, shows the Store link and writes nothing", async () => {
+  const { request, body } = await ask({ live: false });
+  assert.equal(request.tag, "v1.0.0");
+  assert.ok(body.includes("https://apps.microsoft.com/detail/9NBLGGH4R315"));
+  await assert.rejects(ask({ live: false, run: { STORE_PRODUCT_ID: "" } }), /STORE_PRODUCT_ID must be/);
+  await assert.rejects(ask({ live: false, mainRef: unchecked }), /missing or is not JSON/);
 });
 
 test("promotion needs an approval that cannot be skipped", async () => {
@@ -286,7 +351,7 @@ test("promotion needs an approval that cannot be skipped", async () => {
   for (const [world, reason] of wrong) await assert.rejects(ask({ world }), reason);
 });
 
-test("a record that does not show a Store install of this candidate is refused", async () => {
+test("a record that does not show the public Store launch of this candidate is refused", async () => {
   const wrong: [RegExp, (r: ReturnType<typeof record>) => void][] = [
     [/another version/, (r) => (r.version = "1.0.1")],
     [/another commit/, (r) => (r.commit = unchecked)],
@@ -294,12 +359,17 @@ test("a record that does not show a Store install of this candidate is refused",
     [/no package SHA-256/, (r) => (r.package.sha256 = "")],
     [/size outside the limit/, (r) => (r.package.bytes = 100_000_000)],
     [/other release notes/, (r) => (r.notesSha256 = sha("other words"))],
-    [/no Store product ID/, (r) => (r.store.productId = "https://apps.microsoft.com")],
+    [/another Store product/, (r) => (r.store.productId = "9WZDNCRFHVN5")],
+    [/lacks the checks/, (r) => r.checks.pop()],
+    [/launch market, PH/, (r) => (r.store.market = "US")],
+    [/not of a public submission/, (r) => (r.store.audience = "private")],
+    [/not of a free product/, (r) => (r.store.price = "paid")],
+    [/not published/, (r) => (r.store.availability = "held")],
     [/no submission ID/, (r) => (r.store.submissionId = "")],
-    [/not installed from the Store/, (r) => (r.installed.signatureKind = "None")],
+    [/the Store did not sign/, (r) => (r.installed.signatureKind = "None")],
     [/another installed identity/, (r) => (r.installed.publisher = TEST_PUBLISHER)],
     [/installed version 1\.0\.1\.0/, (r) => (r.installed.version = "1.0.1.0")],
-    [/did not build the package/, (r) => (r.package.sha256 = sha("another package"))],
+    [/holds no available package/, (r) => (r.package.sha256 = sha("another package"))],
     [/no successful candidate run/, (r) => (r.candidateRunId = 1)],
   ];
   for (const [reason, change] of wrong) {
@@ -308,6 +378,10 @@ test("a record that does not show a Store install of this candidate is refused",
     await assert.rejects(ask({ mainRef: mainWith({ "1.0.0": changed }) }), reason, String(reason));
   }
   await assert.rejects(ask({ mainRef: unchecked }), /missing or is not JSON/);
+  await assert.rejects(ask({ world: { expired: true } }), /holds no available package/);
+  for (const checkRun of [{ conclusion: "failure" }, { head_sha: unchecked }, { event: "pull_request" }]) {
+    await assert.rejects(ask({ world: { checkRun } }), /names a ci\.yml run that did not pass/, JSON.stringify(checkRun));
+  }
   // The Store may set the fourth part of the version it delivers.
   const delivered = record();
   delivered.installed.version = "1.0.0.7";
@@ -385,6 +459,16 @@ test("a release or tag that differs is left as it is", async () => {
   }
 });
 
+test("a release GitHub answers back differently is never taken as published", async () => {
+  for (const draftDrift of [{ body: "Other words" }, { name: "Talaris" }, { tag_name: "v9.0.0" }]) {
+    const { api, state } = await standIn({ draftDrift });
+    await assert.rejects(send(api), /has another \w+.*\n.*is left unpublished/, JSON.stringify(draftDrift));
+    assert.deepEqual(state.writes, ["POST releases"]);
+  }
+  const { api } = await standIn({ shownDrift: { body: "Other words" } });
+  await assert.rejects(send(api), /has another notes/);
+});
+
 test("a pull request's trial writes nothing and says what promotion still lacks", async () => {
   const { api, state } = await standIn({ environment: null });
   const said: string[] = [];
@@ -418,7 +502,7 @@ function built(change: (report: any) => void = () => {}, bytes = Buffer.from("th
 const sealIn = (folder: string) =>
   sealBuild({
     folder, out: mkdtempSync(join(scratch, "sealed-")), request: { commit: good, version: "1.0.0", windows: "1.0.0.0" },
-    identity, inputs, publicKey: parsePublicKey(publicKey),
+    checks, identity, inputs, publicKey: parsePublicKey(publicKey),
   });
 
 test("the candidate opens only with the private key and yields the package and its record", () => {
@@ -454,6 +538,21 @@ test("the candidate opens only with the private key and yields the package and i
   expected.package.bytes = "the package the Store was given".length;
   assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), expected);
   assert.throws(() => writeRecord(entry), /EEXIST/);
+});
+
+const script = (args: string[], run: object = {}) =>
+  execFileSync(process.execPath, [join(repo, "scripts/msix/stable.mjs"), ...args], {
+    env: { ...process.env, ...env, ...run },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+test("a rerun seals nothing, and a record needs every fact of the launch", () => {
+  assert.throws(
+    () => script(["seal", built(), join(scratch, "never")], { STEP: "candidate", COMMIT: good, VERSION: "1.0.0", GITHUB_RUN_ATTEMPT: "2" }),
+    /This is a rerun/,
+  );
+  assert.throws(() => script(["record", "opened", "proof.json", "--market", "PH"]), /record takes/);
 });
 
 test("a package that is not this stable release is never sealed", () => {

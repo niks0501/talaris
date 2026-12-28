@@ -4,7 +4,12 @@ name: Stable release
 # GitHub release. Only a person starts either, from main, and both are rehearsals
 # unless "live" is ticked. No Store sign-in or secret is used here: submissions
 # are made by hand in Partner Center. A pull request that changes this runs the
-# build as a trial that keeps and publishes nothing. See scripts/msix/STABLE.md.
+# build as a trial that keeps and publishes nothing and runs none of a
+# promotion's checks. See scripts/msix/STABLE.md.
+
+# The guard against building a version twice reads this title.
+run-name: Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -54,6 +59,7 @@ jobs:
       commit: ${{ steps.gate.outputs.commit }}
       version: ${{ steps.gate.outputs.version }}
       windows: ${{ steps.gate.outputs.windows }}
+      checks: ${{ steps.gate.outputs.checks }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,13 +80,17 @@ jobs:
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
           STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
           STORE_CANDIDATE_KEY: ${{ vars.STORE_CANDIDATE_KEY }}
+          STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
         run: node scripts/msix/stable.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}
 
   # Runs the chosen commit's code, so it can write nothing to the repository.
   candidate:
     name: Build the Store package
     needs: gate
-    if: github.event_name == 'pull_request' || inputs.step == 'candidate'
+    # A rerun of this job alone would reuse what the gate answered the first time.
+    if: >-
+      github.event_name == 'pull_request' || (inputs.step == 'candidate'
+      && (!inputs.live || (github.ref == 'refs/heads/main' && github.run_attempt == 1)))
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:
@@ -132,6 +142,7 @@ jobs:
           STEP: candidate
           COMMIT: ${{ needs.gate.outputs.commit }}
           VERSION: ${{ needs.gate.outputs.version }}
+          CHECKS: ${{ needs.gate.outputs.checks }}
           STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
           STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
@@ -152,7 +163,7 @@ jobs:
     needs: gate
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-      && inputs.step == 'promote' && inputs.live
+      && inputs.step == 'promote' && inputs.live && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Waits for a person's approval. The gate refuses unless the environment asks for it.
@@ -179,4 +190,5 @@ jobs:
           STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
           STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
         run: node scripts/msix/stable.mjs publish
