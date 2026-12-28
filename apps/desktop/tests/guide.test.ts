@@ -63,7 +63,7 @@ const review = (over: Partial<ReviewUiState> = {}): ReviewUiState => ({
   showMarkedOnly: false,
   aiOpen: false,
   ask: createAskState(),
-  copyFailedText: null,
+  copyRefusal: null,
   menu: null,
   menuStyle: "",
   deleteDialogOpen: false,

@@ -2667,6 +2667,20 @@ mark {
   height: 28px;
 }
 
+.rev-copy-refusal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  align-self: stretch;
+  scroll-margin-bottom: 120px;
+}
+
+.rev-copy-refusal .km-why {
+  align-items: flex-start;
+  color: var(--text);
+}
+
 .rev-margin-hint {
   font: var(--type-detail);
   color: var(--text-secondary);

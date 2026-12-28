@@ -128,7 +128,7 @@ const ui: ReviewUiState = {
   askingWhoForTurn: null,
   audioLengthWarning: null,
   ask: createAskState(),
-  copyFailedText: null,
+  copyRefusal: null,
   menu: null,
   menuStyle: "",
   deleteDialogOpen: false,
@@ -1766,7 +1766,6 @@ async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
     if (ui.selectedJobId !== jobId) {
       // The sheet, its ticks and its commands belong to the interview left behind.
       ui.aiOpen = false;
-      ui.copyFailedText = null;
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
       ui.whoOpen = false;
@@ -1874,6 +1873,8 @@ async function pickNotesFolder(): Promise<void> {
 
 async function handleAction(action: string, el: HTMLElement): Promise<void> {
   if (!snapshot) return;
+  // It answers the last Copy; whatever is pressed next may make it untrue.
+  ui.copyRefusal = null;
 
   const protectionHandled = await handleProtectionAction(action, ui.protection!, {
     render,
@@ -3073,26 +3074,23 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
   if (action === "copy-quote") {
     if (!ui.detail) return;
+    const jobId = ui.detail.job_id;
     const hlIdx = Number(el.dataset.highlightIndex);
+    const refuse = (message: string, text: string | null = null) => {
+      ui.copyRefusal = { jobId, highlightIndex: hlIdx, message, text };
+      render();
+      // The card can end under the floating player.
+      root.querySelector(".rev-copy-refusal")?.scrollIntoView({ block: "nearest" });
+    };
     try {
-      const q = await api.getCodedQuote(ui.detail.job_id, hlIdx);
+      const q = await api.getCodedQuote(jobId, hlIdx);
       const res = await api.copyPrivately(q);
-      if (res.ok) {
-        ui.copyFailedText = null;
-        showToast({ message: "Copied coded quote.", iconName: "copy" });
-      } else {
-        ui.copyFailedText = q;
-        showToast({ message: "Copy failed. Quote stays visible above.", iconName: "triangle-alert", isError: true });
-      }
+      if (res.ok) showToast({ message: "Copied coded quote.", iconName: "copy" });
+      else refuse("Windows did not accept the copy. Select the text below and press Ctrl+C.", q);
     } catch (e) {
-      showError(String(e));
+      const reason = String(e);
+      refuse(`${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`);
     }
-    return;
-  }
-
-  if (action === "dismiss-copy-fallback") {
-    ui.copyFailedText = null;
-    render();
     return;
   }
 

@@ -221,7 +221,7 @@ test("word match aside gates Yes/No on play in hear mode and lists Undo in auto 
     showMarkedOnly: false,
     aiOpen: false,
     ask: createAskState(),
-    copyFailedText: null,
+    copyRefusal: null,
     menu: null,
     deleteDialogOpen: false,
     toast: null,
