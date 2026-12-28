@@ -2,6 +2,7 @@ import { assertBarFits, assertGlassLayers, assertViewContrast, desktopPage, rend
 import { checkControls } from "./design-controls.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createServer } from "vite";
 import { api } from "../src/api.ts";
 import { clampCornerRadius, placeMenu } from "../src/panel-geometry.ts";
 import {
@@ -653,6 +654,38 @@ test("all panel pages keep at most one filled button and report glass pieces", a
     assert.match(html, /data-glass-piece="/, `${name} must report glass pieces`);
     await assertViewContrast(page, html, "panel-body", name);
     await assertGlassLayers(page, name);
+  }
+});
+
+test("a shortcut field saves a combination pressed with Space, the default included", async (t) => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const page = await desktopPage(t);
+  const snapshot = makeSnapshot();
+  snapshot.settings.wake_shortcut = "Ctrl+Alt+T";
+  await page.addInitScript((snapshot) => {
+    const invoke = async (command: string, args: { settings: typeof snapshot.settings }) => {
+      if (command === "get_snapshot") return structuredClone(snapshot);
+      if (command === "save_settings") {
+        snapshot.settings = args.settings;
+        return structuredClone(snapshot);
+      }
+      return command.startsWith("list_") ? [] : null;
+    };
+    Object.assign(window, { __TAURI_INTERNALS__: { invoke, transformCallback: () => 0, metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } } } });
+  }, snapshot);
+  await page.goto(server.resolvedUrls!.local[0]);
+  await page.getByRole("tab", { name: "Settings" }).click();
+
+  for (const [which, keys, saved] of [
+    ["wake", "Control+Shift+Space", "Ctrl+Shift+Space"],
+    ["mark", "Control+Alt+Space", "Ctrl+Alt+Space"],
+  ]) {
+    const field = page.locator(`[data-action="capture-shortcut"][data-which="${which}"]`);
+    await field.click();
+    await page.keyboard.press(keys);
+    await field.filter({ hasText: saved }).waitFor({ timeout: 5000 });
   }
 });
 

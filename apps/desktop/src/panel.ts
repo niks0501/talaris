@@ -1246,11 +1246,13 @@ async function init(): Promise<void> {
         render();
         return;
       }
+      // Space arrives as a blank character, which the shortcut parser refuses; it needs the key's name.
+      const key = event.key === " " ? "Space" : event.key.length === 1 ? event.key.toUpperCase() : event.key;
       const combo = [
         event.ctrlKey ? "Ctrl" : "",
         event.altKey ? "Alt" : "",
         event.shiftKey ? "Shift" : "",
-        event.key.length === 1 ? event.key.toUpperCase() : event.key,
+        key,
       ]
         .filter(Boolean)
         .join("+");
