@@ -250,7 +250,6 @@ export async function publish({ api, root, asked, env, folder, builtSha256, main
     body,
     draft: true,
     prerelease: true,
-    make_latest: "false",
   });
   let left = `Draft release ${draft.id} is left unpublished.`;
   try {
