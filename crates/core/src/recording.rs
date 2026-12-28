@@ -148,18 +148,42 @@ fn open_or_direct<D, T>(
 /// HRESULT, which cpal files under `BackendError` and keeps only in the message.
 const ACCESS_DENIED: &str = "(os error -2147024891)";
 
+/// Windows lists an installed package under its own name on the Microphone
+/// privacy page, with its own switch. Any other build falls under the one switch
+/// for desktop apps.
+const BLOCKED_PACKAGE: &str = "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let apps use it and turn on Talaris, then try again.";
+const BLOCKED_DESKTOP: &str = "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again.";
+
+#[cfg(windows)]
+fn in_package() -> bool {
+    use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    let mut length = 0;
+    // With no buffer this only answers whether there is a name to give.
+    let result = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+    result != APPMODEL_ERROR_NO_PACKAGE
+}
+
+#[cfg(not(windows))]
+fn in_package() -> bool {
+    false
+}
+
 const UNSUPPORTED: &str = "The microphone did not start. Talaris cannot record from this one. Choose another microphone, then try again.";
 const NO_MICROPHONE: &str = "No microphone was found. Plug one in, then try again.";
 
 /// Puts the audio library's refusal into words. The panel takes the first
 /// sentence as the notice's heading (`problemHeading`).
 fn start_failure(error: &cpal::Error) -> Error {
+    start_failure_for(error, in_package())
+}
+
+fn start_failure_for(error: &cpal::Error, packaged: bool) -> Error {
     let denied = error.kind() == ErrorKind::PermissionDenied
         || error.message().is_some_and(|m| m.contains(ACCESS_DENIED));
     Error::Microphone(match error.kind() {
-        _ if denied => {
-            "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again."
-        }
+        _ if denied && packaged => BLOCKED_PACKAGE,
+        _ if denied => BLOCKED_DESKTOP,
         ErrorKind::DeviceBusy => {
             "The microphone did not start. Another app is using it. Close that app, then try again."
         }
@@ -827,6 +851,20 @@ mod tests {
             assert!(!message.contains("os error"), "{message}");
             assert!(!message.contains("audio client"), "{message}");
         }
+    }
+
+    /// Intent: a blocked microphone names the switch that this kind of install
+    /// has on the Windows privacy page.
+    #[test]
+    fn a_blocked_microphone_names_the_switch_this_install_has() {
+        let denied = cpal::Error::new(ErrorKind::PermissionDenied);
+        let package = start_failure_for(&denied, true).to_string();
+        assert!(package.contains("turn on Talaris"), "{package}");
+        assert!(!package.contains("desktop apps"), "{package}");
+        let desktop = start_failure_for(&denied, false).to_string();
+        assert!(desktop.contains("let desktop apps use it"), "{desktop}");
+        // A test binary is not an installed package.
+        assert_eq!(start_failure(&denied).to_string(), desktop);
     }
 
     /// Intent: the 4-second microphone test distinguishes silence from a spoken level.
