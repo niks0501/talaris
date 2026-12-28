@@ -495,6 +495,14 @@ float4 PSMain(VSOut input) : SV_TARGET {
         }
     }
 
+    pub fn fit_panel_to_pieces(panel_hwnd: HWND, pieces: &[GlassPiece]) -> f32 {
+        // Read the window DPI directly so a live scaling change cannot apply a stale region.
+        let dpi = unsafe { GetDpiForWindow(panel_hwnd) };
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        apply_panel_region(panel_hwnd, pieces, scale);
+        scale
+    }
+
     fn apply_panel_region(panel_hwnd: HWND, pieces: &[GlassPiece], dpi_scale: f32) {
         if pieces.is_empty() {
             return;
@@ -1137,13 +1145,10 @@ float4 PSMain(VSOut input) : SV_TARGET {
 
         pub fn update_pieces(&self, pieces: Vec<GlassPiece>) {
             let panel_hwnd = HWND(self.panel_hwnd as *mut c_void);
-            // Read the window DPI directly so a live scaling change cannot apply a stale region.
-            let dpi = unsafe { GetDpiForWindow(panel_hwnd) };
-            let dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+            let dpi_scale = fit_panel_to_pieces(panel_hwnd, &pieces);
             self.shared
                 .dpi_bits
                 .store(dpi_scale.to_bits(), Ordering::Release);
-            apply_panel_region(panel_hwnd, &pieces, dpi_scale);
             *self.shared.pieces.lock().unwrap_or_else(|e| e.into_inner()) = pieces;
             self.shared.pieces_dirty.store(true, Ordering::Release);
         }
@@ -1436,7 +1441,9 @@ float4 PSMain(VSOut input) : SV_TARGET {
 }
 
 #[cfg(windows)]
-pub use win::{DesktopGlassController, has_graphics_acceleration, is_transparency_enabled};
+pub use win::{
+    DesktopGlassController, fit_panel_to_pieces, has_graphics_acceleration, is_transparency_enabled,
+};
 
 #[cfg(test)]
 mod tests {

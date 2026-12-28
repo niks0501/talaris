@@ -657,6 +657,37 @@ test("all panel pages keep at most one filled button and report glass pieces", a
   }
 });
 
+// Without acceleration the solid window must leave the desktop visible outside the cards.
+test("solid panel reports the visible cards for native clipping without desktop glass", async (t) => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const page = await desktopPage(t);
+  await page.setViewportSize({ width: 372, height: 620 });
+  await page.addInitScript((snapshot) => {
+    const invoke = async (command: string, args: { pieces: unknown[] }) => {
+      if (command === "get_snapshot") return snapshot;
+      if (command === "set_glass_pieces") Object.assign(window, { reported: args.pieces });
+      return command.startsWith("list_") ? [] : null;
+    };
+    Object.assign(window, { __TALARIS_SOLID__: true, __TAURI_INTERNALS__: {
+      invoke, transformCallback: () => 0,
+      metadata: { currentWindow: { label: "panel" }, currentWebview: { label: "panel" } },
+    } });
+  }, makeSnapshot());
+  await page.goto(server.resolvedUrls!.local[0]);
+  await page.waitForFunction(() => window.__TALARIS_GLASS_PIECES__?.length);
+  const cards = await page.locator("[data-glass-piece]").evaluateAll(nodes => nodes.map(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return { x, y, width, height };
+  }));
+  const reported = await page.evaluate(() => {
+    const { reported } = window as Window & { reported?: typeof cards };
+    return reported?.map(({ x, y, width, height }) => ({ x, y, width, height }));
+  });
+  assert.deepEqual(reported, cards);
+});
+
 test("shortcut fields save Space and shifted keys and explain refusals in place", async (t) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
   t.after(() => server.close());

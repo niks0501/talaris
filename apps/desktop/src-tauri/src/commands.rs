@@ -1339,7 +1339,14 @@ pub fn hide_panel(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn set_glass_pieces(state: State<'_, AppState>, pieces: Vec<GlassPiece>) {
+pub fn set_glass_pieces(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    pieces: Vec<GlassPiece>,
+) {
+    if window.label() != crate::PANEL_LABEL {
+        return;
+    }
     if let Some(controller) = state
         .desktop_glass
         .lock()
@@ -1347,6 +1354,12 @@ pub fn set_glass_pieces(state: State<'_, AppState>, pieces: Vec<GlassPiece>) {
         .as_ref()
     {
         controller.update_pieces(pieces);
+        return;
+    }
+    // The solid panel still needs a window region, but no capture or shader thread.
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        crate::desktop_glass::fit_panel_to_pieces(windows::Win32::Foundation::HWND(hwnd.0), &pieces);
     }
 }
 
