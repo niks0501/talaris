@@ -1,22 +1,39 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+const rustGuardManifest = join(root, "scripts/rust-test-guard/Cargo.toml");
 const require = createRequire(import.meta.url);
 const windows = process.platform === "win32";
 const source = /\.(?:rs|[cm]?[jt]sx?|astro|css|ps1|py|sh)$/i;
 const testFile = /(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/|\.)(?:tests?|spec)\.[^.]+$/i;
 const scripts = /\.(?:[cm]?[jt]sx?|astro)$/i;
+const commentSource = /\.(?:rs|[cm]?[jt]sx?|astro|css|html?|ps1|py|sh|ya?ml|toml)$/i;
 const read = (file) => readFileSync(file, "utf8");
+
+function resolveBase(base = "HEAD") {
+  if (!base || !base.trim() || /^0+$/.test(base)) return "HEAD";
+  return base.trim();
+}
 
 function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe", maxBuffer: 32 << 20 });
 }
 
+function gitObjectExists(cwd, spec) {
+  const result = spawnSync("git", ["cat-file", "-e", spec], { cwd, stdio: "ignore" });
+  return result.status === 0;
+}
+
+function gitObjectType(cwd, ref) {
+  const result = spawnSync("git", ["cat-file", "-t", ref], { cwd, encoding: "utf8", stdio: "pipe" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
 export function changes(cwd, base = "HEAD") {
-  if (!base.trim() || /^0+$/.test(base)) base = "HEAD";
+  base = resolveBase(base);
   const paths = (...args) => git(cwd, ...args).split("\0").filter(Boolean);
   const touched = new Set(paths("ls-files", "-z", "--others", "--exclude-standard"));
   const staged = [];
@@ -36,7 +53,310 @@ export function changes(cwd, base = "HEAD") {
   return { touched, staged, edited };
 }
 
-export function guard(cwd, { touched, staged, edited }, allow) {
+const allowedProfileNames = new Set([
+  "user", "username", "alice", "bob", "example", "sample", "student", "person",
+  "test", "tester", "demo", "name", "you", "me", "public", "default",
+  "runner", "runneradmin", "github", "actions", "container", "builder", "owner",
+  "someone", "alex", "maya", "sam", "jordan", "dev", "admin", "nobody",
+  "anonymous", "placeholder", "your-name", "your_name",
+]);
+
+function isAllowedProfileSegment(segment) {
+  const cleaned = segment.trim();
+  if (!cleaned) return true;
+  if (allowedProfileNames.has(cleaned.toLowerCase())) return true;
+  if (/^(?:<[^>]+>|\$\{[^}]+\}|\{[^}]+\}|%[^%]+%|\$[A-Za-z_]\w*|\[[^\]]+\]|\*+|\.{2,}|…)$/.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
+
+function hasPersonalProfilePath(text) {
+  const patterns = [
+    /[A-Za-z]:\\+Users\\+([^\\/"'\s<>:*?|]+)/gi,
+    /[A-Za-z]:\/Users\/([^\\/"'\s<>:*?|]+)/gi,
+    /(?<![\w/])\/home\/([a-zA-Z0-9._-]+)(?:\/|$|\s|["'`),;:])/g,
+    /(?<![\w/])\/Users\/([a-zA-Z0-9._-]+)(?:\/|$|\s|["'`),;:])/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      if (!isAllowedProfileSegment(match[1])) return true;
+    }
+  }
+  return false;
+}
+
+function extractCommentSegments(file, line) {
+  const segments = [];
+  if (/\.(?:py|sh|ps1|ya?ml|toml)$/i.test(file)) {
+    const hashMatch = /(?:^|\s)(#.*)$/.exec(line);
+    if (hashMatch) segments.push(hashMatch[1]);
+    return segments;
+  }
+  const htmlMatch = /<!--([\s\S]*?)-->/.exec(line);
+  if (htmlMatch) segments.push(htmlMatch[1]);
+  const slashTokens = line.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*|\/\*.*?(?:\*\/|$)/g);
+  for (const token of slashTokens) {
+    const part = token[0];
+    if (part.startsWith("//") && (token.index === 0 || line[token.index - 1] !== ":")) {
+      segments.push(part);
+    } else if (part.startsWith("/*")) {
+      segments.push(part);
+    }
+  }
+  if (/^\s*\*/.test(line)) segments.push(line);
+  return segments;
+}
+
+function hasInternalTaskRef(file, line) {
+  if (!commentSource.test(file)) return false;
+  for (const segment of extractCommentSegments(file, line)) {
+    if (/\b(?:TALA|ARBO|INF)-\d+\b/.test(segment)) return true;
+  }
+  return false;
+}
+
+function parseUnifiedDiff(diffText) {
+  const added = [];
+  const removedCounts = new Map();
+  let currentFile = "";
+  let newLine = 0;
+  for (const line of diffText.split(/\r?\n/)) {
+    if (line.startsWith("+++ b/")) {
+      currentFile = line.slice(6);
+      continue;
+    }
+    if (line.startsWith("+++ /dev/null")) {
+      currentFile = "";
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+      continue;
+    }
+    if (!currentFile) continue;
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      added.push({ file: currentFile, line: newLine, text: line.slice(1) });
+      newLine += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      const key = line.slice(1).trim();
+      if (key) removedCounts.set(key, (removedCounts.get(key) ?? 0) + 1);
+    }
+  }
+  return { added, removedCounts };
+}
+
+function filterMovedLines(added, removedCounts) {
+  const counts = new Map(removedCounts);
+  const kept = [];
+  for (const entry of added) {
+    const key = entry.text.trim();
+    const available = key ? (counts.get(key) ?? 0) : 0;
+    if (available > 0) {
+      counts.set(key, available - 1);
+      continue;
+    }
+    kept.push(entry);
+  }
+  return kept;
+}
+
+function scanHygieneEntries(sourceLabel, entries, errors) {
+  for (const { file, line, text } of entries) {
+    if (hasPersonalProfilePath(text)) {
+      errors.push(`${sourceLabel}: ${file}:${line}: personal profile path detected (redacted).`);
+    }
+    if (hasInternalTaskRef(file, text)) {
+      errors.push(`${sourceLabel}: ${file}:${line}: internal task reference detected in comment (redacted).`);
+    }
+  }
+}
+
+export function checkMetadataHygiene(cwd, base = "HEAD") {
+  const resolved = resolveBase(base);
+  const errors = [];
+  const baseIsCommit = gitObjectType(cwd, resolved) === "commit";
+  if (baseIsCommit) {
+    const commits = git(cwd, "rev-list", "--reverse", `${resolved}..HEAD`).split(/\r?\n/).filter(Boolean);
+    for (const sha of commits) {
+      const diff = git(cwd, "show", "--no-ext-diff", "-M", "--unified=0", "--format=", sha, "--");
+      const { added, removedCounts } = parseUnifiedDiff(diff);
+      const uniqueAdded = filterMovedLines(added, removedCounts);
+      scanHygieneEntries(`commit ${sha.slice(0, 7)}`, uniqueAdded, errors);
+    }
+  }
+  const pendingBase = baseIsCommit ? "HEAD" : resolved;
+  const hasPendingBase = gitObjectType(cwd, pendingBase) !== null;
+  const stagedDiff = hasPendingBase
+    ? parseUnifiedDiff(git(cwd, "diff", "--cached", "--no-ext-diff", "-M", "--unified=0", pendingBase, "--"))
+    : { added: [], removedCounts: new Map() };
+  const worktreeDiff = hasPendingBase
+    ? parseUnifiedDiff(git(cwd, "diff", "--no-ext-diff", "-M", "--unified=0", pendingBase, "--"))
+    : { added: [], removedCounts: new Map() };
+  const combinedRemoved = new Map(stagedDiff.removedCounts);
+  for (const [key, count] of worktreeDiff.removedCounts) {
+    combinedRemoved.set(key, (combinedRemoved.get(key) ?? 0) + count);
+  }
+  const untracked = git(cwd, "ls-files", "-z", "--others", "--exclude-standard").split("\0").filter(Boolean);
+  const untrackedAdded = [];
+  for (const file of untracked) {
+    const full = join(cwd, file);
+    if (!existsSync(full) || !lstatSync(full).isFile()) continue;
+    const raw = readFileSync(full);
+    if (raw.subarray(0, 8192).includes(0)) continue;
+    const lines = raw.toString("utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      untrackedAdded.push({ file, line: i + 1, text: lines[i] });
+    }
+  }
+  scanHygieneEntries("staged", filterMovedLines(stagedDiff.added, stagedDiff.removedCounts), errors);
+  scanHygieneEntries("worktree", filterMovedLines(worktreeDiff.added, combinedRemoved), errors);
+  scanHygieneEntries("untracked", filterMovedLines(untrackedAdded, combinedRemoved), errors);
+  return errors;
+}
+
+function kindLabel(kind) {
+  if (kind === "test") return "test";
+  if (kind === "test_mod") return "test module";
+  if (kind === "test_mod_decl") return "test module declaration";
+  return "test helper";
+}
+
+export function compareRustTestItems(label, baseEntries, currentEntries) {
+  const errors = [];
+  const currentById = new Map();
+  for (const entry of currentEntries) {
+    const bucket = currentById.get(entry.id) ?? [];
+    bucket.push(entry);
+    currentById.set(entry.id, bucket);
+  }
+  for (const baseEntry of baseEntries) {
+    const bucket = currentById.get(baseEntry.id);
+    if (!bucket || !bucket.length) {
+      errors.push(`${label}: existing Rust ${kindLabel(baseEntry.kind)} '${baseEntry.id}' removed or renamed.`);
+      continue;
+    }
+    const exactIndex = bucket.findIndex(
+      (candidate) => candidate.kind === baseEntry.kind && candidate.attrs === baseEntry.attrs && candidate.syntax === baseEntry.syntax,
+    );
+    if (exactIndex !== -1) {
+      bucket.splice(exactIndex, 1);
+      continue;
+    }
+    const match = bucket.shift();
+    if (match.kind !== baseEntry.kind) {
+      errors.push(`${label}: existing Rust ${kindLabel(baseEntry.kind)} '${baseEntry.id}' changed kind (${baseEntry.kind} -> ${match.kind}).`);
+    } else if (match.attrs !== baseEntry.attrs) {
+      errors.push(`${label}: existing Rust ${kindLabel(baseEntry.kind)} '${baseEntry.id}' attributes changed.`);
+    } else {
+      errors.push(`${label}: existing Rust ${kindLabel(baseEntry.kind)} '${baseEntry.id}' syntax changed.`);
+    }
+  }
+  return errors;
+}
+
+function readRustTestItems(requests) {
+  if (!existsSync(rustGuardManifest)) {
+    throw new Error(`Rust test syntax reader is missing: scripts/rust-test-guard/Cargo.toml`);
+  }
+  const result = spawnSync(
+    "cargo",
+    ["run", "--quiet", "--locked", "--manifest-path", rustGuardManifest],
+    {
+      cwd: root,
+      input: JSON.stringify(requests),
+      encoding: "utf8",
+      maxBuffer: 32 << 20,
+    },
+  );
+  if (result.error) {
+    throw new Error(`Rust test syntax reader failed to start: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout || `exit code ${result.status}`).trim();
+    throw new Error(`Rust test syntax reader failed: ${detail}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch (error) {
+    throw new Error(`Rust test syntax reader returned invalid JSON: ${error.message}`);
+  }
+  if (!parsed || !Array.isArray(parsed.items)) {
+    throw new Error("Rust test syntax reader returned an unexpected payload");
+  }
+  const map = new Map();
+  for (const item of parsed.items) {
+    map.set(item.key, item.entries);
+  }
+  return map;
+}
+
+function checkInlineRustTests(cwd, base, { touched, staged }, allow) {
+  if (allow === "1") return [];
+  const resolved = resolveBase(base);
+  const stagedSet = new Set(staged);
+  const candidates = [...new Set([...touched, ...staged])]
+    .filter((file) => /\.rs$/i.test(file) && !testFile.test(file));
+  if (!candidates.length) return [];
+
+  const requests = [];
+  const plan = [];
+  for (const file of candidates) {
+    if (!gitObjectExists(cwd, `${resolved}:${file}`)) continue;
+    const baseSource = git(cwd, "show", `${resolved}:${file}`);
+    let indexSource = null;
+    let indexDeleted = false;
+    if (stagedSet.has(file)) {
+      indexSource = git(cwd, "show", `:${file}`);
+    } else if (!gitObjectExists(cwd, `:${file}`)) {
+      indexDeleted = true;
+    }
+    const fullPath = join(cwd, file);
+    const worktreeExists = existsSync(fullPath) && lstatSync(fullPath).isFile();
+    const worktreeSource = worktreeExists ? read(fullPath) : null;
+    const worktreeDeleted = !worktreeExists;
+    const indexChanged = indexDeleted || (indexSource !== null && indexSource !== baseSource);
+    const worktreeChanged = worktreeDeleted || (worktreeSource !== null && worktreeSource !== baseSource);
+    if (!indexChanged && !worktreeChanged) continue;
+
+    const baseKey = `base:${file}`;
+    requests.push({ key: baseKey, source: baseSource });
+    const entry = { file, baseKey, indexKey: null, indexDeleted, worktreeKey: null, worktreeDeleted };
+    if (indexChanged && !indexDeleted) {
+      entry.indexKey = `index:${file}`;
+      requests.push({ key: entry.indexKey, source: indexSource });
+    }
+    if (worktreeChanged && !worktreeDeleted) {
+      entry.worktreeKey = `worktree:${file}`;
+      requests.push({ key: entry.worktreeKey, source: worktreeSource });
+    }
+    plan.push(entry);
+  }
+  if (!plan.length) return [];
+
+  const parsed = readRustTestItems(requests);
+  const errors = [];
+  for (const item of plan) {
+    const baseEntries = parsed.get(item.baseKey) ?? [];
+    if (!baseEntries.length) continue;
+    if (item.indexDeleted) {
+      errors.push(...compareRustTestItems(`${item.file} (staged)`, baseEntries, []));
+    } else if (item.indexKey) {
+      errors.push(...compareRustTestItems(`${item.file} (staged)`, baseEntries, parsed.get(item.indexKey) ?? []));
+    }
+    if (item.worktreeDeleted) {
+      errors.push(...compareRustTestItems(item.file, baseEntries, []));
+    } else if (item.worktreeKey) {
+      errors.push(...compareRustTestItems(item.file, baseEntries, parsed.get(item.worktreeKey) ?? []));
+    }
+  }
+  return errors;
+}
+
+export function guard(cwd, delta, allow, base = "HEAD") {
+  const { touched, staged, edited } = delta;
   const errors = [];
   if (allow !== "1") {
     for (const file of edited) errors.push(`${file}: existing test changed. Restore it or set ALLOW_TEST_EDITS=1 for an explicitly authorized edit.`);
@@ -52,6 +372,8 @@ export function guard(cwd, { touched, staged, edited }, allow) {
   }
   // A smaller working copy must not hide an oversized version about to be committed.
   for (const file of staged.filter(capped)) size(`${file} (staged)`, git(cwd, "show", `:${file}`));
+  errors.push(...checkInlineRustTests(cwd, base, delta, allow));
+  errors.push(...checkMetadataHygiene(cwd, base));
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
@@ -174,14 +496,17 @@ export function siteLabelsChanged(changed) {
 }
 
 export function shouldRunVerifierTests(hook, changed) {
-  return !hook || changed.some(file => /^scripts\/(?:check(?:\.test)?|oxlint\.test|desktop-types\.test)\.mjs$/.test(file));
+  return !hook || changed.some(file =>
+    /^scripts\/(?:check(?:\.test)?|oxlint\.test|desktop-types\.test|guard\.test)\.mjs$/.test(file) ||
+    /^scripts\/rust-test-guard\//.test(file));
 }
 
 function verify({ full, hook }) {
-  const delta = changes(root, process.env.CHECK_BASE);
+  const base = resolveBase(process.env.CHECK_BASE);
+  const delta = changes(root, base);
   const changed = [...delta.touched];
   if (hook && !changed.length) return;
-  guard(root, delta, process.env.ALLOW_TEST_EDITS);
+  guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
   const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
     .filter(file => file && existsSync(join(root, file)) && lstatSync(join(root, file)).isFile());
   const affected = pattern => changed.some(file => pattern.test(file));
@@ -189,6 +514,7 @@ function verify({ full, hook }) {
   const toolChanged = affected(/^(?:\.oxlintrc\.json|apps\/desktop\/package(?:-lock)?\.json|scripts\/check\.mjs)$/);
   const all = !hook || affected(/^scripts\/check(?:\.test)?\.mjs$/);
   const verifierTests = shouldRunVerifierTests(hook, changed);
+  const rustGuardChanged = affected(/^scripts\/rust-test-guard\//);
   const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy.toml)$|^apps\/desktop\/src-tauri\//);
   const desktop = all || affected(/^apps\/desktop\/|^scripts\/msix\/|^DESIGN.md$/);
   const site = full || affected(/^apps\/site\/|^DESIGN.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
@@ -244,7 +570,11 @@ function verify({ full, hook }) {
   for (const file of files) {
     if (/^scripts\/.*\.mjs$/.test(file) && (all || delta.touched.has(file))) node(".", "--check", file);
   }
-  if (verifierTests) node(".", "--test", "scripts/check.test.mjs", "scripts/oxlint.test.mjs", "scripts/desktop-types.test.mjs");
+  if (verifierTests) node(".", "--test", "scripts/check.test.mjs", "scripts/oxlint.test.mjs", "scripts/desktop-types.test.mjs", "scripts/guard.test.mjs");
+  if (all || rustGuardChanged) {
+    cargo("fmt", "--manifest-path", rustGuardManifest, "--", "--check");
+    cargo("clippy", "--locked", "--manifest-path", rustGuardManifest, "--", "-D", "warnings");
+  }
   if (full) {
     cargo("test", "--locked", ...(windows ? ["--workspace"] : ["-p", "talaris-core", "--lib", "--tests"]));
   } else if (rust) {
