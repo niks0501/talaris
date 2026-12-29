@@ -98,11 +98,10 @@ fn measure(
     measured: Measured,
 ) -> Result<(), ()> {
     // Nothing under a locked app folder is changed, so no time could be kept.
-    vault::check_writable(&state.app_root).map_err(|_| ())?;
-    storage::preflight_no_network(&state.app_root).map_err(|_| ())?;
+    let root = talaris_core::speech::local_directory(&state.app_root).map_err(|_| ())?;
+    vault::check_writable(&root).map_err(|_| ())?;
     let bundled = storage::bundled_speech_dir();
     let model = state.speech_file(spec).ok_or(())?;
-    let mut engine = None;
     while !state.quitting.load(Ordering::SeqCst) {
         let settings = state
             .settings
@@ -124,21 +123,15 @@ fn measure(
         {
             return Err(());
         }
-        // Reading the model through takes seconds, so the engine is kept.
-        if engine.is_none() {
-            let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
-                .ok_or(())?;
-            let new = WhisperCli::new(&cli, &model, CLIP_LANGUAGE).map_err(|_| ())?;
-            if new.model() != spec.sha256 {
-                state.reject_speech_file(spec);
-                return Err(());
-            }
-            engine = Some(new);
-        }
-        let Some(engine) = engine.as_ref() else {
+        let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
+            .ok_or(())?;
+        let engine = WhisperCli::new(&cli, &model, CLIP_LANGUAGE).map_err(|_| ())?;
+        if engine.model() != spec.sha256 {
+            state.reject_speech_file(spec);
             return Err(());
-        };
-        let timed = time_one_hour(engine, &state.app_root.join("timing"), &control);
+        }
+        let timed = time_one_hour(&engine, &root.join("timing"), &control);
+        drop(engine);
         state.timing.current(None);
         // A transcription that began meanwhile slowed the run down.
         let Some(seconds) = timed.map_err(|_| ())?.filter(|_| !busy(state)) else {

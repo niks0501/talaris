@@ -20,6 +20,7 @@ use crate::error::Result;
 use crate::fsutil::path_from;
 #[cfg(windows)]
 use crate::soundpipe::SoundPipe;
+use crate::speech::{Candidate, LocalFile};
 use crate::transcript::{Review, SpeakerSource, Turn, Word};
 #[cfg(windows)]
 use crate::winjob::Process;
@@ -87,9 +88,14 @@ impl SherpaOnnxDiarizer {
 
     /// Returns true when the local worker binary and both model files exist.
     pub fn is_ready(&self) -> bool {
-        self.worker_exe.is_file()
-            && self.segmentation_model.is_file()
-            && self.embedding_model.is_file()
+        self.files().is_ok()
+    }
+
+    fn files(&self) -> Result<[LocalFile; 3]> {
+        let worker = Candidate::new(&self.worker_exe)?;
+        let segmentation = Candidate::new(&self.segmentation_model)?;
+        let embedding = Candidate::new(&self.embedding_model)?;
+        Ok([worker.file()?, segmentation.file()?, embedding.file()?])
     }
 }
 
@@ -126,48 +132,45 @@ impl Diarizer for SherpaOnnxDiarizer {
 
         use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
 
-        if !self.is_ready() {
-            return Err(Error::Invalid(
-                "speaker worker files are not installed".into(),
-            ));
-        }
-        if !audio.is_file() {
-            return Err(Error::Invalid("audio file is missing".into()));
-        }
+        let audio = Candidate::new(audio)?;
+        let [exe, segmentation, embedding] = self.files()?;
+        let audio = audio.file()?;
+        let audio = audio.path();
         let failed = |e: std::io::Error| Error::Invalid(format!("speaker worker failed: {e}"));
-        let audio = std::path::absolute(audio).map_err(failed)?;
         let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
             return Err(Error::Invalid("audio file has no folder".into()));
         };
         // The worker takes only a path, so a sealed recording's names a pipe.
         // Declared before the worker's process, to be dropped after it.
-        let pipe = crate::audio::is_sealed_audio(&audio)
-            .then(|| SoundPipe::open(&audio))
-            .transpose()?;
+        let sealed = audio
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("enc"))
+            || crate::audio::is_sealed_audio(audio);
+        let pipe = sealed.then(|| SoundPipe::open(audio)).transpose()?;
         let input = pipe.as_ref().map_or(name, |pipe| pipe.path().as_os_str());
-        let exe = std::path::absolute(&self.worker_exe).map_err(failed)?;
         let threads = self.threads.max(1);
-        let model = |option: &str, path: &Path| -> std::io::Result<OsString> {
+        let model = |option: &str, file: &LocalFile| {
             let mut argument = OsString::from(option);
-            argument.push(path_from(dir, &std::path::absolute(path)?));
-            Ok(argument)
+            argument.push(path_from(dir, file.path()));
+            argument
         };
         let arguments = [
             // An interview is usually two people.
             OsString::from("--clustering.num-clusters=2"),
-            model("--segmentation.pyannote-model=", &self.segmentation_model).map_err(failed)?,
-            model("--embedding.model=", &self.embedding_model).map_err(failed)?,
+            model("--segmentation.pyannote-model=", &segmentation),
+            model("--embedding.model=", &embedding),
             OsString::from(format!("--segmentation.num-threads={threads}")),
             OsString::from(format!("--embedding.num-threads={threads}")),
             input.to_os_string(),
         ];
         let arguments: Vec<&std::ffi::OsStr> = arguments.iter().map(OsString::as_os_str).collect();
 
+        let temp = crate::speech::local_directory(&std::env::temp_dir())?;
         let ran = (|| -> std::io::Result<Option<String>> {
             // Unnamed files, so nothing of the worker's is ever among the
             // interview's files.
-            let mut output = tempfile::tempfile()?;
-            let log = tempfile::tempfile()?;
+            let mut output = tempfile::tempfile_in(&temp)?;
+            let log = tempfile::tempfile_in(&temp)?;
             let process = Process::spawn(
                 &exe,
                 &arguments,
@@ -766,3 +769,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "speaker_handoff.rs"]
+mod handoff;

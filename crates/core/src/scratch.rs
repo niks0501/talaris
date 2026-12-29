@@ -139,7 +139,7 @@ pub struct Scratch {
 
 impl Scratch {
     pub fn new() -> Result<Self> {
-        let root = root();
+        let root = crate::speech::Candidate::new(&root())?.destination()?;
         create_private(&root).at(&root)?;
         let name = format!(
             "{}-{}",

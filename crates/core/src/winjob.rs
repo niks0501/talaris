@@ -99,7 +99,7 @@ impl Process {
     /// standard output goes to `output`, or nowhere, and its error output to
     /// `errors`.
     pub(crate) fn spawn(
-        exe: &Path,
+        exe: &crate::speech::LocalFile,
         arguments: &[&OsStr],
         dir: &Path,
         input: Option<&io::PipeReader>,
@@ -107,6 +107,10 @@ impl Process {
         errors: &impl AsRawHandle,
         priority_class: u32,
     ) -> io::Result<Self> {
+        if !exe.current() || crate::speech::local_directory(dir).is_err() {
+            return Err(io::Error::other("speech program or folder changed"));
+        }
+        let exe = exe.path();
         let job = new_job(priority_class)?;
         let nul = File::options().read(true).write(true).open("NUL")?;
         // A handle may appear once in the list, so no input gets its own NUL.

@@ -241,7 +241,8 @@ mod sidecar {
     use std::ffi::OsStr;
     use std::fs;
     use std::io::{Read, Write};
-    use std::path::{Path, PathBuf};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::Path;
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -254,16 +255,20 @@ mod sidecar {
     use super::{
         ClipRun, Control, Mode, Segment, TranscriptionEngine, parse_load_time, parse_whisper_json,
     };
-    use crate::error::{Error, IoContext, Result};
+    use crate::error::{Error, Result};
     use crate::fsutil::{path_from, sha256_file};
     use crate::scratch::Scratch;
+    use crate::speech::{Candidate, LocalFile};
     use crate::winjob::Process;
 
     /// Runs one `whisper-cli.exe` per chunk, which frees the model's memory
     /// between jobs and keeps a recognizer crash out of the app.
     pub struct WhisperCli {
-        exe: PathBuf,
-        model: PathBuf,
+        exe: LocalFile,
+        model: LocalFile,
+        // Keep the hashed bytes read-only while the recognizer reopens this
+        // name across chunks. A size and timestamp check alone is not a hash.
+        _model_guard: fs::File,
         /// SHA-256 of the model file, so checkpoints made with another file of
         /// the same name are not reused.
         model_digest: String,
@@ -275,16 +280,20 @@ mod sidecar {
     impl WhisperCli {
         /// `language` is a Whisper code, or `auto` for mixed speech.
         pub fn new(exe: &Path, model: &Path, language: &str) -> Result<Self> {
-            // The process starts in a scratch folder, so relative paths would break.
-            let exe = std::path::absolute(exe).at(exe)?;
-            let model = std::path::absolute(model).at(model)?;
-            for path in [&exe, &model] {
-                if !path.is_file() {
-                    return Err(Error::Engine(format!("{} was not found", path.display())));
-                }
-            }
+            let exe = Candidate::new(exe)?;
+            let model = Candidate::new(model)?;
+            let exe = exe.file()?;
+            let model = model.file()?;
+            let guard = fs::File::options()
+                .read(true)
+                .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+                .open(model.path())
+                .map_err(|_| Error::Invalid("Could not open the speech model".into()))?;
+            let model_digest = sha256_file(model.path())
+                .map_err(|_| Error::Invalid("Could not read the speech model".into()))?;
             Ok(Self {
-                model_digest: sha256_file(&model)?,
+                model_digest,
+                _model_guard: guard,
                 exe,
                 model,
                 language: crate::engine::whisper_language(language).to_string(),
@@ -334,8 +343,6 @@ mod sidecar {
         took: Duration,
     }
 
-    /// How much of the recognizer's error output a failure repeats.
-    const ERROR_TAIL: usize = 600;
     /// Room for the whole block of timings.
     const TIMINGS_TAIL: usize = 8192;
 
@@ -348,7 +355,9 @@ mod sidecar {
             control: &Control,
             limit: Duration,
         ) -> Result<Option<ClipRun>> {
-            let clip = fs::read(clip_wav).at(clip_wav)?;
+            let clip = LocalFile::new(clip_wav)?;
+            let clip = fs::read(clip.path())
+                .map_err(|_| Error::Engine("Could not read the timing clip".into()))?;
             let Some(ran) = self.recognize(&clip, control, true, Some(limit))? else {
                 return Ok(None);
             };
@@ -370,6 +379,9 @@ mod sidecar {
             timings: bool,
             limit: Option<Duration>,
         ) -> Result<Option<Ran>> {
+            if !self.exe.current() || !self.model.current() {
+                return Err(Error::Engine("The speech engine or model changed".into()));
+            }
             // The private folder the process starts in and writes its
             // transcript to.
             let scratch = Scratch::new()?;
@@ -380,7 +392,7 @@ mod sidecar {
                 Mode::Quiet => BELOW_NORMAL_PRIORITY_CLASS,
                 Mode::Fast => NORMAL_PRIORITY_CLASS,
             };
-            let model = path_from(&std::path::absolute(dir).at(dir)?, &self.model);
+            let model = path_from(dir, self.model.path());
             let thread_count = threads(mode, self.processors).to_string();
             let mut arguments: Vec<&OsStr> = vec![
                 "-m".as_ref(),
@@ -404,8 +416,9 @@ mod sidecar {
                 arguments.push(prompt.as_ref());
                 arguments.push("--carry-initial-prompt".as_ref());
             }
-            let (mut errors, errors_end) = std::io::pipe().at(&self.exe)?;
-            let (input_end, mut writer) = std::io::pipe().at(&self.exe)?;
+            let failed_io = |e: std::io::Error| Error::Engine(format!("recognition failed: {e}"));
+            let (mut errors, errors_end) = std::io::pipe().map_err(failed_io)?;
+            let (input_end, mut writer) = std::io::pipe().map_err(failed_io)?;
             let sound = Zeroizing::new(chunk_wav.to_vec());
             let started = Instant::now();
             let process = Process::spawn(
@@ -417,7 +430,7 @@ mod sidecar {
                 &errors_end,
                 priority,
             )
-            .map_err(|e| Error::Engine(format!("cannot start {}: {e}", self.exe.display())))?;
+            .map_err(failed_io)?;
             // Ours are closed, so each pipe ends when the recognizer does.
             drop((input_end, errors_end));
             // Neither thread is joined: a process started elsewhere at the same
@@ -426,7 +439,7 @@ mod sidecar {
                 let _ = writer.write_all(&sound);
             });
             let tail = Arc::new(Mutex::new(Vec::new()));
-            let keep = if timings { TIMINGS_TAIL } else { ERROR_TAIL };
+            let keep = if timings { TIMINGS_TAIL } else { 0 };
             let (closed, wait_closed) = mpsc::channel::<()>();
             thread::spawn({
                 let tail = tail.clone();
@@ -434,6 +447,9 @@ mod sidecar {
                     let _closed = closed;
                     let mut block = [0u8; 4096];
                     while let Ok(read @ 1..) = errors.read(&mut block) {
+                        if keep == 0 {
+                            continue;
+                        }
                         let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
                         tail.extend_from_slice(&block[..read]);
                         let extra = tail.len().saturating_sub(keep);
@@ -443,33 +459,32 @@ mod sidecar {
             });
             let status = loop {
                 if control.stop_requested().is_some() {
-                    process.terminate().at(&self.exe)?;
+                    process.terminate().map_err(failed_io)?;
                     return Ok(None);
                 }
-                if let Some(status) = process.wait(Duration::from_millis(50)).at(&self.exe)? {
+                if let Some(status) = process.wait(Duration::from_millis(50)).map_err(failed_io)? {
                     break status;
                 }
                 if limit.is_some_and(|limit| started.elapsed() > limit) {
-                    process.terminate().at(&self.exe)?;
+                    process.terminate().map_err(failed_io)?;
                     return Err(Error::Engine("recognition took too long".into()));
                 }
             };
             let took = started.elapsed();
             // whisper-cli can exit successfully without having read the audio,
             // so a missing output counts as failure too.
-            let failed = status != 0 || !json.is_file();
-            if failed || timings {
+            let failed = status != 0 || LocalFile::new(&json).is_err();
+            if timings {
                 let _ = wait_closed.recv_timeout(Duration::from_secs(1));
             }
             let errors = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if failed {
-                let last = &errors[errors.len().saturating_sub(ERROR_TAIL)..];
+                // A custom recognizer may print personal paths or words on stderr.
                 return Err(Error::Engine(format!(
-                    "recognition failed (exit code {status}): {}",
-                    String::from_utf8_lossy(last).trim()
+                    "recognition failed (exit code {status})"
                 )));
             }
-            let output = Zeroizing::new(fs::read(&json).at(&json)?);
+            let output = Zeroizing::new(fs::read(&json).map_err(failed_io)?);
             Ok(Some(Ran {
                 segments: parse_whisper_json(&output)?,
                 errors: String::from_utf8_lossy(&errors).into_owned(),

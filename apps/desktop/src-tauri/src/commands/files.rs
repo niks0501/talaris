@@ -1,4 +1,5 @@
 use super::*;
+use talaris_core::speech::LocalFile;
 
 #[tauri::command]
 pub async fn export_job(
@@ -104,35 +105,38 @@ pub async fn import_local_model(
     src_path: String,
 ) -> Result<ModelInfoDto, String> {
     let m_root = models_root(&state.app_root);
-    storage::preflight_no_network(&m_root)?;
-    let added = tauri::async_runtime::spawn_blocking(move || -> Result<ModelInfoDto, String> {
-        let spec =
-            models::import_model(Path::new(&src_path), &m_root).map_err(|e| e.to_string())?;
-        let path = models::installed_path(&m_root, spec);
-        Ok(ModelInfoDto {
-            name: spec.name.to_string(),
-            file: spec.file.to_string(),
-            size: spec.size,
-            sha256: spec.sha256.to_string(),
-            installed: path.is_some(),
-            installed_path: path.map(|p| p.display().to_string()),
-        })
+    let (added, installed) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let (spec, installed) =
+            models::install(Path::new(&src_path), &m_root).map_err(|e| e.to_string())?;
+        Ok((
+            ModelInfoDto {
+                name: spec.name.to_string(),
+                file: spec.file.to_string(),
+                size: spec.size,
+                sha256: spec.sha256.to_string(),
+                installed: true,
+                installed_path: Some(installed.path().display().to_string()),
+            },
+            installed,
+        ))
     })
     .await
-    .map_err(|e| format!("model import failed: {e}"))??;
-    speech_file_added(&app, &state, &added.file);
+    .map_err(|_| "model import failed".to_string())??;
+    speech_file_added(&app, &state, &added.file, installed);
     Ok(added)
 }
 
 /// What was decided while the file was missing or damaged is decided again, so
 /// nothing waits for a restart.
-fn speech_file_added(app: &AppHandle, state: &AppState, file: &str) {
-    state
-        .bundled_check
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_default()
-        .passed(file);
+fn speech_file_added(app: &AppHandle, state: &AppState, file: &str, installed: LocalFile) {
+    {
+        let mut slot = state
+            .bundled_check
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let check = slot.get_or_insert_default();
+        check.imported(file, installed);
+    }
     *state
         .listening_notice
         .lock()
