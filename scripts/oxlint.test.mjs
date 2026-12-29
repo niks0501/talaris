@@ -1,12 +1,12 @@
 // Intent: verify that the pinned Oxlint is part of the shared verifier and rejects correctness defects.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
-import { lint } from "./check.mjs";
+import { changes, lint, shouldRunVerifierTests } from "./check.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const realOxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
@@ -47,7 +47,12 @@ before(() => {
   cpSync(join(root, "scripts/check.mjs"), join(fixture, "scripts/check.mjs"));
   cpSync(config, join(fixture, ".oxlintrc.json"));
   cpSync(join(root, "apps/desktop/node_modules/oxlint"), join(fixture, "apps/desktop/node_modules/oxlint"), { recursive: true });
-  cpSync(join(root, "apps/desktop/node_modules/@oxlint/binding-win32-x64-msvc"), join(fixture, "apps/desktop/node_modules/@oxlint/binding-win32-x64-msvc"), { recursive: true });
+  const binding = process.platform === "win32"
+    ? `binding-win32-${process.arch}-msvc`
+    : process.platform === "linux"
+      ? `binding-linux-${process.arch === "x64" ? "x64" : process.arch}-gnu`
+      : `binding-${process.platform}-${process.arch}`;
+  cpSync(join(root, "apps/desktop/node_modules/@oxlint", binding), join(fixture, "apps/desktop/node_modules/@oxlint", binding), { recursive: true });
   cpSync(join(root, "apps/desktop/node_modules/typescript"), join(fixture, "apps/desktop/node_modules/typescript"), { recursive: true });
   cpSync(join(root, "apps/site/node_modules/@astrojs/astro2tsx"), join(fixture, "apps/site/node_modules/@astrojs/astro2tsx"), { recursive: true });
   for (const dependency of ["@emnapi/core", "@emnapi/runtime", "@napi-rs/wasm-runtime"]) {
@@ -56,6 +61,7 @@ before(() => {
     cpSync(join(root, "apps/site/node_modules", dependency), destination, { recursive: true });
   }
   write("scripts/seed.mjs", "const seed = 1;\n");
+  write("scripts/check.test.mjs", 'import { test } from "node:test"; test("baseline", () => {});\n');
   for (const file of [
     "apps/desktop/src/panel.ts",
     "apps/desktop/src/review.ts",
@@ -78,7 +84,7 @@ after(() => {
   if (fixture) rmSync(fixture, { recursive: true, force: true });
 });
 
-test("real Oxlint rejects JS, TS, Astro frontmatter and Astro client scripts individually", () => {
+test("real Oxlint rejects invalid and accepts corrected JS, TS and Astro sources", () => {
   const cases = [
     ["bad.js", "const value = NaN; if (value === NaN) console.log(value);\n"],
     ["bad.ts", "const value: number = NaN; if (value === NaN) console.log(value);\n"],
@@ -94,11 +100,7 @@ test("real Oxlint rejects JS, TS, Astro frontmatter and Astro client scripts ind
     assert.match(`${output.stdout ?? ""}${output.stderr ?? ""}`, new RegExp(file.replaceAll(".", "\\.")));
     rmSync(path);
   }
-  assert.deepEqual(lint("scripts/contrast.mjs", "const value = NaN; if (value === NaN) console.log(value);\n"), []);
-});
-
-test("corrected JavaScript, TypeScript, Astro frontmatter and Astro scripts pass Oxlint", () => {
-  const files = [
+  const corrected = [
     ["fixed.js", "const value = NaN; if (Number.isNaN(value)) console.log(value);\n"],
     ["fixed.ts", "const value: number = NaN; if (Number.isNaN(value)) console.log(value);\n"],
     ["fixed-frontmatter.astro", "---\nconst value = NaN;\nif (Number.isNaN(value)) console.log(value);\n---\n<p />\n"],
@@ -108,20 +110,27 @@ test("corrected JavaScript, TypeScript, Astro frontmatter and Astro scripts pass
     writeFileSync(path, contents);
     return path;
   });
-  const output = spawnSync(process.execPath, [realOxlint, "--config", config, "--deny-warnings", "--", ...files], { encoding: "utf8" });
-  assert.equal(output.status, 0, `${output.stdout}${output.stderr}`);
-  for (const path of files) rmSync(path);
+  const accepted = spawnSync(process.execPath, [realOxlint, "--config", config, "--deny-warnings", "--", ...corrected], { encoding: "utf8" });
+  assert.equal(accepted.status, 0, `${accepted.stdout}${accepted.stderr}`);
+  for (const path of corrected) rmSync(path);
+  assert.deepEqual(lint("scripts/contrast.mjs", "const value = NaN; if (value === NaN) console.log(value);\n"), []);
 });
 
 test("scoped hooks lint untracked paths with spaces and leave unrelated edits alone", () => {
   const source = "scripts/new file.mjs";
-  write(source, "const value = NaN; if (Number.isNaN(value)) console.log(value);\n");
+  write(source, "const value = NaN; if (value === NaN) console.log(value);\n");
   let output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit file" } });
+  assert.equal(output.status, 2);
+  assert.match(output.stderr, /new file\.mjs/);
+  assert.match(output.stderr, /use-isnan/);
+  write(source, "const value = NaN; if (Number.isNaN(value)) console.log(value);\n");
+  output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit file" } });
   assert.equal(output.status, 0, output.stderr);
   rmSync(join(fixture, source));
-  write("-leading.mjs", "const value = 7;\n");
+  write("-leading.mjs", "const value = NaN; if (value === NaN) console.log(value);\n");
   output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit option-like path" } });
-  assert.equal(output.status, 0, output.stderr);
+  assert.equal(output.status, 2);
+  assert.match(output.stderr, /-leading\.mjs/);
   rmSync(join(fixture, "-leading.mjs"));
 
   write("scripts/baseline-bad.mjs",  "const value = NaN; if (value === NaN) console.log(value);\n");
@@ -135,6 +144,13 @@ test("scoped hooks lint untracked paths with spaces and leave unrelated edits al
   assert.equal(output.status, 0, output.stderr);
   rmSync(join(fixture, "scripts/baseline-bad.mjs"));
   rmSync(join(fixture, "notes.txt"));
+});
+
+test("verifier test selection includes Oxlint tests for hooks and all tests otherwise", () => {
+  assert.equal(shouldRunVerifierTests("codex", ["scripts/oxlint.test.mjs"]), true);
+  assert.equal(shouldRunVerifierTests("claude", ["scripts/check.test.mjs"]), true);
+  assert.equal(shouldRunVerifierTests("antigravity", ["scripts/unrelated.mjs"]), false);
+  assert.equal(shouldRunVerifierTests(undefined, []), true);
 });
 
 test("configuration and dependency edits lint every eligible source", () => {

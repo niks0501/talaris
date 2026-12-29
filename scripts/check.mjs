@@ -173,6 +173,10 @@ export function siteLabelsChanged(changed) {
     /^apps\/site\/tests\/(?:app-source|pages\.spec)\.ts$/i.test(file));
 }
 
+export function shouldRunVerifierTests(hook, changed) {
+  return !hook || changed.some(file => /^scripts\/(?:check|oxlint)\.test\.mjs$/.test(file));
+}
+
 function verify({ full, hook }) {
   const delta = changes(root, process.env.CHECK_BASE);
   const changed = [...delta.touched];
@@ -184,7 +188,7 @@ function verify({ full, hook }) {
   const lintInputs = file => scripts.test(file);
   const toolChanged = affected(/^(?:\.oxlintrc\.json|apps\/desktop\/package(?:-lock)?\.json|scripts\/check\.mjs)$/);
   const all = !hook || affected(/^scripts\/check(?:\.test)?\.mjs$/);
-  const verifierTests = !hook || affected(/^scripts\/(?:check|oxlint)\.test\.mjs$/);
+  const verifierTests = shouldRunVerifierTests(hook, changed);
   const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy.toml)$|^apps\/desktop\/src-tauri\//);
   const desktop = all || affected(/^apps\/desktop\/|^scripts\/msix\/|^DESIGN.md$/);
   const site = full || affected(/^apps\/site\/|^DESIGN.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
