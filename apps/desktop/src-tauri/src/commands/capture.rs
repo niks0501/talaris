@@ -132,7 +132,11 @@ pub fn suggested_listening_choice(accurate_seconds_per_hour: Option<u32>) -> Lis
 /// Verifies bundled speech model checksums on a background thread during startup,
 /// emits updated state, and then times this computer if it has not been.
 pub fn spawn_bundled_verification(app: AppHandle) {
+    let activity = app
+        .try_state::<AppState>()
+        .map(|state| state.startup_work.enter());
     std::thread::spawn(move || {
+        let _activity = activity;
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
@@ -348,6 +352,7 @@ pub fn stop_recording_inner(
                 export::clock(st.duration_ms)
             );
             *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = Some(banner);
+            state.drop_tray_failure();
             if let Some(app_handle) = app
                 && let Ok(j_root) = ensure_safe_jobs_root(&state.app_root)
             {

@@ -113,6 +113,7 @@ pub struct AppState {
     pub quitting: std::sync::atomic::AtomicBool,
     /// What an AI app may read while a share is on.
     pub asks: Arc<crate::ask_share::ShareHub>,
+    pub startup_work: crate::tray::ActivityCounter,
     pub migration: protection::Migration,
     /// Held for as long as this copy of Talaris owns the app folder.
     instance: Mutex<Option<InstanceLock>>,
@@ -272,6 +273,7 @@ impl AppState {
             speaker_guess: crate::speaker_guess::Guesser::default(),
             quitting: std::sync::atomic::AtomicBool::new(false),
             asks: Arc::default(),
+            startup_work: crate::tray::ActivityCounter::default(),
         }
     }
 
@@ -353,11 +355,18 @@ impl AppState {
     /// Non-blocking check used before trimming tray memory when the last window closes.
     /// Returns false if any lock is contended or background work is active.
     pub fn try_is_idle(&self) -> bool {
-        let rec_idle = self.recording.try_lock().is_ok_and(|g| g.is_none());
-        let play_idle = self.playback.try_lock().is_ok_and(|g| g.is_none());
-        let export_idle = self.active_exports.try_lock().is_ok_and(|g| g.is_empty());
-        let glass_idle = self.desktop_glass.try_lock().is_ok_and(|g| g.is_none());
-        rec_idle && play_idle && export_idle && glass_idle && self.queue.try_is_idle()
+        self.recording.try_lock().is_ok_and(|g| g.is_none())
+            && self.playback.try_lock().is_ok_and(|g| g.is_none())
+            && self.passage.try_lock().is_ok_and(|g| g.is_none())
+            && self.active_exports.try_lock().is_ok_and(|g| g.is_empty())
+            && self.desktop_glass.try_lock().is_ok_and(|g| g.is_none())
+            && self.startup_work.try_is_idle()
+            && self.queue.try_is_idle()
+            && self.speaker_guess.try_is_idle()
+            && self.second_listen.try_is_idle()
+            && self.timing.try_is_idle()
+            && self.migration.try_is_idle()
+            && self.asks.try_is_idle()
     }
 
     pub fn record_error(&self, app: &AppHandle, message: String) {

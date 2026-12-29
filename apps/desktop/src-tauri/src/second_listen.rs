@@ -78,6 +78,15 @@ impl Runner {
         self.line().current.is_some()
     }
 
+    /// Non-blocking check for whether no window is currently being listened to.
+    /// Interviews waiting in line may sleep for hours (for example on low
+    /// battery), so only an active listen or a contended lock counts as busy.
+    pub fn try_is_idle(&self) -> bool {
+        self.line
+            .try_lock()
+            .is_ok_and(|line| line.current.is_none())
+    }
+
     /// Stops the listen in hand, of one interview or of any, and waits for the
     /// recognizer to end. Its window is left waiting.
     pub fn stop(&self, job_id: Option<&str>) {
@@ -460,5 +469,29 @@ mod tests {
             .unwrap();
             assert_eq!(heard_by_accurate(dir.path()), accurate);
         }
+    }
+
+    /// Intent: TALA-211 C, a sleeping second-listen queue counts as idle, while
+    /// an active listen or a contended lock counts as busy.
+    #[test]
+    fn try_is_idle_distinguishes_sleeping_queue_from_active_and_contended() {
+        let runner = Runner::default();
+        assert!(runner.try_is_idle());
+
+        // Sleeping queue waiting for battery/memory/transcription must stay idle.
+        runner.line().jobs.push_back("waiting-job".into());
+        assert!(runner.try_is_idle());
+
+        {
+            let mut line = runner.line();
+            // Contended lock counts as busy.
+            assert!(!runner.try_is_idle());
+            line.current = Some(("active-job".into(), Arc::new(Control::new(Mode::Quiet))));
+        }
+        assert!(!runner.try_is_idle());
+
+        runner.line().current = None;
+        // Job still in queue with no active listen is idle again.
+        assert!(runner.try_is_idle());
     }
 }

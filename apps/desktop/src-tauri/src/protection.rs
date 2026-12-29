@@ -85,6 +85,11 @@ impl Migration {
         })
     }
 
+    /// Non-blocking check for whether no migration is running or contended.
+    pub fn try_is_idle(&self) -> bool {
+        self.0.try_lock().is_ok_and(|s| s.running.is_none())
+    }
+
     pub fn failed(&self) -> usize {
         lock(&self.0).failed
     }
@@ -262,5 +267,27 @@ mod tests {
 
         unlock_with_key(tmp.path(), &code).unwrap();
         assert!(vault::check_writable(tmp.path()).is_ok());
+    }
+
+    /// Intent: TALA-211 C, migration reports busy while running or contended
+    /// and idle once finished.
+    #[test]
+    fn migration_try_is_idle_reflects_running_completed_and_contended() {
+        let migration = Migration::default();
+        assert!(migration.try_is_idle());
+
+        {
+            let mut guard = migration.0.lock().unwrap();
+            guard.running = Some(Progress {
+                done: 1,
+                total: 2,
+                percent: 50,
+            });
+            assert!(!migration.try_is_idle());
+        }
+        assert!(!migration.try_is_idle());
+
+        migration.0.lock().unwrap().running = None;
+        assert!(migration.try_is_idle());
     }
 }

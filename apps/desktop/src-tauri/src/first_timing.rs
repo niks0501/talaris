@@ -45,6 +45,21 @@ impl Timing {
             control.request(talaris_core::engine::Stop::Pause);
         }
     }
+
+    /// Non-blocking check for whether no timing run is active or contended.
+    pub fn try_is_idle(&self) -> bool {
+        !self.in_progress.load(Ordering::SeqCst)
+            && self.control.try_lock().is_ok_and(|g| g.is_none())
+            && self.run.try_lock().is_ok()
+    }
+}
+
+struct ClearTimingControl<'a>(&'a Timing);
+
+impl Drop for ClearTimingControl<'_> {
+    fn drop(&mut self) {
+        self.0.current(None);
+    }
 }
 
 type Measured = fn(&mut Settings) -> &mut Option<u32>;
@@ -102,6 +117,7 @@ fn measure(
     vault::check_writable(&root).map_err(|_| ())?;
     let bundled = storage::bundled_speech_dir();
     let model = state.speech_file(spec).ok_or(())?;
+    let _clear_control = ClearTimingControl(&state.timing);
     while !state.quitting.load(Ordering::SeqCst) {
         let settings = state
             .settings
@@ -148,4 +164,44 @@ fn measure(
         return Ok(());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: TALA-211 C, timing reports busy when in_progress is set, control
+    /// is held, or either lock is contended, and ClearTimingControl clears on drop.
+    #[test]
+    fn try_is_idle_reflects_timing_state_and_contended_locks() {
+        let timing = Timing::default();
+        assert!(timing.try_is_idle());
+
+        timing.in_progress.store(true, Ordering::SeqCst);
+        assert!(!timing.try_is_idle());
+        timing.in_progress.store(false, Ordering::SeqCst);
+        assert!(timing.try_is_idle());
+
+        {
+            let clear = ClearTimingControl(&timing);
+            timing.current(Some(Arc::new(Control::new(
+                talaris_core::engine::Mode::Quiet,
+            ))));
+            assert!(!timing.try_is_idle());
+            drop(clear);
+        }
+        assert!(timing.try_is_idle());
+
+        {
+            let held = timing.control.lock().unwrap();
+            assert!(!timing.try_is_idle());
+            drop(held);
+        }
+        {
+            let held = timing.run.lock().unwrap();
+            assert!(!timing.try_is_idle());
+            drop(held);
+        }
+        assert!(timing.try_is_idle());
+    }
 }
