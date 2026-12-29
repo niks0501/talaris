@@ -1,47 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api } from "../src/api.ts";
-import { askController } from "../src/ask-ai-control.ts";
+import { TEXT, activeShare, controller, detail, share, status } from "./ask-fixtures.ts";
 import { askNeeds, chooseQuestion, createAskState, forInterview, renderAskSheet } from "../src/ask-ai.ts";
 import type { AskState } from "../src/ask-ai.ts";
-import type { AskMark, AskShareDto, AskStage, AskStatusDto, JobDetailDto } from "../src/types.ts";
-
-// The made-up library interview of the approved prototype.
-const TEXT = "Question: What did I miss?\n\nP02 0:04  It is quiet, and Ate Liza lets me use her wifi.";
-const share: AskShareDto = { text: TEXT, question: "What did I miss?", passages: 1, hidden: 0 };
-const detail = { job_id: "library", turns: [], words: [], highlights: [] } as unknown as JobDetailDto;
-
-function status(over: Partial<AskStatusDto> = {}): AskStatusDto {
-  return {
-    record: { keep_on_pc: false, shares: [], answer: null, found: [] },
-    findings: [],
-    active: null,
-    viewing: null,
-    set_up: [],
-    installed: [],
-    unanswered: null,
-    draft: null,
-    sign_in: null,
-    last_app: null,
-    online: true,
-    ...over,
-  };
-}
-
-function controller(ask: AskState, words: () => string) {
-  return askController({
-    ask,
-    detail: () => detail,
-    myWords: words,
-    render: () => {},
-    focusStep: () => {},
-    showProblem: () => {},
-    toast: () => {},
-    openPassage: () => {},
-    showTranscript: () => {},
-    showing: () => true,
-  });
-}
+import type { AskMark, AskShareDto, AskStage, AskStatusDto } from "../src/types.ts";
 
 /** A tick made or taken off on the sheet. */
 function tick(ask: AskState, what: string, checked: boolean): Promise<void> {
@@ -126,7 +89,7 @@ test("hiding one more word stops a share that is already on", async () => {
   // Intent: TALA-62, the student hides words and they do not leave this PC;
   // a share made before the word was hidden still holds it.
   const ask = sharing();
-  const active = { app: "Claude", record_id: "one", job_id: "library" };
+  const active = activeShare("Claude", "one");
   ask.status = status({ active });
   api.askPreview = async () => share;
   const stopped: string[] = [];
@@ -196,7 +159,7 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   chooseQuestion(ask, "test");
   ask.app = "chatgpt";
   ask.hidden = ["Ate Liza"];
-  const active = { app: "ChatGPT", record_id: "one", job_id: "library" };
+  const active = activeShare("ChatGPT", "one");
   let now = status({ active });
   api.askStatus = async () => now;
   api.askPreview = async () => share;
@@ -208,11 +171,20 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
     ["offline", "There is no internet"],
   ] as const;
   for (const [kind, says] of cases) {
-    now = status({ active });
-    ask.screen = "wait";
-    await asking.changed("library");
-    now = status({ unanswered: { app: "ChatGPT", kind } });
-    await asking.changed("library");
+    if (kind === "no_app") {
+      // A missing program rejects the command before a share exists.
+      ask.share = share;
+      ask.trainingOff.add("chatgpt");
+      await tick(ask, "consent", true);
+      api.askStart = async () => Promise.reject(kind);
+      await press(ask, "ask-go");
+    } else {
+      now = status({ active });
+      ask.screen = "wait";
+      await asking.changed("library");
+      now = status({ unanswered: { app: "ChatGPT", kind } });
+      await asking.changed("library");
+    }
     assert.equal(ask.screen, "share", kind);
     assert.ok(renderAskSheet(ask, detail).includes(says), kind);
     assert.deepEqual([ask.question, ask.scope, ask.hidden], ["test", "locked", ["Ate Liza"]], kind);
@@ -232,7 +204,7 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
 test("a share still being answered is returned to under its own app's name", async () => {
   // Intent: TALA-64, the sheet shows ChatGPT's own wait, and why it failed.
   const ask = sharing();
-  const active = { app: "ChatGPT", record_id: "two", job_id: "library" };
+  const active = activeShare("ChatGPT", "two");
   let now = status({ active });
   api.askStatus = async () => now;
   api.askPreview = async () => share;
@@ -261,7 +233,7 @@ test("a failure seen from the app list is not blamed on hidden words, and Stop n
     answer: { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" },
     found: [],
   };
-  const active = { app: "ChatGPT", record_id: "two", job_id: "library" };
+  const active = activeShare("ChatGPT", "two");
   let now = status({ record, active });
   api.askStatus = async () => now;
   api.askStop = async () => status({ record });
@@ -289,7 +261,7 @@ test("a lecture stays a lecture, with its permission, until a company's program 
   ask.readToEnd = true;
   ask.trainingOff.add("chatgpt");
   await tick(ask, "consent", true);
-  const active = { app: "ChatGPT", record_id: "one", job_id: "library" };
+  const active = activeShare("ChatGPT", "one");
   let now = status({ active });
   api.askStart = async () => {};
   api.askPreview = async () => share;
@@ -414,22 +386,14 @@ test("a pressed quote opens its passage only if it is still the one that was che
       shares: [],
       answer: { share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
       found: [],
-    } as unknown as AskStatusDto["record"],
+    },
     findings: [{ finding: "Quiet.", quotes: [quoted] }],
   });
   ask.status = answered;
   api.askStatus = async () => answered;
   const opened: number[][] = [];
-  const asking = askController({
-    ask,
-    detail: () => detail,
-    myWords: () => "[]",
-    render: () => {},
-    focusStep: () => {},
-    showProblem: () => {},
-    toast: () => {},
+  const asking = controller(ask, () => "[]", {
     openPassage: (first, last) => opened.push([first, last]),
-    showTranscript: () => {},
   });
   const quote = () =>
     asking.action("ask-quote", { dataset: { finding: "0", quote: "0" } } as unknown as HTMLElement);
@@ -503,7 +467,7 @@ test("findings saved while another interview was in view show on the way back", 
   api.askPreview = async () => share;
   api.askStatus = async () =>
     status({
-      active: { app: "Claude", record_id: "one", job_id: "library" },
+      active: activeShare("Claude", "one"),
       record: {
         keep_on_pc: false,
         shares: [],
@@ -527,16 +491,8 @@ test("a send that fails brings its warning into view", async () => {
     throw "offline";
   };
   const seen: string[] = [];
-  const asking = askController({
-    ask,
-    detail: () => detail,
-    myWords: () => "[]",
-    render: () => {},
-    focusStep: () => {},
+  const asking = controller(ask, () => "[]", {
     showProblem: () => seen.push(renderAskSheet(ask, detail)),
-    toast: () => {},
-    openPassage: () => {},
-    showTranscript: () => {},
   });
   await asking.action("ask-go", { dataset: {} } as unknown as HTMLElement);
   assert.equal(seen.length, 1);
@@ -554,7 +510,7 @@ test("hiding a word after a copy never says sharing stopped", async () => {
   api.askPreview = async () => share;
   api.askStart = async () => {};
   // Another interview's share with Claude stays on beside the copy.
-  const elsewhere = { app: "Claude", record_id: "two", job_id: "market" };
+  const elsewhere = activeShare("Claude", "two", "market");
   api.askStatus = async () => status({ active: elsewhere });
   api.askStop = async () => status({ active: elsewhere });
   const asking = controller(ask, () => "[]");
@@ -597,22 +553,14 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
       shares: [],
       answer: { share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
       found: [],
-    } as unknown as AskStatusDto["record"],
+    },
     findings: [{ finding: "Quiet.", quotes: [quoted(1), quoted(2)] }],
   });
   ask.status = answered;
   api.askStatus = async () => answered;
   const opened: number[] = [];
-  const asking = askController({
-    ask,
-    detail: () => detail,
-    myWords: () => "[]",
-    render: () => {},
-    focusStep: () => {},
-    showProblem: () => {},
-    toast: () => {},
+  const asking = controller(ask, () => "[]", {
     openPassage: (first) => opened.push(first),
-    showTranscript: () => {},
   });
   const checks: Array<{ pass: () => void; fail: () => void }> = [];
   api.askFound = () =>
@@ -656,7 +604,6 @@ test("a sheet drawn for one interview does nothing while another is shown", asyn
   const sent: string[] = [];
   api.askStart = async (job) => {
     sent.push(job);
-    return status();
   };
   await press(ask, "ask-go");
   assert.deepEqual(sent, []);
@@ -686,12 +633,11 @@ test("hiding a name in My words rebuilds the text on screen, though the intervie
 test("a share ended by a newly hidden name leaves the waiting screen and says why", async (t) => {
   // Intent: the same for a share already on: Rust ends it, and the
   // student is told instead of waiting on an app that can read nothing.
-  // The share still has time left, which is what tells hiding from expiry.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 });
   const ask = sharing();
   ask.screen = "wait";
   let words = "[]";
-  const active = { app: "Claude", record_id: "one", ends_unix_ms: 5_000, job_id: "library" };
+  const active = activeShare("Claude", "one");
   ask.status = status({ active });
   api.askStatus = async () => status(words === "[]" ? { active } : {});
   const asking = controller(ask, () => words);
@@ -753,15 +699,7 @@ test("the missing passage link puts the passages on screen before it looks for a
     },
   } as unknown as Document;
   try {
-    const asking = askController({
-      ask: sharing(),
-      detail: () => detail,
-      myWords: () => "[]",
-      render: () => {},
-      focusStep: () => {},
-      showProblem: () => {},
-      toast: () => {},
-      openPassage: () => {},
+    const asking = controller(sharing(), () => "[]", {
       showTranscript: async () => {
         await settled();
         order.push("show");

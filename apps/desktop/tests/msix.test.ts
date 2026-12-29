@@ -8,9 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-// @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { fillManifest, inventoryProblems, missingDlls, packageVersion, pinProblems, previewVersion, releaseNotes, upgradeVersion } from "../../../scripts/msix/checks.mjs";
-// @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { allowed } from "../../../scripts/msix/licences.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");

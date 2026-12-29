@@ -174,7 +174,7 @@ export function siteLabelsChanged(changed) {
 }
 
 export function shouldRunVerifierTests(hook, changed) {
-  return !hook || changed.some(file => /^scripts\/(?:check(?:\.test)?|oxlint\.test)\.mjs$/.test(file));
+  return !hook || changed.some(file => /^scripts\/(?:check(?:\.test)?|oxlint\.test|desktop-types\.test)\.mjs$/.test(file));
 }
 
 function verify({ full, hook }) {
@@ -227,6 +227,10 @@ function verify({ full, hook }) {
     if (!existsSync(oxlint)) throw new Error("Oxlint is missing; run npm ci in apps/desktop");
     node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", "--", ...lintFiles);
   }
+  if (desktop) {
+    node("apps/desktop", "node_modules/typescript/bin/tsc", "--noEmit");
+    node("apps/desktop", "node_modules/typescript/bin/tsc", "--project", "tsconfig.tests.json", "--noEmit");
+  }
   if (rust) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
@@ -236,12 +240,11 @@ function verify({ full, hook }) {
     cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
-  if (desktop) node("apps/desktop", "node_modules/typescript/bin/tsc", "--noEmit");
   if (site) node("apps/site", "node_modules/astro/bin/astro.mjs", "check");
   for (const file of files) {
     if (/^scripts\/.*\.mjs$/.test(file) && (all || delta.touched.has(file))) node(".", "--check", file);
   }
-  if (verifierTests) node(".", "--test", "scripts/check.test.mjs", "scripts/oxlint.test.mjs");
+  if (verifierTests) node(".", "--test", "scripts/check.test.mjs", "scripts/oxlint.test.mjs", "scripts/desktop-types.test.mjs");
   if (full) {
     cargo("test", "--locked", ...(windows ? ["--workspace"] : ["-p", "talaris-core", "--lib", "--tests"]));
   } else if (rust) {

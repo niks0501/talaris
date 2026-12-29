@@ -15,7 +15,6 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { github } from "../../../scripts/msix/alpha.mjs";
 import { TEST_PUBLISHER } from "../../../scripts/msix/checks.mjs";
-// @ts-expect-error The release script is plain JavaScript with no declarations.
 import { candidateName, gate, keygen, open, parsePublicKey, publish, rehearse, sealBuild, writeRecord } from "../../../scripts/msix/stable.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -335,6 +334,7 @@ test("a version that was built once is not built again, even when its artifact i
 
 test("a promotion rehearsal runs every check, shows the Store link and writes nothing", async () => {
   const { request, body } = await ask({ live: false });
+  if (typeof body !== "string") throw new Error("Expected promotion notes, not a candidate result");
   assert.equal(request.tag, "v1.0.0");
   assert.ok(body.includes("https://apps.microsoft.com/detail/9NBLGGH4R315"));
   await assert.rejects(ask({ live: false, run: { STORE_PRODUCT_ID: "" } }), /STORE_PRODUCT_ID must be/);

@@ -89,9 +89,12 @@ Use Node.js 24 and stable Rust with rustfmt and Clippy. Install the locked depen
 with `npm ci` (`npm.cmd ci` in PowerShell) in both `apps/desktop` and `apps/site`.
 Run `node scripts/check.mjs` from the root for the fast checks, or add `--full` for
 the desktop browser and release tests, Rust integration tests and Astro checks.
-Both modes also run the pinned Oxlint correctness rules over tracked and unignored
-new JavaScript, TypeScript, JSX, TSX and Astro files before compilation. Install it
-with the existing locked desktop dependencies using `npm ci` in `apps/desktop`.
+Both modes and scoped desktop checks type-check the app and its tests separately,
+including browser and release tests even when they are not run. Only the test
+project loads Node globals. Both modes also run the pinned Oxlint correctness
+rules over tracked and unignored new JavaScript, TypeScript, JSX, TSX and Astro
+files before compilation. Install it with the existing locked desktop dependencies
+using `npm ci` in `apps/desktop`.
 
 [CI](.github/workflows/ci.yml) builds the desktop app with MSVC on Windows and runs
 the portable checks on Ubuntu with `libasound2-dev` and `pkg-config`. The desktop
