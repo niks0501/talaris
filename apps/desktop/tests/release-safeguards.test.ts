@@ -12,11 +12,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-// @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { layoutProblems } from "../../../scripts/msix/checks.mjs";
-// @ts-expect-error The release script is plain JavaScript with no declarations.
 import { keygen, open, parsePublicKey, seal, writeRecord } from "../../../scripts/msix/stable.mjs";
-// @ts-expect-error The release check helper is plain JavaScript with no declarations.
 import { checkParsedWorkflows, checkReleaseInputs, checkScriptSafeguards, checkWorkflows, parseWorkflowYaml } from "../../../scripts/msix/workflow-checks.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
