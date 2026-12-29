@@ -1,25 +1,16 @@
 // Every intent here is the brief for these three pages: visitors and the Microsoft Store "find a
 // true privacy policy, a way to get help, and an honest download page", and help is asked for on
 // GitHub issues only, "where everyone can read them".
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { HELP_KEYS } from "../../desktop/src/practice";
+import { isWordInAppSource, readAppSource } from "./app-source";
 import { expect, test } from "./test";
 
 const docsPages = readdirSync("src/content/docs").map((file) => `/docs/${file.replace(/\.md$/, "")}/`);
 
-// What the app can put on screen: its code without comments, Rust tests or the component sampler.
-const appSource = ["../desktop/src", "../desktop/src-tauri/src"]
-  .flatMap((folder) =>
-    readdirSync(folder)
-      .filter((name) => /\.(ts|rs)$/.test(name) && name !== "components-page.ts")
-      .map((name) => readFileSync(`${folder}/${name}`, "utf8").split("#[cfg(test)]")[0]),
-  )
-  .join("\n")
-  .replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "")
-  // The app writes some of its quotes and arrows as escapes.
-  .replace(/\\u([0-9a-fA-F]{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16)));
-
-const inApp = (words: string) => new RegExp(`(?<![A-Za-z])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`).test(appSource);
+// What the app can put on screen: its production code without comments, Rust tests or the component sampler.
+const appSource = readAppSource(["../desktop/src", "../desktop/src-tauri/src"]);
+const inApp = (words: string) => isWordInAppSource(appSource, words);
 
 // Intent: an honest download page. Alpha builds are listed on GitHub, with their risks
 // said first; the page itself offers no file and no Store listing before there is one.

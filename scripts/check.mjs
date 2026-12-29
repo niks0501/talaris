@@ -164,6 +164,14 @@ export function lint(file, text) {
 }
 
 const slow = new Set(["alpha", "stable", "components-page", "panel", "review"].map(name => `tests/${name}.test.ts`));
+const desktopProd = /^apps\/desktop\/(?:src|src-tauri\/src)\/.*\.(?:ts|rs)$/i;
+const siteLabelTest = "every message and button these pages name is one the app shows";
+
+export function siteLabelsChanged(changed) {
+  return changed.some(file =>
+    (desktopProd.test(file) && !testFile.test(file) && !/^apps\/desktop\/src\/components-page\.ts$/i.test(file)) ||
+    /^apps\/site\/tests\/(?:app-source|pages\.spec)\.ts$/i.test(file));
+}
 
 function verify({ full, hook }) {
   const delta = changes(root, process.env.CHECK_BASE);
@@ -177,6 +185,7 @@ function verify({ full, hook }) {
   const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy.toml)$|^apps\/desktop\/src-tauri\//);
   const desktop = all || affected(/^apps\/desktop\/|^scripts\/msix\/|^DESIGN.md$/);
   const site = full || affected(/^apps\/site\/|^DESIGN.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
+  const siteLabels = full || siteLabelsChanged(changed);
   const errors = [];
   for (const file of files) {
     if (!(scripts.test(file) || file.endsWith(".py")) || (!all && !delta.touched.has(file))) continue;
@@ -231,6 +240,15 @@ function verify({ full, hook }) {
       .map(file => file.slice("apps/desktop/".length)).filter(file => full || !slow.has(file));
     if (!tests.length) throw new Error("No desktop unit tests found");
     node("apps/desktop", "--test", ...tests);
+  }
+  if (!hook && siteLabels) {
+    node("apps/site", "--test", "tests/app-source.test.ts");
+    if (windows) {
+      node("apps/site", "node_modules/astro/bin/astro.mjs", "build");
+      node("apps/site", "node_modules/@playwright/test/cli.js", "test", "tests/pages.spec.ts", "--grep", siteLabelTest);
+    } else {
+      console.log("Skipping website label browser test on non-Windows; Website CI runs it in Edge.");
+    }
   }
 }
 
