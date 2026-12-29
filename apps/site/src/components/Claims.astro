@@ -9,7 +9,7 @@ import Icon from "./Icon.astro";
     claims.map((claim) => {
       const checked = claim.state === "checked";
       return (
-        <li>
+        <li data-claim={claim.id} data-state={claim.state}>
           <span class={`st ${checked ? "ok" : "warn"}`}>
             <Icon name={checked ? "circle-check" : "circle-dashed"} />
             {checked ? "Checked" : "Not yet"}

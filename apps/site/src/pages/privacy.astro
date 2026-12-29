@@ -1,10 +1,10 @@
 ---
 import Icon from "../components/Icon.astro";
 import Page from "../layouts/Page.astro";
+import { privacyPolicy } from "../policy";
 import { href, repository } from "../settings";
 
 // The Microsoft Store is given this page's address, so it stays at /privacy/.
-const changed = "29 December 2026";
 ---
 
 <Page title="Privacy · Talaris" description="What Talaris uses, where it keeps it, when anything leaves your PC, and how to delete it." here="privacy">
@@ -86,11 +86,11 @@ const changed = "29 December 2026";
 
     <h2>Questions and changes</h2>
     <p>Ask a question, or report a problem, a wrong or harmful AI answer or a privacy concern, on <a href={`${repository}/issues`}>GitHub issues</a>. There is no private way to report to us. You need a GitHub account, and everyone can read what you write, so never include a recording, a transcript or a participant’s name. See <a href={href("support/")}>Support</a> first.</p>
-    <p class="quiet">Effective since 25 December 2026. Last changed {changed}. If the app or this policy changes, the new date and what changed are written here.</p>
-    <p class="quiet">On 29 December 2026: we added the date this policy took effect. How Talaris handles your data has not changed.</p>
-    <p class="quiet">On 27 December 2026: this page now says that removing a packaged Talaris deletes the interviews kept with it, and that reports go to public GitHub issues.</p>
-    <p class="quiet">On 27 December 2026: Claude now answers inside Talaris through Claude Code, and this page names it beside ChatGPT and Antigravity.</p>
-    <p class="quiet">On 26 December 2026: Talaris began encrypting saved interviews, and this page now says what is not encrypted and what a Windows reset can cost.</p>
-    <p class="quiet">On 26 December 2026: notifications stopped naming the interview, and this page now says how far a locked name reaches and what to do when consent is taken back.</p>
+    <p class="quiet" data-policy-dates>Effective since {privacyPolicy.effectiveDate}. Last changed {privacyPolicy.lastChanged}. If the app or this policy changes, the new date and what changed are written here.</p>
+    {
+      privacyPolicy.changes.map((entry) => (
+        <p class="quiet" data-policy-change={entry.date}>On {entry.date}: {entry.summary}</p>
+      ))
+    }
   </div>
 </Page>
