@@ -223,6 +223,7 @@ test("word match aside gates Yes/No on play in hear mode and lists Undo in auto 
     ask: createAskState(),
     copyRefusal: null,
     menu: null,
+    menuStyle: "",
     deleteDialogOpen: false,
     toast: null,
     errorMessage: null,

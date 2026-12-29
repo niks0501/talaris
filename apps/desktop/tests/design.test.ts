@@ -7,7 +7,7 @@ import postcss, { type Root, type AtRule } from "postcss";
 import { icon, iconNames } from "../src/icons.ts";
 import { lensShape } from "../src/glass.ts";
 
-type Tree = { [key: string]: string & Tree };
+type Tree = { [key: string]: string | Tree };
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const tokensCss = read("../src/tokens.css");
@@ -17,17 +17,18 @@ const siteCss = rules("../../site/src/styles/site.css");
 
 // The front matter is nested maps of scalars, so indentation is all there is to parse.
 function frontMatter(markdown: string): Tree {
-  const root = {} as Tree;
+  const root: Tree = {};
   const open: { indent: number; map: Tree }[] = [{ indent: -1, map: root }];
   for (const line of markdown.split("\n---\n")[0].split("\n").slice(1)) {
     const match = /^( *)([\w-]+):(?: +(.*))?$/.exec(line);
     if (!match) continue;
     const [, spaces, key, raw] = match;
     while (open[open.length - 1].indent >= spaces.length) open.pop();
-    const map = open[open.length - 1].map as Record<string, unknown>;
+    const map = open[open.length - 1].map;
     if (raw === undefined) {
-      map[key] = {};
-      open.push({ indent: spaces.length, map: map[key] as Tree });
+      const child: Tree = {};
+      map[key] = child;
+      open.push({ indent: spaces.length, map: child });
     } else {
       map[key] = raw.replace(/^(["'])(.*)\1$/, "$2");
     }
@@ -35,7 +36,38 @@ function frontMatter(markdown: string): Tree {
   return root;
 }
 
-const design = frontMatter(read("../../../DESIGN.md"));
+function section(value: string | Tree): Tree {
+  if (!value || typeof value === "string") throw new Error("Expected a DESIGN.md section");
+  return value;
+}
+
+function scalar(value: string | Tree): string {
+  if (typeof value !== "string") throw new Error("Expected a DESIGN.md token value");
+  return value;
+}
+
+function entries<T>(value: string | Tree, parse: (item: string | Tree) => T): Record<string, T> {
+  return Object.fromEntries(Object.entries(section(value)).map(([key, item]) => [key, parse(item)]));
+}
+
+const values = (value: string | Tree) => entries(value, scalar);
+const data = frontMatter(read("../../../DESIGN.md"));
+const palette = section(data.colors);
+const site = section(data.website);
+const design = {
+  colors: { light: values(palette.light), dark: values(palette.dark), brand: values(palette.brand) },
+  components: entries(data.components, values),
+  glass: values(data.glass),
+  motion: entries(data.motion, values),
+  panel: values(data.panel),
+  rounded: values(data.rounded),
+  spacing: values(data.spacing),
+  typography: entries(data.typography, values),
+  website: {
+    "display-face": scalar(site["display-face"]), "scene-tone": scalar(site["scene-tone"]),
+    type: values(site.type), wash: values(site.wash),
+  },
+};
 
 const rootBlock = /:root \{([\s\S]*?)\n\}/.exec(tokensCss)![1];
 const tokens = new Map(
@@ -284,6 +316,7 @@ const website = postcss.parse(siteCss);
 // Compare base rules, not the overrides for compact controls, media queries or states.
 function base(css: Root | AtRule, selector: string): Record<string, string> {
   const values: Record<string, string> = {};
+  if (!css.nodes) throw new Error(`Missing CSS block for ${selector}`);
   for (const rule of css.nodes) {
     if (rule.type !== "rule" || !rule.selectors.includes(selector)) continue;
     rule.walkDecls(({ prop, value }) => { values[prop] = value; });

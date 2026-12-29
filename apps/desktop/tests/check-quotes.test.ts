@@ -35,6 +35,7 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
       language: "taglish",
       notes_folder: "C:\\Users\\Demo\\Notes",
       last_export_format: "docx",
+      desktop_glass: true,
       tips_seen: ["review-quote"],
     },
     recording: {

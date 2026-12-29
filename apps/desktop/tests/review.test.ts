@@ -1,4 +1,4 @@
-import { assertBarFits, assertGlassLayers, assertViewContrast, assertWarningBanners, desktopPage, renderView } from "./rendered-page.ts";
+import { assertBarFits, assertGlassLayers, assertViewContrast, desktopPage, renderView } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import { createAskState, forInterview } from "../src/ask-ai.ts";
 import assert from "node:assert/strict";
@@ -23,6 +23,7 @@ function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto
       language: "taglish",
       notes_folder: "C:\\Users\\Demo\\Notes",
       last_export_format: "docx",
+      desktop_glass: true,
     },
     recording: {
       active: false,
