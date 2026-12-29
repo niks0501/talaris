@@ -253,6 +253,12 @@ impl ShareHub {
         active.get(job_id).cloned()
     }
 
+    /// Non-blocking check for whether no Ask AI share is currently active or
+    /// contended.
+    pub fn try_is_idle(&self) -> bool {
+        self.active.try_lock().is_ok_and(|a| a.is_empty())
+    }
+
     /// Ends the shares that now hold a word since hidden.
     pub fn prune(&self) {
         let ended: Vec<String> = self
@@ -528,5 +534,27 @@ mod tests {
         hub.stop_job("b");
         assert_eq!(states(&hub), [("c".into(), MarkState::Asking)]);
         assert_eq!(hub.unanswered("b"), None);
+    }
+
+    /// Intent: TALA-211 C, ShareHub reports busy while a share is active or
+    /// its lock is contended, and idle once stopped or finished.
+    #[test]
+    fn try_is_idle_reflects_active_completed_and_contended_shares() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = ShareHub::default();
+        assert!(hub.try_is_idle());
+
+        {
+            let held = hub.active.lock().unwrap();
+            assert!(!hub.try_is_idle());
+            drop(held);
+        }
+        assert!(hub.try_is_idle());
+
+        hub.start(active(dir.path(), Hiding::default()));
+        assert!(!hub.try_is_idle());
+
+        assert!(hub.finish("job", "one", |_| Ok(1)));
+        assert!(hub.try_is_idle());
     }
 }

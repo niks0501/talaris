@@ -18,6 +18,8 @@ mod speaker_guess;
 mod storage;
 mod study;
 mod tray;
+#[cfg(test)]
+mod tray_tests;
 
 use std::sync::atomic::Ordering;
 
@@ -35,6 +37,10 @@ use tauri::{
     window::{Effect, EffectsBuilder},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tray::{
+    ExitAction, Opening, TrayRecordOutcome, WakeAction, apply_tray_update, exit_action,
+    panel_reveal, tray_record_outcome, wake_action,
+};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
@@ -65,10 +71,9 @@ pub fn sync_tray(app: &AppHandle) {
         };
         let status = state.tray_status();
         let mut shown = recording.shown.lock().unwrap_or_else(|e| e.into_inner());
-        if shown.as_ref() != Some(&status) {
-            let _ = tray.set_tooltip(Some(&status.tooltip));
-            let _ = recording.record.set_text(status.record_label);
-            *shown = Some(status);
+        if let Some(next) = apply_tray_update(&mut shown, status) {
+            let _ = tray.set_tooltip(Some(&next.tooltip));
+            let _ = recording.record.set_text(next.record_label);
         }
     });
 }
@@ -90,26 +95,16 @@ fn trim_idle_tray_memory() {
 #[cfg(not(windows))]
 fn trim_idle_tray_memory() {}
 
-/// How an opening panel treats whatever the person is doing.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Opening {
-    /// The person asked for it.
-    Focused,
-    /// Talaris has something to say: above other windows, and typing goes on
-    /// where it was.
-    Warning,
-}
-
 /// Both panel builders start hidden, so it never appears anywhere else first.
 fn open_at_its_place(window: &tauri::WebviewWindow, opening: Opening) {
     // A panel that cannot be placed still has to open.
     let _ = panel_place::place(window);
-    match opening {
-        Opening::Focused => {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-        Opening::Warning => raise_without_focus(window),
+    let reveal = panel_reveal(opening);
+    if reveal.activate {
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else {
+        raise_without_focus(window);
     }
 }
 
@@ -157,7 +152,7 @@ fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         // A minimized window reports a parking spot off screen instead of its frame.
         // Restoring it activates it, so a warning leaves that to the raise.
-        if opening == Opening::Focused {
+        if panel_reveal(opening).unminimize {
             let _ = window.unminimize();
         }
         open_at_its_place(&window, opening);
@@ -326,30 +321,50 @@ pub fn destroy_panel_window(app: &AppHandle) {
     }
 }
 
-// Not `is_focused`: it can read false while the web view inside the panel holds
-// the keyboard, and then the panel never closes.
 #[cfg(windows)]
-fn is_in_front(window: &WebviewWindow) -> bool {
-    window
-        .hwnd()
-        .is_ok_and(|hwnd| unsafe { GetForegroundWindow() }.0 as isize == hwnd.0 as isize)
+fn foreground_hwnd() -> isize {
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+#[cfg(windows)]
+fn panel_hwnd(window: &WebviewWindow) -> Option<isize> {
+    window.hwnd().ok().map(|hwnd| hwnd.0 as isize)
 }
 
 #[cfg(not(windows))]
-fn is_in_front(window: &WebviewWindow) -> bool {
-    window.is_focused().unwrap_or(false)
+fn foreground_hwnd() -> isize {
+    1
+}
+
+#[cfg(not(windows))]
+fn panel_hwnd(window: &WebviewWindow) -> Option<isize> {
+    window.is_focused().unwrap_or(false).then_some(1)
 }
 
 pub fn panel_is_in_front(app: &AppHandle) -> bool {
-    app.get_webview_window(PANEL_LABEL)
-        .is_some_and(|window| is_in_front(&window))
+    let Some(window) = app.get_webview_window(PANEL_LABEL) else {
+        return false;
+    };
+    let minimized = window.is_minimized().unwrap_or(false);
+    matches!(
+        wake_action(panel_hwnd(&window), foreground_hwnd(), minimized),
+        WakeAction::Close
+    )
 }
 
 pub fn toggle_panel_window(app: &AppHandle) {
-    if panel_is_in_front(app) {
-        destroy_panel_window(app);
-    } else {
-        let _ = show_panel_window(app);
+    let action = match app.get_webview_window(PANEL_LABEL) {
+        Some(window) => {
+            let minimized = window.is_minimized().unwrap_or(false);
+            wake_action(panel_hwnd(&window), foreground_hwnd(), minimized)
+        }
+        None => wake_action(None, foreground_hwnd(), false),
+    };
+    match action {
+        WakeAction::Close => destroy_panel_window(app),
+        WakeAction::ShowFocused { .. } => {
+            let _ = show_panel_window(app);
+        }
     }
 }
 
@@ -493,15 +508,15 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     } else {
                         commands::start_watched_recording(app, &state, None)
                     };
-                    match result {
-                        Ok(_) => {
+                    match tray_record_outcome(result.map(|_| ())) {
+                        TrayRecordOutcome::ClearAndSync => {
                             state.clear_error(app);
                             state.emit_state(app);
                         }
                         // A tooltip is all the tray has, so the panel says why.
-                        Err(err) => {
-                            state.hold_tray_failure(&err);
-                            state.record_error(app, err);
+                        TrayRecordOutcome::ReportAndReveal { error } => {
+                            state.hold_tray_failure(&error);
+                            state.record_error(app, error);
                             if let Err(err) = show_panel_window(app) {
                                 state.record_error(app, err);
                             }
@@ -781,14 +796,18 @@ fn main() {
                 .is_some_and(|s| s.quitting.load(Ordering::SeqCst));
             // Keep tray icon, single-instance lock, and global shortcuts alive
             // with zero WebView2 windows open until the user explicitly quits.
-            if !quitting {
-                api.prevent_exit();
-                if code.is_none()
-                    && app_handle.webview_windows().is_empty()
-                    && app_handle
-                        .try_state::<AppState>()
-                        .is_some_and(|s| s.try_is_idle())
-                {
+            let windows_empty = app_handle.webview_windows().is_empty();
+            let is_idle = !quitting
+                && code.is_none()
+                && windows_empty
+                && app_handle
+                    .try_state::<AppState>()
+                    .is_some_and(|s| s.try_is_idle());
+            match exit_action(quitting, code, windows_empty, is_idle) {
+                ExitAction::AllowExit => {}
+                ExitAction::PreventAndKeep => api.prevent_exit(),
+                ExitAction::PreventAndTrim => {
+                    api.prevent_exit();
                     trim_idle_tray_memory();
                 }
             }

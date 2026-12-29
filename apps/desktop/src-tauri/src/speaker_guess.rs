@@ -58,6 +58,15 @@ impl Guesser {
         line.current.is_some() || !line.jobs.is_empty()
     }
 
+    /// Non-blocking check for whether no guess is running or waiting in line.
+    /// A sleeping worker with an empty queue counts as idle; a contended lock
+    /// counts as busy.
+    pub fn try_is_idle(&self) -> bool {
+        self.line
+            .try_lock()
+            .is_ok_and(|line| line.current.is_none() && line.jobs.is_empty())
+    }
+
     /// Forgets an interview and waits for the worker to let go of its sound,
     /// which would otherwise stop it being deleted or replaced.
     pub fn stop(&self, job_id: &str) {
@@ -145,5 +154,37 @@ fn guess(app: &AppHandle, state: &AppState, job_id: &str, stop: &AtomicBool) {
             state.emit_state(app);
         }
         return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: TALA-211 C, speaker guessing reports busy when active, queued,
+    /// or contended, and idle once finished with an empty queue.
+    #[test]
+    fn try_is_idle_reflects_active_queued_and_contended_state() {
+        let guesser = Guesser::default();
+        assert!(guesser.try_is_idle());
+
+        {
+            let mut line = guesser.line();
+            line.jobs.push_back("job-1".into());
+            // Contended lock counts as busy.
+            assert!(!guesser.try_is_idle());
+        }
+        // Queued job with worker waiting counts as busy.
+        assert!(!guesser.try_is_idle());
+
+        {
+            let mut line = guesser.line();
+            line.jobs.clear();
+            line.current = Some(("job-1".into(), Arc::new(AtomicBool::new(false))));
+        }
+        assert!(!guesser.try_is_idle());
+
+        guesser.line().current = None;
+        assert!(guesser.try_is_idle());
     }
 }
