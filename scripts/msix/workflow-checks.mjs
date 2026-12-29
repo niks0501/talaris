@@ -470,18 +470,18 @@ function functionBody(text, name) {
 export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScript, fetchModels, notices, alpha }) {
   const errors = [];
 
-  if (!verifyInstall.includes("if (-not $env:CI)")) {
+  const activeVerify = stripPsComments(verifyInstall);
+  if (!activeLines(activeVerify).includes('if (-not $env:CI) { throw "This installs and removes software. Run it only on a disposable CI machine." }')) {
     errors.push("verify-install.ps1: must refuse to run outside CI");
   }
-  if (!verifyInstall.includes("exists before the install; this machine is not clean")) {
+  if (!activeLines(activeVerify).includes('if (Test-Path -LiteralPath $folder) { throw "$folder exists before the install; this machine is not clean." }')) {
     errors.push("verify-install.ps1: must refuse pre-existing outside/unpackaged folders");
   }
-  const outsideCalls = verifyInstall.match(/^\s*Assert-OutsideUntouched\s+"/gm) ?? [];
+  const outsideCalls = activeVerify.match(/^\s*Assert-OutsideUntouched\s+"/gm) ?? [];
   if (outsideCalls.length < 2) {
     errors.push("verify-install.ps1: must call Assert-OutsideUntouched after use and after upgrade/uninstall");
   }
 
-  const activeVerify = stripPsComments(verifyInstall);
   const startApp = functionBody(activeVerify, "Start-App");
   if (!/Wait-For\s+"the speech files to be read"\s+\d+\s+\{\s*-not\s+\(Invoke-App\s+"get_snapshot"\)\.speech_files_checking\s*\}/.test(startApp)) {
     errors.push("verify-install.ps1: Start-App must Wait-For -not speech_files_checking");
@@ -542,13 +542,13 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
       !activePrepare.includes("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }")) {
     errors.push("prepare-bundled-speech.ps1: must delete DownloadDir only when caller did not pass -DownloadDir");
   }
-  if (!prepareSpeech.includes("^[0-9a-f]{64}$")) {
+  if (!activeLines(activePrepare).includes("if ($Sha256 -notmatch '^[0-9a-f]{64}$') { throw \"No pinned SHA-256 for $Name.\" }")) {
     errors.push("prepare-bundled-speech.ps1: must reject missing or invalid SHA-256 pins before download");
   }
-  if (!/-notmatch\s+'debug_nonredist'/.test(prepareSpeech)) {
+  if (!/-notmatch\s+'debug_nonredist'/.test(activePrepare)) {
     errors.push("prepare-bundled-speech.ps1: must exclude debug_nonredist runtime files with -notmatch");
   }
-  if (!prepareSpeech.includes("Remove-Item -Force -LiteralPath $path")) {
+  if (!activeLines(activePrepare).includes("Remove-Item -Force -LiteralPath $path")) {
     errors.push("prepare-bundled-speech.ps1: must delete downloaded file on SHA-256 mismatch");
   }
 
