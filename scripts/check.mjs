@@ -604,10 +604,14 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       const wantLayouts = wantPanel || wantReview || wantGallery || affected(renderedLayoutInputs);
       const wantAlpha = affected(releaseShared) || affected(alphaInputs);
       const wantStable = affected(releaseShared) || affected(stableInputs);
-      if (wantPanel) desktopSelected.add("tests/panel.test.ts");
-      if (wantReview) desktopSelected.add("tests/review.test.ts");
-      if (wantGallery) desktopSelected.add("tests/components-page.test.ts");
-      if (wantLayouts) desktopSelected.add("tests/rendered-layouts.test.ts");
+      if (windows) {
+        if (wantPanel) desktopSelected.add("tests/panel.test.ts");
+        if (wantReview) desktopSelected.add("tests/review.test.ts");
+        if (wantGallery) desktopSelected.add("tests/components-page.test.ts");
+        if (wantLayouts) desktopSelected.add("tests/rendered-layouts.test.ts");
+      } else if (wantLayouts) {
+        skippedPlatforms.push("Skipping rendered desktop browser tests on non-Windows; Windows CI runs them in Edge.");
+      }
       if (wantAlpha) desktopSelected.add("tests/alpha.test.ts");
       if (wantStable) desktopSelected.add("tests/stable.test.ts");
     }

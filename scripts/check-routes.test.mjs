@@ -106,6 +106,9 @@ test("desktop Rust bins run for core contract and src-tauri changes on Windows a
   const linuxSite = planChecks(["apps/desktop/src/panel-view.ts"], { windows: false, files: repoFiles });
   assert.equal(linuxSite.siteLabelBrowser, false);
   assert.equal(linuxSite.siteShortcutBrowser, false);
+  assert.ok(!linuxSite.desktopTests.includes("tests/panel.test.ts"));
+  assert.ok(!linuxSite.desktopTests.includes("tests/rendered-layouts.test.ts"));
+  assert.ok(linuxSite.skippedPlatforms.some(msg => /Skipping rendered desktop browser tests on non-Windows/.test(msg)));
   assert.ok(linuxSite.skippedPlatforms.some(msg => /Skipping website browser tests on non-Windows/.test(msg)));
 });
 
