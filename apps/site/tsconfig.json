@@ -1,5 +1,14 @@
 {
   "extends": "astro/tsconfigs/strict",
-  "compilerOptions": { "allowImportingTsExtensions": true },
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "erasableSyntaxOnly": true,
+    "noUncheckedSideEffectImports": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
   "include": [".astro/types.d.ts", "scripts", "src", "tests", "playwright.config.ts"]
 }

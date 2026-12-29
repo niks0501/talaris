@@ -36,7 +36,9 @@ const SCRUBBING: &str = ".audio.wav.scrub";
 
 /// Held while one Talaris owns an app folder, so a second start never sweeps
 /// the files the first is using.
-pub struct InstanceLock(#[allow(dead_code)] FileLock);
+pub struct InstanceLock(
+    #[expect(dead_code, reason = "The instance must hold the lock until shutdown")] FileLock,
+);
 
 pub fn lock_instance(root: &Path) -> Option<InstanceLock> {
     fs::create_dir_all(root).ok()?;

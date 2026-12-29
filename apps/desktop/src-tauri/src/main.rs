@@ -605,6 +605,10 @@ fn main() {
         (s.wake_shortcut.clone(), s.mark_shortcut.clone())
     };
 
+    #[expect(
+        clippy::expect_used,
+        reason = "Startup cannot recover without the Tauri application"
+    )]
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             let _ = show_panel_window(app);

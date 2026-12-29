@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::Path;
+#[cfg(windows)]
+use std::path::{Component, PathBuf, Prefix};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -121,7 +123,9 @@ pub(crate) fn unix_ms() -> u64 {
 }
 
 /// An exclusive lock that the operating system drops if the process dies.
-pub(crate) struct FileLock(#[allow(dead_code)] File);
+pub(crate) struct FileLock(
+    #[expect(dead_code, reason = "Dropping the file releases the OS lock")] File,
+);
 
 impl FileLock {
     /// `None` when another handle, in this process or another, holds the lock.
@@ -217,9 +221,6 @@ pub fn is_network(_: &Path) -> bool {
 /// True when `path` is a symlink or (on Windows) a reparse point / junction.
 pub fn is_link_or_reparse(path: &Path) -> Result<bool> {
     let meta = fs::symlink_metadata(path).at(path)?;
-    if meta.file_type().is_symlink() {
-        return Ok(true);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -228,7 +229,7 @@ pub fn is_link_or_reparse(path: &Path) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(false)
+    Ok(meta.file_type().is_symlink())
 }
 
 /// Copies a directory recursively while skipping `.lock` files and refusing
@@ -296,6 +297,7 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
 /// speaker programs read their arguments in the computer's ANSI code page, so a
 /// path holding other letters, such as a user folder, fails; going up from
 /// `dir` leaves the shared part of both paths out.
+#[cfg(windows)]
 pub(crate) fn path_from(dir: &Path, path: &Path) -> PathBuf {
     let base: Vec<Component> = dir.components().collect();
     let target: Vec<Component> = path.components().collect();

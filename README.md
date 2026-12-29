@@ -82,9 +82,15 @@ Get page follows `storeUrl`) in a pull request, and merge that when the release 
 
 ## Build
 
-Use stable Rust with MSVC on Windows and Node.js 24+. Follow the
-[Windows workflow](.github/workflows/ci.yml) for the desktop build and tests.
-Only run the ignored recording test on a machine without a microphone.
+Use Node.js 24 and stable Rust with rustfmt and Clippy. Install the locked dependencies
+with `npm ci` (`npm.cmd ci` in PowerShell) in both `apps/desktop` and `apps/site`.
+Run `node scripts/check.mjs` from the root for the fast checks, or add `--full` for
+the desktop browser and release tests, Rust integration tests and Astro checks.
+
+[CI](.github/workflows/ci.yml) builds the desktop app with MSVC on Windows and runs
+the portable checks on Ubuntu with `libasound2-dev` and `pkg-config`. The desktop
+crate and CLI example require Windows. Only run the ignored recording test on a
+machine without a microphone.
 
 Run `target/release/talaris-desktop.exe`, not plain `cargo run`, which expects
 Vite on port 1420. For the engine alone, see the [CLI example](crates/core/examples/talaris-cli.rs).
