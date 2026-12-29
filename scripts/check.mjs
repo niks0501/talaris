@@ -490,9 +490,40 @@ export function lint(file, text) {
   return errors;
 }
 
-const slow = new Set(["alpha", "stable", "components-page", "panel", "review"].map(name => `tests/${name}.test.ts`));
+export const siteLabelTest = "every message and button these pages name is one the app shows";
+export const siteShortcutTest = "every key the docs show is one the app takes";
+
+export const slowDesktopSuites = new Set([
+  "tests/alpha.test.ts",
+  "tests/stable.test.ts",
+  "tests/components-page.test.ts",
+  "tests/panel.test.ts",
+  "tests/review.test.ts",
+  "tests/rendered-layouts.test.ts",
+]);
+
 const desktopProd = /^apps\/desktop\/(?:src|src-tauri\/src)\/.*\.(?:ts|rs)$/i;
-const siteLabelTest = "every message and button these pages name is one the app shows";
+const coreShared = /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|crates\/core\/src\/lib\.rs|crates\/core\/tests\/fixtures\/)/;
+const releaseShared = /^(?:scripts\/release-inputs\.json|scripts\/msix\/(?:AppxManifest\.xml|(?:checks|drive|fetch-models|licences|notices|package)\.mjs)|\.github\/workflows\/release\.yml)$/;
+const alphaInputs = /^scripts\/msix\/alpha|^\.github\/workflows\/alpha\.yml$|^apps\/desktop\/tests\/alpha\.test\.ts$/;
+const stableInputs = /^scripts\/msix\/(?:stable|STABLE\.md|store-proof\.ps1|verify-install\.ps1)|^\.github\/workflows\/stable\.yml$|^apps\/desktop\/tests\/stable\.test\.ts$/;
+const panelInputs = /^(?:apps\/desktop\/panel\.html|apps\/desktop\/src\/(?:panel(?:-view|-geometry|-common|-settings)?|appearance|glass|icons|my-words|practice|protection-actions|protection-view|types|api|voice-notes)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:panel\.test|panel-fixtures|rendered-page)\.ts|DESIGN\.md)$/;
+const reviewInputs = /^(?:apps\/desktop\/review\.html|apps\/desktop\/src\/(?:review(?:-view)?|ask-ai(?:-control)?|chapter-note|check-quotes|guide|study-view|theme-table(?:-view)?|appearance|glass|icons|my-words|practice|types|api)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:review\.test|rendered-page)\.ts|DESIGN\.md)$/;
+const galleryInputs = /^(?:apps\/desktop\/components\.html|apps\/desktop\/src\/(?:components-page|glass|icons|appearance|panel-geometry)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:components-page\.test|design-controls|rendered-page)\.ts|DESIGN\.md)$/;
+const renderedLayoutInputs = /^apps\/desktop\/tests\/rendered-layouts\.test\.ts$/;
+const siteShortcutInputs = /^(?:apps\/desktop\/src\/(?:panel(?:-view|-common|-settings)?|review(?:-view)?|guide|types)\.ts|apps\/desktop\/src-tauri\/src\/.*\.rs|apps\/site\/src\/(?:docs\.ts|components\/KeysTable\.astro|pages\/docs\/)|apps\/site\/tests\/(?:pages\.spec|app-source)\.ts|\.github\/workflows\/site\.yml)$/;
+
+export const coreIntegrationMap = [
+  ["checking", /^crates\/core\/(?:tests\/checking\.rs|src\/(?:checking|export|manifest|marks|themes|transcript)\.rs|src\/transcript\/)/],
+  ["my_words_names", /^crates\/core\/(?:tests\/my_words_names\.rs|src\/(?:ask|audio|export|manifest|my_words|names|recording|theme_export|themes|transcript)\.rs|src\/(?:theme_export|transcript)\/)/],
+  ["offline", /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|apps\/desktop\/src-tauri\/Cargo\.toml|crates\/core\/tests\/offline\.rs)$/],
+  ["pipeline", /^crates\/core\/(?:tests\/pipeline\.rs|src\/(?:ask|audio|engine|export|fsutil|job|manifest|marks|recording|scratch|soundpipe|transcript)\.rs|src\/transcript\/)/],
+  ["properties", /^crates\/core\/(?:tests\/properties\.rs|src\/(?:ask|manifest|transcript)\.rs|src\/transcript\/)/],
+  ["sidecar", /^crates\/core\/(?:tests\/sidecar\.rs|src\/(?:engine|framed|scratch|soundpipe|winjob)\.rs)$/],
+  ["vault", /^crates\/core\/(?:tests\/vault\.rs|src\/(?:audio|engine|error|fsutil|job|manifest|marks|migrate|recording|scratch|soundpipe|study_cues|themes|transcript|vault)\.rs|src\/(?:study_cues|transcript)\/)/],
+];
+
+export const allCoreIntegrationTargets = coreIntegrationMap.map(([name]) => name);
 
 export function siteLabelsChanged(changed) {
   return changed.some(file =>
@@ -502,15 +533,106 @@ export function siteLabelsChanged(changed) {
 
 const verifierTestFiles = [
   "scripts/check.test.mjs",
+  "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
   "scripts/desktop-types.test.mjs",
   "scripts/guard.test.mjs",
   "scripts/guard-crlf.test.mjs",
 ];
 
+export function siteShortcutsChanged(changed) {
+  return changed.some(file => (siteShortcutInputs.test(file) && !testFile.test(file)) ||
+    /^apps\/site\/tests\/(?:pages\.spec|app-source)\.ts$/i.test(file));
+}
+
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
     file === "scripts/check.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+}
+
+export function selectCoreIntegrationTargets(changed) {
+  const selected = new Set();
+  if (changed.some(file => coreShared.test(file))) {
+    for (const target of allCoreIntegrationTargets) selected.add(target);
+  } else {
+    for (const [target, pattern] of coreIntegrationMap) {
+      if (changed.some(file => pattern.test(file))) selected.add(target);
+    }
+  }
+  return [...selected].sort();
+}
+
+export function planChecks(changed, { full = false, hook = undefined, windows = process.platform === "win32", files = [] } = {}) {
+  const affected = pattern => changed.some(file => pattern.test(file));
+  const toolChanged = affected(/^(?:\.oxlintrc\.json|apps\/desktop\/package(?:-lock)?\.json|scripts\/check\.mjs)$/);
+  const all = !hook || affected(/^scripts\/check(?:\.test|-routes\.test)?\.mjs$/);
+  const verifierTests = shouldRunVerifierTests(hook, changed);
+  const rustGuardChanged = affected(/^scripts\/rust-test-guard\//);
+  const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy\.toml)$|^apps\/desktop\/src-tauri\//);
+  const coreContract = affected(/^(?:crates\/core\/(?:src\/|Cargo\.toml)|Cargo\.(?:toml|lock))/);
+  const releaseConfig = affected(/^(?:scripts\/msix\/|scripts\/release-inputs\.json|\.github\/workflows\/(?:alpha|stable|release)\.yml$)/);
+  const desktop = all || releaseConfig || affected(/^apps\/desktop\/|^DESIGN\.md$/);
+  const site = full || affected(/^apps\/site\/|^DESIGN\.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
+  const labels = full || siteLabelsChanged(changed);
+  const shortcuts = full || siteShortcutsChanged(changed);
+
+  const rustIntegrationTargets = !hook && !full ? selectCoreIntegrationTargets(changed) : [];
+  const rustDesktopBins = !hook && !full && windows && (affected(/^apps\/desktop\/src-tauri\//) || coreContract);
+  const rustCoreLib = !hook && !full && rust;
+
+  const skippedPlatforms = [];
+  if (!windows && !hook) {
+    if (rust) skippedPlatforms.push("Skipping Windows-only talaris-desktop and talaris-cli example.");
+    if (labels || shortcuts) skippedPlatforms.push("Skipping website browser tests on non-Windows; Website CI runs them in Edge.");
+  }
+
+  const lintFiles = files.filter(file => scripts.test(file) && (!hook || toolChanged || changed.includes(file)));
+  const mjsSyntaxFiles = files.filter(file => /^scripts\/.*\.mjs$/.test(file) && (all || changed.includes(file)));
+
+  const desktopSelected = new Set();
+  if (desktop) {
+    const unitFiles = files
+      .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
+      .map(file => file.slice("apps/desktop/".length));
+    for (const file of unitFiles) {
+      if (full || !slowDesktopSuites.has(file)) desktopSelected.add(file);
+    }
+    if (!full && !hook) {
+      const wantPanel = affected(panelInputs);
+      const wantReview = affected(reviewInputs);
+      const wantGallery = affected(galleryInputs);
+      const wantLayouts = wantPanel || wantReview || wantGallery || affected(renderedLayoutInputs);
+      const wantAlpha = affected(releaseShared) || affected(alphaInputs);
+      const wantStable = affected(releaseShared) || affected(stableInputs);
+      if (wantPanel) desktopSelected.add("tests/panel.test.ts");
+      if (wantReview) desktopSelected.add("tests/review.test.ts");
+      if (wantGallery) desktopSelected.add("tests/components-page.test.ts");
+      if (wantLayouts) desktopSelected.add("tests/rendered-layouts.test.ts");
+      if (wantAlpha) desktopSelected.add("tests/alpha.test.ts");
+      if (wantStable) desktopSelected.add("tests/stable.test.ts");
+    }
+  }
+
+  return {
+    all,
+    toolChanged,
+    verifierTests,
+    rustGuardChanged,
+    lintFiles,
+    mjsSyntaxFiles,
+    rust,
+    rustCoreLib,
+    rustIntegrationTargets,
+    rustDesktopBins,
+    desktop,
+    desktopTsc: desktop,
+    desktopTests: [...desktopSelected].sort(),
+    site,
+    siteAppSourceTest: !hook && labels,
+    siteLabelBrowser: !hook && windows && labels,
+    siteShortcutBrowser: !hook && windows && shortcuts,
+    skippedPlatforms,
+  };
 }
 
 function verify({ full, hook }) {
@@ -521,23 +643,13 @@ function verify({ full, hook }) {
   guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
   const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
     .filter(file => file && existsSync(join(root, file)) && lstatSync(join(root, file)).isFile());
-  const affected = pattern => changed.some(file => pattern.test(file));
-  const lintInputs = file => scripts.test(file);
-  const toolChanged = affected(/^(?:\.oxlintrc\.json|apps\/desktop\/package(?:-lock)?\.json|scripts\/check\.mjs)$/);
-  const all = !hook || affected(/^scripts\/check(?:\.test)?\.mjs$/);
-  const verifierTests = shouldRunVerifierTests(hook, changed);
-  const rustGuardChanged = affected(/^scripts\/rust-test-guard\//);
-  const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy.toml)$|^apps\/desktop\/src-tauri\//);
-  const desktop = all || affected(/^apps\/desktop\/|^scripts\/msix\/|^DESIGN.md$/);
-  const site = full || affected(/^apps\/site\/|^DESIGN.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
-  const siteLabels = full || siteLabelsChanged(changed);
+  const plan = planChecks(changed, { full, hook, windows, files });
   const errors = [];
-  const lintFiles = files.filter(file => lintInputs(file) && (!hook || toolChanged || delta.touched.has(file)));
   for (const file of files) {
-    if (!(scripts.test(file) || file.endsWith(".py")) || (!all && !delta.touched.has(file))) continue;
+    if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !delta.touched.has(file))) continue;
     errors.push(...lint(file, read(join(root, file))));
   }
-  if (all) {
+  if (plan.all) {
     for (const file of legacy.keys()) {
       if (!files.includes(file)) errors.push(`${file}: remove stale exceptions for deleted files`);
     }
@@ -560,53 +672,73 @@ function verify({ full, hook }) {
   }
   const cargo = (...args) => run("cargo", args);
   const node = (dir, ...args) => run(process.execPath, args, dir);
-  if (lintFiles.length) {
+  if (plan.lintFiles.length) {
     const oxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
     if (!existsSync(oxlint)) throw new Error("Oxlint is missing; run npm ci in apps/desktop");
-    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", "--", ...lintFiles);
+    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", "--", ...plan.lintFiles);
   }
-  if (desktop) {
-    node("apps/desktop", "node_modules/typescript/bin/tsc", "--noEmit");
-    node("apps/desktop", "node_modules/typescript/bin/tsc", "--project", "tsconfig.tests.json", "--noEmit");
-  }
-  if (rust) {
+  if (plan.rust) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
-    if (!windows && !hook) console.log("Skipping Windows-only talaris-desktop and talaris-cli example.");
     cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
     // Integration helpers outside #[cfg(test)] do not inherit Clippy's test exceptions.
     cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
-  if (site) node("apps/site", "node_modules/astro/bin/astro.mjs", "check");
-  for (const file of files) {
-    if (/^scripts\/.*\.mjs$/.test(file) && (all || delta.touched.has(file))) node(".", "--check", file);
+  for (const skipNote of plan.skippedPlatforms) console.log(skipNote);
+  if (plan.desktopTsc) {
+    const tsc = join(root, "apps/desktop/node_modules/typescript/bin/tsc");
+    if (!existsSync(tsc)) throw new Error("TypeScript is missing; run npm ci in apps/desktop");
+    node("apps/desktop", "node_modules/typescript/bin/tsc", "--noEmit");
+    node("apps/desktop", "node_modules/typescript/bin/tsc", "--project", "tsconfig.tests.json", "--noEmit");
   }
-  if (verifierTests) node(".", "--test", ...verifierTestFiles);
-  if (all || rustGuardChanged) {
+  if (plan.site) {
+    const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");
+    if (!existsSync(astro)) throw new Error("Astro is missing; run npm ci in apps/site");
+    node("apps/site", "node_modules/astro/bin/astro.mjs", "check");
+  }
+  for (const file of plan.mjsSyntaxFiles) node(".", "--check", file);
+  if (plan.verifierTests) {
+    const present = verifierTestFiles.filter(file => files.includes(file));
+    if (!present.length) throw new Error("No verifier tests found");
+    node(".", "--test", ...present);
+  }
+  if (plan.all || plan.rustGuardChanged) {
     cargo("fmt", "--manifest-path", rustGuardManifest, "--", "--check");
     cargo("clippy", "--locked", "--manifest-path", rustGuardManifest, "--", "-D", "warnings");
   }
   if (full) {
     cargo("test", "--locked", ...(windows ? ["--workspace"] : ["-p", "talaris-core", "--lib", "--tests"]));
-  } else if (rust) {
-    cargo("test", "--locked", "-p", "talaris-core", "--lib");
-    if (windows && affected(/^apps\/desktop\/src-tauri\//)) cargo("test", "--locked", "-p", "talaris-desktop", "--bins");
-  }
-  if (desktop) {
-    const tests = files.filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
-      .map(file => file.slice("apps/desktop/".length)).filter(file => full || !slow.has(file));
-    if (!tests.length) throw new Error("No desktop unit tests found");
-    node("apps/desktop", "--test", ...tests);
-  }
-  if (!hook && siteLabels) {
-    node("apps/site", "--test", "tests/app-source.test.ts");
-    if (windows) {
-      node("apps/site", "node_modules/astro/bin/astro.mjs", "build");
-      node("apps/site", "node_modules/@playwright/test/cli.js", "test", "tests/pages.spec.ts", "--grep", siteLabelTest);
-    } else {
-      console.log("Skipping website label browser test on non-Windows; Website CI runs it in Edge.");
+  } else {
+    if (plan.rustCoreLib) cargo("test", "--locked", "-p", "talaris-core", "--lib");
+    if (plan.rustIntegrationTargets.length) {
+      const missingTargets = plan.rustIntegrationTargets.filter(name => !files.includes(`crates/core/tests/${name}.rs`));
+      if (missingTargets.length) throw new Error(`Missing routed Cargo integration target(s): ${missingTargets.join(", ")}`);
+      cargo("test", "--locked", "-p", "talaris-core", ...plan.rustIntegrationTargets.flatMap(name => ["--test", name]));
     }
+    if (plan.rustDesktopBins) cargo("test", "--locked", "-p", "talaris-desktop", "--bins");
+  }
+  if (plan.desktop) {
+    if (!plan.desktopTests.length) throw new Error("No desktop unit tests found");
+    const missingDesktop = plan.desktopTests.filter(file => !files.includes(`apps/desktop/${file}`));
+    if (missingDesktop.length) throw new Error(`Missing routed desktop test(s): ${missingDesktop.join(", ")}`);
+    node("apps/desktop", "--test", ...plan.desktopTests);
+  }
+  if (plan.siteAppSourceTest) {
+    if (!files.includes("apps/site/tests/app-source.test.ts")) throw new Error("Missing apps/site/tests/app-source.test.ts");
+    node("apps/site", "--test", "tests/app-source.test.ts");
+  }
+  if (plan.siteLabelBrowser || plan.siteShortcutBrowser) {
+    const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");
+    const playwright = join(root, "apps/site/node_modules/@playwright/test/cli.js");
+    if (!existsSync(astro)) throw new Error("Astro is missing; run npm ci in apps/site");
+    if (!existsSync(playwright)) throw new Error("Playwright is missing; run npm ci in apps/site");
+    if (!files.includes("apps/site/tests/pages.spec.ts")) throw new Error("Missing apps/site/tests/pages.spec.ts");
+    const patterns = [];
+    if (plan.siteLabelBrowser) patterns.push(siteLabelTest);
+    if (plan.siteShortcutBrowser) patterns.push(siteShortcutTest);
+    node("apps/site", "node_modules/astro/bin/astro.mjs", "build");
+    node("apps/site", "node_modules/@playwright/test/cli.js", "test", "tests/pages.spec.ts", "--grep", patterns.join("|"));
   }
 }
 
