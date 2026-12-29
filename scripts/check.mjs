@@ -181,12 +181,15 @@ function verify({ full, hook }) {
   const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
     .filter(file => file && existsSync(join(root, file)) && lstatSync(join(root, file)).isFile());
   const affected = pattern => changed.some(file => pattern.test(file));
+  const lintInputs = file => /\.(?:[cm]?[jt]sx?|astro)$/i.test(file);
+  const toolChanged = affected(/^(?:\.oxlintrc\.json|apps\/desktop\/package(?:-lock)?\.json|scripts\/check\.mjs)$/);
   const all = !hook || affected(/^scripts\/check(?:\.test)?\.mjs$/);
   const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy.toml)$|^apps\/desktop\/src-tauri\//);
   const desktop = all || affected(/^apps\/desktop\/|^scripts\/msix\/|^DESIGN.md$/);
   const site = full || affected(/^apps\/site\/|^DESIGN.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
   const siteLabels = full || siteLabelsChanged(changed);
   const errors = [];
+  const lintFiles = files.filter(file => lintInputs(file) && (!hook || toolChanged || delta.touched.has(file)));
   for (const file of files) {
     if (!(scripts.test(file) || file.endsWith(".py")) || (!all && !delta.touched.has(file))) continue;
     errors.push(...lint(file, read(join(root, file))));
@@ -214,6 +217,11 @@ function verify({ full, hook }) {
   }
   const cargo = (...args) => run("cargo", args);
   const node = (dir, ...args) => run(process.execPath, args, dir);
+  if (lintFiles.length) {
+    const oxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
+    if (!existsSync(oxlint)) throw new Error("Oxlint is missing; run npm ci in apps/desktop");
+    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", "--deny", "correctness", "--allow", "no-unused-vars", "--allow", "unicorn/no-useless-fallback-in-spread", "--allow", "unicorn/prefer-string-starts-ends-with", ...lintFiles);
+  }
   if (rust) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
@@ -228,7 +236,7 @@ function verify({ full, hook }) {
   for (const file of files) {
     if (/^scripts\/.*\.mjs$/.test(file) && (all || delta.touched.has(file))) node(".", "--check", file);
   }
-  if (all) node(".", "--test", "scripts/check.test.mjs");
+  if (all) node(".", "--test", "scripts/check.test.mjs", "scripts/oxlint.test.mjs");
   if (full) {
     cargo("test", "--locked", ...(windows ? ["--workspace"] : ["-p", "talaris-core", "--lib", "--tests"]));
   } else if (rust) {
