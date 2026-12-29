@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, before, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { changes, lint, shouldRunVerifierTests } from "./check.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -20,12 +20,12 @@ function write(file, contents) {
   writeFileSync(path, contents);
 }
 
-function run(args, event = {}) {
+function run(args, event = {}, compareBase = base) {
   return spawnSync(process.execPath, [join(fixture, "scripts/check.mjs"), ...args], {
     cwd: fixture,
     input: JSON.stringify({ cwd: fixture, ...event }),
     encoding: "utf8",
-    env: { ...process.env, CHECK_BASE: base, ALLOW_TEST_EDITS: "" },
+    env: { ...process.env, CHECK_BASE: compareBase, ALLOW_TEST_EDITS: "" },
   });
 }
 
@@ -37,7 +37,7 @@ function hook(file, name = "write_file", extra = {}) {
   });
 }
 
-before(() => {
+beforeEach(() => {
   fixture = mkdtempSync(join(tmpdir(), "Talaris lint verifier "));
   mkdirSync(join(fixture, "scripts"), { recursive: true });
   mkdirSync(join(fixture, "apps/desktop/node_modules/oxlint"), { recursive: true });
@@ -80,8 +80,10 @@ before(() => {
   base = git("write-tree");
 });
 
-after(() => {
+afterEach(() => {
   if (fixture) rmSync(fixture, { recursive: true, force: true });
+  fixture = undefined;
+  base = undefined;
 });
 
 test("real Oxlint rejects invalid and accepts corrected JS, TS and Astro sources", () => {
@@ -148,25 +150,32 @@ test("scoped hooks lint untracked paths with spaces and leave unrelated edits al
 
 test("verifier test selection includes Oxlint tests for hooks and all tests otherwise", () => {
   assert.equal(shouldRunVerifierTests("codex", ["scripts/oxlint.test.mjs"]), true);
+  assert.equal(shouldRunVerifierTests("codex", ["scripts/check.mjs"]), true);
   assert.equal(shouldRunVerifierTests("claude", ["scripts/check.test.mjs"]), true);
   assert.equal(shouldRunVerifierTests("antigravity", ["scripts/unrelated.mjs"]), false);
   assert.equal(shouldRunVerifierTests(undefined, []), true);
 });
 
-test("configuration and dependency edits lint every eligible source", () => {
+function baselineWithInvalidSource() {
   write("scripts/baseline-bad.mjs", "const value = NaN; if (value === NaN) console.log(value);\n");
-  execFileSync("git", ["add", "scripts/baseline-bad.mjs"] , { cwd: fixture });
-  base = execFileSync("git", ["write-tree"], { cwd: fixture, encoding: "utf8" }).trim();
+  execFileSync("git", ["add", "scripts/baseline-bad.mjs"], { cwd: fixture });
+  return execFileSync("git", ["write-tree"], { cwd: fixture, encoding: "utf8" }).trim();
+}
+
+test("a config edit lints sources unchanged from its Git base", () => {
+  const badBase = baselineWithInvalidSource();
   write(".oxlintrc.json", JSON.stringify({ categories: { correctness: "error" } }));
-  const output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit config" } });
+  const output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit config" } }, badBase);
   assert.equal(output.status, 2);
   assert.match(output.stderr, /baseline-bad\.mjs/);
+});
+
+test("a dependency edit lints sources unchanged from its Git base", () => {
+  const badBase = baselineWithInvalidSource();
   write("apps/desktop/package.json", "{}\n");
-  const dependencyOutput = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit dependency" } });
-  assert.equal(dependencyOutput.status, 2);
-  assert.match(dependencyOutput.stderr, /baseline-bad\.mjs/);
-  rmSync(join(fixture, "scripts/baseline-bad.mjs"));
-  rmSync(join(fixture, "apps/desktop/package.json"));
+  const output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit dependency" } }, badBase);
+  assert.equal(output.status, 2);
+  assert.match(output.stderr, /baseline-bad\.mjs/);
 });
 
 test("missing Oxlint and lint errors fail with exit 2 and stderr", () => {
@@ -195,11 +204,12 @@ test("missing Oxlint and lint errors fail with exit 2 and stderr", () => {
   rmSync(join(fixture, "scripts/touched.mjs"));
 });
 
-test("missing configuration fails with a diagnostic and no spawn error", () => {
-  const absent = join(fixture, "missing-oxlint.json");
-  const output = spawnSync(process.execPath, [realOxlint, "--config", absent, "--deny-warnings", "--", join(fixture, "scripts/seed.mjs")], { encoding: "utf8" });
-  assert.equal(output.status, 1, `${output.stdout ?? ""}${output.stderr ?? ""}`);
-  assert.match(`${output.stdout ?? ""}${output.stderr ?? ""}`, /missing-oxlint\.json/i);
+test("missing Oxlint configuration fails through the verifier with stderr", () => {
+  rmSync(join(fixture, ".oxlintrc.json"));
+  write("scripts/config-probe.mjs", "const value = 1;\n");
+  const output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit without linter config" } });
+  assert.equal(output.status, 2);
+  assert.match(output.stderr, /oxlintrc\.json/i);
 });
 
 test("Antigravity keeps failures in its JSON response", () => {

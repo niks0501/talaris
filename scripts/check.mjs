@@ -174,7 +174,7 @@ export function siteLabelsChanged(changed) {
 }
 
 export function shouldRunVerifierTests(hook, changed) {
-  return !hook || changed.some(file => /^scripts\/(?:check|oxlint)\.test\.mjs$/.test(file));
+  return !hook || changed.some(file => /^scripts\/(?:check(?:\.test)?|oxlint\.test)\.mjs$/.test(file));
 }
 
 function verify({ full, hook }) {
