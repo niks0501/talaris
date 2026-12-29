@@ -1,6 +1,7 @@
 // Existing msix.test.ts, alpha.test.ts and stable.test.ts retain ownership of
 // version, digest, rerun, Store proof and Latest behavior.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -9,14 +10,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { github } from "../../../scripts/msix/alpha.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 // @ts-expect-error The build scripts are plain JavaScript with no declarations.
 import { layoutProblems } from "../../../scripts/msix/checks.mjs";
 // @ts-expect-error The release script is plain JavaScript with no declarations.
 import { keygen, open, parsePublicKey, seal, writeRecord } from "../../../scripts/msix/stable.mjs";
 // @ts-expect-error The release check helper is plain JavaScript with no declarations.
-import { checkReleaseInputs, checkScriptSafeguards, checkWorkflows, parseWorkflowYaml } from "../../../scripts/msix/workflow-checks.mjs";
+import { checkParsedWorkflows, checkReleaseInputs, checkScriptSafeguards, checkWorkflows, parseWorkflowYaml } from "../../../scripts/msix/workflow-checks.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const read = (rel: string) => readFileSync(join(repo, rel), "utf8").replace(/\r\n/g, "\n");
@@ -30,6 +31,8 @@ function scratch(t: TestContext): string {
 const workflowNames = ["alpha.yml", "stable.yml", "release.yml", "ci.yml", "site.yml"] as const;
 const realWorkflows = () =>
   Object.fromEntries(workflowNames.map((name) => [name, read(`.github/workflows/${name}`)])) as Record<string, string>;
+const parsedWorkflows = () =>
+  Object.fromEntries(workflowNames.map((name) => [name, parseWorkflowYaml(read(`.github/workflows/${name}`))]));
 
 const realScripts = () => ({
   verifyInstall: read("scripts/msix/verify-install.ps1"),
@@ -40,48 +43,83 @@ const realScripts = () => ({
   alpha: read("scripts/msix/alpha.mjs"),
 });
 
-test("YAML parser reads workflow structure and rejects malformed indentation and duplicate keys", () => {
-  const alpha = parseWorkflowYaml(read(".github/workflows/alpha.yml"));
-  assert.equal(alpha.name, "Alpha release");
-  assert.deepEqual(alpha.permissions, { contents: "read" });
-  assert.equal(alpha.on.workflow_dispatch.inputs.publish.default, false);
-  assert.throws(() => parseWorkflowYaml("a:\n\tb: 1\n"), /tabs are not allowed/);
-  assert.throws(() => parseWorkflowYaml("a: 1\na: 2\n"), /duplicate key "a"/);
+test("YAML parser reads quoted keys, block scalars and rejects duplicate keys", () => {
+  const sample = parseWorkflowYaml('steps:\n  - "name": Check\n    run: |\n      echo one\n    env:\n      FOO: bar\n');
+  assert.equal(sample.steps[0].name, "Check");
+  assert.equal(sample.steps[0].env.FOO, "bar");
+  assert.throws(() => parseWorkflowYaml("a: 1\na: 2\n"), /unique/i);
 });
 
 test("all repository workflows satisfy manual write, PR trial, least privilege and isolation boundaries", () => {
   assert.deepEqual(checkWorkflows(realWorkflows()), []);
 });
 
-test("each broken workflow boundary is rejected individually", () => {
-  const cases: [string, string, (text: string) => string, RegExp][] = [
-    ["site.yml", "top-level write", (s) => s.replace("contents: read", "contents: write"), /top-level permissions/],
-    ["ci.yml", "job write escalation", (s) => s.replace("  windows:\n", "  windows:\n    permissions:\n      contents: write\n"), /unexpected write permission/],
-    ["alpha.yml", "publish default true", (s) => s.replace("default: false", "default: true"), /publish input must default to false/],
-    ["alpha.yml", "publish without main ref", (s) => s.replace("github.ref == 'refs/heads/main' && ", ""), /missing "github\.ref == 'refs\/heads\/main'"/],
-    ["alpha.yml", "publish without upgrade need", (s) => s.replace("needs: [gate, build, upgrade]", "needs: [gate, build]"), /must depend on upgrade/],
-    ["alpha.yml", "publish candidate checkout", (s) => s.replace("      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false", "      - uses: actions/checkout@v4\n        with:\n          ref: ${{ inputs.commit }}\n          persist-credentials: false"), /default main \(no candidate ref\)/],
-    ["alpha.yml", "publish missing built sha256", (s) => s.replace("BUILT_SHA256: ${{ needs.build.outputs.sha256 }}", "BUILT_SHA256: other"), /BUILT_SHA256/],
-    ["stable.yml", "live default true", (s) => s.replace("default: false", "default: true"), /live input must default to false/],
-    ["stable.yml", "missing protected environment", (s) => s.replace("    environment: stable-release\n", ""), /environment: stable-release/],
-    ["stable.yml", "seal from source checkout", (s) => s.replace("node tooling/scripts/msix/stable.mjs seal ", "node source/scripts/msix/stable.mjs seal "), /never source checkout/],
-    ["stable.yml", "seal-trial from source checkout", (s) => s.replace("node tooling/scripts/msix/stable.mjs seal-trial ", "node source/scripts/msix/stable.mjs seal-trial "), /seal-trial must run tooling/],
-    ["stable.yml", "candidate missing read permissions", (s) => s.replace("    permissions:\n      contents: read\n    steps:\n      # The sealing", "    steps:\n      # The sealing"), /candidate must explicitly set permissions/],
-    ["stable.yml", "promote without run_attempt == 1", (s) => s.replace("&& inputs.live && github.run_attempt == 1", "&& inputs.live"), /missing "github\.run_attempt == 1"/],
-    ["stable.yml", "promote uses secret", (s) => s.replaceAll("vars.STORE_PRODUCT_ID", "secrets.STORE_PRODUCT_ID"), /must not use secrets/],
-    ["release.yml", "PR uploads msix-package", (s) => s.replace("if: github.event_name == 'workflow_dispatch'", "if: always()"), /msix-package artifact upload/],
+test("each broken workflow boundary is rejected individually on parsed workflow structure", () => {
+  const cases: [string, (w: ReturnType<typeof parsedWorkflows>) => void, RegExp][] = [
+    ["site.yml top-level write", (w) => { w["site.yml"].permissions = { contents: "write" }; }, /top-level permissions/],
+    ["ci.yml job write escalation", (w) => { w["ci.yml"].jobs.windows.permissions = { contents: "write" }; }, /permissions must not exceed/],
+    ["alpha.yml extra read scope on build", (w) => { w["alpha.yml"].jobs.build.permissions = { contents: "read", actions: "read" }; }, /permissions must not exceed/],
+    ["alpha.yml missing PR trigger", (w) => { delete w["alpha.yml"].on.pull_request; }, /pull_request trial trigger/],
+    ["alpha.yml publish default true", (w) => { w["alpha.yml"].on.workflow_dispatch.inputs.publish.default = true; }, /publish input must default to false/],
+    ["alpha.yml swapped rehearse/gate", (w) => {
+      const step = w["alpha.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate");
+      step.run = step.run.replace("'rehearse' || 'gate'", "'gate' || 'rehearse'");
+    }, /rehearse on pull_request/],
+    ["alpha.yml upgrade.if forced false", (w) => { w["alpha.yml"].jobs.upgrade.if = false; }, /upgrade condition must be exactly/],
+    ["alpha.yml build drops verify-install", (w) => {
+      const step = w["alpha.yml"].jobs.build.steps.find((s: { name?: string }) => s.name === "Install, upgrade and uninstall");
+      step.run = "echo skipped";
+    }, /build must run scripts\/msix\/verify-install\.ps1/],
+    ["alpha.yml build ignores install failure", (w) => {
+      const step = w["alpha.yml"].jobs.build.steps.find((s: { name?: string }) => s.name === "Install, upgrade and uninstall");
+      step["continue-on-error"] = true;
+    }, /must not set continue-on-error/],
+    ["alpha.yml upgrade drops digest check", (w) => {
+      const step = w["alpha.yml"].jobs.upgrade.steps.find((s: { name?: string }) => s.name === "Fetch the last alpha");
+      step.run = step.run.replace('if ("sha256:$hash" -ne $env:DIGEST) { throw ', 'if ($false) { throw ');
+    }, /verify previous alpha SHA-256/],
+    ["alpha.yml publish bypassed with || always()", (w) => { w["alpha.yml"].jobs.publish.if += " || always()"; }, /exact manual main/],
+    ["alpha.yml publish second candidate checkout", (w) => {
+      w["alpha.yml"].jobs.publish.steps.push({ uses: "actions/checkout@v4", with: { ref: "${{ inputs.commit }}", "persist-credentials": false } });
+    }, /expected exactly 1 checkout step/],
+    ["alpha.yml publish missing built sha256", (w) => {
+      w["alpha.yml"].jobs.publish.steps.find((s: { name?: string }) => s.name === "Publish").env.BUILT_SHA256 = "other";
+    }, /BUILT_SHA256/],
+    ["stable.yml missing PR trigger", (w) => { delete w["stable.yml"].on.pull_request; }, /pull_request trial trigger/],
+    ["stable.yml live default true", (w) => { w["stable.yml"].on.workflow_dispatch.inputs.live.default = true; }, /live input must default to false/],
+    ["stable.yml missing protected environment", (w) => { delete w["stable.yml"].jobs.publish.environment; }, /environment: stable-release/],
+    ["stable.yml publish bypassed with || always()", (w) => { w["stable.yml"].jobs.publish.if += " || always()"; }, /exact protected promote guard/],
+    ["stable.yml seal from source checkout", (w) => {
+      w["stable.yml"].jobs.candidate.steps.find((s: { name?: string }) => s.name === "Seal it").run = "node source/scripts/msix/stable.mjs seal source/target/msix sealed";
+    }, /seal must run tooling/],
+    ["stable.yml seal-trial from source checkout", (w) => {
+      w["stable.yml"].jobs.candidate.steps.find((s: { name?: string }) => s.name === "Try sealing it").run = "node source/scripts/msix/stable.mjs seal-trial source/target/msix";
+    }, /seal-trial must run tooling/],
+    ["stable.yml upload path changed to unsealed msix", (w) => {
+      w["stable.yml"].jobs.candidate.steps.find((s: { uses?: string }) => s.uses?.startsWith("actions/upload-artifact@")).with.path = "source/target/msix";
+    }, /paths must be/],
+    ["stable.yml extra unconditional upload", (w) => {
+      w["stable.yml"].jobs.candidate.steps.push({ uses: "actions/upload-artifact@v4", with: { name: "leak", path: "source/target/msix" } });
+    }, /expected 1 upload-artifact step/],
+    ["stable.yml secret reference in gate env", (w) => {
+      w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.STORE_PRODUCT_ID = "${{ secrets.STORE_PRODUCT_ID }}";
+    }, /secret reference not allowed/],
+    ["release.yml always-uploaded report includes msix", (w) => {
+      w["release.yml"].jobs.msix.steps.find((s: { with?: { name?: string } }) => s.with?.name === "msix-report").with.path += "\ntarget/msix/*.msix";
+    }, /msix-report.*paths must be/],
+    ["release.yml PR uploads msix-package", (w) => {
+      w["release.yml"].jobs.msix.steps.find((s: { with?: { name?: string } }) => s.with?.name === "msix-package").if = "always()";
+    }, /msix-package.*condition must be/],
   ];
-  for (const [file, label, mutate, expected] of cases) {
-    const mutated = realWorkflows();
-    const next = mutate(mutated[file]);
-    assert.notEqual(next, mutated[file], `mutation did not change ${file} for ${label}`);
-    mutated[file] = next;
-    const errors = checkWorkflows(mutated);
+  for (const [label, mutate, expected] of cases) {
+    const mutated = parsedWorkflows();
+    mutate(mutated);
+    const errors = checkParsedWorkflows(mutated);
     assert.ok(errors.some((e: string) => expected.test(e)), `${label}: expected ${expected}, got ${JSON.stringify(errors)}`);
   }
 });
 
-test("release-inputs.json pins use HTTPS, 64-hex SHA-256 and aligned runtime components", () => {
+test("release-inputs.json pins use HTTPS, 64-hex SHA-256 and bidirectional runtime/notice parity", () => {
   const inputs = JSON.parse(read("scripts/release-inputs.json"));
   assert.deepEqual(checkReleaseInputs(inputs), []);
 
@@ -93,9 +131,14 @@ test("release-inputs.json pins use HTTPS, 64-hex SHA-256 and aligned runtime com
   badHash.notices[0].sha256 = "abc";
   assert.ok(checkReleaseInputs(badHash).some((e: string) => /64 lowercase hex/.test(e)));
 
-  const missingRuntime = structuredClone(inputs);
-  missingRuntime.vcRuntime.files.push("extra140.dll");
-  assert.ok(checkReleaseInputs(missingRuntime).some((e: string) => /speech\/extra140\.dll/.test(e)));
+  const droppedRuntime = structuredClone(inputs);
+  droppedRuntime.vcRuntime.files.pop();
+  assert.ok(checkReleaseInputs(droppedRuntime).some((e: string) => /both directions/.test(e)));
+
+  const droppedRootNotice = structuredClone(inputs);
+  const rootVc = droppedRootNotice.components.find((c: { optional?: boolean; files: string[] }) => c.optional && c.files.includes("vcruntime140.dll"));
+  rootVc.notices = [];
+  assert.ok(checkReleaseInputs(droppedRootNotice).some((e: string) => /optional root VC runtime component must include VC-RUNTIME-NOTICE\.txt/.test(e)));
 });
 
 test("packaging, download, redaction and install-proof scripts satisfy all offline safeguards", () => {
@@ -105,16 +148,19 @@ test("packaging, download, redaction and install-proof scripts satisfy all offli
 test("each mutated script safeguard violation is rejected individually", () => {
   const cases: [keyof ReturnType<typeof realScripts>, string, (s: string) => string, RegExp][] = [
     ["verifyInstall", "Explorer unobserved treated as success", (s) => s.replace('else { "not observed" }', 'else { "ok" }'), /record 'not observed'/],
-    ["verifyInstall", "passive wait calls get_job_detail", (s) => s.replace('Wait-For "the second listens to go quiet"', 'Invoke-App "get_job_detail" | Out-Null\nWait-For "the second listens to go quiet"'), /must not call get_job_detail/],
-    ["verifyInstall", "skips setup completion wait", (s) => s.replace("speech_files_checking", "ready"), /speech_files_checking/],
-    ["verifyInstall", "drops CI refusal", (s) => s.replace("if (-not $env:CI)", "if ($false)"), /outside CI/],
-    ["verifyInstall", "drops outside-folder assertion", (s) => s.replaceAll("Assert-OutsideUntouched", "NoOp"), /outside user data/],
+    ["verifyInstall", "get_job_detail right after Add-SpeechFile", (s) => s.replace('Add-SpeechFile $accurateFile | Out-Null', 'Add-SpeechFile $accurateFile | Out-Null\nInvoke-App "get_job_detail" | Out-Null'), /must not call get_job_detail/],
+    ["verifyInstall", "drops 60s quiet window", (s) => s.replace("AddSeconds(-60)", "AddSeconds(-5)"), /60-second two-file/],
+    ["verifyInstall", "drops -not from setup completion wait", (s) => s.replace('-not (Invoke-App "get_snapshot").speech_files_checking', '(Invoke-App "get_snapshot").speech_files_checking'), /-not speech_files_checking/],
+    ["verifyInstall", "prints command lines in Start-App catch", (s) => s.replace('Write-Host "Talaris running: $running; debugging port open: $listening"', 'Write-Host "Talaris running: $running; debugging port open: $listening"\nGet-CommandLines $started'), /must not print command lines/],
+    ["verifyInstall", "removes Assert-OutsideUntouched calls", (s) => s.replace(/^\s*Assert-OutsideUntouched\s+".*$/gm, ""), /must call Assert-OutsideUntouched/],
+    ["prepareSpeech", "constant unpacked directory", (s) => s.replace('[guid]::NewGuid().ToString("N")', '"static"'), /unique GUID-named folder/],
+    ["prepareSpeech", "deletes DownloadDir unconditionally", (s) => s.replace("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }", "Remove-Item -Recurse -Force -LiteralPath $DownloadDir"), /caller did not pass -DownloadDir/],
     ["prepareSpeech", "allows debug_nonredist", (s) => s.replace("debug_nonredist", "never_match"), /debug_nonredist/],
-    ["prepareSpeech", "drops invalid SHA refusal", (s) => s.replace("^[0-9a-f]{64}$", ".*"), /SHA-256 pins/],
-    ["packageScript", "drops staging temp folder", (s) => s.replace('mkdtempSync(join(out, "stage-"))', 'join(out, "stage")'), /run-specific temp directory/],
-    ["fetchModels", "drops partial download file", (s) => s.replace("`${path}.partial`", "path"), /\.partial file/],
-    ["notices", "drops download timeout", (s) => s.replace("AbortSignal.timeout(120_000)", "undefined"), /AbortSignal\.timeout/],
-    ["notices", "drops redirect limit", (s) => s.replace("if (!redirects)", "if (false)"), /cap HTTP redirects/],
+    ["packageScript", "removes caller-owned output dir", (s) => s.replace("rmSync(stage, { recursive: true, force: true });", "rmSync(out, { recursive: true, force: true });"), /caller-owned output directory/],
+    ["packageScript", "ignores layoutProblems before packing", (s) => s.replace("if (problems.length) throw new Error(", "if (false) throw new Error("), /stop on layoutProblems before calling makeappx/],
+    ["fetchModels", "skips verification before rename", (s) => s.replace("if (!matches(partial, model))", "if (false)"), /verify size\/SHA-256/],
+    ["notices", "drops signal from https.get", (s) => s.replace("get(address, { signal,", "get(address, {"), /pass signal into https\.get/],
+    ["notices", "resets redirects on recursion", (s) => s.replace("redirects - 1", "5"), /decrement on recursion/],
     ["alpha", "drops error body truncation", (s) => s.replace(".slice(0, 500)", ""), /truncate HTTP error bodies/],
   ];
   for (const [key, label, mutate, expected] of cases) {
@@ -127,7 +173,7 @@ test("each mutated script safeguard violation is rejected individually", () => {
   }
 });
 
-test("alpha github() helper truncates oversized failure logs and omits auth token", async (t) => {
+test("alpha github() helper truncates oversized failure logs and leaks no token to error or stdout/stderr", async (t) => {
   const token = "ghp_disposable_test_token_value";
   const server = createServer((_request, response) => {
     response.writeHead(502, { "content-type": "text/plain" });
@@ -135,19 +181,24 @@ test("alpha github() helper truncates oversized failure logs and omits auth toke
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
+
   const port = (server.address() as AddressInfo).port;
-  const api = github({ repository: "o/r", token, url: `http://127.0.0.1:${port}` });
-  await assert.rejects(
-    api.call("GET", "releases"),
-    (error: Error) => {
-      assert.match(error.message, /502/);
-      assert.match(error.message, /prefix-/);
-      assert.doesNotMatch(error.message, /TAIL_SHOULD_BE_CUT/);
-      assert.doesNotMatch(error.message, new RegExp(token));
-      assert.ok(error.message.length < 620, `error too long: ${error.message.length}`);
-      return true;
-    },
-  );
+  const alphaUrl = pathToFileURL(join(repo, "scripts/msix/alpha.mjs")).href;
+  const probe = `import { github } from ${JSON.stringify(alphaUrl)}; const api = github({ repository: "o/r", token: ${JSON.stringify(token)}, url: "http://127.0.0.1:${port}" }); try { await api.call("GET", "releases"); } catch (e) { console.error(e.message); process.exitCode = 1; }`;
+  let failed = false;
+  try {
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" });
+  } catch (error) {
+    failed = true;
+    const output = error as { stdout?: string; stderr?: string };
+    const combined = `${output.stdout ?? ""}\n${output.stderr ?? ""}`;
+    assert.match(combined, /502/);
+    assert.match(combined, /prefix-/);
+    assert.doesNotMatch(combined, /TAIL_SHOULD_BE_CUT/);
+    assert.doesNotMatch(combined, new RegExp(token));
+    assert.ok((output.stderr ?? "").length < 700, `stderr too long: ${(output.stderr ?? "").length}`);
+  }
+  assert.equal(failed, true);
 });
 
 test("stable open() and writeRecord() refuse overwriting existing staging or record files", (t) => {
@@ -192,7 +243,7 @@ test("stable open() and writeRecord() refuse overwriting existing staging or rec
   );
 });
 
-test("layoutProblems rejects empty, tampered, unlisted and missing-notice artifacts in disposable staging", (t) => {
+test("layoutProblems rejects missing runtime, empty, tampered, unlisted and missing-notice artifacts separately", (t) => {
   const dir = scratch(t);
   const noticeName = "VC-RUNTIME-NOTICE.txt";
   const noticeBytes = Buffer.from("Microsoft Visual C++ notice");
@@ -201,16 +252,21 @@ test("layoutProblems rejects empty, tampered, unlisted and missing-notice artifa
     models: [],
     embedding: { sha256: "" },
     notices: [{ file: noticeName, sha256: noticePin }],
-    components: [{ files: ["notes.txt"], notices: [noticeName] }],
+    components: [{ files: ["speech/vcruntime140.dll", "notes.txt"], notices: [noticeName] }],
   };
 
+  mkdirSync(join(dir, "speech"), { recursive: true });
   mkdirSync(join(dir, "licenses"), { recursive: true });
+  writeFileSync(join(dir, "speech", "vcruntime140.dll"), "not-a-pe");
   writeFileSync(join(dir, "notes.txt"), "ok");
   writeFileSync(join(dir, "licenses", noticeName), noticeBytes);
-  assert.deepEqual(layoutProblems(dir, inputs), []);
+  assert.deepEqual(layoutProblems(dir, inputs), ["speech/vcruntime140.dll is not a whole Windows program or library"]);
+
+  rmSync(join(dir, "speech", "vcruntime140.dll"));
+  assert.deepEqual(layoutProblems(dir, inputs), ["speech/vcruntime140.dll is missing"]);
 
   writeFileSync(join(dir, "notes.txt"), "");
-  assert.deepEqual(layoutProblems(dir, inputs), ["notes.txt is empty"]);
+  assert.ok(layoutProblems(dir, inputs).includes("notes.txt is empty"));
   writeFileSync(join(dir, "notes.txt"), "ok");
 
   writeFileSync(join(dir, "extra.dll"), "unlisted");

@@ -1,380 +1,350 @@
-// Offline structural checks for release workflows, pinned inputs and packaging
-// scripts. Kept separate from existing MSIX, alpha and stable tests so each
-// broken condition or tampered artifact fails independently.
+// Uses the yaml package already installed for apps/site so workflow checks run
+// offline without adding a second YAML parser or dependency.
+import { createRequire } from "node:module";
 
-function parseScalar(raw) {
-  const value = raw.trim();
-  if (value === "true") return true;
-  if (value === "false") return false;
-  if (value === "null" || value === "~") return null;
-  if (/^-?\d+$/.test(value)) return Number(value);
-  if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
-    const inner = value.slice(1, -1);
-    return value.startsWith("\"") ? inner.replace(/\\(["\\])/g, "$1") : inner.replace(/''/g, "'");
-  }
-  if (value.startsWith("[") && value.endsWith("]")) {
-    const inner = value.slice(1, -1).trim();
-    return inner ? inner.split(",").map((item) => parseScalar(item)) : [];
-  }
-  return value;
-}
+const require = createRequire(import.meta.url);
+const yaml = require("../../apps/site/node_modules/yaml");
 
-function stripInlineComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === "\\" && quote === "\"") {
-      i++;
-      continue;
-    }
-    if ((ch === "\"" || ch === "'") && (!quote || quote === ch)) {
-      quote = quote ? null : ch;
-      continue;
-    }
-    if (ch === "#" && !quote && (i === 0 || /\s/.test(line[i - 1]))) {
-      return line.slice(0, i).trimEnd();
-    }
-  }
-  return line;
-}
-
-/** Parses the YAML subset used by GitHub Actions workflows in this repository. */
 export function parseWorkflowYaml(text) {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const tokens = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\t/.test(lines[i])) throw new Error(`YAML line ${i + 1}: tabs are not allowed for indentation`);
-    const cleaned = stripInlineComment(lines[i]);
-    if (!cleaned.trim()) continue;
-    const indent = cleaned.length - cleaned.trimStart().length;
-    tokens.push({ line: i + 1, indent, text: cleaned.trimStart(), raw: lines[i] });
-  }
-
-  let index = 0;
-
-  function readBlockScalar(parentIndent, style) {
-    const parts = [];
-    let baseIndent = null;
-    while (index < tokens.length) {
-      const next = tokens[index];
-      if (next.indent <= parentIndent) break;
-      if (baseIndent === null) baseIndent = next.indent;
-      parts.push(next.raw.slice(Math.min(baseIndent, next.indent)).trimEnd());
-      index++;
-    }
-    if (style.startsWith(">")) return parts.map((part) => part.trim()).filter(Boolean).join(" ");
-    return parts.join("\n");
-  }
-
-  function splitKeyValue(str, line) {
-    let quote = null;
-    for (let i = 0; i < str.length; i++) {
-      const ch = str[i];
-      if (ch === "\\" && quote === "\"") {
-        i++;
-        continue;
-      }
-      if ((ch === "\"" || ch === "'") && (!quote || quote === ch)) {
-        quote = quote ? null : ch;
-        continue;
-      }
-      if (ch === ":" && !quote && (i === str.length - 1 || str[i + 1] === " ")) {
-        const key = parseScalar(str.slice(0, i));
-        const rest = str.slice(i + 1).trim();
-        return [String(key), rest];
-      }
-    }
-    throw new Error(`YAML line ${line}: expected key: value, got "${str}"`);
-  }
-
-  function parseBlock(minIndent) {
-    if (index >= tokens.length || tokens[index].indent < minIndent) return null;
-    return tokens[index].text.startsWith("- ") || tokens[index].text === "-"
-      ? parseSequence(tokens[index].indent)
-      : parseMapping(tokens[index].indent);
-  }
-
-  function parseSequence(indent) {
-    const items = [];
-    while (index < tokens.length) {
-      const token = tokens[index];
-      if (token.indent < indent) break;
-      if (token.indent > indent) throw new Error(`YAML line ${token.line}: unexpected indentation in sequence`);
-      if (!(token.text.startsWith("- ") || token.text === "-")) break;
-      const rest = token.text === "-" ? "" : token.text.slice(2).trim();
-      index++;
-      if (!rest) {
-        items.push(parseBlock(indent + 1));
-      } else if (/^[|>][+-]?$/.test(rest)) {
-        items.push(readBlockScalar(indent, rest));
-      } else if (/^[^"'][^:]*:(?:\s|$)/.test(rest)) {
-        const [key, valueText] = splitKeyValue(rest, token.line);
-        const entry = {};
-        if (!valueText) {
-          entry[key] = parseBlock(indent + 2);
-        } else if (/^[|>][+-]?$/.test(valueText)) {
-          entry[key] = readBlockScalar(indent + 1, valueText);
-        } else {
-          entry[key] = parseScalar(valueText);
-        }
-        if (index < tokens.length && tokens[index].indent > indent) {
-          const more = parseMapping(tokens[index].indent);
-          for (const [k, v] of Object.entries(more)) {
-            if (k in entry) throw new Error(`YAML line ${token.line}: duplicate key "${k}"`);
-            entry[k] = v;
-          }
-        }
-        items.push(entry);
-      } else {
-        items.push(parseScalar(rest));
-      }
-    }
-    return items;
-  }
-
-  function parseMapping(indent) {
-    const map = {};
-    while (index < tokens.length) {
-      const token = tokens[index];
-      if (token.indent < indent) break;
-      if (token.indent > indent) throw new Error(`YAML line ${token.line}: unexpected indentation in mapping`);
-      if (token.text.startsWith("- ") || token.text === "-") break;
-      const [key, valueText] = splitKeyValue(token.text, token.line);
-      if (key in map) throw new Error(`YAML line ${token.line}: duplicate key "${key}"`);
-      index++;
-      if (!valueText) {
-        map[key] = parseBlock(indent + 1);
-      } else if (/^[|>][+-]?$/.test(valueText)) {
-        map[key] = readBlockScalar(indent, valueText);
-      } else {
-        map[key] = parseScalar(valueText);
-      }
-    }
-    return map;
-  }
-
-  return parseBlock(0) ?? {};
+  const doc = yaml.parseDocument(text, { uniqueKeys: true, prettyErrors: true });
+  if (doc.errors.length) throw new Error(doc.errors.map((err) => err.message).join("\n"));
+  const value = doc.toJSON();
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
 const isCheckout = (step) => typeof step?.uses === "string" && step.uses.startsWith("actions/checkout@");
 const isUpload = (step) => typeof step?.uses === "string" && step.uses.startsWith("actions/upload-artifact@");
 const needsList = (job) => (Array.isArray(job?.needs) ? job.needs : typeof job?.needs === "string" ? [job.needs] : []);
 const normalize = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+const pathLines = (value) => String(value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+const sameSet = (left, right) =>
+  left.length === right.length && new Set(left).size === left.length && left.every((item) => right.includes(item));
 
 function hasOnlyPermissions(perms, allowed) {
   if (!perms || typeof perms !== "object" || Array.isArray(perms)) return false;
-  for (const [scope, level] of Object.entries(perms)) {
-    if (allowed[scope] !== level) return false;
-  }
-  return Object.keys(allowed).every((scope) => perms[scope] === allowed[scope]);
+  const keys = Object.keys(perms);
+  const allowedKeys = Object.keys(allowed);
+  return keys.length === allowedKeys.length && allowedKeys.every((scope) => perms[scope] === allowed[scope]);
 }
 
-function checkLeastPrivilege(name, workflow, errors) {
+function findSecretsReferences(value, trail, errors) {
+  if (typeof value === "string") {
+    if (/\bsecrets\./.test(value)) errors.push(`stable.yml: secret reference not allowed at ${trail}`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => findSecretsReferences(item, `${trail}[${index}]`, errors));
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, entry] of Object.entries(value)) findSecretsReferences(entry, `${trail}.${key}`, errors);
+  }
+}
+
+function checkPermissions(name, workflow, allowedByJob, errors) {
   if (!hasOnlyPermissions(workflow.permissions, { contents: "read" })) {
     errors.push(`${name}: top-level permissions must be exactly { contents: read }`);
   }
-  const writeJobs = new Set(
-    name === "alpha.yml" || name === "stable.yml" ? ["publish"] : [],
-  );
   for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
-    const perms = job?.permissions;
-    if (!perms) continue;
-    if (typeof perms !== "object" || Array.isArray(perms)) {
-      errors.push(`${name}:${jobId}: permissions must be an explicit mapping, not ${String(perms)}`);
+    const allowed = allowedByJob[jobId];
+    if (allowed?.required) {
+      if (!hasOnlyPermissions(job?.permissions, allowed.scopes)) {
+        errors.push(`${name}:${jobId}: permissions must be exactly ${JSON.stringify(allowed.scopes)}`);
+      }
       continue;
     }
-    for (const [scope, level] of Object.entries(perms)) {
-      if (level !== "read" && level !== "none") {
-        if (!(writeJobs.has(jobId) && scope === "contents" && level === "write")) {
-          errors.push(`${name}:${jobId}: unexpected write permission ${scope}: ${String(level)}`);
-        }
-      }
+    if (job?.permissions === undefined) continue;
+    const expected = allowed?.scopes ?? { contents: "read" };
+    if (!hasOnlyPermissions(job.permissions, expected)) {
+      errors.push(`${name}:${jobId}: permissions must not exceed ${JSON.stringify(expected)}`);
     }
   }
 }
 
-/** Verifies workflow boundaries, least privilege, candidate isolation and promotion gates. */
-export function checkWorkflows(sources) {
-  const errors = [];
-  const parsed = {};
-  for (const [name, text] of Object.entries(sources)) {
-    parsed[name] = parseWorkflowYaml(text);
-    checkLeastPrivilege(name, parsed[name], errors);
+function expectSingleCheckout(label, job, { ref, persistCredentials = false }, errors) {
+  const checkouts = (job?.steps ?? []).filter(isCheckout);
+  if (checkouts.length !== 1) {
+    errors.push(`${label}: expected exactly 1 checkout step, found ${checkouts.length}`);
+    return;
   }
+  const withCfg = checkouts[0].with ?? {};
+  if (withCfg.path !== undefined) errors.push(`${label}: unexpected checkout path "${String(withCfg.path)}"`);
+  if ((withCfg.ref ?? undefined) !== ref) {
+    errors.push(`${label}: checkout ref must be ${ref ?? "unset (default main)"}, got ${String(withCfg.ref ?? "unset")}`);
+  }
+  if (withCfg["persist-credentials"] !== persistCredentials) {
+    errors.push(`${label}: checkout must set persist-credentials: ${String(persistCredentials)}`);
+  }
+}
 
+function expectUploads(label, job, expected, errors) {
+  const uploads = (job?.steps ?? []).filter(isUpload);
+  if (uploads.length !== expected.length) {
+    errors.push(`${label}: expected ${expected.length} upload-artifact step(s), found ${uploads.length}`);
+    return;
+  }
+  for (const spec of expected) {
+    const match = uploads.find((step) => step.with?.name === spec.name);
+    if (!match) {
+      errors.push(`${label}: missing upload-artifact step "${spec.name}"`);
+      continue;
+    }
+    if (normalize(match.if) !== normalize(spec.if)) {
+      errors.push(`${label}: upload "${spec.name}" condition must be "${spec.if}", got "${normalize(match.if)}"`);
+    }
+    if (!sameSet(pathLines(match.with?.path), spec.paths)) {
+      errors.push(`${label}: upload "${spec.name}" paths must be ${JSON.stringify(spec.paths)}, got ${JSON.stringify(pathLines(match.with?.path))}`);
+    }
+    if (spec.ifNoFilesFound && match.with?.["if-no-files-found"] !== spec.ifNoFilesFound) {
+      errors.push(`${label}: upload "${spec.name}" must set if-no-files-found: ${spec.ifNoFilesFound}`);
+    }
+  }
+}
+
+function checkNoIgnoredFailure(label, job, step, errors) {
+  if (job?.["continue-on-error"] === true) errors.push(`${label}: job must not set continue-on-error: true`);
+  if (step?.["continue-on-error"] === true) errors.push(`${label}: step "${step.name}" must not set continue-on-error: true`);
+  const runText = String(step?.run ?? "");
+  if (/\|\|\s*(?:true|exit\s+0)\b|\|\|\s*:|;\s*exit\s+0\b/i.test(runText)) {
+    errors.push(`${label}: step "${step.name}" must not swallow failures`);
+  }
+}
+
+function checkWorkflowMap(parsed) {
+  const errors = [];
   const alpha = parsed["alpha.yml"];
   if (alpha) {
+    checkPermissions("alpha.yml", alpha, {
+      gate: { required: true, scopes: { contents: "read", actions: "read" } },
+      publish: { required: true, scopes: { contents: "write", actions: "read" } },
+    }, errors);
+
+    if (!alpha.on?.pull_request) errors.push("alpha.yml: pull_request trial trigger is required");
     if (alpha.on?.workflow_dispatch?.inputs?.publish?.default !== false) {
       errors.push("alpha.yml: workflow_dispatch publish input must default to false");
     }
-    const group = normalize(alpha.concurrency?.group);
-    if (!group.includes("workflow_dispatch") || alpha.concurrency?.["cancel-in-progress"] !== false) {
+    const alphaConcurrency = "${{ github.event_name == 'workflow_dispatch' && 'alpha-release' || format('alpha-rehearsal-{0}', github.ref) }}";
+    if (normalize(alpha.concurrency?.group) !== alphaConcurrency || alpha.concurrency?.["cancel-in-progress"] !== false) {
       errors.push("alpha.yml: concurrency must serialize workflow_dispatch runs without cancelling in progress");
     }
 
-    const gateSteps = alpha.jobs?.gate?.steps ?? [];
-    const gateRun = gateSteps.find((s) => s?.id === "gate")?.run ?? "";
-    if (!gateRun.includes("pull_request") || !gateRun.includes("rehearse") || !gateRun.includes("gate")) {
+    const gate = alpha.jobs?.gate;
+    const gateStep = (gate?.steps ?? []).find((s) => s?.id === "gate");
+    const expectedGateRun = "node scripts/msix/alpha.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}";
+    if (normalize(gateStep?.run) !== expectedGateRun) {
       errors.push("alpha.yml:gate must run rehearse on pull_request and gate on dispatch");
     }
+    if (gateStep?.env?.COMMIT !== "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}") {
+      errors.push("alpha.yml:gate must pass the PR head SHA on pull_request and inputs.commit on dispatch");
+    }
+    expectUploads("alpha.yml:gate", gate, [], errors);
 
     const build = alpha.jobs?.build;
-    if (!needsList(build).includes("gate")) errors.push("alpha.yml:build must depend on gate");
-    const buildCheckout = (build?.steps ?? []).find(isCheckout);
-    if (buildCheckout?.with?.ref !== "${{ needs.gate.outputs.commit }}" || buildCheckout?.with?.["persist-credentials"] !== false) {
-      errors.push("alpha.yml:build checkout must pin needs.gate.outputs.commit with persist-credentials: false");
+    if (!sameSet(needsList(build), ["gate"])) errors.push("alpha.yml:build must depend on gate");
+    expectSingleCheckout("alpha.yml:build", build, { ref: "${{ needs.gate.outputs.commit }}", persistCredentials: false }, errors);
+    const pkgStep = (build?.steps ?? []).find((s) => s?.id === "package");
+    if (!normalize(pkgStep?.run).includes("node scripts/msix/package.mjs") ||
+        !normalize(pkgStep?.run).includes("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") ||
+        !normalize(pkgStep?.run).includes('"sha256=$($report.package.sha256)" >> $env:GITHUB_OUTPUT')) {
+      errors.push("alpha.yml:build package step must check exit code and output report sha256");
     }
+    const buildInstall = (build?.steps ?? []).find((s) => s?.name === "Install, upgrade and uninstall");
+    if (!normalize(buildInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade")) {
+      errors.push("alpha.yml:build must run scripts/msix/verify-install.ps1");
+    }
+    checkNoIgnoredFailure("alpha.yml:build", build, buildInstall, errors);
+    expectUploads("alpha.yml:build", build, [
+      { name: "alpha-checks", if: "always()", paths: ["target/msix/*.report.json", "target/msix/verify/results.json"] },
+      { name: "alpha-package", if: "inputs.publish || needs.gate.outputs.previous_tag != ''", paths: ["target/msix/*.msix", "target/msix/*.report.json"], ifNoFilesFound: "error" },
+    ], errors);
 
     const upgrade = alpha.jobs?.upgrade;
-    if (!needsList(upgrade).includes("gate") || !needsList(upgrade).includes("build")) {
-      errors.push("alpha.yml:upgrade must depend on gate and build");
+    if (!sameSet(needsList(upgrade), ["gate", "build"])) errors.push("alpha.yml:upgrade must depend on gate and build");
+    if (normalize(upgrade?.if) !== "needs.gate.outputs.previous_tag != ''") {
+      errors.push("alpha.yml:upgrade condition must be exactly \"needs.gate.outputs.previous_tag != ''\"");
     }
-    const upgradeCheckout = (upgrade?.steps ?? []).find(isCheckout);
-    if (upgradeCheckout?.with?.ref !== "${{ needs.gate.outputs.commit }}" || upgradeCheckout?.with?.["persist-credentials"] !== false) {
-      errors.push("alpha.yml:upgrade checkout must pin needs.gate.outputs.commit with persist-credentials: false");
+    expectSingleCheckout("alpha.yml:upgrade", upgrade, { ref: "${{ needs.gate.outputs.commit }}", persistCredentials: false }, errors);
+    const fetchPrev = (upgrade?.steps ?? []).find((s) => s?.name === "Fetch the last alpha");
+    const fetchRun = normalize(fetchPrev?.run);
+    if (fetchPrev?.env?.TAG !== "${{ needs.gate.outputs.previous_tag }}" ||
+        fetchPrev?.env?.ASSET !== "${{ needs.gate.outputs.previous_asset }}" ||
+        fetchPrev?.env?.DIGEST !== "${{ needs.gate.outputs.previous_digest }}") {
+      errors.push("alpha.yml:upgrade must bind TAG, ASSET and DIGEST from gate outputs");
     }
-    const fetchPrev = (upgrade?.steps ?? []).find((s) => s?.name === "Fetch the last alpha")?.run ?? "";
-    if (!fetchPrev.includes("Get-FileHash") || !fetchPrev.includes("SHA256") || !fetchPrev.includes("$env:DIGEST")) {
-      errors.push("alpha.yml:upgrade must verify previous alpha SHA-256 against DIGEST before install");
+    if (!fetchRun.includes("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") ||
+        !fetchRun.includes('(Get-FileHash "target/previous/$env:ASSET" -Algorithm SHA256).Hash.ToLower()') ||
+        !fetchRun.includes('if ("sha256:$hash" -ne $env:DIGEST) { throw ')) {
+      errors.push("alpha.yml:upgrade must verify previous alpha SHA-256 against DIGEST and fail on mismatch");
     }
+    const upgradeInstall = (upgrade?.steps ?? []).find((s) => s?.name === "Upgrade from it to this package");
+    if (!normalize(upgradeInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $previous -Upgrade $candidate")) {
+      errors.push("alpha.yml:upgrade must run scripts/msix/verify-install.ps1 against previous and candidate");
+    }
+    checkNoIgnoredFailure("alpha.yml:upgrade", upgrade, upgradeInstall, errors);
+    expectUploads("alpha.yml:upgrade", upgrade, [
+      { name: "alpha-upgrade-checks", if: "always()", paths: ["target/msix/verify/results.json"] },
+    ], errors);
 
     const pub = alpha.jobs?.publish;
-    const pubNeeds = needsList(pub);
-    for (const req of ["gate", "build", "upgrade"]) {
-      if (!pubNeeds.includes(req)) errors.push(`alpha.yml:publish must depend on ${req}`);
+    if (!sameSet(needsList(pub), ["gate", "build", "upgrade"])) {
+      errors.push("alpha.yml:publish must depend on gate, build and upgrade");
     }
-    const pubIf = normalize(pub?.if);
-    for (const clause of [
-      "!cancelled()",
-      "github.event_name == 'workflow_dispatch'",
-      "github.ref == 'refs/heads/main'",
-      "inputs.publish",
-      "needs.gate.result == 'success'",
-      "needs.build.result == 'success'",
-      "needs.upgrade.result == 'success' || needs.upgrade.result == 'skipped'",
-    ]) {
-      if (!pubIf.includes(clause)) errors.push(`alpha.yml:publish condition missing "${clause}"`);
+    const expectedPubIf = "!cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && needs.gate.result == 'success' && needs.build.result == 'success' && (needs.upgrade.result == 'success' || needs.upgrade.result == 'skipped')";
+    if (normalize(pub?.if) !== expectedPubIf) {
+      errors.push(`alpha.yml:publish condition must be exact manual main + verified-needs guard, got "${normalize(pub?.if)}"`);
     }
-    const pubCheckout = (pub?.steps ?? []).find(isCheckout);
-    if (!pubCheckout || pubCheckout.with?.ref || pubCheckout.with?.["persist-credentials"] !== false) {
-      errors.push("alpha.yml:publish must check out default main (no candidate ref) with persist-credentials: false");
-    }
+    expectSingleCheckout("alpha.yml:publish", pub, { ref: undefined, persistCredentials: false }, errors);
     const pubStep = (pub?.steps ?? []).find((s) => s?.name === "Publish");
-    if (pubStep?.env?.BUILT_SHA256 !== "${{ needs.build.outputs.sha256 }}") {
-      errors.push("alpha.yml:publish must pass BUILT_SHA256 from needs.build.outputs.sha256");
+    if (pubStep?.["working-directory"] !== undefined) {
+      errors.push("alpha.yml:publish must not override working-directory");
     }
-    if (!normalize(pubStep?.run).startsWith("node scripts/msix/alpha.mjs publish ")) {
-      errors.push("alpha.yml:publish must execute scripts/msix/alpha.mjs from main's checkout");
+    if (pubStep?.env?.BUILT_SHA256 !== "${{ needs.build.outputs.sha256 }}" ||
+        pubStep?.env?.COMMIT !== "${{ inputs.commit }}" ||
+        pubStep?.env?.VERSION !== "${{ inputs.version }}") {
+      errors.push("alpha.yml:publish must bind COMMIT, VERSION and BUILT_SHA256 from request and build outputs");
     }
+    if (normalize(pubStep?.run) !== "node scripts/msix/alpha.mjs publish target/candidate") {
+      errors.push("alpha.yml:publish must run node scripts/msix/alpha.mjs publish target/candidate from main");
+    }
+    expectUploads("alpha.yml:publish", pub, [], errors);
   }
 
   const stable = parsed["stable.yml"];
   if (stable) {
+    checkPermissions("stable.yml", stable, {
+      gate: { required: true, scopes: { contents: "read", actions: "read", "pull-requests": "read" } },
+      candidate: { required: true, scopes: { contents: "read" } },
+      publish: { required: true, scopes: { contents: "write", actions: "read", "pull-requests": "read" } },
+    }, errors);
+    findSecretsReferences(stable, "stable.yml", errors);
+
+    if (!stable.on?.pull_request) errors.push("stable.yml: pull_request trial trigger is required");
     if (stable.on?.workflow_dispatch?.inputs?.live?.default !== false) {
       errors.push("stable.yml: workflow_dispatch live input must default to false");
     }
-    const group = normalize(stable.concurrency?.group);
-    if (!group.includes("workflow_dispatch") || stable.concurrency?.["cancel-in-progress"] !== false) {
+    const stableConcurrency = "${{ github.event_name == 'workflow_dispatch' && 'stable-release' || format('stable-rehearsal-{0}', github.ref) }}";
+    if (normalize(stable.concurrency?.group) !== stableConcurrency || stable.concurrency?.["cancel-in-progress"] !== false) {
       errors.push("stable.yml: concurrency must serialize workflow_dispatch runs without cancelling in progress");
     }
 
-    const gateSteps = stable.jobs?.gate?.steps ?? [];
-    const gateRun = gateSteps.find((s) => s?.id === "gate")?.run ?? "";
-    if (!gateRun.includes("pull_request") || !gateRun.includes("rehearse") || !gateRun.includes("gate")) {
+    const gate = stable.jobs?.gate;
+    const gateStep = (gate?.steps ?? []).find((s) => s?.id === "gate");
+    const expectedStableGateRun = "node scripts/msix/stable.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}";
+    if (normalize(gateStep?.run) !== expectedStableGateRun) {
       errors.push("stable.yml:gate must run rehearse on pull_request and gate on dispatch");
     }
+    if (gateStep?.env?.COMMIT !== "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}") {
+      errors.push("stable.yml:gate must pass PR head SHA on pull_request and inputs.commit on dispatch");
+    }
+    expectUploads("stable.yml:gate", gate, [], errors);
 
     const candidate = stable.jobs?.candidate;
-    if (!needsList(candidate).includes("gate")) errors.push("stable.yml:candidate must depend on gate");
-    if (!hasOnlyPermissions(candidate?.permissions, { contents: "read" })) {
-      errors.push("stable.yml:candidate must explicitly set permissions: { contents: read }");
-    }
-    const candIf = normalize(candidate?.if);
-    if (!candIf.includes("github.ref == 'refs/heads/main'") || !candIf.includes("github.run_attempt == 1")) {
-      errors.push("stable.yml:candidate must restrict live builds to refs/heads/main and run_attempt == 1");
+    if (!sameSet(needsList(candidate), ["gate"])) errors.push("stable.yml:candidate must depend on gate");
+    const expectedCandidateIf = "github.event_name == 'pull_request' || (inputs.step == 'candidate' && (!inputs.live || (github.ref == 'refs/heads/main' && github.run_attempt == 1)))";
+    if (normalize(candidate?.if) !== expectedCandidateIf) {
+      errors.push(`stable.yml:candidate condition must match exact trial/live-main-first-attempt guard, got "${normalize(candidate?.if)}"`);
     }
     const checkouts = (candidate?.steps ?? []).filter(isCheckout);
-    const tooling = checkouts.find((s) => s.with?.path === "tooling");
-    const source = checkouts.find((s) => s.with?.path === "source");
-    if (!tooling || tooling.with?.ref || tooling.with?.["persist-credentials"] !== false) {
-      errors.push("stable.yml:candidate must check out tooling from default main with persist-credentials: false");
-    }
-    if (!source || source.with?.ref !== "${{ needs.gate.outputs.commit }}" || source.with?.["persist-credentials"] !== false) {
-      errors.push("stable.yml:candidate must check out source at needs.gate.outputs.commit with persist-credentials: false");
+    if (checkouts.length !== 2) {
+      errors.push(`stable.yml:candidate must have exactly 2 checkouts (tooling and source), found ${checkouts.length}`);
+    } else {
+      const tooling = checkouts.find((s) => s.with?.path === "tooling");
+      const source = checkouts.find((s) => s.with?.path === "source");
+      if (!tooling || tooling.with?.ref !== undefined || tooling.with?.["persist-credentials"] !== false) {
+        errors.push("stable.yml:candidate tooling checkout must use default main with persist-credentials: false");
+      }
+      if (!source || source.with?.ref !== "${{ needs.gate.outputs.commit }}" || source.with?.["persist-credentials"] !== false) {
+        errors.push("stable.yml:candidate source checkout must pin needs.gate.outputs.commit with persist-credentials: false");
+      }
     }
     const trialStep = (candidate?.steps ?? []).find((s) => s?.name === "Try sealing it");
-    if (!normalize(trialStep?.if).includes("!inputs.live") || !normalize(trialStep?.run).startsWith("node tooling/scripts/msix/stable.mjs seal-trial ")) {
+    if (normalize(trialStep?.if) !== "${{ !inputs.live }}" ||
+        trialStep?.["working-directory"] !== undefined ||
+        normalize(trialStep?.run) !== "node tooling/scripts/msix/stable.mjs seal-trial source/target/msix") {
       errors.push("stable.yml:candidate seal-trial must run tooling/scripts/msix/stable.mjs only when !inputs.live");
     }
     const sealStep = (candidate?.steps ?? []).find((s) => s?.name === "Seal it");
-    const sealIf = normalize(sealStep?.if);
-    if (!sealIf.includes("github.event_name == 'workflow_dispatch'") || !sealIf.includes("inputs.live")) {
-      errors.push("stable.yml:candidate seal must run only on workflow_dispatch when inputs.live");
+    if (normalize(sealStep?.if) !== "github.event_name == 'workflow_dispatch' && inputs.live" ||
+        sealStep?.["working-directory"] !== undefined ||
+        normalize(sealStep?.run) !== "node tooling/scripts/msix/stable.mjs seal source/target/msix sealed") {
+      errors.push("stable.yml:candidate seal must run tooling/scripts/msix/stable.mjs only on live workflow_dispatch");
     }
-    if (!normalize(sealStep?.run).startsWith("node tooling/scripts/msix/stable.mjs seal ")) {
-      errors.push("stable.yml:candidate seal must execute tooling/scripts/msix/stable.mjs, never source checkout");
+    if (sealStep?.env?.CHECKS !== "${{ needs.gate.outputs.checks }}" ||
+        sealStep?.env?.COMMIT !== "${{ needs.gate.outputs.commit }}" ||
+        sealStep?.env?.VERSION !== "${{ needs.gate.outputs.version }}") {
+      errors.push("stable.yml:candidate seal must bind COMMIT, VERSION and CHECKS from gate outputs");
     }
-    if (sealStep?.env?.CHECKS !== "${{ needs.gate.outputs.checks }}") {
-      errors.push("stable.yml:candidate seal must pass CHECKS from needs.gate.outputs.checks");
-    }
-    const sealUpload = (candidate?.steps ?? []).find(isUpload);
-    const uploadIf = normalize(sealUpload?.if);
-    if (!uploadIf.includes("github.event_name == 'workflow_dispatch'") || !uploadIf.includes("inputs.live")) {
-      errors.push("stable.yml:candidate must upload the sealed artifact only on live workflow_dispatch");
-    }
+    expectUploads("stable.yml:candidate", candidate, [
+      {
+        name: "${{ steps.seal.outputs.name }}",
+        if: "github.event_name == 'workflow_dispatch' && inputs.live",
+        paths: ["${{ steps.seal.outputs.file }}"],
+        ifNoFilesFound: "error",
+      },
+    ], errors);
 
     const pub = stable.jobs?.publish;
-    if (!needsList(pub).includes("gate")) errors.push("stable.yml:publish must depend on gate");
+    if (!sameSet(needsList(pub), ["gate"])) errors.push("stable.yml:publish must depend on gate");
     if (pub?.environment !== "stable-release") errors.push("stable.yml:publish must require environment: stable-release");
-    const pubIf = normalize(pub?.if);
-    for (const clause of [
-      "github.event_name == 'workflow_dispatch'",
-      "github.ref == 'refs/heads/main'",
-      "inputs.step == 'promote'",
-      "inputs.live",
-      "github.run_attempt == 1",
-    ]) {
-      if (!pubIf.includes(clause)) errors.push(`stable.yml:publish condition missing "${clause}"`);
+    const expectedStablePubIf = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.step == 'promote' && inputs.live && github.run_attempt == 1";
+    if (normalize(pub?.if) !== expectedStablePubIf) {
+      errors.push(`stable.yml:publish condition must match exact protected promote guard, got "${normalize(pub?.if)}"`);
     }
-    const pubCheckout = (pub?.steps ?? []).find(isCheckout);
-    if (!pubCheckout || pubCheckout.with?.ref || pubCheckout.with?.["persist-credentials"] !== false) {
-      errors.push("stable.yml:publish must check out default main (no candidate ref) with persist-credentials: false");
-    }
+    expectSingleCheckout("stable.yml:publish", pub, { ref: undefined, persistCredentials: false }, errors);
     const pubStep = (pub?.steps ?? []).find((s) => s?.name === "Publish");
-    if (!normalize(pubStep?.run).startsWith("node scripts/msix/stable.mjs publish")) {
-      errors.push("stable.yml:publish must execute scripts/msix/stable.mjs from main's checkout");
+    if (pubStep?.["working-directory"] !== undefined) {
+      errors.push("stable.yml:publish must not override working-directory");
     }
-    for (const val of Object.values(pubStep?.env ?? {})) {
-      if (String(val).includes("secrets.")) {
-        errors.push(`stable.yml:publish must not use secrets for Store promotion (${String(val)})`);
-      }
+    if (normalize(pubStep?.run) !== "node scripts/msix/stable.mjs publish") {
+      errors.push("stable.yml:publish must execute node scripts/msix/stable.mjs publish from main");
     }
+    expectUploads("stable.yml:publish", pub, [], errors);
   }
 
   const release = parsed["release.yml"];
   if (release) {
-    const msixUpload = (release.jobs?.msix?.steps ?? []).find((s) => isUpload(s) && s.with?.name === "msix-package");
-    if (!msixUpload || normalize(msixUpload.if) !== "github.event_name == 'workflow_dispatch'") {
-      errors.push("release.yml: msix-package artifact upload must be limited to workflow_dispatch");
-    }
+    checkPermissions("release.yml", release, {}, errors);
+    expectUploads("release.yml:msix", release.jobs?.msix, [
+      {
+        name: "msix-report",
+        if: "always()",
+        paths: ["target/msix/*.report.json", "target/msix/*.appxsym", "target/msix/verify/results.json"],
+      },
+      {
+        name: "msix-package",
+        if: "github.event_name == 'workflow_dispatch'",
+        paths: ["target/msix/*.msix"],
+        ifNoFilesFound: "error",
+      },
+    ], errors);
   }
 
+  if (parsed["ci.yml"]) checkPermissions("ci.yml", parsed["ci.yml"], {}, errors);
+  if (parsed["site.yml"]) checkPermissions("site.yml", parsed["site.yml"], {}, errors);
+
   return errors;
+}
+
+export function checkWorkflows(sources) {
+  const parsed = {};
+  for (const [name, text] of Object.entries(sources)) parsed[name] = parseWorkflowYaml(text);
+  return checkWorkflowMap(parsed);
+}
+
+export function checkParsedWorkflows(parsed) {
+  return checkWorkflowMap(parsed);
 }
 
 const isSha256 = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const isHttps = (value) => typeof value === "string" && value.startsWith("https://");
 
-/** Verifies pinned downloads use HTTPS + SHA-256 and runtime/notice manifests stay aligned. */
 export function checkReleaseInputs(inputs) {
   const errors = [];
   const checkPin = (label, item) => {
     if (!isHttps(item?.url)) errors.push(`${label}: URL must use https://`);
     if (!isSha256(item?.sha256)) errors.push(`${label}: sha256 must be 64 lowercase hex characters`);
   };
-  for (const key of ["engine", "speaker", "segmentation", "embedding", "vcRuntime"]) {
-    checkPin(key, inputs?.[key]);
-  }
+  for (const key of ["engine", "speaker", "segmentation", "embedding", "vcRuntime"]) checkPin(key, inputs?.[key]);
   for (const model of inputs?.models ?? []) {
     checkPin(`models/${model.file}`, model);
     if (!Number.isSafeInteger(model?.size) || model.size <= 0) {
@@ -384,17 +354,49 @@ export function checkReleaseInputs(inputs) {
   for (const source of inputs?.coveredSource ?? []) checkPin(`coveredSource/${source.name}`, source);
   for (const notice of inputs?.notices ?? []) checkPin(`notices/${notice.file}`, notice);
 
-  const componentFiles = new Set((inputs?.components ?? []).flatMap((c) => c.files ?? []));
-  for (const file of inputs?.engine?.files ?? []) {
-    if (!componentFiles.has(`speech/${file}`)) errors.push(`engine file speech/${file} is missing from components`);
+  const components = inputs?.components ?? [];
+  const engineExpected = (inputs?.engine?.files ?? []).map((f) => `speech/${f}`);
+  const engineComponent = components.find((c) => (c.files ?? []).includes("speech/whisper-cli.exe"));
+  if (!engineComponent || !sameSet(engineComponent.files ?? [], engineExpected)) {
+    errors.push("engine.files and speech engine component files must match in both directions");
   }
-  for (const file of inputs?.vcRuntime?.files ?? []) {
-    if (!componentFiles.has(`speech/${file}`)) errors.push(`vcRuntime file speech/${file} is missing from components`);
+
+  const vcSpeechExpected = (inputs?.vcRuntime?.files ?? []).map((f) => `speech/${f}`);
+  const vcRootExpected = [...(inputs?.vcRuntime?.files ?? [])];
+  const vcSpeechComponent = components.find((c) => !c.optional && (c.files ?? []).includes("speech/vcruntime140.dll"));
+  const vcRootComponent = components.find((c) => c.optional && (c.files ?? []).includes("vcruntime140.dll"));
+  if (!vcSpeechComponent || !sameSet(vcSpeechComponent.files ?? [], vcSpeechExpected)) {
+    errors.push("vcRuntime.files and required speech VC runtime component must match in both directions");
   }
+  if (!vcSpeechComponent?.notices?.includes("VC-RUNTIME-NOTICE.txt")) {
+    errors.push("required speech VC runtime component must include VC-RUNTIME-NOTICE.txt");
+  }
+  if (!vcRootComponent || !sameSet(vcRootComponent.files ?? [], vcRootExpected)) {
+    errors.push("vcRuntime.files and optional root VC runtime component must match in both directions");
+  }
+  if (!vcRootComponent?.notices?.includes("VC-RUNTIME-NOTICE.txt")) {
+    errors.push("optional root VC runtime component must include VC-RUNTIME-NOTICE.txt");
+  }
+
   return errors;
 }
 
-/** Checks staging isolation, redaction, download bounds and passive install-proof invariants. */
+function functionBody(text, name) {
+  const start = text.indexOf(`function ${name}`);
+  if (start < 0) return "";
+  const open = text.indexOf("{", start);
+  if (open < 0) return "";
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}") {
+      depth--;
+      if (depth === 0) return text.slice(open, i + 1);
+    }
+  }
+  return "";
+}
+
 export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScript, fetchModels, notices, alpha }) {
   const errors = [];
 
@@ -404,32 +406,48 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
   if (!verifyInstall.includes("exists before the install; this machine is not clean")) {
     errors.push("verify-install.ps1: must refuse pre-existing outside/unpackaged folders");
   }
-  if (!verifyInstall.includes("Assert-OutsideUntouched")) {
-    errors.push("verify-install.ps1: must assert outside user data remains untouched");
+  const outsideCalls = verifyInstall.match(/^\s*Assert-OutsideUntouched\s+"/gm) ?? [];
+  if (outsideCalls.length < 2) {
+    errors.push("verify-install.ps1: must call Assert-OutsideUntouched after use and after upgrade/uninstall");
   }
-  if (!verifyInstall.includes("Talaris running: $running; debugging port open: $listening")) {
-    errors.push("verify-install.ps1: Start-App failure must emit redacted status only");
+
+  const startApp = functionBody(verifyInstall, "Start-App");
+  if (!startApp.includes('-not (Invoke-App "get_snapshot").speech_files_checking')) {
+    errors.push("verify-install.ps1: Start-App must wait for -not speech_files_checking");
   }
-  if (!verifyInstall.includes("speech_files_checking")) {
-    errors.push("verify-install.ps1: Start-App must wait for real setup completion (speech_files_checking)");
-  }
-  const passiveStart = verifyInstall.indexOf('Wait-For "the second listen to start by itself"');
-  const passiveEnd = verifyInstall.indexOf('$windows = @((Invoke-App "get_job_detail"');
-  if (passiveStart < 0 || passiveEnd <= passiveStart) {
-    errors.push("verify-install.ps1: missing passive second-listen wait before reading job detail");
+  const catchMatch = /catch\s*\{([\s\S]*?)throw\s*\}/.exec(startApp);
+  if (!catchMatch) {
+    errors.push("verify-install.ps1: Start-App must have a redacted catch block");
   } else {
-    const passiveSection = verifyInstall.slice(passiveStart, passiveEnd);
-    if (passiveSection.includes("get_job_detail")) {
-      errors.push("verify-install.ps1: passive second-listen wait must not call get_job_detail");
+    const catchBlock = catchMatch[1];
+    if (!catchBlock.includes('Write-Host "Talaris running: $running; debugging port open: $listening"')) {
+      errors.push("verify-install.ps1: Start-App failure must emit redacted status line");
     }
-    if (!passiveSection.includes("LastWriteTimeUtc -gt $addedAt")) {
-      errors.push("verify-install.ps1: passive second-listen wait must watch state file modification time");
-    }
-    if (!passiveSection.includes("Get-Process whisper-cli")) {
-      errors.push("verify-install.ps1: passive second-listen wait must wait for whisper-cli to go quiet");
+    if (/Get-CommandLines|CommandLine|Get-WinEvent|\$env:|ArgumentList/i.test(catchBlock)) {
+      errors.push("verify-install.ps1: Start-App catch block must not print command lines, events or env");
     }
   }
-  if (!verifyInstall.includes('if ($shown) { $shown } else { "not observed" }')) {
+
+  const addAccurateAt = verifyInstall.indexOf("Add-SpeechFile $accurateFile");
+  const readDetailAt = verifyInstall.indexOf('$windows = @((Invoke-App "get_job_detail"');
+  if (addAccurateAt < 0 || readDetailAt <= addAccurateAt) {
+    errors.push("verify-install.ps1: missing passive second-listen interval after Add-SpeechFile");
+  } else {
+    const interval = verifyInstall.slice(addAccurateAt, readDetailAt);
+    if (interval.includes("get_job_detail")) {
+      errors.push("verify-install.ps1: passive interval after Add-SpeechFile must not call get_job_detail");
+    }
+    if (!interval.includes("(Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt")) {
+      errors.push("verify-install.ps1: passive interval must watch listenState modification time");
+    }
+    if (!interval.includes("(Get-Date).ToUniversalTime().AddSeconds(-60)") ||
+        !interval.includes("-not (Get-Process whisper-cli -ErrorAction SilentlyContinue)") ||
+        !interval.includes("Get-Item -LiteralPath $listenState, $otherState")) {
+      errors.push("verify-install.ps1: passive interval must enforce 60-second two-file and whisper-cli quiet window");
+    }
+  }
+
+  if (!verifyInstall.includes('$results.explorerWindow = if ($shown) { $shown } else { "not observed" }')) {
     errors.push("verify-install.ps1: unobserved Explorer window must record 'not observed', never success");
   }
   if (!verifyInstall.includes("::warning::Open interviews folder is not proved")) {
@@ -439,8 +457,11 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
     errors.push("verify-install.ps1: mismatched Explorer window must throw");
   }
 
-  if (!prepareSpeech.includes('unpacked-')) {
-    errors.push("prepare-bundled-speech.ps1: must unpack into an isolated run-specific folder");
+  if (!prepareSpeech.includes('"unpacked-" + [guid]::NewGuid().ToString("N")')) {
+    errors.push("prepare-bundled-speech.ps1: must unpack into a unique GUID-named folder");
+  }
+  if (!prepareSpeech.includes("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }")) {
+    errors.push("prepare-bundled-speech.ps1: must delete DownloadDir only when caller did not pass -DownloadDir");
   }
   if (!prepareSpeech.includes("^[0-9a-f]{64}$")) {
     errors.push("prepare-bundled-speech.ps1: must reject missing or invalid SHA-256 pins before download");
@@ -455,31 +476,43 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
   if (!packageScript.includes('mkdtempSync(join(out, "stage-"))')) {
     errors.push("package.mjs: must stage files in a run-specific temp directory");
   }
+  if (/rmSync\(\s*out\b/.test(packageScript)) {
+    errors.push("package.mjs: must never remove caller-owned output directory");
+  }
   if (!packageScript.includes("rmSync(stage, { recursive: true, force: true })")) {
     errors.push("package.mjs: must clean up the staging folder");
   }
-  if (!packageScript.includes("layoutProblems(layout, inputs)")) {
-    errors.push("package.mjs: must validate staged layout before packing");
+  const layoutCheckAt = packageScript.indexOf("const problems = layoutProblems(layout, inputs);");
+  const packAt = packageScript.indexOf('sdkTool("makeappx.exe")');
+  if (layoutCheckAt < 0 || packAt < 0 || layoutCheckAt > packAt ||
+      !packageScript.slice(layoutCheckAt, packAt).includes("if (problems.length) throw new Error(")) {
+    errors.push("package.mjs: must stop on layoutProblems before calling makeappx.exe");
   }
   if (!packageScript.includes("inputs.vcRuntime.files.includes(name)")) {
     errors.push("package.mjs: must copy only listed VC runtime DLLs imported by the app");
   }
 
-  if (!fetchModels.includes("`${path}.partial`")) {
-    errors.push("fetch-models.mjs: must download to a .partial file before verifying");
-  }
-  if (!fetchModels.includes("statSync(path).size === model.size && sha256(path) === model.sha256")) {
-    errors.push("fetch-models.mjs: must verify exact size and SHA-256");
-  }
-  if (!fetchModels.includes("rmSync(partial)")) {
-    errors.push("fetch-models.mjs: must remove .partial on verification failure");
+  const okAt = fetchModels.indexOf("if (!response.ok) throw");
+  const partialAt = fetchModels.indexOf("const partial = `${path}.partial`;");
+  const verifyAt = fetchModels.indexOf("if (!matches(partial, model))");
+  const renameAt = fetchModels.indexOf("renameSync(partial, path)");
+  if (okAt < 0 || partialAt < 0 || verifyAt < 0 || renameAt < 0 ||
+      !(okAt < partialAt && partialAt < verifyAt && verifyAt < renameAt) ||
+      !fetchModels.slice(verifyAt, renameAt).includes("rmSync(partial)") ||
+      !fetchModels.slice(verifyAt, renameAt).includes("throw new Error(")) {
+    errors.push("fetch-models.mjs: must check ok, write .partial, verify size/SHA-256 and delete mismatch before rename");
   }
 
-  if (!/AbortSignal\.timeout\(\d[\d_]*\)/.test(notices)) {
-    errors.push("notices.mjs: must bound source downloads with AbortSignal.timeout");
+  if (!notices.includes("get(address, { signal,")) {
+    errors.push("notices.mjs: download must pass signal into https.get");
   }
-  if (!/redirects\s*=\s*\d+/.test(notices) || !notices.includes("if (!redirects)")) {
-    errors.push("notices.mjs: must cap HTTP redirects");
+  if (!notices.includes("if (!redirects) return reject(") ||
+      !notices.includes("download(new URL(headers.location, address).href, signal, redirects - 1)")) {
+    errors.push("notices.mjs: download must reject at zero redirects and decrement on recursion");
+  }
+  if (!/const signal = AbortSignal\.timeout\(\d[\d_]*\);/.test(notices) ||
+      !notices.includes("await download(source, signal)")) {
+    errors.push("notices.mjs: checkSource must pass AbortSignal.timeout signal to download");
   }
   if (!notices.includes("got.status !== 200") || !notices.includes("got.sha256 !== sha256")) {
     errors.push("notices.mjs: must verify HTTP 200 and exact SHA-256");
