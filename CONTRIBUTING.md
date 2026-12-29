@@ -1,0 +1,48 @@
+# Contributing to Talaris
+
+Thank you for helping improve Talaris. This guide collects the repository layout, design system, website deploy workflow, and local build commands.
+
+## Architecture
+
+- `crates/core` (`talaris-core`) is the offline engine for recording, recovery, bookmarks, import, local transcription, speaker review, and exports. It opens no network connection.
+- `apps/desktop` is the Windows tray app (`apps/desktop/src-tauri` for Windows integration and `apps/desktop/src` for the Vite UI). It copies text privately and destroys the WebView2 instance when you close or hide its window.
+- `apps/site` is the Astro documentation and launch website.
+- Recordings are saved encrypted on this PC about once a second, with recovery for interrupted recordings. Study cues stay on this PC, outside portable copies. Speaker edits never change the recognizer's `raw_transcript.json`.
+- Ask AI runs only when the user asks: Claude, ChatGPT, and Antigravity use each company's own local program (`claude -p`, `codex app-server`, `agy acp`) for one question, refuse tool requests, and stop after the answer. On Windows, Microsoft's WebView2 runtime may still contact Microsoft while a window is open and online; Talaris turns off its update, configuration, and proxy lookups.
+
+## Design
+
+See [DESIGN.md](DESIGN.md) and the [component gallery](apps/desktop/components.html) at `/components.html` on the desktop development server.
+
+## Website
+
+The [site scripts](apps/site/package.json) use the desktop tokens, icons, and logo. Build inside this repository. Search works in the built preview, not the dev server.
+
+### How a change reaches the live site
+
+The site is at <https://talaris-app.vercel.app>. Its address is `siteUrl` in `apps/site/src/settings.ts`.
+
+1. Open a pull request. If it touches the site, the **Website** check builds and tests it, and Vercel makes a preview that only the project's owner can open.
+2. Merge it. Vercel builds `main` and puts it live once the **Website** check passes on that commit. A failing check leaves the last good version up.
+
+A release needs no separate step: change the site's words or settings for it (the Get page follows `storeUrl`) in a pull request, and merge that when the release is out.
+
+## Build
+
+Use Node.js 24 and stable Rust with rustfmt and Clippy. Install the locked dependencies with `npm ci` (`npm.cmd ci` in PowerShell) in both `apps/desktop` and `apps/site`.
+
+Run `node scripts/check.mjs` from the root for the fast checks, or add `--full` for the desktop browser and release tests, Rust integration tests, and Astro checks. Both modes and scoped desktop checks type-check the app and its tests separately, including browser and release tests even when they are not run. Only the test project loads Node globals. Both modes also run the pinned Oxlint correctness rules over tracked and unignored new JavaScript, TypeScript, JSX, TSX, and Astro files before compilation. Install it with the existing locked desktop dependencies using `npm ci` in `apps/desktop`.
+
+[CI](.github/workflows/ci.yml) builds the desktop app with MSVC on Windows and runs the portable checks on Ubuntu with `libasound2-dev` and `pkg-config`. The desktop crate and CLI example require Windows. Only run the ignored recording test on a machine without a microphone.
+
+Run `target/release/talaris-desktop.exe`, not plain `cargo run`, which expects Vite on port 1420. For the engine alone, see the [CLI example](crates/core/examples/talaris-cli.rs).
+
+### Speech files and local builds
+
+The Windows package brings `whisper-cli.exe` and the program and models that guess who is speaking, but no speech model: after the microphone test, or later under **Speech files** in Settings, users download the Fast and More accurate files in their browser and add them. The offline installer brings both speech files too.
+
+A build you make yourself has none of this until you run `scripts/prepare-bundled-speech.ps1`, which downloads and verifies it. Without it you can add your own engine and models in Settings, and speakers are not guessed. Keep speech files and programs on a local drive, outside linked folders. A model can be added from a USB drive. **Transcription engine** in Settings shows **Found** for an available local choice or the bundled fallback. An engine you add has to read the sound from its input, as `whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
+
+### Windows packaging and offline installer
+
+See [Windows packaging](scripts/msix/README.md) for MSIX. For the offline installer, run `scripts/prepare-bundled-speech.ps1`, then `npx tauri build --config src-tauri/tauri.conf.bundle.json` in `apps/desktop`.

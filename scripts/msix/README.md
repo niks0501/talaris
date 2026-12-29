@@ -6,7 +6,7 @@ It needs no account and uploads nothing.
 The package carries the speech engine and the speaker files but no speech model.
 The people who install it add the models under **Speech files**.
 
-You need the [build prerequisites](../../README.md#build), the Windows SDK and
+You need the [build prerequisites](../../CONTRIBUTING.md#build), the Windows SDK and
 about 7 GB of free disk for the build. See the [release workflow](../../.github/workflows/release.yml)
 for the build commands and [package.mjs](package.mjs) for options and outputs.
 
