@@ -17,6 +17,7 @@ mod settings;
 mod speaker_guess;
 mod storage;
 mod study;
+mod tray;
 
 use std::sync::atomic::Ordering;
 

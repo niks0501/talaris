@@ -65,6 +65,7 @@ mod review;
 mod tests;
 mod themes;
 
+pub use crate::tray::{TrayStatus, tray_status};
 pub use capture::*;
 pub use dto::*;
 pub use files::*;
