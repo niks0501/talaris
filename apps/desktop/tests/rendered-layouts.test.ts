@@ -348,7 +348,7 @@ test("Settings long microphone and folder rows stay inside the panel at 339px", 
 test("closing a panel menu with Escape restores focus to its opener button", async (t) => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
-    server: { host: "127.0.0.1", port: 0, hmr: false },
+    server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
   t.after(() => server.close());
   await server.listen();
