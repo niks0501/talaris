@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { changes, guard, lint } from "./check.mjs";
+import { changes, guard, lint, samePath } from "./check.mjs";
 
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const existing = "crates/core/src/study_cues/tests.rs";
@@ -29,7 +29,7 @@ function checkout(t) {
     cwd, input: JSON.stringify({ cwd, ...event }), encoding: "utf8",
     env: { ...process.env, CHECK_BASE: base, ALLOW_TEST_EDITS: "" },
   });
-  return { git, write, check, run };
+  return { git, write, check, run, cwd, base };
 }
 
 test("existing tests are protected across the index and working tree; only 1 permits edits", t => {
@@ -116,6 +116,43 @@ test("the CLI, Claude and Codex expose failures on stderr with exit 2", t => {
     assert.equal(result.stdout, "");
   }
   assert.equal(run(["--hook", "codex"], { tool_name: "Bash", tool_input: { command: "git status" } }).status, 0);
+});
+
+// GitHub sends an empty or all-zero base when there is no earlier push to compare.
+test("missing push revisions use the same local changes as HEAD", () => {
+  const cwd = join(import.meta.dirname, "..");
+  const local = changes(cwd, "HEAD");
+  for (const base of ["", "0".repeat(40)]) assert.deepEqual(changes(cwd, base), local);
+  assert.throws(() => changes(cwd, "missing-check-base-revision"));
+});
+
+test("Windows hook paths can differ in case but cannot redirect to another directory", () => {
+  const root = dirname(import.meta.dirname);
+  const supplied = process.platform === "win32" ? root.toUpperCase() : root;
+  assert.ok(samePath(root, supplied));
+  assert.ok(!samePath(root, import.meta.dirname));
+});
+
+const antigravity = JSON.parse(read(".agents/hooks.json"))["talaris-verify"];
+
+test("Antigravity routes only file edits to immediate verification", () => {
+  const tools = ["write_file", "edit_file", "run_command"];
+  const matched = tools.filter(tool => antigravity.PostToolUse.some(group => new RegExp(group.matcher).test(tool)));
+  assert.deepEqual(matched, ["write_file", "edit_file"]);
+});
+
+test("Antigravity can execute the configured Stop handler from .agents", t => {
+  const { cwd, base, write } = checkout(t);
+  write(existing, "");
+  const dir = join(cwd, ".agents");
+  mkdirSync(dir);
+  const [command, ...args] = antigravity.Stop[0].command.split(" ");
+  const result = spawnSync(command, args, {
+    cwd: dir, encoding: "utf8", env: { ...process.env, CHECK_BASE: base, ALLOW_TEST_EDITS: "" },
+    input: JSON.stringify({ cwd, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL", continuationActive: false }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).reason, /existing test changed/);
 });
 
 test("Antigravity keeps command output and asks to continue only once on a normal stop", t => {

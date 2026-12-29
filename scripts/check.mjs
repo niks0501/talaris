@@ -16,6 +16,7 @@ function git(cwd, ...args) {
 }
 
 export function changes(cwd, base = "HEAD") {
+  if (!base.trim() || /^0+$/.test(base)) base = "HEAD";
   const paths = (...args) => git(cwd, ...args).split("\0").filter(Boolean);
   const touched = new Set(paths("ls-files", "-z", "--others", "--exclude-standard"));
   const staged = [];
@@ -236,9 +237,17 @@ function verify({ full, hook }) {
 function skip(event) {
   if (event.hookEventName === "Stop") return event.terminationReason !== "NO_TOOL_CALL" || event.continuationActive;
   const tool = event.toolCall?.name ?? event.tool_name;
-  if (!["Bash", "PowerShell", "run_command"].includes(tool)) return false;
-  const command = event.toolCall?.args?.CommandLine ?? event.tool_input?.command ?? "";
+  // Antigravity must preserve shell output; its Stop hook checks any edits left by commands.
+  if (tool === "run_command") return true;
+  if (!["Bash", "PowerShell"].includes(tool)) return false;
+  const command = event.tool_input?.command ?? "";
   return /^(?:(?:git (?:status|diff|log|show|ls-files)|ls|pwd|cat|Get-Content|Get-ChildItem)(?: [\w./: -]+)?|node scripts\/check\.mjs(?: --full)?)$/i.test(command.trim());
+}
+
+export function samePath(a, b) {
+  const left = realpathSync.native(a);
+  const right = realpathSync.native(b);
+  return windows ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 export function main(args) {
@@ -255,7 +264,7 @@ export function main(args) {
       event = JSON.parse(readFileSync(0, "utf8")) ?? {};
       // Never let a tool payload redirect the verifier into an unrelated checkout.
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
-      if (realpathSync(cwd) !== realpathSync(root)) throw new Error("Hook cwd does not belong to this repository");
+      if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }
     if (!hook || !skip(event)) verify({ full, hook });
   } catch (error) {
@@ -276,6 +285,6 @@ export function main(args) {
   }
 }
 
-if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename)) {
+if (import.meta.main ?? (process.argv[1] && samePath(process.argv[1], import.meta.filename))) {
   main(process.argv.slice(2));
 }
