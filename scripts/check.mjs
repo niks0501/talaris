@@ -293,6 +293,11 @@ function readRustTestItems(requests) {
   return map;
 }
 
+// Rust folds CRLF before tokenization, but the syntax reader preserves it inside literals.
+function normalizeRustSource(source) {
+  return source.replaceAll("\r\n", "\n");
+}
+
 function checkInlineRustTests(cwd, base, { touched, staged }, allow) {
   if (allow === "1") return [];
   const resolved = resolveBase(base);
@@ -305,17 +310,17 @@ function checkInlineRustTests(cwd, base, { touched, staged }, allow) {
   const plan = [];
   for (const file of candidates) {
     if (!gitObjectExists(cwd, `${resolved}:${file}`)) continue;
-    const baseSource = git(cwd, "show", `${resolved}:${file}`);
+    const baseSource = normalizeRustSource(git(cwd, "show", `${resolved}:${file}`));
     let indexSource = null;
     let indexDeleted = false;
     if (stagedSet.has(file)) {
-      indexSource = git(cwd, "show", `:${file}`);
+      indexSource = normalizeRustSource(git(cwd, "show", `:${file}`));
     } else if (!gitObjectExists(cwd, `:${file}`)) {
       indexDeleted = true;
     }
     const fullPath = join(cwd, file);
     const worktreeExists = existsSync(fullPath) && lstatSync(fullPath).isFile();
-    const worktreeSource = worktreeExists ? read(fullPath) : null;
+    const worktreeSource = worktreeExists ? normalizeRustSource(read(fullPath)) : null;
     const worktreeDeleted = !worktreeExists;
     const indexChanged = indexDeleted || (indexSource !== null && indexSource !== baseSource);
     const worktreeChanged = worktreeDeleted || (worktreeSource !== null && worktreeSource !== baseSource);
@@ -495,10 +500,17 @@ export function siteLabelsChanged(changed) {
     /^apps\/site\/tests\/(?:app-source|pages\.spec)\.ts$/i.test(file));
 }
 
+const verifierTestFiles = [
+  "scripts/check.test.mjs",
+  "scripts/oxlint.test.mjs",
+  "scripts/desktop-types.test.mjs",
+  "scripts/guard.test.mjs",
+  "scripts/guard-crlf.test.mjs",
+];
+
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    /^scripts\/(?:check(?:\.test)?|oxlint\.test|desktop-types\.test|guard\.test)\.mjs$/.test(file) ||
-    /^scripts\/rust-test-guard\//.test(file));
+    file === "scripts/check.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 function verify({ full, hook }) {
@@ -570,7 +582,7 @@ function verify({ full, hook }) {
   for (const file of files) {
     if (/^scripts\/.*\.mjs$/.test(file) && (all || delta.touched.has(file))) node(".", "--check", file);
   }
-  if (verifierTests) node(".", "--test", "scripts/check.test.mjs", "scripts/oxlint.test.mjs", "scripts/desktop-types.test.mjs", "scripts/guard.test.mjs");
+  if (verifierTests) node(".", "--test", ...verifierTestFiles);
   if (all || rustGuardChanged) {
     cargo("fmt", "--manifest-path", rustGuardManifest, "--", "--check");
     cargo("clippy", "--locked", "--manifest-path", rustGuardManifest, "--", "-D", "warnings");
