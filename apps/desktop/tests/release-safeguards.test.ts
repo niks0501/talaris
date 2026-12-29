@@ -72,8 +72,16 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     }, /build must run scripts\/msix\/verify-install\.ps1/],
     ["alpha.yml build ignores install failure", (w) => {
       const step = w["alpha.yml"].jobs.build.steps.find((s: { name?: string }) => s.name === "Install, upgrade and uninstall");
-      step["continue-on-error"] = true;
+      step["continue-on-error"] = "${{ github.event_name == 'workflow_dispatch' }}";
     }, /must not set continue-on-error/],
+    ["alpha.yml build comments out verify-install", (w) => {
+      const step = w["alpha.yml"].jobs.build.steps.find((s: { name?: string }) => s.name === "Install, upgrade and uninstall");
+      step.run = step.run.replace("scripts/msix/verify-install.ps1", "# scripts/msix/verify-install.ps1");
+    }, /build must run scripts\/msix\/verify-install\.ps1/],
+    ["alpha.yml upgrade comments out digest throw", (w) => {
+      const step = w["alpha.yml"].jobs.upgrade.steps.find((s: { name?: string }) => s.name === "Fetch the last alpha");
+      step.run = step.run.replace('if ("sha256:$hash"', '# if ("sha256:$hash"');
+    }, /verify previous alpha SHA-256/],
     ["alpha.yml upgrade drops digest check", (w) => {
       const step = w["alpha.yml"].jobs.upgrade.steps.find((s: { name?: string }) => s.name === "Fetch the last alpha");
       step.run = step.run.replace('if ("sha256:$hash" -ne $env:DIGEST) { throw ', 'if ($false) { throw ');
@@ -100,7 +108,7 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
       w["alpha.yml"].jobs.publish.defaults = { run: { "working-directory": "target/candidate" } };
     }, /defaults\.run\.working-directory/],
     ["stable.yml missing PR trigger", (w) => { delete w["stable.yml"].on.pull_request; }, /pull_request trial trigger/],
-    ["stable.yml changed run-name", (w) => { w["stable.yml"]["run-name"] = "Stable build"; }, /run-name must match/],
+    ["stable.yml changed run-name whitespace", (w) => { w["stable.yml"]["run-name"] = w["stable.yml"]["run-name"].replace("' live'", "'  live'"); }, /run-name must match/],
     ["stable.yml gate drops LIVE binding", (w) => {
       delete w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.LIVE;
     }, /bind STEP, VERSION and LIVE/],
@@ -185,11 +193,15 @@ test("each mutated script safeguard violation is rejected individually", () => {
     ["verifyInstall", "drops 60s quiet window", (s) => s.replace("AddSeconds(-60)", "AddSeconds(-5)"), /60-second two-file/],
     ["verifyInstall", "weakens quiet window conjunction to -or", (s) => s.replace("whisper-cli -ErrorAction SilentlyContinue) -and", "whisper-cli -ErrorAction SilentlyContinue) -or"), /with -and/],
     ["verifyInstall", "replaces setup Wait-For with single check", (s) => s.replace('Wait-For "the speech files to be read" 600 { -not (Invoke-App "get_snapshot").speech_files_checking } | Out-Null', '$null = -not (Invoke-App "get_snapshot").speech_files_checking'), /Wait-For -not speech_files_checking/],
+    ["verifyInstall", "comments out setup Wait-For", (s) => s.replace('Wait-For "the speech files to be read"', '# Wait-For "the speech files to be read"'), /Wait-For -not speech_files_checking/],
+    ["verifyInstall", "replaces passive Wait-For with one-shot check", (s) => s.replace('Wait-For "the second listen to start by itself" 900 {', '$null = & {'), /Wait-For listenState modification time/],
     ["verifyInstall", "drops -not from setup completion wait", (s) => s.replace('-not (Invoke-App "get_snapshot").speech_files_checking', '(Invoke-App "get_snapshot").speech_files_checking'), /Wait-For -not speech_files_checking/],
     ["verifyInstall", "prints command lines in Start-App catch", (s) => s.replace('Write-Host "Talaris running: $running; debugging port open: $listening"', 'Write-Host "Talaris running: $running; debugging port open: $listening"\nGet-CommandLines $started'), /must not print command lines/],
     ["verifyInstall", "removes Assert-OutsideUntouched calls", (s) => s.replace(/^\s*Assert-OutsideUntouched\s+".*$/gm, ""), /must call Assert-OutsideUntouched/],
     ["prepareSpeech", "constant unpacked directory", (s) => s.replace('[guid]::NewGuid().ToString("N")', '"static"'), /unique GUID-named folder/],
     ["prepareSpeech", "unpacked cleanup targets DownloadDir", (s) => s.replace("Remove-Item -Recurse -Force -LiteralPath $unpacked", "Remove-Item -Recurse -Force -LiteralPath $DownloadDir"), /remove only \$unpacked/],
+    ["prepareSpeech", "reassigns keep to false before cleanup", (s) => s.replace("if (-not $keep) { Remove-Item", "$keep = $false\nif (-not $keep) { Remove-Item"), /bound once from \[bool\]\$DownloadDir/],
+    ["prepareSpeech", "extra Remove-Item -Path DownloadDir", (s) => s.replace("if (-not $keep) { Remove-Item", "Remove-Item -Recurse -Force -Path $DownloadDir\nif (-not $keep) { Remove-Item"), /caller did not pass -DownloadDir/],
     ["prepareSpeech", "deletes DownloadDir unconditionally", (s) => s.replace("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }", "Remove-Item -Recurse -Force -LiteralPath $DownloadDir"), /caller did not pass -DownloadDir/],
     ["prepareSpeech", "inverts debug_nonredist filter", (s) => s.replace("-notmatch 'debug_nonredist'", "-match 'debug_nonredist'"), /with -notmatch/],
     ["packageScript", "removes caller-owned output dir", (s) => s.replace("rmSync(stage, { recursive: true, force: true });", "rmSync(out, { recursive: true, force: true });"), /caller-owned output directory/],

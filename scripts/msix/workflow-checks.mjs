@@ -19,6 +19,10 @@ const normalize = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const pathLines = (value) => String(value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 const sameSet = (left, right) =>
   left.length === right.length && new Set(left).size === left.length && left.every((item) => right.includes(item));
+const stripPsComments = (text) =>
+  String(text ?? "").split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
+const activeLines = (text) =>
+  stripPsComments(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
 function hasOnlyPermissions(perms, allowed) {
   if (!perms || typeof perms !== "object" || Array.isArray(perms)) return false;
@@ -121,11 +125,15 @@ function expectUploads(label, job, expected, errors) {
 }
 
 function checkNoIgnoredFailure(label, job, step, errors) {
-  if (job?.["continue-on-error"] === true) errors.push(`${label}: job must not set continue-on-error: true`);
+  if (job?.["continue-on-error"] !== undefined && job["continue-on-error"] !== false) {
+    errors.push(`${label}: job must not set continue-on-error (${String(job["continue-on-error"])})`);
+  }
   if (!step) return;
   if (step.if !== undefined) errors.push(`${label}: step "${step.name}" must not be conditional (${String(step.if)})`);
-  if (step["continue-on-error"] === true) errors.push(`${label}: step "${step.name}" must not set continue-on-error: true`);
-  const runText = String(step.run ?? "");
+  if (step["continue-on-error"] !== undefined && step["continue-on-error"] !== false) {
+    errors.push(`${label}: step "${step.name}" must not set continue-on-error (${String(step["continue-on-error"])})`);
+  }
+  const runText = stripPsComments(step.run ?? "");
   if (/\|\|\s*(?:true|exit\s+0)\b|\|\|\s*:|;\s*exit\s+0\b/i.test(runText)) {
     errors.push(`${label}: step "${step.name}" must not swallow failures`);
   }
@@ -183,7 +191,7 @@ function checkWorkflowMap(parsed) {
       errors.push("alpha.yml:build package step must check exit code and output report sha256");
     }
     const buildInstall = (build?.steps ?? []).find((s) => s?.name === "Install, upgrade and uninstall");
-    if (!normalize(buildInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade")) {
+    if (!activeLines(buildInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade -Models target/release-downloads")) {
       errors.push("alpha.yml:build must run scripts/msix/verify-install.ps1");
     }
     checkNoIgnoredFailure("alpha.yml:build", build, buildInstall, errors);
@@ -199,20 +207,20 @@ function checkWorkflowMap(parsed) {
     }
     expectSingleCheckout("alpha.yml:upgrade", upgrade, { ref: "${{ needs.gate.outputs.commit }}", persistCredentials: false }, errors);
     const fetchPrev = (upgrade?.steps ?? []).find((s) => s?.name === "Fetch the last alpha");
-    const fetchRun = normalize(fetchPrev?.run);
+    const fetchLines = activeLines(fetchPrev?.run);
     if (fetchPrev?.env?.TAG !== "${{ needs.gate.outputs.previous_tag }}" ||
         fetchPrev?.env?.ASSET !== "${{ needs.gate.outputs.previous_asset }}" ||
         fetchPrev?.env?.DIGEST !== "${{ needs.gate.outputs.previous_digest }}") {
       errors.push("alpha.yml:upgrade must bind TAG, ASSET and DIGEST from gate outputs");
     }
-    if (!fetchRun.includes("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") ||
-        !fetchRun.includes('(Get-FileHash "target/previous/$env:ASSET" -Algorithm SHA256).Hash.ToLower()') ||
-        !fetchRun.includes('if ("sha256:$hash" -ne $env:DIGEST) { throw ')) {
+    if (!fetchLines.includes("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") ||
+        !fetchLines.includes('$hash = (Get-FileHash "target/previous/$env:ASSET" -Algorithm SHA256).Hash.ToLower()') ||
+        !fetchLines.some((line) => line.startsWith('if ("sha256:$hash" -ne $env:DIGEST) { throw '))) {
       errors.push("alpha.yml:upgrade must verify previous alpha SHA-256 against DIGEST and fail on mismatch");
     }
     checkNoIgnoredFailure("alpha.yml:upgrade", upgrade, fetchPrev, errors);
     const upgradeInstall = (upgrade?.steps ?? []).find((s) => s?.name === "Upgrade from it to this package");
-    if (!normalize(upgradeInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $previous -Upgrade $candidate")) {
+    if (!activeLines(upgradeInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $previous -Upgrade $candidate -Models target/release-downloads")) {
       errors.push("alpha.yml:upgrade must run scripts/msix/verify-install.ps1 against previous and candidate");
     }
     checkNoIgnoredFailure("alpha.yml:upgrade", upgrade, upgradeInstall, errors);
@@ -255,7 +263,7 @@ function checkWorkflowMap(parsed) {
     findSecretsReferences(stable, "stable.yml", errors);
 
     const expectedRunName = "Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}";
-    if (normalize(stable["run-name"]) !== expectedRunName) {
+    if (stable["run-name"] !== expectedRunName) {
       errors.push(`stable.yml: run-name must match checkUnbuilt display title "${expectedRunName}"`);
     }
     if (!stable.on?.pull_request) errors.push("stable.yml: pull_request trial trigger is required");
@@ -361,7 +369,7 @@ function checkWorkflowMap(parsed) {
     checkPermissions("release.yml", release, {}, errors);
     const msix = release.jobs?.msix;
     const msixInstall = (msix?.steps ?? []).find((s) => s?.name === "Install, upgrade and uninstall");
-    if (!msixInstall || !normalize(msixInstall.run).includes("scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade")) {
+    if (!msixInstall || !activeLines(msixInstall.run).includes("scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade -Models target/release-downloads")) {
       errors.push("release.yml:msix must run scripts/msix/verify-install.ps1");
     } else {
       checkNoIgnoredFailure("release.yml:msix", msix, msixInstall, errors);
@@ -473,7 +481,8 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
     errors.push("verify-install.ps1: must call Assert-OutsideUntouched after use and after upgrade/uninstall");
   }
 
-  const startApp = functionBody(verifyInstall, "Start-App");
+  const activeVerify = stripPsComments(verifyInstall);
+  const startApp = functionBody(activeVerify, "Start-App");
   if (!/Wait-For\s+"the speech files to be read"\s+\d+\s+\{\s*-not\s+\(Invoke-App\s+"get_snapshot"\)\.speech_files_checking\s*\}/.test(startApp)) {
     errors.push("verify-install.ps1: Start-App must Wait-For -not speech_files_checking");
   }
@@ -490,43 +499,47 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
     }
   }
 
-  const addAccurateAt = verifyInstall.indexOf("Add-SpeechFile $accurateFile");
-  const readDetailAt = verifyInstall.indexOf('$windows = @((Invoke-App "get_job_detail"');
+  const addAccurateAt = activeVerify.indexOf("Add-SpeechFile $accurateFile");
+  const readDetailAt = activeVerify.indexOf('$windows = @((Invoke-App "get_job_detail"');
   if (addAccurateAt < 0 || readDetailAt <= addAccurateAt) {
     errors.push("verify-install.ps1: missing passive second-listen interval after Add-SpeechFile");
   } else {
-    const interval = verifyInstall.slice(addAccurateAt, readDetailAt);
+    const interval = activeVerify.slice(addAccurateAt, readDetailAt);
     if (interval.includes("get_job_detail")) {
       errors.push("verify-install.ps1: passive interval after Add-SpeechFile must not call get_job_detail");
     }
-    if (!interval.includes("(Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt")) {
-      errors.push("verify-install.ps1: passive interval must watch listenState modification time");
+    if (!/Wait-For\s+"the second listen to start by itself"\s+\d+\s+\{\s*\(Get-Item\s+-LiteralPath\s+\$listenState\)\.LastWriteTimeUtc\s+-gt\s+\$addedAt\s*\}/.test(interval)) {
+      errors.push("verify-install.ps1: passive interval must Wait-For listenState modification time");
     }
-    if (!/-not\s+\(Get-Process\s+whisper-cli\s+-ErrorAction\s+SilentlyContinue\)\s+-and\s+-not\s+\(Get-Item\s+-LiteralPath\s+\$listenState,\s*\$otherState\s*\|\s*Where-Object\s*\{\s*\$_\.LastWriteTimeUtc\s+-gt\s+\$since\s*\}\)/.test(interval) ||
-        !interval.includes("(Get-Date).ToUniversalTime().AddSeconds(-60)")) {
-      errors.push("verify-install.ps1: passive interval must enforce 60-second two-file and whisper-cli quiet window with -and");
+    if (!/Wait-For\s+"the second listens to go quiet"\s+\d+\s+\{\s*\$since\s*=\s*\(Get-Date\)\.ToUniversalTime\(\)\.AddSeconds\(-60\)\s+-not\s+\(Get-Process\s+whisper-cli\s+-ErrorAction\s+SilentlyContinue\)\s+-and\s+-not\s+\(Get-Item\s+-LiteralPath\s+\$listenState,\s*\$otherState\s*\|\s*Where-Object\s*\{\s*\$_\.LastWriteTimeUtc\s+-gt\s+\$since\s*\}\)\s*\}/.test(interval)) {
+      errors.push("verify-install.ps1: passive interval must Wait-For 60-second two-file and whisper-cli quiet window with -and");
     }
   }
 
-  if (!verifyInstall.includes('$results.explorerWindow = if ($shown) { $shown } else { "not observed" }')) {
+  if (!activeVerify.includes('$results.explorerWindow = if ($shown) { $shown } else { "not observed" }')) {
     errors.push("verify-install.ps1: unobserved Explorer window must record 'not observed', never success");
   }
-  if (!verifyInstall.includes("::warning::Open interviews folder is not proved")) {
+  if (!activeVerify.includes("::warning::Open interviews folder is not proved")) {
     errors.push("verify-install.ps1: unobserved Explorer window must emit a warning");
   }
-  if (!verifyInstall.includes('if ($shown -and $shown -ne $jobs) { throw "Explorer opened $shown instead of $jobs." }')) {
+  if (!activeVerify.includes('if ($shown -and $shown -ne $jobs) { throw "Explorer opened $shown instead of $jobs." }')) {
     errors.push("verify-install.ps1: mismatched Explorer window must throw");
   }
 
-  if (!prepareSpeech.includes('"unpacked-" + [guid]::NewGuid().ToString("N")')) {
+  const activePrepare = stripPsComments(prepareSpeech);
+  if (!activePrepare.includes('"unpacked-" + [guid]::NewGuid().ToString("N")')) {
     errors.push("prepare-bundled-speech.ps1: must unpack into a unique GUID-named folder");
   }
-  if (!prepareSpeech.includes("if (Test-Path -LiteralPath $unpacked) { Remove-Item -Recurse -Force -LiteralPath $unpacked }")) {
+  if (!activePrepare.includes("if (Test-Path -LiteralPath $unpacked) { Remove-Item -Recurse -Force -LiteralPath $unpacked }")) {
     errors.push("prepare-bundled-speech.ps1: must remove only $unpacked after staging");
   }
-  const downloadDeletes = prepareSpeech.match(/Remove-Item\b[^\r\n]*-LiteralPath\s+\$DownloadDir\b/g) ?? [];
+  const keepAssignments = activePrepare.match(/\$keep\s*=/g) ?? [];
+  if (keepAssignments.length !== 1 || !activePrepare.includes("$keep = [bool]$DownloadDir")) {
+    errors.push("prepare-bundled-speech.ps1: $keep must be bound once from [bool]$DownloadDir");
+  }
+  const downloadDeletes = activePrepare.match(/Remove-Item\b[^\r\n]*\$DownloadDir\b/g) ?? [];
   if (downloadDeletes.length !== 1 ||
-      !prepareSpeech.includes("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }")) {
+      !activePrepare.includes("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }")) {
     errors.push("prepare-bundled-speech.ps1: must delete DownloadDir only when caller did not pass -DownloadDir");
   }
   if (!prepareSpeech.includes("^[0-9a-f]{64}$")) {
