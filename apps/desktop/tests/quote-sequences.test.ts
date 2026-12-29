@@ -21,11 +21,10 @@ function makeDetail(jobId: string): JobDetailDto {
     job_id: jobId,
     interview_id: jobId,
     display_name: null,
-    status: "reviewed",
     duration_ms: 10_000,
     has_audio: true,
     has_raw_transcript: true,
-    speaker_count: 1,
+    marks: [],
     speakers: ["1"],
     participant_codes: { "1": "P01" },
     turns: [],
@@ -43,8 +42,9 @@ function makeDetail(jobId: string): JobDetailDto {
     applied_word_matches: [],
     speakers_guessed: false,
     speaker_samples: {},
+    last_export_format: null,
     second_listen: null,
-  } as JobDetailDto;
+  };
 }
 
 function makeStatus(over: Partial<AskStatusDto> = {}): AskStatusDto {
@@ -202,7 +202,8 @@ test("late preview from another interview cannot overwrite active view or author
     await pA;
     await settle();
 
-    assert.equal(ask.share, null, "late preview from interview-a must be ignored");
+    const currentShare = (): AskShareDto | null => ask.share;
+    assert.equal(currentShare(), null, "late preview from interview-a must be ignored");
     assert.equal(ask.stale, true, "interview-b must remain stale until its own preview returns");
     assert.equal(sendButton(ask, activeDetail), " disabled");
 
@@ -216,7 +217,7 @@ test("late preview from another interview cannot overwrite active view or author
     await pB;
     await settle();
 
-    assert.equal(ask.share?.text, "CLEAN_INTERVIEW_B_TEXT");
+    assert.equal(currentShare()?.text, "CLEAN_INTERVIEW_B_TEXT");
     assert.equal(ask.stale, false);
     assert.equal(sendButton(ask, activeDetail), "");
   });
