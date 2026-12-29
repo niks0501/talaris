@@ -44,7 +44,10 @@ in your browser and add them. The offline installer brings both speech files too
 A build you make yourself has none of this until you run
 `scripts/prepare-bundled-speech.ps1`, which downloads and verifies it. Without it
 you can add your own engine and models in Settings, and speakers are not
-guessed. An engine you add has to read the sound from its input,
+guessed. Keep speech files and programs on a local drive, outside linked folders.
+A model can be added from a USB drive. **Transcription engine** in Settings
+shows **Found** for an available local choice or the bundled fallback.
+An engine you add has to read the sound from its input,
 as `whisper-cli -f -` does: Talaris never writes it a plain copy of a recording.
 Talaris is not released yet. Technical testers can try an unsigned
 [alpha pre-release](https://github.com/niks0501/talaris/releases), when one is listed;

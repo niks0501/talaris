@@ -220,16 +220,19 @@ pub fn is_network(_: &Path) -> bool {
 
 /// True when `path` is a symlink or (on Windows) a reparse point / junction.
 pub fn is_link_or_reparse(path: &Path) -> Result<bool> {
-    let meta = fs::symlink_metadata(path).at(path)?;
+    Ok(linked(&fs::symlink_metadata(path).at(path)?))
+}
+
+pub(crate) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Ok(true);
+            return true;
         }
     }
-    Ok(meta.file_type().is_symlink())
+    meta.file_type().is_symlink()
 }
 
 /// Copies a directory recursively while skipping `.lock` files and refusing

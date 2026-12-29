@@ -14,6 +14,8 @@ use talaris_core::marks::{
 };
 use talaris_core::recording::{RecordingState, RecordingStatus, STATE_FILE, audio_path};
 use talaris_core::second_listen::load_second_listen;
+use talaris_core::speech::{self, LocalFile};
+pub use talaris_core::speech::{bundled_engine_path, resolve_engine_path};
 use talaris_core::transcript::{RAW_FILE, Review};
 
 static NEUTRAL_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -68,43 +70,20 @@ pub fn models_root(app_root: &Path) -> PathBuf {
     app_root.join("models")
 }
 
-/// Returns the bundled speech directory shipped inside the offline installer, if present.
 pub fn bundled_speech_dir() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("TALARIS_BUNDLED_SPEECH_DIR")
-        && !custom.trim().is_empty()
-    {
-        let dir = PathBuf::from(custom);
-        if dir.is_dir() && preflight_no_network(&dir).is_ok() {
-            return Some(dir);
-        }
-    }
-    let exe = std::env::current_exe().ok()?;
-    let exe_dir = exe.parent()?;
-    [
-        exe_dir.join("speech"),
-        exe_dir.join("resources").join("speech"),
-    ]
-    .into_iter()
-    .find(|candidate| candidate.is_dir() && preflight_no_network(candidate).is_ok())
-}
-
-/// Returns the bundled `whisper-cli.exe` path when shipped inside the installer.
-pub fn bundled_engine_path(speech_dir: Option<&Path>) -> Option<PathBuf> {
-    let dir = speech_dir?;
-    let exe = dir.join("whisper-cli.exe");
-    exe.is_file().then_some(exe)
-}
-
-/// Picks the configured speech engine when valid, otherwise falls back to the bundled one.
-pub fn resolve_engine_path(configured: &str, speech_dir: Option<&Path>) -> Option<PathBuf> {
-    let trimmed = configured.trim();
-    if !trimmed.is_empty() {
-        let p = PathBuf::from(trimmed);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    bundled_engine_path(speech_dir)
+    let custom = std::env::var_os("TALARIS_BUNDLED_SPEECH_DIR")
+        .filter(|p| !p.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from);
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_owned));
+    speech::bundled_directory(
+        custom.into_iter().chain(
+            installed
+                .into_iter()
+                .flat_map(|dir| [dir.join("speech"), dir.join("resources").join("speech")]),
+        ),
+    )
 }
 
 /// Minimum free physical RAM required before running the accurate model.
@@ -112,6 +91,8 @@ pub const ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct BundledModelCheck {
+    #[serde(skip)]
+    checked: Vec<LocalFile>,
     pub small_ok: bool,
     pub accurate_ok: bool,
     pub damaged_files: Vec<String>,
@@ -132,7 +113,8 @@ pub fn verify_bundled_models(models_dir: &Path, bundled_dir: Option<&Path>) -> B
         ),
     ] {
         if let Some(path) = resolve_model_path(models_dir, bundled_dir, spec) {
-            if talaris_core::models::verify(&path, spec).is_ok() {
+            if let Ok(file) = talaris_core::models::verified_file(&path, spec) {
+                check.checked.push(file);
                 *ok_slot = true;
             } else {
                 check.damaged_files.push(spec.file.to_string());
@@ -153,6 +135,9 @@ pub fn settle_check(slot: &mut Option<BundledModelCheck>, mut check: BundledMode
         }
         if imported.accurate_ok {
             check.passed(talaris_core::models::LARGE_V3_TURBO_Q5_0.file);
+        }
+        for file in &imported.checked {
+            check.remember(file.clone());
         }
         for file in &imported.damaged_files {
             check.rejected(file);
@@ -177,7 +162,18 @@ pub fn usable_model_path(
         _ => true,
     };
     let rejected = check.is_some_and(|c| c.damaged_files.iter().any(|f| f == spec.file));
-    resolve_model_path(models_dir, bundled_dir, spec).filter(|_| verified && !rejected)
+    if !verified || rejected {
+        return None;
+    }
+    let path = resolve_model_path(models_dir, bundled_dir, spec)?;
+    // A fallback of the same size has not inherited the other file's hash.
+    if let Some(checked) =
+        check.and_then(|c| c.checked.iter().find(|f| f.path().ends_with(spec.file)))
+        && (checked.path() != path || !checked.current())
+    {
+        return None;
+    }
+    Some(path)
 }
 
 fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
@@ -204,9 +200,21 @@ fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
 }
 
 impl BundledModelCheck {
+    pub fn imported(&mut self, name: &str, file: LocalFile) {
+        self.passed(name);
+        self.remember(file);
+    }
+
+    fn remember(&mut self, file: LocalFile) {
+        self.checked
+            .retain(|f| f.path().file_name() != file.path().file_name());
+        self.checked.push(file);
+    }
+
     /// The recognizer read `file` and found other bytes, so it stays unused
     /// until an import passes.
     pub fn rejected(&mut self, file: &str) {
+        self.checked.retain(|f| !f.path().ends_with(file));
         if !self.damaged_files.iter().any(|f| f == file) {
             self.damaged_files.push(file.to_string());
         }
@@ -216,7 +224,7 @@ impl BundledModelCheck {
     }
 
     /// An import replaced `file` with a copy whose checksum was just matched.
-    pub fn passed(&mut self, file: &str) {
+    fn passed(&mut self, file: &str) {
         self.damaged_files.retain(|f| f != file);
         self.small_ok |= file == talaris_core::models::SMALL.file;
         self.accurate_ok |= file == talaris_core::models::LARGE_V3_TURBO_Q5_0.file;
@@ -276,27 +284,15 @@ pub fn resolve_model_path(
     bundled_dir: Option<&Path>,
     spec: &talaris_core::models::ModelSpec,
 ) -> Option<PathBuf> {
-    if preflight_no_network(models_dir).is_ok()
-        && let Some(p) = talaris_core::models::installed_path(models_dir, spec)
-    {
-        return Some(p);
-    }
-    if let Some(dir) = bundled_dir
-        && preflight_no_network(dir).is_ok()
-    {
-        return talaris_core::models::installed_path(dir, spec);
-    }
-    None
+    talaris_core::models::installed_path(models_dir, spec)
+        .or_else(|| talaris_core::models::installed_path(bundled_dir?, spec))
 }
 
 /// Rejects UNC or remote-drive paths before any filesystem call (`exists`,
 /// `create_dir_all`, `canonicalize`) that could touch a network share.
 pub fn preflight_no_network(path: &Path) -> Result<(), String> {
     if talaris_core::fsutil::is_network(path) {
-        return Err(format!(
-            "refused to access network path: {}",
-            path.display()
-        ));
+        return Err("refused to access network path".into());
     }
     Ok(())
 }
@@ -663,6 +659,9 @@ pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), String> {
     }
     fs::remove_dir_all(&real_dir).map_err(|e| format!("{}: {e}", real_dir.display()))
 }
+
+#[cfg(test)]
+mod speech_tests;
 
 #[cfg(test)]
 mod tests {

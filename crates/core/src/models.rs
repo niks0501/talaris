@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, IoContext, Result};
 use crate::fsutil::{hex, publish, sha256_file, temp_sibling};
+use crate::speech::{Candidate, LocalFile};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelSpec {
@@ -57,45 +58,71 @@ pub const MODELS: [&ModelSpec; 5] = [&SMALL, &LARGE_V3_TURBO_Q5_0, &TINY, &BASE,
 /// The installed file, if one of the right size is there.
 pub fn installed_path(models_dir: &Path, model: &ModelSpec) -> Option<PathBuf> {
     let path = models_dir.join(model.file);
-    let size = fs::metadata(&path).ok()?.len();
-    (size == model.size).then_some(path)
+    let file = LocalFile::new(&path).ok()?;
+    (file.bytes == model.size).then(|| file.path().to_owned())
 }
 
 /// Reads the whole file, so a damaged model is caught before it is used.
 pub fn verify(path: &Path, model: &ModelSpec) -> Result<()> {
-    if sha256_file(path)? == model.sha256 {
-        Ok(())
+    verified_file(path, model).map(drop)
+}
+
+pub fn verified_file(path: &Path, model: &ModelSpec) -> Result<LocalFile> {
+    let file = LocalFile::new(path)?;
+    if file.bytes == model.size
+        && sha256_file(file.path()).map_err(import_error)? == model.sha256
+        && file.current()
+    {
+        Ok(file)
     } else {
         Err(Error::Invalid(format!(
-            "{} is not the published {} model",
-            path.display(),
+            "Not the published {} model",
             model.name
         )))
+    }
+}
+
+fn import_error(error: Error) -> Error {
+    match error {
+        Error::Io { source, .. } if source.kind() == std::io::ErrorKind::StorageFull => {
+            Error::Invalid("Not enough space for the speech file".into())
+        }
+        Error::Io { .. } => Error::Invalid("Could not read or save the speech file".into()),
+        other => other,
     }
 }
 
 /// Copies a model file from disk (a USB stick, a download folder) into
 /// `models_dir` once its contents match a known model, whatever it is named.
 pub fn import_model(src: &Path, models_dir: &Path) -> Result<&'static ModelSpec> {
-    let size = fs::metadata(src).at(src)?.len();
+    install(src, models_dir).map(|(spec, _)| spec)
+}
+
+/// Keeps the verdict bound to the installed copy rather than to a file name.
+pub fn install(src: &Path, models_dir: &Path) -> Result<(&'static ModelSpec, LocalFile)> {
+    let src = Candidate::new(src)?;
+    let dest = Candidate::new(models_dir)?;
+    let input = src.file()?;
     let model = MODELS
         .into_iter()
-        .find(|m| m.size == size)
-        .ok_or_else(|| unknown(src))?;
-    copy_verified(src, models_dir, model)?;
-    Ok(model)
+        .find(|m| m.size == input.bytes)
+        .ok_or_else(unknown)?;
+    let installed =
+        copy_verified(input.path(), &dest.destination()?, model).map_err(import_error)?;
+    Ok((model, installed))
 }
 
-fn unknown(src: &Path) -> Error {
-    Error::Invalid(format!(
-        "{} is not a multilingual Whisper Tiny, Base, Small, Large v3 Turbo or Medium model, or it is incomplete",
-        src.display()
-    ))
+fn unknown() -> Error {
+    Error::Invalid("Not a multilingual Whisper Tiny, Base, Small, Large v3 Turbo or Medium model, or it is incomplete".into())
 }
 
-fn copy_verified(src: &Path, models_dir: &Path, model: &ModelSpec) -> Result<PathBuf> {
-    fs::create_dir_all(models_dir).at(models_dir)?;
-    let target = models_dir.join(model.file);
+fn copy_verified(src: &Path, models_dir: &Path, model: &ModelSpec) -> Result<LocalFile> {
+    let source = Candidate::new(src)?;
+    let target = Candidate::new(&models_dir.join(model.file))?.destination()?;
+    let source = source.file()?;
+    let src = source.path();
+    let folder = target.parent().ok_or_else(unknown)?;
+    fs::create_dir_all(folder).at(folder)?;
     let mut input = File::open(src).at(src)?;
     let mut output = temp_sibling(&target)?;
     let mut hasher = Sha256::new();
@@ -109,10 +136,15 @@ fn copy_verified(src: &Path, models_dir: &Path, model: &ModelSpec) -> Result<Pat
         output.write_all(&buffer[..read]).at(&target)?;
     }
     if hex(&hasher.finalize()) != model.sha256 {
-        return Err(unknown(src));
+        return Err(unknown());
     }
+    let target = Candidate::new(&target)?.destination()?;
     publish(output, &target)?;
-    Ok(target)
+    let installed = LocalFile::new(&target)?;
+    if installed.bytes != model.size {
+        return Err(unknown());
+    }
+    Ok(installed)
 }
 
 #[cfg(test)]

@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
-use talaris_core::recording::audio_path;
 use talaris_core::speaker::{Diarizer, SherpaOnnxDiarizer, apply_speaker_guess};
 use talaris_core::transcript::Review;
 
@@ -108,7 +107,6 @@ fn find_diarizer(app: &AppHandle, app_root: &Path) -> Option<SherpaOnnxDiarizer>
         candidates.push(resources.join("resources").join("speaker"));
     }
     candidates.into_iter().find_map(|dir| {
-        crate::storage::preflight_no_network(&dir).ok()?;
         let diarizer = SherpaOnnxDiarizer::new(
             dir.join("talaris-speaker.exe"),
             dir.join("segmentation.onnx"),
@@ -126,10 +124,9 @@ fn guess(app: &AppHandle, state: &AppState, job_id: &str, stop: &AtomicBool) {
     let Ok(dir) = crate::commands::job_dir(state, job_id) else {
         return;
     };
-    let audio = audio_path(&dir);
-    if !audio.is_file() {
+    let Ok(audio) = talaris_core::speech::recording(&dir) else {
         return;
-    }
+    };
     let segments = diarizer.diarize(&audio, &stopped);
     let Ok(segments) = segments else {
         return;

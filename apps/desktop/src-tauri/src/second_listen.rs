@@ -15,11 +15,11 @@ use talaris_core::engine::{
 use talaris_core::manifest::{MANIFEST_FILE, Manifest};
 use talaris_core::marks::{DEFAULT_UNCLEAR_THRESHOLD, load_marks};
 use talaris_core::models::LARGE_V3_TURBO_Q5_0;
-use talaris_core::recording::audio_path;
 use talaris_core::second_listen::{
     ListenProof, SECOND_LISTEN_FILE, SecondListenState, hold, listen_next, load_second_listen,
     next_pending_window, save_second_listen,
 };
+use talaris_core::speech::recording;
 use talaris_core::transcript::{RAW_FILE, Review};
 
 use crate::commands::AppState;
@@ -117,8 +117,14 @@ fn work(app: &AppHandle) {
         };
         match step(app, &state, &job_id, &mut engine) {
             Step::More => {}
-            Step::Idle => runner.line().jobs.retain(|j| *j != job_id),
+            // The active engine pins its model. Leave imports free to replace
+            // that file while no window is being recognized.
+            Step::Idle => {
+                engine = None;
+                runner.line().jobs.retain(|j| *j != job_id);
+            }
             Step::Wait => {
+                engine = None;
                 let line = runner.line();
                 let _ = runner.changed.wait_timeout(line, LOOK_AGAIN);
             }
@@ -154,7 +160,7 @@ fn ready(state: &AppState, settings: &Settings, dir: &Path) -> Result<Ready, &'s
         .speech_file(&LARGE_V3_TURBO_Q5_0)
         .ok_or("missing_accurate_model")?;
     let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
-        .or_else(|| Some(state.app_root.join("whisper-cli.exe")).filter(|p| p.is_file()))
+        .or_else(|| storage::bundled_engine_path(Some(&state.app_root)))
         .ok_or("missing_engine")?;
     // Never "auto" for the second listen; Taglish is heard as "tl".
     let language = match whisper_language(&settings.language) {
@@ -301,7 +307,9 @@ fn step(
             }
         };
         if !listen.moments_planned {
-            let audio = wav_len(&audio_path(&dir)).map(samples_to_ms);
+            let audio = recording(&dir)
+                .and_then(|path| wav_len(&path))
+                .map(samples_to_ms);
             let (Ok(review), Ok(duration_ms)) = (Review::load(&dir), audio) else {
                 return Step::Idle;
             };
@@ -365,7 +373,8 @@ fn step(
         }
         drop(held);
         state.emit_job_changed(app, job_id);
-        let listened = listen_next(&dir, &runner.file, whisper, &control);
+        let listened =
+            recording(&dir).and_then(|_| listen_next(&dir, &runner.file, whisper, &control));
         state.emit_job_changed(app, job_id);
         state.emit_state(app);
         match listened {

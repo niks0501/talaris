@@ -26,6 +26,7 @@ pub mod second_listen;
 #[cfg(windows)]
 mod soundpipe;
 pub mod speaker;
+pub mod speech;
 pub mod study_cues;
 pub mod theme_export;
 pub mod themes;

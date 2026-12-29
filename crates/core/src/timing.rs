@@ -30,19 +30,21 @@ fn seconds_per_hour(run: ClipRun) -> u32 {
     u32::try_from(hour.as_secs()).unwrap_or(u32::MAX).max(1)
 }
 
-/// Times `engine` on the clip, working in `dir`, which is removed afterwards.
+/// Times `engine` on the clip, in a short-lived folder inside `dir`.
 /// `None` means it was stopped before it finished.
 pub fn time_one_hour(engine: &WhisperCli, dir: &Path, control: &Control) -> Result<Option<u32>> {
-    std::fs::create_dir_all(dir).at(dir)?;
-    let ran = (|| {
-        let speech = dir.join("speech.flac");
-        std::fs::write(&speech, SPEECH).at(&speech)?;
-        let clip = dir.join("clip.wav");
-        import_audio(&speech, &clip)?;
-        engine.time_clip(&clip, control, LIMIT)
-    })();
-    let _ = std::fs::remove_dir_all(dir);
-    Ok(ran?.map(seconds_per_hour))
+    let folder = crate::speech::Candidate::new(dir)?.destination()?;
+    std::fs::create_dir_all(&folder).at(&folder)?;
+    // A previous interrupted run may have left named entries under timing.
+    let work = tempfile::tempdir_in(&folder).at(&folder)?;
+    let dir = work.path();
+    let speech = dir.join("speech.flac");
+    std::fs::write(&speech, SPEECH).at(&speech)?;
+    let clip = dir.join("clip.wav");
+    import_audio(&speech, &clip)?;
+    engine
+        .time_clip(&clip, control, LIMIT)
+        .map(|ran| ran.map(seconds_per_hour))
 }
 
 #[cfg(test)]
