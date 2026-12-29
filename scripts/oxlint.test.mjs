@@ -1,39 +1,205 @@
-// Intent: TALA-204 requires the real pinned linter to reject JS and TS errors and accept corrected source.
+// Intent: verify that the pinned Oxlint is part of the shared verifier and rejects correctness defects.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
+import { lint } from "./check.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const oxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
+const realOxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
 const config = join(root, ".oxlintrc.json");
+let fixture;
+let base;
 
-test("the real Oxlint rejects impossible comparisons in JavaScript and TypeScript and accepts fixes", t => {
-  const dir = mkdtempSync(join(tmpdir(), "Talaris lint "));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const js = join(dir, "browser script.mjs");
-  const ts = join(dir, "typed source.ts");
-  const astro = join(dir, "page.astro");
-  const run = (...files) => spawnSync(process.execPath, [oxlint, "--config", config, "--deny-warnings", "--deny", "correctness", "--allow", "no-unused-vars", "--allow", "unicorn/no-useless-fallback-in-spread", "--allow", "unicorn/prefer-string-starts-ends-with", ...files], { encoding: "utf8" });
-  writeFileSync(js, "const value = NaN; if (value === NaN) console.log(value);\n");
-  writeFileSync(ts, "const value: number = NaN; if (value === NaN) console.log(value);\n");
-  writeFileSync(astro, "---\nconst value = NaN;\nif (value === NaN) console.log(value);\n---\n<p>page</p>\n");
-  const broken = run(js, ts, astro);
-  assert.notEqual(broken.status, 0, "real Oxlint must reject invalid JS, TS and Astro frontmatter");
-  assert.match(`${broken.stdout ?? ""}${broken.stderr ?? ""}`, /use-isnan/);
-  writeFileSync(js, "const value = NaN; if (Number.isNaN(value)) console.log(value);\n");
-  writeFileSync(ts, "const value: number = NaN; if (Number.isNaN(value)) console.log(value);\n");
-  writeFileSync(astro, "---\nconst value = NaN;\nif (Number.isNaN(value)) console.log(value);\n---\n<p>page</p>\n");
-  const corrected = run(js, ts, astro);
-  assert.equal(corrected.status, 0, corrected.stdout + corrected.stderr);
+function write(file, contents) {
+  const path = join(fixture, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, contents);
+}
+
+function run(args, event = {}) {
+  return spawnSync(process.execPath, [join(fixture, "scripts/check.mjs"), ...args], {
+    cwd: fixture,
+    input: JSON.stringify({ cwd: fixture, ...event }),
+    encoding: "utf8",
+    env: { ...process.env, CHECK_BASE: base, ALLOW_TEST_EDITS: "" },
+  });
+}
+
+function hook(file, name = "write_file", extra = {}) {
+  write(file, "const result = 7;\n");
+  return run(["--hook", "antigravity"], {
+    hookEventName: "BeforeTool",
+    toolCall: { name, ...extra },
+  });
+}
+
+before(() => {
+  fixture = mkdtempSync(join(tmpdir(), "Talaris lint verifier "));
+  mkdirSync(join(fixture, "scripts"), { recursive: true });
+  mkdirSync(join(fixture, "apps/desktop/node_modules/oxlint"), { recursive: true });
+  mkdirSync(join(fixture, "apps/desktop/node_modules/@oxlint"), { recursive: true });
+  mkdirSync(join(fixture, "apps/desktop/node_modules/typescript"), { recursive: true });
+  mkdirSync(join(fixture, "apps/site/node_modules/@astrojs"), { recursive: true });
+  cpSync(join(root, "scripts/check.mjs"), join(fixture, "scripts/check.mjs"));
+  cpSync(config, join(fixture, ".oxlintrc.json"));
+  cpSync(join(root, "apps/desktop/node_modules/oxlint"), join(fixture, "apps/desktop/node_modules/oxlint"), { recursive: true });
+  cpSync(join(root, "apps/desktop/node_modules/@oxlint/binding-win32-x64-msvc"), join(fixture, "apps/desktop/node_modules/@oxlint/binding-win32-x64-msvc"), { recursive: true });
+  cpSync(join(root, "apps/desktop/node_modules/typescript"), join(fixture, "apps/desktop/node_modules/typescript"), { recursive: true });
+  cpSync(join(root, "apps/site/node_modules/@astrojs/astro2tsx"), join(fixture, "apps/site/node_modules/@astrojs/astro2tsx"), { recursive: true });
+  for (const dependency of ["@emnapi/core", "@emnapi/runtime", "@napi-rs/wasm-runtime"]) {
+    const destination = join(fixture, "apps/site/node_modules", dependency);
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(join(root, "apps/site/node_modules", dependency), destination, { recursive: true });
+  }
+  write("scripts/seed.mjs", "const seed = 1;\n");
+  for (const file of [
+    "apps/desktop/src/panel.ts",
+    "apps/desktop/src/review.ts",
+    "apps/site/src/lib/play.ts",
+    "apps/desktop/tests/alpha.test.ts",
+    "apps/desktop/tests/stable.test.ts",
+  ]) {
+    const destination = join(fixture, file);
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(join(root, file), destination);
+  }
+  write(".gitignore", "apps/**/node_modules/\n");
+  const git = (...args) => execFileSync("git", args, { cwd: fixture, encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-q");
+  git("add", "--all");
+  base = git("write-tree");
 });
 
-test("Oxlint fails closed when configuration is missing", t => {
-  const dir = mkdtempSync(join(tmpdir(), "Talaris config "));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const result = spawnSync(process.execPath, [oxlint, "--config", join(dir, "missing.json"), "--deny-warnings"], { encoding: "utf8" });
-  assert.notEqual(result.status, 0);
+after(() => {
+  if (fixture) rmSync(fixture, { recursive: true, force: true });
+});
+
+test("real Oxlint rejects JS, TS, Astro frontmatter and Astro client scripts individually", () => {
+  const cases = [
+    ["bad.js", "const value = NaN; if (value === NaN) console.log(value);\n"],
+    ["bad.ts", "const value: number = NaN; if (value === NaN) console.log(value);\n"],
+    ["frontmatter.astro", "---\nconst value = NaN;\nif (value === NaN) console.log(value);\n---\n<p />\n"],
+    ["client.astro", "<script>\nconst value = NaN; if (value === NaN) console.log(value);\n</script>\n"],
+  ];
+  for (const [file, contents] of cases) {
+    const path = join(fixture, "scripts", file);
+    writeFileSync(path, contents);
+    const output = spawnSync(process.execPath, [realOxlint, "--config", config, "--deny-warnings", "--", path], { encoding: "utf8" });
+    assert.equal(output.status, 1, `${file}: ${output.stdout}${output.stderr}`);
+    assert.match(`${output.stdout ?? ""}${output.stderr ?? ""}`, /use-isnan/);
+    assert.match(`${output.stdout ?? ""}${output.stderr ?? ""}`, new RegExp(file.replaceAll(".", "\\.")));
+    rmSync(path);
+  }
+  assert.deepEqual(lint("scripts/contrast.mjs", "const value = NaN; if (value === NaN) console.log(value);\n"), []);
+});
+
+test("corrected JavaScript, TypeScript, Astro frontmatter and Astro scripts pass Oxlint", () => {
+  const files = [
+    ["fixed.js", "const value = NaN; if (Number.isNaN(value)) console.log(value);\n"],
+    ["fixed.ts", "const value: number = NaN; if (Number.isNaN(value)) console.log(value);\n"],
+    ["fixed-frontmatter.astro", "---\nconst value = NaN;\nif (Number.isNaN(value)) console.log(value);\n---\n<p />\n"],
+    ["fixed-client.astro", "<script>\nconst value = NaN; if (Number.isNaN(value)) console.log(value);\n</script>\n"],
+  ].map(([name, contents]) => {
+    const path = join(fixture, "scripts", name);
+    writeFileSync(path, contents);
+    return path;
+  });
+  const output = spawnSync(process.execPath, [realOxlint, "--config", config, "--deny-warnings", "--", ...files], { encoding: "utf8" });
+  assert.equal(output.status, 0, `${output.stdout}${output.stderr}`);
+  for (const path of files) rmSync(path);
+});
+
+test("scoped hooks lint untracked paths with spaces and leave unrelated edits alone", () => {
+  const source = "scripts/new file.mjs";
+  write(source, "const value = NaN; if (Number.isNaN(value)) console.log(value);\n");
+  let output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit file" } });
+  assert.equal(output.status, 0, output.stderr);
+  rmSync(join(fixture, source));
+  write("-leading.mjs", "const value = 7;\n");
+  output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit option-like path" } });
+  assert.equal(output.status, 0, output.stderr);
+  rmSync(join(fixture, "-leading.mjs"));
+
+  write("scripts/baseline-bad.mjs",  "const value = NaN; if (value === NaN) console.log(value);\n");
+  execFileSync("git", ["add", "scripts/baseline-bad.mjs"], { cwd: fixture });
+  const badTree = execFileSync("git", ["write-tree"], { cwd: fixture, encoding: "utf8" }).trim();
+  write("notes.txt", "unrelated\n");
+  output = spawnSync(process.execPath, [join(fixture, "scripts/check.mjs"), "--hook", "codex"], {
+    cwd: fixture, input: JSON.stringify({ cwd: fixture, hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit file" } }),
+    encoding: "utf8", env: { ...process.env, CHECK_BASE: badTree },
+  });
+  assert.equal(output.status, 0, output.stderr);
+  rmSync(join(fixture, "scripts/baseline-bad.mjs"));
+  rmSync(join(fixture, "notes.txt"));
+});
+
+test("configuration and dependency edits lint every eligible source", () => {
+  write("scripts/baseline-bad.mjs", "const value = NaN; if (value === NaN) console.log(value);\n");
+  execFileSync("git", ["add", "scripts/baseline-bad.mjs"] , { cwd: fixture });
+  base = execFileSync("git", ["write-tree"], { cwd: fixture, encoding: "utf8" }).trim();
+  write(".oxlintrc.json", JSON.stringify({ categories: { correctness: "error" } }));
+  const output = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit config" } });
+  assert.equal(output.status, 2);
+  assert.match(output.stderr, /baseline-bad\.mjs/);
+  write("apps/desktop/package.json", "{}\n");
+  const dependencyOutput = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit dependency" } });
+  assert.equal(dependencyOutput.status, 2);
+  assert.match(dependencyOutput.stderr, /baseline-bad\.mjs/);
+  rmSync(join(fixture, "scripts/baseline-bad.mjs"));
+  rmSync(join(fixture, "apps/desktop/package.json"));
+});
+
+test("missing Oxlint and lint errors fail with exit 2 and stderr", () => {
+  const packagePath = join(fixture, "apps/desktop/node_modules/oxlint");
+  const removed = join(tmpdir(), `oxlint-saved-${process.pid}`);
+  cpSync(packagePath, removed, { recursive: true });
+  rmSync(packagePath, { recursive: true, force: true });
+  try {
+    write("scripts/touched.mjs", "const value = 2;\n");
+    const missing = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit" } });
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /Oxlint is missing/);
+  } finally {
+    rmSync(packagePath, { recursive: true, force: true });
+    cpSync(removed, packagePath, { recursive: true });
+    rmSync(removed, { recursive: true, force: true });
+  }
+  write("scripts/invalid.mjs", "const value = NaN; if (value === NaN) console.log(value);\n");
+  const failed = run(["--hook", "codex"], { hookEventName: "BeforeTool", toolCall: { name: "Bash", command: "edit" } });
+  assert.equal(failed.status, 2);
+  assert.match(failed.stderr, /use-isnan/);
+  const cliFailure = run([]);
+  assert.equal(cliFailure.status, 2);
+  assert.match(cliFailure.stderr, /use-isnan/);
+  rmSync(join(fixture, "scripts/invalid.mjs"));
+  rmSync(join(fixture, "scripts/touched.mjs"));
+});
+
+test("missing configuration fails with a diagnostic and no spawn error", () => {
+  const absent = join(fixture, "missing-oxlint.json");
+  const output = spawnSync(process.execPath, [realOxlint, "--config", absent, "--deny-warnings", "--", join(fixture, "scripts/seed.mjs")], { encoding: "utf8" });
+  assert.equal(output.status, 1, `${output.stdout ?? ""}${output.stderr ?? ""}`);
+  assert.match(`${output.stdout ?? ""}${output.stderr ?? ""}`, /missing-oxlint\.json/i);
+});
+
+test("Antigravity keeps failures in its JSON response", () => {
+  write("scripts/invalid.mjs", "const value = NaN; if (value === NaN) console.log(value);\n");
+  const beforeTool = hook("scripts/another.mjs");
+  assert.equal(beforeTool.status, 0);
+  const response = JSON.parse(beforeTool.stdout);
+  assert.equal(typeof response.overwriteResult, "string");
+  assert.match(response.overwriteResult, /use-isnan/);
+  const stopped = spawnSync(process.execPath, [join(fixture, "scripts/check.mjs"), "--hook", "antigravity"], {
+    cwd: fixture,
+    input: JSON.stringify({ cwd: fixture, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL", continuationActive: false }),
+    encoding: "utf8", env: { ...process.env, CHECK_BASE: base },
+  });
+  assert.equal(stopped.status, 0);
+  assert.equal(JSON.parse(stopped.stdout).decision, "continue");
+  rmSync(join(fixture, "scripts/invalid.mjs"));
+  rmSync(join(fixture, "scripts/another.mjs"));
 });
