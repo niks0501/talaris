@@ -19,6 +19,9 @@ use crate::commands::{AppState, current_my_words};
 use crate::inside::{self, Company, Failed, Program, Watch};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 
+mod setup;
+pub use setup::*;
+
 /// The app last asked on this PC, where the sheet opens next.
 const LAST_APP: &str = "ask-ai-last";
 /// The apps answering inside Talaris, each set up once on a PC.
@@ -30,25 +33,6 @@ const DRAFT_VERSION: u8 = 1;
 /// The last quotes checked, keyed on everything a verdict depends on, so asking
 /// for the status again costs no matching.
 static CHECKED: Mutex<Option<(u64, Vec<CheckedFinding>)>> = Mutex::new(None);
-
-/// The one sign-in being waited for, or the one that just failed.
-static SIGN_IN: Mutex<Option<SignIn>> = Mutex::new(None);
-
-#[derive(Clone)]
-struct SignIn {
-    id: u64,
-    app: AiApp,
-    failed: Option<Failed>,
-}
-
-fn sign_in_slot() -> std::sync::MutexGuard<'static, Option<SignIn>> {
-    SIGN_IN.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// A sign-in that failed is old news once the student goes on to anything else.
-fn forget_failed_sign_in() {
-    sign_in_slot().take_if(|s| s.failed.is_some());
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,10 +79,6 @@ impl AiApp {
     }
 }
 
-fn set_up_marker(app: AiApp) -> String {
-    format!("ask-ai-{}", app.slug())
-}
-
 #[derive(Debug, Serialize)]
 pub struct ActiveDto {
     app: String,
@@ -119,12 +99,6 @@ pub struct DraftDto {
     changed: bool,
     /// Saved for a way of asking that is gone, so it needs a fresh look.
     outdated: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SignInDto {
-    app: &'static str,
-    failed: Option<Failed>,
 }
 
 #[derive(Debug, Serialize)]
@@ -233,10 +207,7 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
             .collect(),
         unanswered,
         draft,
-        sign_in: sign_in_slot().as_ref().map(|s| SignInDto {
-            app: s.app.slug(),
-            failed: s.failed.clone(),
-        }),
+        sign_in: state.asks.sign_in.status(),
         last_app: std::fs::read_to_string(state.app_root.join(LAST_APP))
             .ok()
             .and_then(|slug| AiApp::from_slug(&slug))
@@ -381,7 +352,7 @@ fn send(
         Some(company) => Some((company, inside::find(company).ok_or("no_app")?)),
         None => None,
     };
-    forget_failed_sign_in();
+    state.asks.sign_in.forget_failed();
     let remember = || {
         // Only where the sheet opens next, so failing to write it loses nothing.
         let _ = std::fs::write(state.app_root.join(LAST_APP), app.slug());
@@ -573,96 +544,6 @@ pub fn ask_seen(state: State<'_, AppState>, job_id: String) {
     }
 }
 
-/// Starts the company's own sign-in and returns; the status says how it goes.
-#[tauri::command]
-pub fn ask_sign_in(
-    handle: AppHandle,
-    state: State<'_, AppState>,
-    job_id: String,
-    app: AiApp,
-) -> Result<(), String> {
-    let company = app.company().ok_or("That app has no sign-in here")?;
-    let program = inside::find(company).ok_or("no_app")?;
-    if !online() {
-        return Err("offline".into());
-    }
-    let marker = state.app_root.join(set_up_marker(app));
-    let id = next_id();
-    *sign_in_slot() = Some(SignIn {
-        id,
-        app,
-        failed: None,
-    });
-    std::thread::spawn(move || {
-        let folder = std::env::temp_dir().join(format!("talaris-sign-in-{id}"));
-        // Another press or Cancel takes the place of this wait.
-        let cancelled = || sign_in_slot().as_ref().is_none_or(|s| s.id != id);
-        let page = |page: &str| {
-            // A debug build pointed at a stand-in has no page to show.
-            #[cfg(debug_assertions)]
-            if std::env::var_os("TALARIS_CODEX").is_some() {
-                return Ok(());
-            }
-            open(page).map_err(|_| ())
-        };
-        let came = std::fs::create_dir(&folder)
-            .map_err(|_| Failed::Other)
-            .and_then(|()| inside::sign_in(company, &program, &folder, &page, &cancelled));
-        let _ = std::fs::remove_dir_all(&folder);
-        let mut signed = false;
-        {
-            let mut slot = sign_in_slot();
-            if let Some(waiting) = slot.as_mut().filter(|s| s.id == id) {
-                match came.and_then(|()| std::fs::write(&marker, "").map_err(|_| Failed::Other)) {
-                    Ok(()) => {
-                        *slot = None;
-                        signed = true;
-                    }
-                    Err(why) => waiting.failed = Some(why),
-                }
-            }
-        }
-        // Told with the slot let go, since what is told reads it.
-        let state = handle.state::<AppState>();
-        if signed {
-            state.asks.signed_in(app.name());
-        }
-        state.asks.notify(&job_id);
-    });
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn ask_cancel_sign_in(
-    state: State<'_, AppState>,
-    job_id: String,
-) -> Result<AskStatusDto, String> {
-    *sign_in_slot() = None;
-    status(&state, &job_id, None)
-}
-
-/// The student chose this app for this PC.
-#[tauri::command]
-pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
-    if app.company().is_none() {
-        return Err("That app needs no setting up".into());
-    }
-    forget_failed_sign_in();
-    std::fs::write(state.app_root.join(set_up_marker(app)), "").map_err(|e| e.to_string())
-}
-
-/// The company's own page for its program, in the student's browser.
-#[tauri::command]
-pub fn ask_get_program(app: AiApp) -> Result<(), String> {
-    let page = match app.company() {
-        Some(Company::Anthropic) => "https://code.claude.com/docs/en/setup",
-        Some(Company::OpenAi) => "https://developers.openai.com/codex/cli",
-        Some(Company::Google) => "https://antigravity.google/download",
-        None => return Err("That app has no program to get".into()),
-    };
-    open(page).map_err(|_| "The page did not open".into())
-}
-
 /// A new public issue for the student to finish and send. It takes only which
 /// app answered, so nothing from an interview can reach the address.
 #[tauri::command]
@@ -828,46 +709,6 @@ pub async fn ask_found(
     let dir = job_dir(&state, &job_id)?;
     remember_found(&dir, &current_my_words(&state), &pressed)?;
     status(&state, &job_id, Some(pressed.answered_at_unix_ms))
-}
-
-/// Windows' own reading of its connection. Talaris opens none to find out.
-fn online() -> bool {
-    // A debug build can be told it is offline, to try the draft without
-    // unplugging the PC.
-    #[cfg(debug_assertions)]
-    if std::env::var_os("TALARIS_OFFLINE_FILE").is_some_and(|file| Path::new(&file).exists()) {
-        return false;
-    }
-    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
-    match NetworkInformation::GetInternetConnectionProfile() {
-        Ok(profile) => profile.GetNetworkConnectivityLevel().map_or(true, |level| {
-            level == NetworkConnectivityLevel::InternetAccess
-        }),
-        Err(_) => false,
-    }
-}
-
-fn open(target: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{HSTRING, w};
-
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(target),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
-    // ShellExecute reports failure as a number of 32 or less.
-    if result.0 as isize > 32 {
-        Ok(())
-    } else {
-        Err("It did not open".into())
-    }
 }
 
 #[cfg(test)]

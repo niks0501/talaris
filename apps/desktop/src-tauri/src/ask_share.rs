@@ -98,6 +98,7 @@ type HidingNow = Box<dyn Fn(&Path) -> Option<Hiding> + Send + Sync>;
 /// Held in memory only, so closing Talaris ends every share.
 #[derive(Default)]
 pub struct ShareHub {
+    pub sign_in: crate::ask_ai::SignInSlot,
     /// By interview.
     active: Mutex<HashMap<String, Active>>,
     /// By interview.
@@ -253,10 +254,9 @@ impl ShareHub {
         active.get(job_id).cloned()
     }
 
-    /// Non-blocking check for whether no Ask AI share is currently active or
-    /// contended.
+    /// Tray trimming cannot wait for either a share or sign-in to release its lock.
     pub fn try_is_idle(&self) -> bool {
-        self.active.try_lock().is_ok_and(|a| a.is_empty())
+        self.active.try_lock().is_ok_and(|a| a.is_empty()) && self.sign_in.try_is_idle()
     }
 
     /// Ends the shares that now hold a word since hidden.
