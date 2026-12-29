@@ -22,6 +22,7 @@ pub struct ClipRun {
 }
 
 /// Reads `whisper_print_timings:     load time =  1716.14 ms`.
+#[cfg(any(windows, test))]
 fn parse_load_time(log: &str) -> Option<Duration> {
     let milliseconds: f64 = log
         .lines()

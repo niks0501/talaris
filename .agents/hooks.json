@@ -1,0 +1,15 @@
+{
+  "talaris-verify": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          { "type": "command", "command": "node ../scripts/check.mjs --hook antigravity", "timeout": 60 }
+        ]
+      }
+    ],
+    "Stop": [
+      { "type": "command", "command": "node ../scripts/check.mjs --hook antigravity", "timeout": 60 }
+    ]
+  }
+}

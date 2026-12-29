@@ -2,11 +2,17 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
 permissions:
   contents: read
+
+env:
+  CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  ALLOW_TEST_EDITS: ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'allow-test-edits')) && '1' || '0' }}
+  RUSTUP_TOOLCHAIN: stable
 
 jobs:
   windows:
@@ -15,21 +21,23 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/site/package-lock.json
       - run: npm ci
         working-directory: apps/desktop
+      - run: npm ci
+        working-directory: apps/site
       - run: npm run build
         working-directory: apps/desktop
-      - run: npm test
-        working-directory: apps/desktop
       - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt
-      - run: cargo +stable fmt --check
-      - run: cargo +stable clippy --locked --all-targets -- -D warnings
-      - run: cargo +stable test --locked
+      - run: node scripts/check.mjs --full
       # GitHub's hosted Windows runners have no microphone, so this test can run here.
       - run: cargo +stable test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job
       - run: npx tauri build --no-bundle
@@ -41,3 +49,26 @@ jobs:
             throw "Expected target/release/talaris-desktop.exe after tauri build"
           }
           Get-Item -LiteralPath "target/release/talaris-desktop.exe" | Select-Object FullName, Length
+
+  ubuntu:
+    name: Ubuntu (core and frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/site/package-lock.json
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: npm ci
+        working-directory: apps/site
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt
+      - run: node scripts/check.mjs

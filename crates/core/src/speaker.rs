@@ -7,12 +7,15 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+#[cfg(windows)]
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+#[cfg(windows)]
+use crate::error::Error;
+use crate::error::Result;
 #[cfg(windows)]
 use crate::fsutil::path_from;
 #[cfg(windows)]
@@ -91,6 +94,7 @@ impl SherpaOnnxDiarizer {
 }
 
 /// Reads the `0.318 -- 2.225 speaker_00` lines among the worker's other output.
+#[cfg(any(windows, test))]
 fn parse_segments(output: &str) -> Vec<SpeakerSegment> {
     let ms = |seconds: &str| {
         let value: f64 = seconds.parse().ok()?;
