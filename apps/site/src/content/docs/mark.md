@@ -17,6 +17,6 @@ Every interview still opens in full. Select any passage in Review to turn it int
 
 ## Marking a class lecture
 
-<!--soon-->
+<!--claim-status:lectures-and-meetings-->
 
 Turning the parts you mark in a lecture into checked study cues.
