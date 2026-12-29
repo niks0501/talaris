@@ -85,7 +85,26 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["alpha.yml publish missing built sha256", (w) => {
       w["alpha.yml"].jobs.publish.steps.find((s: { name?: string }) => s.name === "Publish").env.BUILT_SHA256 = "other";
     }, /BUILT_SHA256/],
+    ["alpha.yml gate drops previous_tag output", (w) => { delete w["alpha.yml"].jobs.gate.outputs.previous_tag; }, /output "previous_tag"/],
+    ["alpha.yml build drops sha256 output", (w) => { delete w["alpha.yml"].jobs.build.outputs.sha256; }, /output "sha256"/],
+    ["alpha.yml build install forced false", (w) => {
+      w["alpha.yml"].jobs.build.steps.find((s: { name?: string }) => s.name === "Install, upgrade and uninstall").if = false;
+    }, /must not be conditional/],
+    ["alpha.yml upgrade fetch ignores failure", (w) => {
+      w["alpha.yml"].jobs.upgrade.steps.find((s: { name?: string }) => s.name === "Fetch the last alpha")["continue-on-error"] = true;
+    }, /Fetch the last alpha.*continue-on-error/],
+    ["alpha.yml publish checkout from another repo", (w) => {
+      w["alpha.yml"].jobs.publish.steps.find((s: { uses?: string }) => s.uses?.startsWith("actions/checkout@")).with.repository = "evil/repo";
+    }, /unexpected checkout repository/],
+    ["alpha.yml publish sets default working directory", (w) => {
+      w["alpha.yml"].jobs.publish.defaults = { run: { "working-directory": "target/candidate" } };
+    }, /defaults\.run\.working-directory/],
     ["stable.yml missing PR trigger", (w) => { delete w["stable.yml"].on.pull_request; }, /pull_request trial trigger/],
+    ["stable.yml changed run-name", (w) => { w["stable.yml"]["run-name"] = "Stable build"; }, /run-name must match/],
+    ["stable.yml gate drops LIVE binding", (w) => {
+      delete w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.LIVE;
+    }, /bind STEP, VERSION and LIVE/],
+    ["stable.yml gate drops checks output", (w) => { delete w["stable.yml"].jobs.gate.outputs.checks; }, /output "checks"/],
     ["stable.yml live default true", (w) => { w["stable.yml"].on.workflow_dispatch.inputs.live.default = true; }, /live input must default to false/],
     ["stable.yml missing protected environment", (w) => { delete w["stable.yml"].jobs.publish.environment; }, /environment: stable-release/],
     ["stable.yml publish bypassed with || always()", (w) => { w["stable.yml"].jobs.publish.if += " || always()"; }, /exact protected promote guard/],
@@ -95,6 +114,9 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["stable.yml seal-trial from source checkout", (w) => {
       w["stable.yml"].jobs.candidate.steps.find((s: { name?: string }) => s.name === "Try sealing it").run = "node source/scripts/msix/stable.mjs seal-trial source/target/msix";
     }, /seal-trial must run tooling/],
+    ["stable.yml tooling checkout from another repo", (w) => {
+      w["stable.yml"].jobs.candidate.steps.find((s: { with?: { path?: string } }) => s.with?.path === "tooling").with.repository = "evil/repo";
+    }, /tooling checkout/],
     ["stable.yml upload path changed to unsealed msix", (w) => {
       w["stable.yml"].jobs.candidate.steps.find((s: { uses?: string }) => s.uses?.startsWith("actions/upload-artifact@")).with.path = "source/target/msix";
     }, /paths must be/],
@@ -104,6 +126,12 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["stable.yml secret reference in gate env", (w) => {
       w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.STORE_PRODUCT_ID = "${{ secrets.STORE_PRODUCT_ID }}";
     }, /secret reference not allowed/],
+    ["stable.yml bracketed secret reference", (w) => {
+      w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.STORE_PRODUCT_ID = "${{ secrets['STORE_PRODUCT_ID'] }}";
+    }, /secret reference not allowed/],
+    ["release.yml missing install step", (w) => {
+      w["release.yml"].jobs.msix.steps = w["release.yml"].jobs.msix.steps.filter((s: { name?: string }) => s.name !== "Install, upgrade and uninstall");
+    }, /must run scripts\/msix\/verify-install\.ps1/],
     ["release.yml always-uploaded report includes msix", (w) => {
       w["release.yml"].jobs.msix.steps.find((s: { with?: { name?: string } }) => s.with?.name === "msix-report").with.path += "\ntarget/msix/*.msix";
     }, /msix-report.*paths must be/],
@@ -139,6 +167,11 @@ test("release-inputs.json pins use HTTPS, 64-hex SHA-256 and bidirectional runti
   const rootVc = droppedRootNotice.components.find((c: { optional?: boolean; files: string[] }) => c.optional && c.files.includes("vcruntime140.dll"));
   rootVc.notices = [];
   assert.ok(checkReleaseInputs(droppedRootNotice).some((e: string) => /optional root VC runtime component must include VC-RUNTIME-NOTICE\.txt/.test(e)));
+
+  const optionalEngine = structuredClone(inputs);
+  const engine = optionalEngine.components.find((c: { files: string[] }) => c.files.includes("speech/whisper-cli.exe"));
+  engine.optional = true;
+  assert.ok(checkReleaseInputs(optionalEngine).some((e: string) => /non-optional speech engine component/.test(e)));
 });
 
 test("packaging, download, redaction and install-proof scripts satisfy all offline safeguards", () => {
@@ -150,15 +183,22 @@ test("each mutated script safeguard violation is rejected individually", () => {
     ["verifyInstall", "Explorer unobserved treated as success", (s) => s.replace('else { "not observed" }', 'else { "ok" }'), /record 'not observed'/],
     ["verifyInstall", "get_job_detail right after Add-SpeechFile", (s) => s.replace('Add-SpeechFile $accurateFile | Out-Null', 'Add-SpeechFile $accurateFile | Out-Null\nInvoke-App "get_job_detail" | Out-Null'), /must not call get_job_detail/],
     ["verifyInstall", "drops 60s quiet window", (s) => s.replace("AddSeconds(-60)", "AddSeconds(-5)"), /60-second two-file/],
-    ["verifyInstall", "drops -not from setup completion wait", (s) => s.replace('-not (Invoke-App "get_snapshot").speech_files_checking', '(Invoke-App "get_snapshot").speech_files_checking'), /-not speech_files_checking/],
+    ["verifyInstall", "weakens quiet window conjunction to -or", (s) => s.replace("whisper-cli -ErrorAction SilentlyContinue) -and", "whisper-cli -ErrorAction SilentlyContinue) -or"), /with -and/],
+    ["verifyInstall", "replaces setup Wait-For with single check", (s) => s.replace('Wait-For "the speech files to be read" 600 { -not (Invoke-App "get_snapshot").speech_files_checking } | Out-Null', '$null = -not (Invoke-App "get_snapshot").speech_files_checking'), /Wait-For -not speech_files_checking/],
+    ["verifyInstall", "drops -not from setup completion wait", (s) => s.replace('-not (Invoke-App "get_snapshot").speech_files_checking', '(Invoke-App "get_snapshot").speech_files_checking'), /Wait-For -not speech_files_checking/],
     ["verifyInstall", "prints command lines in Start-App catch", (s) => s.replace('Write-Host "Talaris running: $running; debugging port open: $listening"', 'Write-Host "Talaris running: $running; debugging port open: $listening"\nGet-CommandLines $started'), /must not print command lines/],
     ["verifyInstall", "removes Assert-OutsideUntouched calls", (s) => s.replace(/^\s*Assert-OutsideUntouched\s+".*$/gm, ""), /must call Assert-OutsideUntouched/],
     ["prepareSpeech", "constant unpacked directory", (s) => s.replace('[guid]::NewGuid().ToString("N")', '"static"'), /unique GUID-named folder/],
+    ["prepareSpeech", "unpacked cleanup targets DownloadDir", (s) => s.replace("Remove-Item -Recurse -Force -LiteralPath $unpacked", "Remove-Item -Recurse -Force -LiteralPath $DownloadDir"), /remove only \$unpacked/],
     ["prepareSpeech", "deletes DownloadDir unconditionally", (s) => s.replace("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }", "Remove-Item -Recurse -Force -LiteralPath $DownloadDir"), /caller did not pass -DownloadDir/],
-    ["prepareSpeech", "allows debug_nonredist", (s) => s.replace("debug_nonredist", "never_match"), /debug_nonredist/],
+    ["prepareSpeech", "inverts debug_nonredist filter", (s) => s.replace("-notmatch 'debug_nonredist'", "-match 'debug_nonredist'"), /with -notmatch/],
     ["packageScript", "removes caller-owned output dir", (s) => s.replace("rmSync(stage, { recursive: true, force: true });", "rmSync(out, { recursive: true, force: true });"), /caller-owned output directory/],
     ["packageScript", "ignores layoutProblems before packing", (s) => s.replace("if (problems.length) throw new Error(", "if (false) throw new Error("), /stop on layoutProblems before calling makeappx/],
+    ["packageScript", "inverts vcRuntime import filter", (s) => s.replace("if (inputs.vcRuntime.files.includes(name))", "if (!inputs.vcRuntime.files.includes(name))"), /only listed VC runtime DLLs/],
+    ["fetchModels", "drops sha256 from matches", (s) => s.replace(" && sha256(path) === model.sha256", ""), /exact size and SHA-256/],
+    ["fetchModels", "streams to final path instead of partial", (s) => s.replace("createWriteStream(partial)", "createWriteStream(path)"), /stream download to partial/],
     ["fetchModels", "skips verification before rename", (s) => s.replace("if (!matches(partial, model))", "if (false)"), /verify size\/SHA-256/],
+    ["notices", "starts redirects at Infinity", (s) => s.replace("redirects = 5", "redirects = Infinity"), /finite integer bound/],
     ["notices", "drops signal from https.get", (s) => s.replace("get(address, { signal,", "get(address, {"), /pass signal into https\.get/],
     ["notices", "resets redirects on recursion", (s) => s.replace("redirects - 1", "5"), /decrement on recursion/],
     ["alpha", "drops error body truncation", (s) => s.replace(".slice(0, 500)", ""), /truncate HTTP error bodies/],
@@ -243,11 +283,38 @@ test("stable open() and writeRecord() refuse overwriting existing staging or rec
   );
 });
 
-test("layoutProblems rejects missing runtime, empty, tampered, unlisted and missing-notice artifacts separately", (t) => {
+function peStub(imports: string[]): Buffer {
+  const bytes = Buffer.alloc(0x600);
+  const pe = 0x40;
+  const optional = pe + 24;
+  const section = optional + 240;
+  const address = 0x1000;
+  const raw = 0x400;
+  bytes.writeUInt32LE(pe, 0x3c);
+  bytes.write("PE", pe);
+  bytes.writeUInt16LE(1, pe + 6);
+  bytes.writeUInt16LE(240, pe + 20);
+  bytes.writeUInt16LE(0x20b, optional);
+  bytes.writeUInt32LE(address, optional + 112 + 8);
+  bytes.writeUInt32LE(0x200, section + 8);
+  bytes.writeUInt32LE(address, section + 12);
+  bytes.writeUInt32LE(0x200, section + 16);
+  bytes.writeUInt32LE(raw, section + 20);
+  let name = (imports.length + 1) * 20;
+  imports.forEach((dll, i) => {
+    bytes.writeUInt32LE(address + name, raw + i * 20 + 12);
+    bytes.write(dll, raw + name);
+    name += dll.length + 1;
+  });
+  return bytes;
+}
+
+test("layoutProblems accepts a valid baseline and rejects each defect separately", (t) => {
   const dir = scratch(t);
   const noticeName = "VC-RUNTIME-NOTICE.txt";
   const noticeBytes = Buffer.from("Microsoft Visual C++ notice");
   const noticePin = createHash("sha256").update(noticeBytes).digest("hex");
+  const validDll = peStub(["api-ms-win-crt-runtime-l1-1-0.dll"]);
   const inputs = {
     models: [],
     embedding: { sha256: "" },
@@ -257,24 +324,27 @@ test("layoutProblems rejects missing runtime, empty, tampered, unlisted and miss
 
   mkdirSync(join(dir, "speech"), { recursive: true });
   mkdirSync(join(dir, "licenses"), { recursive: true });
-  writeFileSync(join(dir, "speech", "vcruntime140.dll"), "not-a-pe");
+  writeFileSync(join(dir, "speech", "vcruntime140.dll"), validDll);
   writeFileSync(join(dir, "notes.txt"), "ok");
   writeFileSync(join(dir, "licenses", noticeName), noticeBytes);
-  assert.deepEqual(layoutProblems(dir, inputs), ["speech/vcruntime140.dll is not a whole Windows program or library"]);
+  assert.deepEqual(layoutProblems(dir, inputs), []);
 
   rmSync(join(dir, "speech", "vcruntime140.dll"));
   assert.deepEqual(layoutProblems(dir, inputs), ["speech/vcruntime140.dll is missing"]);
+  writeFileSync(join(dir, "speech", "vcruntime140.dll"), validDll);
 
   writeFileSync(join(dir, "notes.txt"), "");
-  assert.ok(layoutProblems(dir, inputs).includes("notes.txt is empty"));
+  assert.deepEqual(layoutProblems(dir, inputs), ["notes.txt is empty"]);
   writeFileSync(join(dir, "notes.txt"), "ok");
 
-  writeFileSync(join(dir, "extra.dll"), "unlisted");
-  assert.ok(layoutProblems(dir, inputs).some((p: string) => p.includes("extra.dll has no listed licence")));
-  rmSync(join(dir, "extra.dll"));
+  writeFileSync(join(dir, "extra.txt"), "unlisted");
+  assert.deepEqual(layoutProblems(dir, inputs), ["extra.txt has no listed licence"]);
+  rmSync(join(dir, "extra.txt"));
 
   writeFileSync(join(dir, "licenses", noticeName), "tampered");
-  assert.ok(layoutProblems(dir, inputs).some((p: string) => p.includes("does not match its pinned SHA-256")));
+  assert.deepEqual(layoutProblems(dir, inputs), [`licenses/${noticeName} does not match its pinned SHA-256`]);
+  writeFileSync(join(dir, "licenses", noticeName), noticeBytes);
+
   rmSync(join(dir, "licenses", noticeName));
-  assert.ok(layoutProblems(dir, inputs).some((p: string) => p.includes("VC-RUNTIME-NOTICE.txt is missing")));
+  assert.deepEqual(layoutProblems(dir, inputs), [`licenses/${noticeName} is missing, needed by notes.txt`]);
 });

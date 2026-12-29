@@ -29,7 +29,7 @@ function hasOnlyPermissions(perms, allowed) {
 
 function findSecretsReferences(value, trail, errors) {
   if (typeof value === "string") {
-    if (/\bsecrets\./.test(value)) errors.push(`stable.yml: secret reference not allowed at ${trail}`);
+    if (/\bsecrets\s*(?:\.|\[)/i.test(value)) errors.push(`stable.yml: secret reference not allowed at ${trail}`);
     return;
   }
   if (Array.isArray(value)) {
@@ -61,19 +61,38 @@ function checkPermissions(name, workflow, allowedByJob, errors) {
   }
 }
 
-function expectSingleCheckout(label, job, { ref, persistCredentials = false }, errors) {
+function expectSingleCheckout(label, job, { ref, persistCredentials }, errors) {
   const checkouts = (job?.steps ?? []).filter(isCheckout);
   if (checkouts.length !== 1) {
     errors.push(`${label}: expected exactly 1 checkout step, found ${checkouts.length}`);
     return;
   }
   const withCfg = checkouts[0].with ?? {};
+  if (withCfg.repository !== undefined) errors.push(`${label}: unexpected checkout repository "${String(withCfg.repository)}"`);
   if (withCfg.path !== undefined) errors.push(`${label}: unexpected checkout path "${String(withCfg.path)}"`);
   if ((withCfg.ref ?? undefined) !== ref) {
     errors.push(`${label}: checkout ref must be ${ref ?? "unset (default main)"}, got ${String(withCfg.ref ?? "unset")}`);
   }
-  if (withCfg["persist-credentials"] !== persistCredentials) {
+  if (persistCredentials !== undefined && withCfg["persist-credentials"] !== persistCredentials) {
     errors.push(`${label}: checkout must set persist-credentials: ${String(persistCredentials)}`);
+  }
+}
+
+function expectOutputs(label, job, expected, errors) {
+  const outputs = job?.outputs ?? {};
+  for (const [key, value] of Object.entries(expected)) {
+    if (outputs[key] !== value) {
+      errors.push(`${label}: output "${key}" must be "${value}", got ${String(outputs[key] ?? "missing")}`);
+    }
+  }
+}
+
+function checkNoDefaultWorkingDirectory(label, workflow, job, errors) {
+  if (workflow?.defaults?.run?.["working-directory"] !== undefined) {
+    errors.push(`${label}: workflow must not set defaults.run.working-directory`);
+  }
+  if (job?.defaults?.run?.["working-directory"] !== undefined) {
+    errors.push(`${label}: job must not set defaults.run.working-directory`);
   }
 }
 
@@ -103,8 +122,10 @@ function expectUploads(label, job, expected, errors) {
 
 function checkNoIgnoredFailure(label, job, step, errors) {
   if (job?.["continue-on-error"] === true) errors.push(`${label}: job must not set continue-on-error: true`);
-  if (step?.["continue-on-error"] === true) errors.push(`${label}: step "${step.name}" must not set continue-on-error: true`);
-  const runText = String(step?.run ?? "");
+  if (!step) return;
+  if (step.if !== undefined) errors.push(`${label}: step "${step.name}" must not be conditional (${String(step.if)})`);
+  if (step["continue-on-error"] === true) errors.push(`${label}: step "${step.name}" must not set continue-on-error: true`);
+  const runText = String(step.run ?? "");
   if (/\|\|\s*(?:true|exit\s+0)\b|\|\|\s*:|;\s*exit\s+0\b/i.test(runText)) {
     errors.push(`${label}: step "${step.name}" must not swallow failures`);
   }
@@ -129,6 +150,16 @@ function checkWorkflowMap(parsed) {
     }
 
     const gate = alpha.jobs?.gate;
+    checkNoDefaultWorkingDirectory("alpha.yml:gate", alpha, gate, errors);
+    expectSingleCheckout("alpha.yml:gate", gate, { ref: undefined }, errors);
+    expectOutputs("alpha.yml:gate", gate, {
+      commit: "${{ steps.gate.outputs.commit }}",
+      version: "${{ steps.gate.outputs.version }}",
+      windows: "${{ steps.gate.outputs.windows }}",
+      previous_tag: "${{ steps.gate.outputs.previous_tag }}",
+      previous_asset: "${{ steps.gate.outputs.previous_asset }}",
+      previous_digest: "${{ steps.gate.outputs.previous_digest }}",
+    }, errors);
     const gateStep = (gate?.steps ?? []).find((s) => s?.id === "gate");
     const expectedGateRun = "node scripts/msix/alpha.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}";
     if (normalize(gateStep?.run) !== expectedGateRun) {
@@ -141,6 +172,9 @@ function checkWorkflowMap(parsed) {
 
     const build = alpha.jobs?.build;
     if (!sameSet(needsList(build), ["gate"])) errors.push("alpha.yml:build must depend on gate");
+    expectOutputs("alpha.yml:build", build, {
+      sha256: "${{ steps.package.outputs.sha256 }}",
+    }, errors);
     expectSingleCheckout("alpha.yml:build", build, { ref: "${{ needs.gate.outputs.commit }}", persistCredentials: false }, errors);
     const pkgStep = (build?.steps ?? []).find((s) => s?.id === "package");
     if (!normalize(pkgStep?.run).includes("node scripts/msix/package.mjs") ||
@@ -176,6 +210,7 @@ function checkWorkflowMap(parsed) {
         !fetchRun.includes('if ("sha256:$hash" -ne $env:DIGEST) { throw ')) {
       errors.push("alpha.yml:upgrade must verify previous alpha SHA-256 against DIGEST and fail on mismatch");
     }
+    checkNoIgnoredFailure("alpha.yml:upgrade", upgrade, fetchPrev, errors);
     const upgradeInstall = (upgrade?.steps ?? []).find((s) => s?.name === "Upgrade from it to this package");
     if (!normalize(upgradeInstall?.run).includes("scripts/msix/verify-install.ps1 -Package $previous -Upgrade $candidate")) {
       errors.push("alpha.yml:upgrade must run scripts/msix/verify-install.ps1 against previous and candidate");
@@ -186,6 +221,7 @@ function checkWorkflowMap(parsed) {
     ], errors);
 
     const pub = alpha.jobs?.publish;
+    checkNoDefaultWorkingDirectory("alpha.yml:publish", alpha, pub, errors);
     if (!sameSet(needsList(pub), ["gate", "build", "upgrade"])) {
       errors.push("alpha.yml:publish must depend on gate, build and upgrade");
     }
@@ -218,6 +254,10 @@ function checkWorkflowMap(parsed) {
     }, errors);
     findSecretsReferences(stable, "stable.yml", errors);
 
+    const expectedRunName = "Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}";
+    if (normalize(stable["run-name"]) !== expectedRunName) {
+      errors.push(`stable.yml: run-name must match checkUnbuilt display title "${expectedRunName}"`);
+    }
     if (!stable.on?.pull_request) errors.push("stable.yml: pull_request trial trigger is required");
     if (stable.on?.workflow_dispatch?.inputs?.live?.default !== false) {
       errors.push("stable.yml: workflow_dispatch live input must default to false");
@@ -228,6 +268,14 @@ function checkWorkflowMap(parsed) {
     }
 
     const gate = stable.jobs?.gate;
+    checkNoDefaultWorkingDirectory("stable.yml:gate", stable, gate, errors);
+    expectSingleCheckout("stable.yml:gate", gate, { ref: undefined, persistCredentials: false }, errors);
+    expectOutputs("stable.yml:gate", gate, {
+      commit: "${{ steps.gate.outputs.commit }}",
+      version: "${{ steps.gate.outputs.version }}",
+      windows: "${{ steps.gate.outputs.windows }}",
+      checks: "${{ steps.gate.outputs.checks }}",
+    }, errors);
     const gateStep = (gate?.steps ?? []).find((s) => s?.id === "gate");
     const expectedStableGateRun = "node scripts/msix/stable.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}";
     if (normalize(gateStep?.run) !== expectedStableGateRun) {
@@ -236,9 +284,15 @@ function checkWorkflowMap(parsed) {
     if (gateStep?.env?.COMMIT !== "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}") {
       errors.push("stable.yml:gate must pass PR head SHA on pull_request and inputs.commit on dispatch");
     }
+    if (gateStep?.env?.LIVE !== "${{ inputs.live }}" ||
+        gateStep?.env?.STEP !== "${{ inputs.step }}" ||
+        gateStep?.env?.VERSION !== "${{ inputs.version }}") {
+      errors.push("stable.yml:gate must bind STEP, VERSION and LIVE from workflow inputs");
+    }
     expectUploads("stable.yml:gate", gate, [], errors);
 
     const candidate = stable.jobs?.candidate;
+    checkNoDefaultWorkingDirectory("stable.yml:candidate", stable, candidate, errors);
     if (!sameSet(needsList(candidate), ["gate"])) errors.push("stable.yml:candidate must depend on gate");
     const expectedCandidateIf = "github.event_name == 'pull_request' || (inputs.step == 'candidate' && (!inputs.live || (github.ref == 'refs/heads/main' && github.run_attempt == 1)))";
     if (normalize(candidate?.if) !== expectedCandidateIf) {
@@ -250,10 +304,10 @@ function checkWorkflowMap(parsed) {
     } else {
       const tooling = checkouts.find((s) => s.with?.path === "tooling");
       const source = checkouts.find((s) => s.with?.path === "source");
-      if (!tooling || tooling.with?.ref !== undefined || tooling.with?.["persist-credentials"] !== false) {
+      if (!tooling || tooling.with?.repository !== undefined || tooling.with?.ref !== undefined || tooling.with?.["persist-credentials"] !== false) {
         errors.push("stable.yml:candidate tooling checkout must use default main with persist-credentials: false");
       }
-      if (!source || source.with?.ref !== "${{ needs.gate.outputs.commit }}" || source.with?.["persist-credentials"] !== false) {
+      if (!source || source.with?.repository !== undefined || source.with?.ref !== "${{ needs.gate.outputs.commit }}" || source.with?.["persist-credentials"] !== false) {
         errors.push("stable.yml:candidate source checkout must pin needs.gate.outputs.commit with persist-credentials: false");
       }
     }
@@ -284,6 +338,7 @@ function checkWorkflowMap(parsed) {
     ], errors);
 
     const pub = stable.jobs?.publish;
+    checkNoDefaultWorkingDirectory("stable.yml:publish", stable, pub, errors);
     if (!sameSet(needsList(pub), ["gate"])) errors.push("stable.yml:publish must depend on gate");
     if (pub?.environment !== "stable-release") errors.push("stable.yml:publish must require environment: stable-release");
     const expectedStablePubIf = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.step == 'promote' && inputs.live && github.run_attempt == 1";
@@ -304,7 +359,14 @@ function checkWorkflowMap(parsed) {
   const release = parsed["release.yml"];
   if (release) {
     checkPermissions("release.yml", release, {}, errors);
-    expectUploads("release.yml:msix", release.jobs?.msix, [
+    const msix = release.jobs?.msix;
+    const msixInstall = (msix?.steps ?? []).find((s) => s?.name === "Install, upgrade and uninstall");
+    if (!msixInstall || !normalize(msixInstall.run).includes("scripts/msix/verify-install.ps1 -Package $package -Upgrade $upgrade")) {
+      errors.push("release.yml:msix must run scripts/msix/verify-install.ps1");
+    } else {
+      checkNoIgnoredFailure("release.yml:msix", msix, msixInstall, errors);
+    }
+    expectUploads("release.yml:msix", msix, [
       {
         name: "msix-report",
         if: "always()",
@@ -357,8 +419,8 @@ export function checkReleaseInputs(inputs) {
   const components = inputs?.components ?? [];
   const engineExpected = (inputs?.engine?.files ?? []).map((f) => `speech/${f}`);
   const engineComponent = components.find((c) => (c.files ?? []).includes("speech/whisper-cli.exe"));
-  if (!engineComponent || !sameSet(engineComponent.files ?? [], engineExpected)) {
-    errors.push("engine.files and speech engine component files must match in both directions");
+  if (!engineComponent || engineComponent.optional || !sameSet(engineComponent.files ?? [], engineExpected)) {
+    errors.push("engine.files and non-optional speech engine component files must match in both directions");
   }
 
   const vcSpeechExpected = (inputs?.vcRuntime?.files ?? []).map((f) => `speech/${f}`);
@@ -412,8 +474,8 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
   }
 
   const startApp = functionBody(verifyInstall, "Start-App");
-  if (!startApp.includes('-not (Invoke-App "get_snapshot").speech_files_checking')) {
-    errors.push("verify-install.ps1: Start-App must wait for -not speech_files_checking");
+  if (!/Wait-For\s+"the speech files to be read"\s+\d+\s+\{\s*-not\s+\(Invoke-App\s+"get_snapshot"\)\.speech_files_checking\s*\}/.test(startApp)) {
+    errors.push("verify-install.ps1: Start-App must Wait-For -not speech_files_checking");
   }
   const catchMatch = /catch\s*\{([\s\S]*?)throw\s*\}/.exec(startApp);
   if (!catchMatch) {
@@ -440,10 +502,9 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
     if (!interval.includes("(Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt")) {
       errors.push("verify-install.ps1: passive interval must watch listenState modification time");
     }
-    if (!interval.includes("(Get-Date).ToUniversalTime().AddSeconds(-60)") ||
-        !interval.includes("-not (Get-Process whisper-cli -ErrorAction SilentlyContinue)") ||
-        !interval.includes("Get-Item -LiteralPath $listenState, $otherState")) {
-      errors.push("verify-install.ps1: passive interval must enforce 60-second two-file and whisper-cli quiet window");
+    if (!/-not\s+\(Get-Process\s+whisper-cli\s+-ErrorAction\s+SilentlyContinue\)\s+-and\s+-not\s+\(Get-Item\s+-LiteralPath\s+\$listenState,\s*\$otherState\s*\|\s*Where-Object\s*\{\s*\$_\.LastWriteTimeUtc\s+-gt\s+\$since\s*\}\)/.test(interval) ||
+        !interval.includes("(Get-Date).ToUniversalTime().AddSeconds(-60)")) {
+      errors.push("verify-install.ps1: passive interval must enforce 60-second two-file and whisper-cli quiet window with -and");
     }
   }
 
@@ -460,14 +521,19 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
   if (!prepareSpeech.includes('"unpacked-" + [guid]::NewGuid().ToString("N")')) {
     errors.push("prepare-bundled-speech.ps1: must unpack into a unique GUID-named folder");
   }
-  if (!prepareSpeech.includes("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }")) {
+  if (!prepareSpeech.includes("if (Test-Path -LiteralPath $unpacked) { Remove-Item -Recurse -Force -LiteralPath $unpacked }")) {
+    errors.push("prepare-bundled-speech.ps1: must remove only $unpacked after staging");
+  }
+  const downloadDeletes = prepareSpeech.match(/Remove-Item\b[^\r\n]*-LiteralPath\s+\$DownloadDir\b/g) ?? [];
+  if (downloadDeletes.length !== 1 ||
+      !prepareSpeech.includes("if (-not $keep) { Remove-Item -Recurse -Force -LiteralPath $DownloadDir }")) {
     errors.push("prepare-bundled-speech.ps1: must delete DownloadDir only when caller did not pass -DownloadDir");
   }
   if (!prepareSpeech.includes("^[0-9a-f]{64}$")) {
     errors.push("prepare-bundled-speech.ps1: must reject missing or invalid SHA-256 pins before download");
   }
-  if (!prepareSpeech.includes("debug_nonredist")) {
-    errors.push("prepare-bundled-speech.ps1: must exclude debug_nonredist runtime files");
+  if (!/-notmatch\s+'debug_nonredist'/.test(prepareSpeech)) {
+    errors.push("prepare-bundled-speech.ps1: must exclude debug_nonredist runtime files with -notmatch");
   }
   if (!prepareSpeech.includes("Remove-Item -Force -LiteralPath $path")) {
     errors.push("prepare-bundled-speech.ps1: must delete downloaded file on SHA-256 mismatch");
@@ -488,10 +554,16 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
       !packageScript.slice(layoutCheckAt, packAt).includes("if (problems.length) throw new Error(")) {
     errors.push("package.mjs: must stop on layoutProblems before calling makeappx.exe");
   }
-  if (!packageScript.includes("inputs.vcRuntime.files.includes(name)")) {
+  if (!packageScript.includes("if (inputs.vcRuntime.files.includes(name))")) {
     errors.push("package.mjs: must copy only listed VC runtime DLLs imported by the app");
   }
 
+  if (!fetchModels.includes("existsSync(path) && statSync(path).size === model.size && sha256(path) === model.sha256")) {
+    errors.push("fetch-models.mjs: matches() must check exact size and SHA-256");
+  }
+  if (!fetchModels.includes("createWriteStream(partial)")) {
+    errors.push("fetch-models.mjs: must stream download to partial before verification");
+  }
   const okAt = fetchModels.indexOf("if (!response.ok) throw");
   const partialAt = fetchModels.indexOf("const partial = `${path}.partial`;");
   const verifyAt = fetchModels.indexOf("if (!matches(partial, model))");
@@ -501,6 +573,10 @@ export function checkScriptSafeguards({ verifyInstall, prepareSpeech, packageScr
       !fetchModels.slice(verifyAt, renameAt).includes("rmSync(partial)") ||
       !fetchModels.slice(verifyAt, renameAt).includes("throw new Error(")) {
     errors.push("fetch-models.mjs: must check ok, write .partial, verify size/SHA-256 and delete mismatch before rename");
+  }
+
+  if (!/const download = \(address, signal, redirects = \d+\) =>/.test(notices)) {
+    errors.push("notices.mjs: download must initialize redirects to a finite integer bound");
   }
 
   if (!notices.includes("get(address, { signal,")) {
