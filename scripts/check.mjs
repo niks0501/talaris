@@ -718,6 +718,10 @@ function verify({ full, hook }) {
     cargo("fmt", "--manifest-path", rustGuardManifest, "--", "--check");
     cargo("clippy", "--locked", "--manifest-path", rustGuardManifest, "--", "-D", "warnings");
   }
+  if (!windows && (full || plan.rustIntegrationTargets.includes("offline"))) {
+    // Core-only builds leave the desktop graph uncached for the offline dependency audit.
+    cargo("tree", "--locked", "-p", "talaris-desktop", "--edges", "normal,build", "--depth", "1");
+  }
   if (full) {
     cargo("test", "--locked", ...(windows ? ["--workspace"] : ["-p", "talaris-core", "--lib", "--tests"]));
   } else {
