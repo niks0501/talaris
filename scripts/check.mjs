@@ -532,6 +532,7 @@ export function siteLabelsChanged(changed) {
 }
 
 const verifierTestFiles = [
+  "scripts/ci.test.mjs",
   "scripts/check.test.mjs",
   "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
@@ -547,7 +548,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === "scripts/check.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
