@@ -65,6 +65,8 @@ async function standIn({ releases = [] as Release[], tags = {} as Record<string,
     return Buffer.concat(parts);
   };
   const server = createServer(async (request, response) => {
+    // Avoid reusing idle keep-alive sockets after synchronous Git checks stall the shared event loop.
+    response.setHeader("connection", "close");
     const url = new URL(request.url!, "http://stand.in");
     const path = url.pathname.replace("/repos/o/r/", "");
     const body = await read(request);
@@ -124,7 +126,7 @@ async function standIn({ releases = [] as Release[], tags = {} as Record<string,
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   server.unref();
   const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { state, api: github({ repository: "o/r", token: "t", url: address }) };
+  return { server, state, api: github({ repository: "o/r", token: "t", url: address }) };
 }
 
 const env = {
@@ -230,7 +232,7 @@ const send = (api: ReturnType<typeof github>, made: ReturnType<typeof built>, ru
   publish({ api, root, asked, env: { ...env, ...run }, folder: made.folder, builtSha256: made.sha256, mainRef: "main", previewBase, log: () => {} });
 
 test("the tested bytes become a pre-release that is never Latest, with its notes and checksum", async () => {
-  const { api, state } = await standIn();
+  const { api, state, server } = await standIn();
   const made = built();
   await send(api, made);
   const [release] = state.releases;
@@ -249,7 +251,8 @@ test("the tested bytes become a pre-release that is never Latest, with its notes
   for (const words of [made.sha256, good, "as administrator", "-AllowUnsigned", "Uninstalling deletes", "made-up interviews", models[0].url, models[1].url]) {
     assert.ok(release.body!.includes(words), words);
   }
-  // Asking again replaces nothing.
+  // Asking again must still reach the duplicate check after the first run's idle connections expire.
+  server.closeIdleConnections();
   await assert.rejects(send(api, made), /already exists/);
 });
 
