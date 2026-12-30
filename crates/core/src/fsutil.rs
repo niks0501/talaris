@@ -171,6 +171,11 @@ const SYNC_CLIENT_FOLDERS: [&str; 6] = [
 pub fn synced_folder_reason(dir: &Path) -> Option<String> {
     let network = || Some("it is on a network share".to_string());
     let unresolved = || Some("its location could not be resolved".to_string());
+    // On Unix, absolute() would hide a Windows share prefix behind the working directory.
+    #[cfg(not(windows))]
+    if dir.as_os_str().as_encoded_bytes().starts_with(br"\\") {
+        return network();
+    }
     let Ok(absolute) = std::path::absolute(dir) else {
         return unresolved();
     };
