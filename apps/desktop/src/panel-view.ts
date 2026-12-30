@@ -297,9 +297,9 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         : "Add it after the microphone check";
     const showMicTip = micState === "idle" && isTipVisible(snapshot.settings, TIP_IDS.setupMic);
 
-    return `<div class="welcome-hero">
-      <img class="welcome-logo welcome-logo-light" src="${escapeHtml(logos.light)}" alt="Talaris" />
-      <img class="welcome-logo welcome-logo-dark" src="${escapeHtml(logos.dark)}" alt="Talaris" />
+    return `<div class="welcome-hero" style="padding:4px 12px 10px">
+      <img class="welcome-logo welcome-logo-light" style="width:64px;margin-bottom:6px" src="${escapeHtml(logos.light)}" alt="Talaris" />
+      <img class="welcome-logo welcome-logo-dark" style="width:64px;margin-bottom:6px" src="${escapeHtml(logos.dark)}" alt="Talaris" />
       <h1>Welcome to Talaris</h1>
       <p>One check, then you can record. Ask people before you record them.</p>
     </div>
