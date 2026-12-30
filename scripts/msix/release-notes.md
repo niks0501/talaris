@@ -2,6 +2,12 @@
 
 Newest release first.
 
+## 1.0.1
+
+Settings now shows whether Talaris found a transcription engine. Keep the
+engine and speech files on a local drive, outside linked folders. Talaris
+checks their location before trying to open them.
+
 ## 1.0.0
 
 The first packaged version of Talaris: record or import an interview, turn it into
