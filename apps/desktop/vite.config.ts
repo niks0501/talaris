@@ -5,7 +5,8 @@ export default defineConfig(({ mode }) => ({
   clearScreen: false,
   server: {
     port: 1420,
-    strictPort: true,
+    // Tauri needs a fixed port, but parallel Node tests use Vite's resolved URL.
+    strictPort: !process.env.NODE_TEST_CONTEXT,
     // The logo files live at the repository root.
     fs: { allow: [resolve(__dirname, "../..")] },
   },
