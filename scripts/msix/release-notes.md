@@ -5,8 +5,8 @@ Newest release first.
 ## 1.0.1
 
 The tray panel no longer cuts off controls when you increase the Windows
-text size. The welcome screen also makes more room for the practice and
-skip buttons.
+text size. The welcome screen now keeps all its setup details and the
+Test, practice and skip buttons in view at 125% and 150% text size.
 
 Settings now shows whether Talaris found a transcription engine. Keep the
 engine and speech files on a local drive, outside linked folders. Talaris

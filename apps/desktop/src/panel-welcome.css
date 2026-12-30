@@ -1,0 +1,122 @@
+/*
+ * First-run welcome sheet sizing. Keeps the default layout intact at 100% and 110%
+ * Windows Text Size and compacts spacing at 125% (298x496) and 150% (248x414) so all
+ * content and actions remain visible without scrolling or clipping.
+ */
+.welcome-setup-hero {
+  padding: 4px 12px 10px;
+}
+
+.welcome-setup-hero .welcome-logo {
+  width: 64px;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 300px), (max-height: 510px) {
+  .panel-shell .sheet-inner:has(.welcome-setup) {
+    padding: 8px 10px;
+  }
+
+  .panel-shell .welcome-setup-hero {
+    padding: 0 2px 5px;
+  }
+
+  .panel-shell .welcome-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  .panel-shell .welcome-setup-hero .welcome-logo {
+    width: 28px;
+    margin: 0;
+    flex: none;
+  }
+
+  .panel-shell .welcome-setup-hero h1 {
+    font-size: 18px;
+    line-height: 22px;
+    margin: 0;
+    text-align: left;
+  }
+
+  .panel-shell .welcome-setup-hero p {
+    font-size: 12px;
+    line-height: 15px;
+    padding: 4px 8px;
+    margin: 0 auto;
+  }
+
+  .panel-shell .welcome-setup {
+    margin-bottom: 5px;
+  }
+
+  .panel-shell .welcome-setup .row {
+    padding: 5px 8px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .panel-shell .welcome-setup .row > .grow {
+    min-width: 0;
+  }
+
+  .panel-shell .welcome-setup .row-title {
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .panel-shell .welcome-setup .row-sub {
+    font-size: 11px;
+    line-height: 14px;
+  }
+
+  .panel-shell .welcome-setup .row > .btn-sm {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    flex: none;
+  }
+
+  .panel-shell .welcome-tip {
+    padding: 0 0 4px;
+  }
+
+  .panel-shell .welcome-tip .tip-pill {
+    margin-top: 0;
+    padding: 4px 8px;
+    gap: 6px;
+    font-size: 11px;
+    line-height: 14px;
+  }
+
+  .panel-shell .welcome-tip .tip-pill .icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  .panel-shell .welcome-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 2px 6px;
+    padding: 0;
+  }
+
+  .panel-shell .welcome-links .btn:not(.btn-sm) {
+    height: auto;
+    min-height: 26px;
+    padding: 3px 8px;
+    font-size: 12px;
+    line-height: 15px;
+    gap: 4px;
+  }
+
+  .panel-shell .welcome-links .btn .icon {
+    width: 14px;
+    height: 14px;
+  }
+}

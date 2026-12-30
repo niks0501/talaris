@@ -507,7 +507,7 @@ const coreShared = /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|crates\/c
 const releaseShared = /^(?:scripts\/release-inputs\.json|scripts\/msix\/(?:AppxManifest\.xml|(?:checks|drive|fetch-models|licences|notices|package)\.mjs)|\.github\/workflows\/release\.yml)$/;
 const alphaInputs = /^scripts\/msix\/alpha|^\.github\/workflows\/alpha\.yml$|^apps\/desktop\/tests\/alpha\.test\.ts$/;
 const stableInputs = /^scripts\/msix\/(?:stable|STABLE\.md|store-proof\.ps1|verify-install\.ps1)|^\.github\/workflows\/stable\.yml$|^apps\/desktop\/tests\/stable\.test\.ts$/;
-const panelInputs = /^(?:apps\/desktop\/panel\.html|apps\/desktop\/src\/(?:panel(?:-view|-geometry|-common|-settings)?|appearance|glass|icons|my-words|practice|protection-actions|protection-view|types|api|voice-notes)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:panel(?:-scale)?\.test|panel-fixtures|rendered-page)\.ts|DESIGN\.md)$/;
+const panelInputs = /^(?:apps\/desktop\/(?:panel|index)\.html|apps\/desktop\/src\/(?:panel(?:-view|-geometry|-common|-settings)?|appearance|glass|icons|my-words|practice|protection-actions|protection-view|types|api|voice-notes)\.ts|apps\/desktop\/src\/(?:components|tokens|panel-welcome)\.css|apps\/desktop\/tests\/(?:panel(?:-scale)?\.test|first-run-scale\.test|panel-fixtures|rendered-page)\.ts|DESIGN\.md)$/;
 const reviewInputs = /^(?:apps\/desktop\/review\.html|apps\/desktop\/src\/(?:review(?:-view)?|ask-ai(?:-control)?|chapter-note|check-quotes|guide|study-view|theme-table(?:-view)?|appearance|glass|icons|my-words|practice|types|api)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:review\.test|rendered-page)\.ts|DESIGN\.md)$/;
 const galleryInputs = /^(?:apps\/desktop\/components\.html|apps\/desktop\/src\/(?:components-page|glass|icons|appearance|panel-geometry)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:components-page\.test|design-controls|rendered-page)\.ts|DESIGN\.md)$/;
 const renderedLayoutInputs = /^apps\/desktop\/tests\/rendered-layouts\.test\.ts$/;
@@ -595,8 +595,8 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
       .map(file => file.slice("apps/desktop/".length));
     for (const file of unitFiles) {
-      if (file === "tests/panel-scale.test.ts" && !windows) {
-        skippedPlatforms.push("Skipping panel-scale browser test on non-Windows; Windows CI runs it in Edge.");
+      if ((file === "tests/panel-scale.test.ts" || file === "tests/first-run-scale.test.ts") && !windows) {
+        skippedPlatforms.push(`Skipping ${file} browser test on non-Windows; Windows CI runs it in Edge.`);
         continue;
       }
       if (full || !slowDesktopSuites.has(file)) desktopSelected.add(file);
@@ -612,6 +612,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
         if (wantPanel) {
           desktopSelected.add("tests/panel.test.ts");
           desktopSelected.add("tests/panel-scale.test.ts");
+          desktopSelected.add("tests/first-run-scale.test.ts");
         }
         if (wantReview) desktopSelected.add("tests/review.test.ts");
         if (wantGallery) desktopSelected.add("tests/components-page.test.ts");

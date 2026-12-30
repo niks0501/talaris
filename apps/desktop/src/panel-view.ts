@@ -297,13 +297,15 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         : "Add it after the microphone check";
     const showMicTip = micState === "idle" && isTipVisible(snapshot.settings, TIP_IDS.setupMic);
 
-    return `<div class="welcome-hero" style="padding:4px 12px 10px">
-      <img class="welcome-logo welcome-logo-light" style="width:64px;margin-bottom:6px" src="${escapeHtml(logos.light)}" alt="Talaris" />
-      <img class="welcome-logo welcome-logo-dark" style="width:64px;margin-bottom:6px" src="${escapeHtml(logos.dark)}" alt="Talaris" />
-      <h1>Welcome to Talaris</h1>
+    return `<div class="welcome-hero welcome-setup-hero">
+      <div class="welcome-head">
+        <img class="welcome-logo welcome-logo-light" src="${escapeHtml(logos.light)}" alt="Talaris" />
+        <img class="welcome-logo welcome-logo-dark" src="${escapeHtml(logos.dark)}" alt="Talaris" />
+        <h1>Welcome to Talaris</h1>
+      </div>
       <p>One check, then you can record. Ask people before you record them.</p>
     </div>
-    <div class="plate plate-stack">
+    <div class="plate plate-stack welcome-setup">
       <div class="row">
         <span class="${hasModel ? "row-icon-ok" : ""}">${icon(hasModel ? "circle-check" : "circle-dashed")}</span>
         <div class="grow">
@@ -321,8 +323,8 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
         <button class="btn btn-sm btn-primary" data-action="first-run-mic"${micState !== "listening" ? "" : " disabled"}>${micState === "listening" ? "Listening" : "Test"}</button>
       </div>
     </div>
-    ${showMicTip ? `<div class="welcome-center"><p class="tip-pill">${icon("mic")}<span>Press Test and say a few words.</span></p></div>` : ""}
-    <div class="welcome-center">
+    ${showMicTip ? `<div class="welcome-center welcome-tip"><p class="tip-pill">${icon("mic")}<span>Press Test and say a few words.</span></p></div>` : ""}
+    <div class="welcome-center welcome-links">
       <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Try a practice interview</span></button>
       <button class="btn btn-quiet" data-action="skip-first-run">Skip for now</button>
     </div>`;
