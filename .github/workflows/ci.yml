@@ -40,12 +40,39 @@ jobs:
       - run: node scripts/check.mjs --full
       # GitHub's hosted Windows runners have no microphone, so this test can run here.
       - run: cargo +stable test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job
+
+  build:
+    name: Windows executable
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/site/package-lock.json
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: npm ci
+        working-directory: apps/site
+      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt
+      - name: Require a clean build
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath "target/release/talaris-desktop.exe") {
+            throw "Unexpected executable before tauri build"
+          }
       - run: npx tauri build --no-bundle
         working-directory: apps/desktop
       - name: Verify talaris-desktop.exe exists
         shell: pwsh
         run: |
-          if (-not (Test-Path -LiteralPath "target/release/talaris-desktop.exe")) {
+          if (-not (Test-Path -LiteralPath "target/release/talaris-desktop.exe" -PathType Leaf)) {
             throw "Expected target/release/talaris-desktop.exe after tauri build"
           }
           Get-Item -LiteralPath "target/release/talaris-desktop.exe" | Select-Object FullName, Length
@@ -72,3 +99,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt
       - run: node scripts/check.mjs
+
+  result:
+    name: CI result
+    needs: [windows, build, ubuntu]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          WINDOWS: ${{ needs.windows.result }}
+          BUILD: ${{ needs.build.result }}
+          UBUNTU: ${{ needs.ubuntu.result }}
+        run: |
+          test "$WINDOWS" = success
+          test "$BUILD" = success
+          test "$UBUNTU" = success
