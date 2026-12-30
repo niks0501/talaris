@@ -1,11 +1,11 @@
 // The parallel Windows build must save time without losing an existing CI failure signal.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { shouldRunVerifierTests } from "./check.mjs";
+import { parseWorkflowYaml } from "./msix/workflow-checks.mjs";
 import { test } from "node:test";
 
-const { parse } = createRequire(new URL("../apps/site/package.json", import.meta.url))("yaml");
-const workflow = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
+const workflow = parseWorkflowYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 const desktop = "apps/desktop";
 const setup = [
   { uses: "actions/checkout@v4", with: { "fetch-depth": 0 } },
@@ -41,7 +41,12 @@ function check(ci) {
         { run: "node scripts/check.mjs --full" }, { run: microphone },
       ] },
       build: { name: "Windows executable", ...windows, steps: [
-        ...setup, rust,
+        { uses: "actions/checkout@v4" },
+        { uses: "actions/setup-node@v4", with: {
+          "node-version": "24", cache: "npm", "cache-dependency-path": "apps/desktop/package-lock.json",
+        } },
+        { run: "npm ci", "working-directory": desktop },
+        { run: "rustup toolchain install stable --profile minimal" },
         { name: "Require a clean build", shell: "pwsh", run:
           `if (Test-Path -LiteralPath ${exe}) {\n  throw "Unexpected executable before tauri build"\n}\n` },
         { run: "npx tauri build --no-bundle", "working-directory": desktop },
@@ -81,4 +86,10 @@ test("CI preserves verification, independent clean build and explicit success fo
     mutate(broken.jobs);
     assert.throws(() => check(broken), assert.AssertionError, fault);
   }
+});
+
+test("hooks run the workflow contract for CI and its test, not unrelated edits", () => {
+  assert.equal(shouldRunVerifierTests("codex", [".github/workflows/ci.yml"]), true);
+  assert.equal(shouldRunVerifierTests("codex", ["scripts/ci.test.mjs"]), true);
+  assert.equal(shouldRunVerifierTests("codex", ["README.md"]), false);
 });
