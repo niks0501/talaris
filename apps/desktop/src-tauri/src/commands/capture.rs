@@ -419,6 +419,7 @@ pub fn set_glass_pieces(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     pieces: Vec<GlassPiece>,
+    pixel_scale: Option<f32>,
 ) {
     if window.label() != crate::PANEL_LABEL {
         return;
@@ -429,7 +430,7 @@ pub fn set_glass_pieces(
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
     {
-        controller.update_pieces(pieces);
+        controller.update_pieces(pieces, pixel_scale);
         return;
     }
     // The solid panel still needs a window region, but no capture or shader thread.
@@ -438,6 +439,7 @@ pub fn set_glass_pieces(
         crate::desktop_glass::fit_panel_to_pieces(
             windows::Win32::Foundation::HWND(hwnd.0),
             &pieces,
+            pixel_scale,
         );
     }
 }

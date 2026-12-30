@@ -41,7 +41,8 @@ export const api = {
   openWebPage: (page: WebPage) => invoke<void>("open_web_page", { page }),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
-  setGlassPieces: (pieces: unknown[]) => invoke<void>("set_glass_pieces", { pieces }),
+  setGlassPieces: (pieces: unknown[], pixelScale?: number) =>
+    invoke<void>("set_glass_pieces", { pieces, pixelScale: pixelScale ?? null }),
   getGlassStatus: () =>
     invoke<{
       active: boolean;

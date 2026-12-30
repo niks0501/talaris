@@ -61,22 +61,45 @@ export function collectGlassPieces(root: ParentNode): GlassPieceRect[] {
   return pieces;
 }
 
+export function effectivePixelScale(): number {
+  const ratio = window.devicePixelRatio;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
+
 export function observeGlassPieces(root: HTMLElement): () => void {
   let frame = 0;
+  let resolutionQuery: MediaQueryList | null = null;
 
   const publish = () => {
     frame = 0;
     const pieces = collectGlassPieces(root);
+    const pixelScale = effectivePixelScale();
     window.__TALARIS_GLASS_PIECES__ = pieces;
     window.dispatchEvent(new CustomEvent<GlassPieceRect[]>("talaris:glass-pieces", { detail: pieces }));
     if (window.__TALARIS_DESKTOP_GLASS__ || window.__TALARIS_SOLID__) {
-      invoke("set_glass_pieces", { pieces }).catch(() => {});
+      invoke("set_glass_pieces", { pieces, pixelScale }).catch(() => {});
     }
   };
 
   const schedule = () => {
     if (frame !== 0) return;
     frame = requestAnimationFrame(publish);
+  };
+
+  const onResolutionChange = () => {
+    watchResolution();
+    schedule();
+  };
+
+  const watchResolution = () => {
+    if (resolutionQuery) {
+      resolutionQuery.removeEventListener("change", onResolutionChange);
+      resolutionQuery = null;
+    }
+    if (typeof window.matchMedia !== "function") return;
+    const dpr = effectivePixelScale();
+    resolutionQuery = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    resolutionQuery.addEventListener("change", onResolutionChange);
   };
 
   const resizeObserver = new ResizeObserver(schedule);
@@ -95,6 +118,7 @@ export function observeGlassPieces(root: HTMLElement): () => void {
   }
   mutationObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "data-glass-piece"] });
   window.addEventListener("resize", schedule);
+  watchResolution();
 
   schedule();
 
@@ -103,6 +127,10 @@ export function observeGlassPieces(root: HTMLElement): () => void {
     resizeObserver.disconnect();
     mutationObserver.disconnect();
     window.removeEventListener("resize", schedule);
+    if (resolutionQuery) {
+      resolutionQuery.removeEventListener("change", onResolutionChange);
+      resolutionQuery = null;
+    }
   };
 }
 
