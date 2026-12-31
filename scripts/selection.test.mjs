@@ -24,7 +24,7 @@ test("a cleared push base behaves like an absent base", () => {
   assert.deepEqual(selectionBase(root, ""), selectionBase(root, null));
 });
 
-test("a committed fixture rename selects both paths but only an explicit base protects that commit", t => {
+test("a committed fixture rename selects both paths; edit hooks guard that commit only with an explicit base", t => {
   const fixture = "crates/core/tests/fixtures/review-before-checks.json";
   const renamed = "crates/core/tests/fixtures/review.json";
   const cwd = checkout(t, ["scripts/check.mjs", fixture]);
