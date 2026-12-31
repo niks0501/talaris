@@ -31,9 +31,16 @@ function hasOnlyPermissions(perms, allowed) {
   return keys.length === allowedKeys.length && allowedKeys.every((scope) => perms[scope] === allowed[scope]);
 }
 
+// The one secret a stable workflow may read: it opens the sealed candidate.
+const CANDIDATE_KEY = {
+  trail: /^stable\.yml\.jobs\.submit\.steps\[\d+\]\.env\.STORE_CANDIDATE_PRIVATE_KEY$/,
+  value: "${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}",
+};
+
 function findSecretsReferences(value, trail, errors) {
   if (typeof value === "string") {
-    if (/\bsecrets\s*(?:\.|\[)/i.test(value)) errors.push(`stable.yml: secret reference not allowed at ${trail}`);
+    const allowed = CANDIDATE_KEY.trail.test(trail) && value === CANDIDATE_KEY.value;
+    if (!allowed && /\bsecrets\s*(?:\.|\[)/i.test(value)) errors.push(`secret reference not allowed at ${trail}`);
     return;
   }
   if (Array.isArray(value)) {
@@ -137,6 +144,58 @@ function checkNoIgnoredFailure(label, job, step, errors) {
   if (/\|\|\s*(?:true|exit\s+0)\b|\|\|\s*:|;\s*exit\s+0\b/i.test(runText)) {
     errors.push(`${label}: step "${step.name}" must not swallow failures`);
   }
+}
+
+const SETUP_MSSTORE = "microsoft/setup-msstore-cli@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0";
+const STORE_SIGN_IN = ["STORE_PRODUCT_ID", "STORE_TENANT_ID", "STORE_SELLER_ID", "STORE_CLIENT_ID"];
+
+/** A job that signs in to the Store: main's code, the protected environment, a pinned CLI. */
+function checkStoreJob(label, workflow, job, { name, run }, errors) {
+  checkNoDefaultWorkingDirectory(label, workflow, job, errors);
+  if (job?.environment !== "stable-release") errors.push(`${label} must require environment: stable-release`);
+  expectSingleCheckout(label, job, { ref: undefined, persistCredentials: false }, errors);
+  const setup = (job?.steps ?? []).find((s) => s?.uses?.startsWith("microsoft/setup-msstore-cli@"));
+  if (setup?.uses !== SETUP_MSSTORE || setup?.with?.version !== "v0.4.5") {
+    errors.push(`${label} must use the pinned setup-msstore-cli with msstore v0.4.5`);
+  }
+  const step = (job?.steps ?? []).find((s) => s?.name === name);
+  if (step?.["working-directory"] !== undefined || normalize(step?.run) !== run) {
+    errors.push(`${label} must execute ${run} from main`);
+  }
+  for (const key of STORE_SIGN_IN) {
+    if (step?.env?.[key] !== `\${{ vars.${key} }}`) errors.push(`${label} must bind ${key} from the environment's variables`);
+  }
+  expectUploads(label, job, [], errors);
+}
+
+function checkCertification(certification, errors) {
+  const file = "stable-certify.yml";
+  if (!sameSet(Object.keys(certification.on ?? {}), ["schedule", "workflow_dispatch"])) {
+    errors.push(`${file}: only its schedule and a manual run may start it`);
+  }
+  if (certification.concurrency?.group !== "stable-certification" || certification.concurrency?.["cancel-in-progress"] !== false) {
+    errors.push(`${file}: runs must be serialized without cancelling in progress`);
+  }
+  checkPermissions(file, certification, {
+    waiting: { required: true, scopes: { contents: "write" } },
+    certify: { required: true, scopes: { contents: "write", actions: "read", "id-token": "write" } },
+  }, errors);
+  findSecretsReferences(certification, file, errors);
+  if (!sameSet(Object.keys(certification.jobs ?? {}), ["waiting", "certify"])) {
+    errors.push(`${file}: holds exactly the waiting and certify jobs`);
+  }
+  const { waiting, certify } = certification.jobs ?? {};
+  if (normalize(waiting?.if) !== "github.ref == 'refs/heads/main'" || waiting?.environment !== undefined) {
+    errors.push(`${file}:waiting runs on main only, outside every environment`);
+  }
+  if (!sameSet(needsList(certify), ["waiting"]) ||
+      normalize(certify?.if) !== "github.ref == 'refs/heads/main' && needs.waiting.outputs.waiting == 'true'") {
+    errors.push(`${file}:certify runs on main and only when a submission is waiting`);
+  }
+  checkStoreJob(`${file}:certify`, certification, certify, {
+    name: "Check certification",
+    run: "node scripts/msix/stable-submit.mjs certify",
+  }, errors);
 }
 
 function checkWorkflowMap(parsed) {
@@ -258,9 +317,32 @@ function checkWorkflowMap(parsed) {
     checkPermissions("stable.yml", stable, {
       gate: { required: true, scopes: { contents: "read", actions: "read", "pull-requests": "read" } },
       candidate: { required: true, scopes: { contents: "read" } },
+      submit: { required: true, scopes: { contents: "write", actions: "read", "id-token": "write" } },
       publish: { required: true, scopes: { contents: "write", actions: "read", "pull-requests": "read" } },
     }, errors);
     findSecretsReferences(stable, "stable.yml", errors);
+    if (!sameSet(Object.keys(stable.on ?? {}), ["workflow_dispatch", "pull_request"])) {
+      errors.push("stable.yml: only a person's manual run and a pull request's trial may start it");
+    }
+    if (!sameSet(Object.keys(stable.jobs ?? {}), ["gate", "candidate", "submit", "publish"])) {
+      errors.push("stable.yml: holds exactly the gate, candidate, submit and publish jobs");
+    }
+
+    const submit = stable.jobs?.submit;
+    if (!sameSet(needsList(submit), ["gate"])) errors.push("stable.yml:submit must depend on gate");
+    const expectedSubmitIf = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.step == 'submit' && inputs.live && github.run_attempt == 1";
+    if (normalize(submit?.if) !== expectedSubmitIf) {
+      errors.push(`stable.yml:submit condition must match exact manual live guard, got "${normalize(submit?.if)}"`);
+    }
+    checkStoreJob("stable.yml:submit", stable, submit, {
+      name: "Submit",
+      run: "node scripts/msix/stable-submit.mjs submit target/candidate",
+    }, errors);
+    const chosen = (submit?.steps ?? []).find((s) => s?.name === "Fetch the chosen candidate");
+    if (chosen?.with?.["run-id"] !== "${{ inputs.candidate }}" ||
+        chosen?.with?.pattern !== "stable-candidate-${{ needs.gate.outputs.version }}-${{ needs.gate.outputs.commit }}-*") {
+      errors.push("stable.yml:submit must fetch the chosen run's candidate of this version and commit");
+    }
 
     const expectedRunName = "Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}";
     if (stable["run-name"] !== expectedRunName) {
@@ -363,6 +445,9 @@ function checkWorkflowMap(parsed) {
     }
     expectUploads("stable.yml:publish", pub, [], errors);
   }
+
+  const certification = parsed["stable-certify.yml"];
+  if (certification) checkCertification(certification, errors);
 
   const release = parsed["release.yml"];
   if (release) {

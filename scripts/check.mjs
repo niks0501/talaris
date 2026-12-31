@@ -508,7 +508,7 @@ const desktopProd = /^apps\/desktop\/(?:src|src-tauri\/src)\/.*\.(?:ts|rs)$/i;
 const coreShared = /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|crates\/core\/src\/lib\.rs|crates\/core\/tests\/fixtures\/)/;
 const releaseShared = /^(?:scripts\/release-inputs\.json|scripts\/msix\/(?:AppxManifest\.xml|(?:checks|drive|fetch-models|licences|notices|package)\.mjs)|\.github\/workflows\/release\.yml)$/;
 const alphaInputs = /^scripts\/msix\/alpha|^\.github\/workflows\/alpha\.yml$|^apps\/desktop\/tests\/alpha\.test\.ts$/;
-const stableInputs = /^scripts\/msix\/(?:stable|STABLE\.md|store-proof\.ps1|verify-install\.ps1)|^\.github\/workflows\/stable\.yml$|^apps\/desktop\/tests\/stable\.test\.ts$/;
+const stableInputs = /^scripts\/msix\/(?:stable|STABLE\.md|store-proof\.ps1|verify-install\.ps1)|^\.github\/workflows\/stable(?:-certify)?\.yml$|^apps\/desktop\/tests\/stable\.test\.ts$/;
 const panelInputs = /^(?:apps\/desktop\/(?:panel|index)\.html|apps\/desktop\/src\/(?:panel(?:-view|-geometry|-common|-settings)?|appearance|glass|icons|my-words|practice|protection-actions|protection-view|types|api|voice-notes)\.ts|apps\/desktop\/src\/(?:components|tokens|panel-welcome|styles\/[\w-]+)\.css|apps\/desktop\/tests\/(?:panel(?:-scale)?\.test|first-run-scale\.test|panel-fixtures|rendered-page|stylesheet)\.ts|DESIGN\.md)$/;
 const reviewInputs = /^(?:apps\/desktop\/review\.html|apps\/desktop\/src\/(?:review(?:-view)?|ask-ai(?:-control)?|chapter-note|check-quotes|guide|study-view|theme-table(?:-view)?|appearance|glass|icons|my-words|practice|types|api)\.ts|apps\/desktop\/src\/(?:components|tokens|styles\/[\w-]+)\.css|apps\/desktop\/tests\/(?:review\.test|rendered-page|stylesheet)\.ts|DESIGN\.md)$/;
 const galleryInputs = /^(?:apps\/desktop\/components\.html|apps\/desktop\/src\/(?:components-page|glass|icons|appearance|panel-geometry)\.ts|apps\/desktop\/src\/(?:components|tokens|styles\/[\w-]+)\.css|apps\/desktop\/tests\/(?:components-page\.test|design-controls|rendered-page|stylesheet)\.ts|DESIGN\.md)$/;
@@ -585,7 +585,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
   const rustGuardChanged = affected(/^scripts\/rust-test-guard\//);
   const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy\.toml)$|^apps\/desktop\/src-tauri\//);
   const coreContract = changed.includes("apps/desktop/src/types.ts") || affected(/^(?:crates\/core\/(?:src\/|Cargo\.toml)|Cargo\.(?:toml|lock))/);
-  const releaseConfig = affected(/^(?:scripts\/msix\/|scripts\/release-inputs\.json|\.github\/workflows\/(?:alpha|stable|release)\.yml$)/);
+  const releaseConfig = affected(/^(?:scripts\/msix\/|scripts\/release-inputs\.json|\.github\/workflows\/(?:alpha|stable|stable-certify|release)\.yml$)/);
   const desktop = all || releaseConfig || affected(/^apps\/desktop\/|^DESIGN\.md$/);
   const site = full || affected(/^apps\/site\/|^DESIGN\.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
   const labels = full || siteLabelsChanged(changed);

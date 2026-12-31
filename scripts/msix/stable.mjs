@@ -13,6 +13,7 @@
 //   open <sealed> <private key> <out>
 //   record <opened> <store proof> --product-id --submission-id --run-id
 //          --market --audience --price --availability
+// stable-submit.mjs sends a chosen candidate to the Store and follows it.
 import { execFileSync } from "node:child_process";
 import {
   constants, createCipheriv, createDecipheriv, createHash, createPublicKey,
@@ -31,7 +32,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const ENVIRONMENT = "stable-release";
 const WORKFLOW = ".github/workflows/stable.yml";
 const RECORDS = "release-records";
-const SIZE_LIMIT = 100_000_000;
+export const SIZE_LIMIT = 100_000_000;
 const SEAL = "TALARIS-CANDIDATE-1\n";
 const LAUNCH_MARKET = "PH";
 // GitHub keeps a public repository's run history for 90 days at most. A version
@@ -44,7 +45,7 @@ const refuse = (message) => {
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function parseRequest({ step, commit, version }) {
-  if (step !== "candidate" && step !== "promote") refuse(`The step is candidate or promote, not "${step}".`);
+  if (!["candidate", "submit", "promote"].includes(step)) refuse(`The step is submit, candidate or promote, not "${step}".`);
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`The commit must be all 40 characters of a commit on main, not "${commit}".`);
   const parts = /^([1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version ?? "");
   if (!parts || parts.slice(1).some((part) => Number(part) > 65535)) {
@@ -82,9 +83,9 @@ export function parsePublicKey(pem) {
   return key;
 }
 
-const notesAt = (root, commit, version) => releaseNotes(fileAt(root, commit, "scripts/msix/release-notes.md"), version);
+export const notesAt = (root, commit, version) => releaseNotes(fileAt(root, commit, "scripts/msix/release-notes.md"), version);
 
-function checkSource({ root, request, mainRef, previewBase }) {
+export function checkSource({ root, request, mainRef, previewBase }) {
   const { commit, version } = request;
   checkCommit({ root, commit, mainRef, previewBase });
   const source = packageVersion(root, (path) => fileAt(root, commit, path));
@@ -92,7 +93,7 @@ function checkSource({ root, request, mainRef, previewBase }) {
   notesAt(root, commit, version);
 }
 
-async function releasesAndTags(api) {
+export async function releasesAndTags(api) {
   const releases = await api.all("releases");
   const refs = await api.call("GET", "git/matching-refs/tags/");
   const tags = new Map(refs.map((ref) => [ref.ref.replace("refs/tags/", ""), ref.object.sha]));
@@ -100,7 +101,7 @@ async function releasesAndTags(api) {
 }
 
 /** A stable release never goes out behind a newer one. Alphas do not count. */
-function checkNewest({ releases, tags }, request) {
+export function checkNewest({ releases, tags }, request) {
   for (const tag of [...releases.map((release) => release.tag_name), ...tags.keys()]) {
     const stable = /^v?(\d+\.\d+\.\d+)$/.exec(tag);
     if (!stable) continue;
@@ -118,12 +119,14 @@ async function listed(api, path, key) {
   }
 }
 
-/** Without these settings an approval is not needed, so nothing is promoted. */
+/**
+ * Only main may use the environment, which holds the Store sign-in. It asks for no
+ * reviewer: a person starts each submission, and the first update then waits for
+ * their Publish now.
+ */
 export async function checkEnvironment(api) {
   const environment = await api.call("GET", `environments/${ENVIRONMENT}`, { allow: [404] });
   if (!environment) refuse(`The ${ENVIRONMENT} environment does not exist.`);
-  const reviewed = environment.protection_rules?.some((rule) => rule.type === "required_reviewers" && rule.reviewers?.length);
-  if (!reviewed) refuse(`The ${ENVIRONMENT} environment asks for no reviewer.`);
   if (environment.can_admins_bypass !== false) refuse(`Administrators can bypass the ${ENVIRONMENT} environment.`);
   const policies = environment.deployment_branch_policy?.custom_branch_policies
     ? await listed(api, `environments/${ENVIRONMENT}/deployment-branch-policies`, "branch_policies")
@@ -280,6 +283,24 @@ async function checkUnbuilt({ api, root, request, mainRef, now }) {
   }
 }
 
+/** The candidate the person named: a successful live build of this very commit and version. */
+export async function checkCandidate({ api, request, runId, repository }) {
+  if (!/^[1-9]\d*$/.test(runId ?? "")) refuse(`The candidate is the number of a candidate run, not "${runId ?? ""}".`);
+  const found = await api.call("GET", `actions/runs/${runId}`, { allow: [404] });
+  const run = found && (await firstAttempt(api, found));
+  const trusted =
+    run?.path === WORKFLOW && run.event === "workflow_dispatch" && run.head_branch === "main" && run.run_attempt === 1 &&
+    run.conclusion === "success" && run.head_repository?.full_name === repository &&
+    run.display_title === `Stable candidate ${request.version} live`;
+  if (!trusted) refuse(`Run ${runId} is not a successful live candidate run of ${request.version} on main.`);
+  const prefix = candidateName(request, "");
+  const held = (await listed(api, `actions/runs/${run.id}/artifacts`, "artifacts")).filter(
+    (artifact) => artifact.name.startsWith(prefix) && /^[0-9a-f]{64}$/.test(artifact.name.slice(prefix.length)) && !artifact.expired,
+  );
+  if (held.length !== 1) refuse(`Run ${runId} holds no available candidate of ${request.commit}.`);
+  return { runId: run.id, sha256: held[0].name.slice(prefix.length) };
+}
+
 /** Every check of a manual request. Writes nothing. */
 export async function gate({ api, root, asked, env, live, mainRef = "origin/main", previewBase = PREVIEW_BASE, now = Date.now() }) {
   assertTrustedRun(env);
@@ -312,6 +333,13 @@ export async function gate({ api, root, asked, env, live, mainRef = "origin/main
     publisherDisplayName: env.STORE_PUBLISHER_DISPLAY_NAME,
   });
   const productId = parseProductId(env.STORE_PRODUCT_ID);
+  if (request.step === "submit") {
+    const candidate = await checkCandidate({ api, request, runId: env.CANDIDATE, repository: env.GITHUB_REPOSITORY });
+    if (held.tags.has(request.tag) || held.releases.some((release) => release.tag_name === request.tag && !release.draft)) {
+      refuse(`${request.tag} is already released or tagged. Raise the version.`);
+    }
+    return { request, checks, identity, productId, candidate };
+  }
   const record = await checkRecord({ api, root, request, identity, productId, mainRef, repository: env.GITHUB_REPOSITORY });
   const body = stableNotes({ root, request, record });
   return { request, identity, record, body, held: standing(held, request, body) };
@@ -479,6 +507,10 @@ export function open({ sealed, privateKey, out }) {
     const tar = join(process.env.SystemRoot, "System32", "tar.exe");
     execFileSync(tar, ["-a", "-cf", `${base}.zip`, candidate.package.file, `${base}.appxsym`], { cwd: out });
     renameSync(join(out, `${base}.zip`), join(out, `${base}.msixupload`));
+  } else {
+    // The submit job runs on Linux.
+    const base = candidate.package.file.replace(/\.msix$/, "");
+    execFileSync("zip", ["-q", "-X", `${base}.msixupload`, candidate.package.file, `${base}.appxsym`], { cwd: out });
   }
   return candidate;
 }
