@@ -4,6 +4,7 @@ const port = 4329;
 
 export default defineConfig({
   testDir: "tests",
+  forbidOnly: true,
   // The page playing itself takes about a minute.
   timeout: 90_000,
   use: {
