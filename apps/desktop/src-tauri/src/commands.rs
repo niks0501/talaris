@@ -575,8 +575,8 @@ fn finish_passage(
     let handle = app.clone();
     state.writes.submit(move || {
         let _guard = guard;
-        // reason: The window may close before it receives credit for the completed playback.
         let credit = || credit_passage(&handle, play, stopped);
+        // reason: The window may close before it receives credit for the completed playback.
         let _ = done.send(edits::caused_by(Some(cause), credit));
     });
     wait.recv().map_err(|e| e.to_string())?
