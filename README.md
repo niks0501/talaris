@@ -15,7 +15,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-1D2939?style=flat-square" /></a>
   <img alt="Windows 11" src="https://img.shields.io/badge/platform-Windows%2011%20(64--bit)-1D2939?style=flat-square" />
-  <a href="https://github.com/niks0501/talaris/releases"><img alt="Pre-release status" src="https://img.shields.io/badge/status-alpha%20pre--release-DA7A0A?style=flat-square" /></a>
+  <a href="https://apps.microsoft.com/detail/9PNQV7478SPV"><img alt="Free on Microsoft Store in the Philippines" src="https://img.shields.io/badge/Microsoft%20Store-Free%20in%20the%20Philippines-1D2939?style=flat-square" /></a>
 </p>
 
 <p align="center">
@@ -94,13 +94,15 @@
 | Requirement | Detail |
 | --- | --- |
 | Operating system | Windows 11 (64-bit) |
-| Free disk space | About 2.3 GB during setup (1.2 GB once you delete the downloaded speech files) |
+| Free disk space | About 91 MB for the installed app alone. Allow 2.3 GB while adding both speech files (about 1.2 GB after deleting the downloads) |
 | Microphone | Only for recording; importing audio files works without one |
 | Internet | Only to download Talaris and the speech files (or when you choose Ask AI) |
 
 ### Availability
 
-Talaris is being prepared for the Microsoft Store; follow updates on the [Get Talaris](https://talaris-app.vercel.app/get/) page.
+[Get Talaris free from the Microsoft Store](https://apps.microsoft.com/detail/9PNQV7478SPV) in the Philippines. [GitHub Releases](https://github.com/niks0501/talaris/releases/latest) has the source and release notes, not a separate installer.
+
+Before uninstalling, [back up your interviews](https://talaris-app.vercel.app/docs/files/#the-windows-package). Removing Talaris deletes interviews kept in the app’s Windows package folder.
 
 Technical testers can try an unsigned pre-release on [GitHub Releases](https://github.com/niks0501/talaris/releases) when one is listed. Read [how to install an alpha test build](https://talaris-app.vercel.app/docs/install/#try-an-alpha-test-build) first: use made-up interviews only, installing requires an administrator, and uninstalling deletes all test data inside the package.
 
