@@ -714,7 +714,7 @@ function verify(options) {
   if (standalone && preview) throw new Error("Missing verifier modules; restore scripts/affected.mjs and scripts/check-runner.mjs");
   const limits = ci || !routes ? null : routes.limits(process.env);
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
-    RAYON_NUM_THREADS: String(limits.oxlint), GOMAXPROCS: process.env.GOMAXPROCS === "1" ? "1" : "2" });
+    RAYON_NUM_THREADS: String(limits.oxlint) });
   const work = () => {
     const pending = headDelta(root, base);
     const onAdvisory = !hook && !options.json ? (notes) => {
@@ -792,6 +792,7 @@ function runPlan(plan, options) {
       "-D", "clippy::ignore_without_reason", "-D", "clippy::should_panic_without_expect",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
+  let reportedLimits = limits;
   if (plan.desktopTsc) {
     const native = !ci && !full;
     const tscRel = native ? "node_modules/typescript-native/bin/tsc" : "node_modules/typescript/bin/tsc";
@@ -802,7 +803,9 @@ function runPlan(plan, options) {
     if (native) {
       const resolver = join(root, "apps/desktop/node_modules/typescript-native/lib/getExePath.js");
       if (!existsSync(resolver)) throw new Error("Native TypeScript resolver is missing; run npm ci in apps/desktop");
-      process.env.GOMAXPROCS = process.env.GOMAXPROCS === "1" ? "1" : "2";
+      const gomaxprocs = Number(process.env.GOMAXPROCS) === 1 ? 1 : 2;
+      process.env.GOMAXPROCS = String(gomaxprocs);
+      reportedLimits = limits ? { ...limits, gomaxprocs } : { gomaxprocs };
     }
     node("apps/desktop", tscRel, "--noEmit");
     node("apps/desktop", tscRel, "--project", "tsconfig.tests.json", "--noEmit");
@@ -871,7 +874,7 @@ function runPlan(plan, options) {
   }
   if (routes) {
     const runner = require("./check-runner.mjs");
-    const report = runner.describe(plan, commands, { ...options, label: siteLabelTest, shortcut: siteShortcutTest });
+    const report = runner.describe(plan, commands, { ...options, limits: reportedLimits, label: siteLabelTest, shortcut: siteShortcutTest });
     runner.execute(root, report, options);
   }
 }
