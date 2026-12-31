@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, posix, resolve } from "node:path";
+import { join, posix, relative, resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, "..");
@@ -23,16 +23,16 @@ function compare(actual, expected) {
   if (errors.length) throw new Error(`${errors.sort().join("\n")}\nRestore missing files or update test ownership and routing.`);
 }
 
-export function inventory(files, integrations, verifier) {
+export function inventory(files, integrations, verifier, cwd = root) {
   const rust = integrations.map(name => `crates/core/tests/${name}.rs`);
   const owned = [...verifier, ...rust, ...desktopTests.map(path => desktop + path),
     ...[...specs, "tests/app-source.test.ts", "tests/claims.test.ts"].map(path => `apps/site/${path}`)];
   compare(files.filter(path => /(?:^|[./-])(?:test|spec)\.[cm]?[jt]sx?$|^crates\/core\/tests\/[^/]+\.rs$/i.test(path)
     && path !== "apps/site/tests/test.ts"), owned);
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--locked", "--format-version", "1"],
-    { cwd: root, encoding: "utf8" }));
+    { cwd, encoding: "utf8" }));
   const targets = metadata.packages.flatMap(pkg => pkg.targets.filter(target => target.test)
-    .map(target => `${pkg.name}:${target.kind.join()}:${target.name}:${posix.normalize(target.src_path.replaceAll("\\", "/").slice(root.length + 1))}`));
+    .map(target => `${pkg.name}:${target.kind.join()}:${target.name}:${relative(metadata.workspace_root, target.src_path).replaceAll("\\", "/")}`));
   compare(targets, ["talaris-core:lib:talaris_core:crates/core/src/lib.rs", "talaris-desktop:bin:talaris-desktop:apps/desktop/src-tauri/src/main.rs",
     ...integrations.map(name => `talaris-core:test:${name}:crates/core/tests/${name}.rs`)]);
   return owned.sort();
@@ -58,6 +58,7 @@ function dependents(files, changed, fallbacks) {
       reverse.get(target).add(file);
     }
   }
+  const entries = new Set(["panel", "review", "components-page"].map(name => `${desktop}src/${name}.ts`));
   const closure = new Map();
   for (const input of changed.filter(path => path.startsWith(desktop))) {
     const reached = new Set([input]);
@@ -65,7 +66,7 @@ function dependents(files, changed, fallbacks) {
       if (!closure.has(path)) closure.set(path, input);
       for (const dependent of reverse.get(path) ?? []) reached.add(dependent);
     }
-    if (!files.includes(input) || ![...reached].some(path => path.endsWith(".test.ts"))) {
+    if (!files.includes(input) || ![...reached].some(path => entries.has(path) || path.endsWith(".test.ts"))) {
       fallbacks.push(`Deleted or unclassified desktop input: ${input}`);
     }
   }

@@ -533,6 +533,7 @@ export function siteLabelsChanged(changed) {
 }
 
 export const verifierTestFiles = [
+  "scripts/selection.test.mjs",
   "scripts/affected.test.mjs",
   "scripts/ci.test.mjs",
   "scripts/check.test.mjs",
@@ -651,11 +652,12 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
 }
 
 export function selectionBase(cwd, explicit = process.env.CHECK_BASE) {
-  if (explicit != null && !/^0{40}$/.test(explicit)) {
-    if (!explicit.trim() || explicit.startsWith("-") || !["tree", "commit"].includes(gitObjectType(cwd, explicit))) {
+  explicit = explicit?.trim();
+  if (explicit && !/^0{40}$/.test(explicit)) {
+    if (explicit.startsWith("-") || !["tree", "commit"].includes(gitObjectType(cwd, explicit))) {
       throw new Error("Invalid CHECK_BASE: expected a local Git commit or tree");
     }
-    return { base: git(cwd, "rev-parse", "--verify", "--end-of-options", explicit).trim() };
+    return { base: git(cwd, "rev-parse", "--verify", "--end-of-options", explicit).trim(), explicitBase: true };
   }
   const refs = ["refs/heads/main", "refs/remotes/origin/main"].filter(ref => gitObjectExists(cwd, ref));
   const commits = new Set(refs.flatMap(ref => {
@@ -685,7 +687,7 @@ export function selectionChanges(cwd, base, delta = changes(cwd, base), pending 
 function verify(options) {
   const { full, hook, preview } = options;
   const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
-  const { base, uncertain } = selectionBase(root);
+  const { base, uncertain, explicitBase } = selectionBase(root);
   const delta = changes(root, base);
   // Some consumers copy just this file into a minimal Git repository for scoped diagnostics.
   const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
@@ -696,9 +698,10 @@ function verify(options) {
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
     RAYON_NUM_THREADS: String(limits.oxlint), GOMAXPROCS: process.env.GOMAXPROCS === "1" ? "1" : "2" });
   const work = () => {
-    const pending = standalone ? null : headDelta(root, base);
+    const pending = headDelta(root, base);
     if (!preview) {
-      guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
+      // An inferred merge base selects suites, not edits that need authorization again.
+      if (explicitBase || !pending) guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
       if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS);
     }
     const changed = selectionChanges(root, base, delta, pending);
