@@ -540,6 +540,7 @@ export function siteLabelsChanged(changed) {
 }
 
 export const verifierTestFiles = [
+  "scripts/app-patterns.test.mjs",
   "scripts/selection.test.mjs",
   "scripts/affected.test.mjs",
   "scripts/rust-platform.test.mjs",
@@ -560,7 +561,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/test-patterns.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -693,6 +694,13 @@ export function selectionChanges(cwd, base, delta = changes(cwd, base), pending 
   return [...touched].sort();
 }
 
+export function guardApp(cwd, base, delta) {
+  if (![...delta.touched].some(file => /\.(?:rs|[cm]?tsx?)$/.test(file))) return;
+  const { checkAppPatterns } = require("./app-patterns.mjs");
+  const errors = checkAppPatterns(cwd, base, delta, { git, gitObjectExists, readRustTestItems, testFile });
+  if (errors.length) throw new Error(errors.join("\n"));
+}
+
 function verify(options) {
   const { full, hook, preview } = options;
   const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
@@ -715,6 +723,10 @@ function verify(options) {
       // An inferred merge base selects suites, not edits that need authorization again.
       if (explicitBase || !pending) guard(root, delta, process.env.ALLOW_TEST_EDITS, base, onAdvisory);
       if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS, "HEAD", onAdvisory);
+    }
+    if (!preview && routes) {
+      guardApp(root, base, delta);
+      if (pending) guardApp(root, "HEAD", pending);
     }
     const changed = selectionChanges(root, base, delta, pending);
     if (standalone && hook && !changed.length) return;
@@ -765,6 +777,10 @@ function runPlan(plan, options) {
     const oxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
     if (!existsSync(oxlint)) throw new Error("Oxlint is missing; run npm ci in apps/desktop");
     node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", ...(limits ? [`--threads=${limits.oxlint}`] : []), "--", ...plan.lintFiles);
+  }
+  if (routes && plan.desktopTsc) {
+    node("apps/desktop", "node_modules/oxlint/bin/oxlint", "--config", "oxlint-promises.json", "--type-aware",
+      ...(limits ? [`--threads=${limits.oxlint}`] : []), "src");
   }
   if (plan.rust) {
     cargo("fmt", "--check");

@@ -24,7 +24,7 @@ export function describe(plan, commands, { base, ci, full, hook, owners, limits,
   }
   const skipped = owners.filter(path => !selected.has(path) && ![...selected.keys()].some(id => id.startsWith(`${path}#`)));
   return { base, mode: plan.mode, platform: process.platform, changed: plan.changed, fallback: plan.fallback,
-    protections: ["existing tests", "source length", "inline Rust", "public metadata", "test inventory"],
+    protections: ["existing tests", "source length", "inline Rust", "app patterns", "public metadata", "test inventory"],
     selected: [...selected.keys()].sort().map(id => ({ id, reason: selected.get(id) })),
     skipped: skipped.map(id => ({ id, reason: hook ? "Deferred to finish or CI" : "Outside selected inputs, mode or platform" })),
     platformSkips: plan.skippedPlatforms, limits, commands };

@@ -250,8 +250,6 @@ export const api = {
     invoke<string>("get_job_text_preview", { jobId, format }),
   getCodedQuote: (jobId: string, highlightIndex: number) =>
     invoke<string>("get_coded_quote", { jobId, highlightIndex }),
-  previewPromptPack: (jobId: string, highlightIndices: number[], redactions: string[]) =>
-    invoke<string>("preview_prompt_pack", { jobId, highlightIndices, redactions }),
   getStudy: (jobId: string, redactions: string[]) =>
     invoke<StudyDto>("get_study", { jobId, redactions }),
   setStudyCue: (jobId: string, highlightId: string, kind: CueKind) =>
