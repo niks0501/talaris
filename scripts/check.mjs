@@ -604,7 +604,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
       .map(file => file.slice("apps/desktop/".length));
     for (const file of unitFiles) {
-      if ((file === "tests/panel-scale.test.ts" || file === "tests/first-run-scale.test.ts") && !windows) {
+      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts")) {
         skippedPlatforms.push(`Skipping ${file} browser test on non-Windows; Windows CI runs it in Edge.`);
         continue;
       }
