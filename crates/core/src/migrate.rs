@@ -287,13 +287,9 @@ fn waiting(dir: &Path) -> Option<u64> {
     (audio.is_some() || !plain_json(dir).is_empty()).then(|| audio.unwrap_or(0).max(1))
 }
 
-/// Seals settings and every plain job folder of an opened vault. One damaged
-/// interview is reported and does not hold back the others.
-pub fn migrate(root: &Path) -> Report {
-    migrate_with(root, &mut |_| {})
-}
-
-/// `migrate`, telling `progress` before the first interview and after each.
+/// Seals settings and every plain job folder of an opened vault, telling
+/// `progress` before the first interview and after each. One damaged interview
+/// is reported and does not hold back the others.
 pub fn migrate_with(root: &Path, progress: &mut dyn FnMut(Progress)) -> Report {
     let mut report = Report::default();
     if vault::check_writable(root).is_err() {

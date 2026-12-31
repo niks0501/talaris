@@ -62,9 +62,9 @@ export const claims: readonly Claim[] = [
     text: "Keeps a recording when the PC turns off",
     state: "checked",
     docs: "record",
-    evidence: "recover_unfinished in crates/core/src/recording.rs and its tests",
+    evidence: "recover_job in crates/core/src/recording.rs and its tests",
     targets: [
-      { path: "crates/core/src/recording.rs", symbol: "pub fn recover_unfinished" },
+      { path: "crates/core/src/recording.rs", symbol: "pub fn recover_job" },
     ],
   },
   {

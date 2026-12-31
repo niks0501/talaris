@@ -132,28 +132,9 @@ pub struct Fix {
     /// never attach to an unrelated neighbor word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_highlights: Vec<(usize, Highlight)>,
-    /// Pending unclear moments whose entire span was deleted, restored on Undo.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub removed_pending: Vec<PendingMoment>,
-    /// Original bounds of pending unclear moments partially shrunk by a deletion.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub saved_pending: Vec<PendingMoment>,
     /// The words were picked from two readings, not typed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub picked: bool,
-}
-
-/// A key moment span persisted across word edits and reloads until a lock or a check covers it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingMoment {
-    pub first: usize,
-    pub last: usize,
-    pub time_ms: u64,
-    pub source: MomentKind,
-    /// Original lowest confidence score preserved until Lock so fully corrected
-    /// passages keep their ranking instead of falling behind newer candidates.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub score: Option<f32>,
 }
 
 /// Words that belong together: one speaker's run, or one unlabelled phrase.
@@ -337,8 +318,6 @@ pub struct Review {
     pub next_highlight_id: u64,
     #[serde(default)]
     pub last_word: Option<usize>,
-    #[serde(default)]
-    pub pending_moments: Vec<PendingMoment>,
     /// Passages whose replay ran to its end.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heard: Vec<crate::checking::Passage>,
@@ -449,7 +428,6 @@ impl Review {
             fixes: Vec::new(),
             next_highlight_id: 1,
             last_word: None,
-            pending_moments: Vec::new(),
             heard: Vec::new(),
             checks: Vec::new(),
             quoted: BTreeMap::new(),

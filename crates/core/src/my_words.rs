@@ -96,62 +96,6 @@ pub struct AppliedWordMatch {
     pub auto: bool,
 }
 
-const TITLE_PREFIXES: &[&str] = &[
-    "ate", "kuya", "prof", "dr", "ma'am", "maam", "sir", "lola", "lolo", "aling", "mang", "mr",
-    "ms", "mrs", "tita", "tito",
-];
-
-/// Returns true when `entry` begins with a Filipino or honorific title that marks
-/// it as a person's name by default.
-pub fn starts_with_title(entry: &str) -> bool {
-    let trimmed = entry.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let first = trimmed.split_whitespace().next().unwrap_or("");
-    let normalized = first.trim_end_matches(['.', ',', ':', ';']).to_lowercase();
-    TITLE_PREFIXES.contains(&normalized.as_str())
-}
-
-/// Parses pasted text separated by commas, semicolons, or newlines.
-/// Trims entries, caps each entry at 60 characters, deduplicates ignoring case
-/// (keeping first spelling), caps total entries at 60, and applies default
-/// `hidden` state from honorific titles unless overridden by `existing`.
-pub fn parse_my_words(raw: &str, existing: &[MyWordEntry]) -> Vec<MyWordEntry> {
-    let mut out = Vec::new();
-    let mut seen_lower = std::collections::HashSet::new();
-
-    for piece in raw.split([',', ';', '\n', '\r']) {
-        let trimmed = piece.split_whitespace().collect::<Vec<_>>().join(" ");
-        if trimmed.is_empty() {
-            continue;
-        }
-        let capped: String = trimmed.chars().take(MAX_MY_WORD_LEN).collect();
-        let capped = capped.trim().to_string();
-        if capped.is_empty() {
-            continue;
-        }
-        let key = capped.to_lowercase();
-        if !seen_lower.insert(key.clone()) {
-            continue;
-        }
-        let hidden = existing
-            .iter()
-            .find(|e| e.text.to_lowercase() == key)
-            .map(|e| e.hidden)
-            .unwrap_or_else(|| starts_with_title(&capped));
-        out.push(MyWordEntry {
-            text: capped,
-            hidden,
-        });
-        if out.len() >= MAX_MY_WORDS {
-            break;
-        }
-    }
-
-    out
-}
-
 /// Normalizes and validates an explicit list of `MyWordEntry` items.
 pub fn normalize_my_words(entries: &[MyWordEntry]) -> Vec<MyWordEntry> {
     let mut out = Vec::new();
@@ -595,64 +539,6 @@ mod tests {
             speaker_source: None,
             speaker_unsure: false,
         }
-    }
-
-    /// Intent: parser trims, splits on commas/newlines, removes repeats ignoring case,
-    /// caps at 60 entries and 60 chars each, and auto-marks titles as hidden.
-    #[test]
-    fn parser_enforces_limits_dedup_and_title_hiding() {
-        let long = "A".repeat(75);
-        let raw =
-            format!("GCash, gcash\nAte Liwayway; Prof. Dimaculangan, {long}, Brgy. San Roque");
-        let parsed = parse_my_words(&raw, &[]);
-        assert_eq!(parsed.len(), 5);
-        assert_eq!(
-            parsed[0],
-            MyWordEntry {
-                text: "GCash".into(),
-                hidden: false
-            }
-        );
-        assert_eq!(
-            parsed[1],
-            MyWordEntry {
-                text: "Ate Liwayway".into(),
-                hidden: true
-            }
-        );
-        assert_eq!(
-            parsed[2],
-            MyWordEntry {
-                text: "Prof. Dimaculangan".into(),
-                hidden: true
-            }
-        );
-        assert_eq!(parsed[3].text.chars().count(), 60);
-        assert_eq!(
-            parsed[4],
-            MyWordEntry {
-                text: "Brgy. San Roque".into(),
-                hidden: false
-            }
-        );
-
-        // Existing toggle overrides default title hiding.
-        let toggled = vec![MyWordEntry {
-            text: "Ate Liwayway".into(),
-            hidden: false,
-        }];
-        let reparsed = parse_my_words("Ate Liwayway", &toggled);
-        assert!(!reparsed[0].hidden);
-
-        // Enforce 60 entry maximum.
-        let many = (1..=80)
-            .map(|i| format!("Term{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let capped = parse_my_words(&many, &[]);
-        assert_eq!(capped.len(), 60);
-        assert_eq!(capped[0].text, "Term1");
-        assert_eq!(capped[59].text, "Term60");
     }
 
     /// Intent: prompt respects the 224-token budget in the order pasted.

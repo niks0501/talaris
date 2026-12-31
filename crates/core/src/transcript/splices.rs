@@ -236,31 +236,6 @@ impl Review {
             };
         }
 
-        for pm in &mut self.pending_moments {
-            if new_words_len == 0 {
-                pm.first = 0;
-                pm.last = 0;
-                continue;
-            }
-            if pm.first >= old_end {
-                pm.first = shift(pm.first).min(new_words_len - 1);
-            } else if pm.first >= start {
-                pm.first = start.min(new_words_len - 1);
-            }
-            if pm.last >= old_end {
-                pm.last = shift(pm.last).min(new_words_len - 1);
-            } else if pm.last >= start {
-                pm.last = if new_len > 0 {
-                    (start + new_len - 1).min(new_words_len - 1)
-                } else {
-                    start.saturating_sub(1).min(new_words_len - 1)
-                };
-            }
-            if pm.first > pm.last {
-                pm.first = pm.last;
-            }
-        }
-
         for (i, existing) in self.fixes.iter_mut().enumerate() {
             let (live_start, live_end, orig_len) = {
                 let (s, e, orig) = fix_splice(existing);
@@ -374,21 +349,6 @@ impl Review {
                 map_snap_bounds(&mut rem.first, &mut rem.last);
                 map_snap_hidden(&mut rem.hidden);
             }
-            for pm in &mut existing.removed_pending {
-                map_snap_bounds(&mut pm.first, &mut pm.last);
-            }
-            if new_len == 0
-                && old_len > 0
-                && existing.mode == FixMode::Replace
-                && existing.was.is_empty()
-            {
-                existing
-                    .saved_pending
-                    .retain(|pm| !(pm.first >= snap_start && pm.last < snap_end));
-            }
-            for pm in &mut existing.saved_pending {
-                map_snap_bounds(&mut pm.first, &mut pm.last);
-            }
         }
     }
 }
@@ -497,8 +457,6 @@ pub(super) fn carry_rebased_snapshots(
     others: &[(usize, usize, usize)],
     carried_saved: &mut Vec<SavedHighlightSpan>,
     carried_removed: &mut Vec<(usize, Highlight)>,
-    carried_pending: &mut Vec<PendingMoment>,
-    carried_saved_pending: &mut Vec<PendingMoment>,
 ) {
     for mut s in old_fx.saved_highlights {
         if let Some((mf, ml, mh)) = map_span_through_components(s.first, s.last, &s.hidden, others)
@@ -517,20 +475,6 @@ pub(super) fn carry_rebased_snapshots(
             hl.last = ml;
             hl.hidden = mh;
             carried_removed.push((at, hl));
-        }
-    }
-    for mut pm in old_fx.removed_pending {
-        if let Some((mf, ml, _)) = map_span_through_components(pm.first, pm.last, &[], others) {
-            pm.first = mf;
-            pm.last = ml;
-            carried_pending.push(pm);
-        }
-    }
-    for mut pm in old_fx.saved_pending {
-        if let Some((mf, ml, _)) = map_span_through_components(pm.first, pm.last, &[], others) {
-            pm.first = mf;
-            pm.last = ml;
-            carried_saved_pending.push(pm);
         }
     }
 }
@@ -631,72 +575,6 @@ pub(super) fn merge_highlight_fragment(
     target.hidden.dedup();
     target.checked = false;
     target.heard = false;
-}
-
-pub(super) fn is_temp_marker_span(
-    pm: &PendingMoment,
-    first: usize,
-    last: usize,
-    was: &[Word],
-    words: &[Word],
-) -> bool {
-    if pm.first < first || pm.last > last {
-        return false;
-    }
-    if was.is_empty() {
-        return true;
-    }
-    pm.score == Some(0.0)
-        || words[first..=last]
-            .iter()
-            .any(|w| crate::marks::is_inaudible_word(&w.text))
-}
-
-pub(super) fn is_temp_marker_moment(pm: &PendingMoment, fix: &Fix, words: &[Word]) -> bool {
-    if fix.mode != FixMode::Replace {
-        return false;
-    }
-    is_temp_marker_span(pm, fix.first, fix.last, &fix.was, words)
-}
-
-pub(super) fn same_turn(words: &[Word], a: usize, b: usize) -> bool {
-    let (lo, hi) = (a.min(b), a.max(b));
-    if hi >= words.len() {
-        return false;
-    }
-    words[lo..=hi].windows(2).all(|pair| {
-        pair[0].speaker == pair[1].speaker
-            && (pair[0].speaker.is_some() || pair[0].segment == pair[1].segment)
-    })
-}
-
-pub(super) fn merge_pending_fragment(
-    moments: &mut Vec<PendingMoment>,
-    incoming: &PendingMoment,
-    words: &[Word],
-) {
-    if let Some(existing) = moments.iter_mut().find(|pm| {
-        pm.source == incoming.source
-            && same_turn(
-                words,
-                pm.first.min(incoming.first),
-                pm.last.max(incoming.last),
-            )
-            && (pm.time_ms == incoming.time_ms
-                || (pm.last.saturating_add(1) >= incoming.first
-                    && incoming.last.saturating_add(1) >= pm.first))
-    }) {
-        existing.first = existing.first.min(incoming.first);
-        existing.last = existing.last.max(incoming.last);
-        existing.time_ms = existing.time_ms.min(incoming.time_ms);
-        existing.score = match (existing.score, incoming.score) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) | (None, Some(a)) => Some(a),
-            (None, None) => None,
-        };
-    } else {
-        moments.push(incoming.clone());
-    }
 }
 
 pub(super) fn remove_added_index(added: &mut Vec<usize>, removed: usize) {

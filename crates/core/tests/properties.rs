@@ -77,7 +77,10 @@ fn clipped_locked_passages_hide_the_union_of_overlapping_names() {
                 let quote = review.add_highlight(first, last)?;
                 let manual = first + manual % (last - first + 1);
                 review.set_hidden(quote, vec![manual])?;
-                review.set_heard(quote)?;
+                review.mark_heard(
+                    review.highlights[quote].first,
+                    review.highlights[quote].last,
+                )?;
                 review.set_checked(quote, true)?;
                 let request = ShareRequest {
                     question: Question::Missed,
