@@ -286,4 +286,7 @@ pub(super) fn edit_manifest(
 }
 
 #[cfg(test)]
+#[path = "edits/tests/cause.rs"]
+mod cause_tests;
+#[cfg(test)]
 mod tests;
