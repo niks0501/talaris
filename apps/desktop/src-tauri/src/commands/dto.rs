@@ -260,7 +260,7 @@ pub struct ThemeMutationResultDto {
     pub canonical_name: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct JobDetailDto {
     pub second_listen_warning: Option<String>,
     pub job_id: String,

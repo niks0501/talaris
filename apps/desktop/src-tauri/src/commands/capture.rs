@@ -181,6 +181,10 @@ pub(super) fn find_model(name: &str) -> Option<&'static ModelSpec> {
 pub(super) fn notify_cb(app: AppHandle) -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(move || {
         if let Some(state) = app.try_state::<AppState>() {
+            let queue = state.queue.snapshot();
+            if let Some(id) = queue.active_job_id.or(queue.paused_job_id) {
+                state.refresh_row(&id, None);
+            }
             state.emit_state(&app);
         }
     })
@@ -190,6 +194,7 @@ pub fn install_completion_notifier(app: AppHandle, state: &AppState) {
     let app_for_guess = app.clone();
     state.queue.set_on_completed(Arc::new(move |job_id| {
         if let Some(state) = app_for_guess.try_state::<AppState>() {
+            state.refresh_row(job_id, None);
             state.speaker_guess.wake(&app_for_guess, job_id);
             state.second_listen.wake(&app_for_guess, job_id);
         }
@@ -262,12 +267,14 @@ pub fn start_recording_inner(
     };
     *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
     state.drop_tray_failure();
+    let id = job_id.clone();
     *state.recording.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveRecording {
         job_id,
         interview_id: manifest.name().to_string(),
         job_dir,
         recorder,
     });
+    state.refresh_row(&id, None);
     state.second_listen.stop(None);
     state.timing.stop();
     Ok(state.snapshot())
@@ -343,7 +350,7 @@ pub fn stop_recording_inner(
             .unwrap_or_else(|e| e.into_inner());
         let mut rec = state.recording.lock().unwrap_or_else(|e| e.into_inner());
         rec.take().map(|active| {
-            ops.insert(active.job_id.clone());
+            ops.insert(active.job_id.clone(), 0);
             let guard = BusyExportGuard {
                 active_exports: state.active_exports.clone(),
                 job_id: active.job_id.clone(),
@@ -356,6 +363,7 @@ pub fn stop_recording_inner(
     };
     let stopped_at_ms = active.recorder.duration_ms();
     let stop_result = active.recorder.stop();
+    state.refresh_row(&active.job_id, None);
     match stop_result {
         Ok(st) => {
             state.drop_tray_failure();
@@ -376,6 +384,7 @@ pub fn stop_recording_inner(
             // refuses the repair, which Transcribe then makes, so the stop's own
             // words stand either way.
             let _ = repair_unfinished(&active.job_dir);
+            state.rescan();
             let msg = stop_failure_message(&e, stopped_at_ms, &active.interview_id);
             *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Err(msg)
@@ -384,28 +393,33 @@ pub fn stop_recording_inner(
 }
 
 pub fn mark_moment_inner(state: &AppState) -> Result<AppSnapshotDto, String> {
-    let (job_dir, offset_ms) = {
+    let (id, job_dir, offset_ms) = {
         let g = state.recording.lock().unwrap_or_else(|e| e.into_inner());
         let Some(active) = g.as_ref() else {
             return Err("no recording is active to mark".into());
         };
-        (active.job_dir.clone(), active.recorder.duration_ms())
+        (
+            active.job_id.clone(),
+            active.job_dir.clone(),
+            active.recorder.duration_ms(),
+        )
     };
     append_mark(&job_dir, offset_ms).map_err(|e| e.to_string())?;
+    state.refresh_row(&id, None);
     Ok(state.snapshot())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_snapshot(state: State<'_, AppState>) -> AppSnapshotDto {
     state.snapshot()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_recording_status(state: State<'_, AppState>) -> RecordingStatusDto {
     state.recording_status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dismiss_recovery(app: AppHandle, state: State<'_, AppState>) {
     state
         .recovery
@@ -415,11 +429,12 @@ pub fn dismiss_recovery(app: AppHandle, state: State<'_, AppState>) {
     state.emit_state(&app);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hide_panel(app: AppHandle) {
     crate::destroy_panel_window(&app);
 }
 
+// Window regions must follow the panel updates in dispatch order on the window thread.
 #[tauri::command]
 pub fn set_glass_pieces(
     window: tauri::WebviewWindow,
@@ -450,7 +465,7 @@ pub fn set_glass_pieces(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_glass_status(state: State<'_, AppState>) -> GlassLayerStatus {
     if let Some(controller) = state
         .desktop_glass
@@ -498,7 +513,7 @@ pub async fn open_speech_page(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn take_asked_page(state: State<'_, AppState>) -> Option<String> {
     state
         .asked_page
@@ -507,7 +522,7 @@ pub fn take_asked_page(state: State<'_, AppState>) -> Option<String> {
         .take()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn close_review_window(app: AppHandle) {
     crate::destroy_review_window(&app);
 }
@@ -525,7 +540,7 @@ pub fn start_recording(
 }
 
 /// A failure is shown once: a panel closed and opened again starts clean.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn tray_failure_taken(state: State<'_, AppState>) {
     state.drop_tray_failure();
 }
@@ -586,6 +601,7 @@ pub async fn import_audio_file(
     })
     .await
     .map_err(|e| format!("import task failed: {e}"))??;
+    state.rescan();
     if enqueue {
         enqueue_saved(&state, &app, final_id).inspect_err(|_| state.emit_state(&app))?;
     }
@@ -686,6 +702,9 @@ pub async fn import_voice_notes(
     .await
     .map_err(|e| format!("voice note import failed: {e}"))??;
 
+    if joined_count > 0 {
+        state.rescan();
+    }
     if enqueue && joined_count > 0 {
         enqueue_saved(&state, &app, final_id).inspect_err(|_| state.emit_state(&app))?;
     }
@@ -717,7 +736,10 @@ pub fn enqueue_transcription(
     {
         return Err("stop recording before transcribing this job".into());
     }
-    repair_unfinished(&dir)?;
+    if is_unfinished(&dir) {
+        repair_unfinished(&dir)?;
+        state.rescan();
+    }
     if !audio_path(&dir).is_file() {
         return Err("this job has no audio file to transcribe".into());
     }
@@ -817,6 +839,7 @@ pub fn save_settings(
             s.desktop_glass,
         )
     };
+    let words_changed = current_my_words(&state) != settings.my_words;
     let next_glass = settings.desktop_glass;
     crate::register_shortcuts_with_rollback(
         &app,
@@ -841,6 +864,9 @@ pub fn save_settings(
         };
     }
     state.queue.set_mode(settings.mode);
+    if words_changed {
+        state.rescan();
+    }
     // My words may now hide something a share still holds.
     state.asks.prune();
     state.clear_error(&app);

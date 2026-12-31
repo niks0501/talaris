@@ -26,6 +26,7 @@ pub async fn export_job(
         s.last_export_format = format;
         let _ = s.save(&state.app_root);
     }
+    state.refresh_row(&job_id, None);
     state.emit_state(&app);
     Ok(msg)
 }
@@ -49,7 +50,7 @@ pub async fn export_highlights(
     .map_err(|e| format!("export failed: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_job_text_preview(
     state: State<'_, AppState>,
     job_id: String,
@@ -63,7 +64,7 @@ pub fn get_job_text_preview(
         .map_err(|_| "this format is binary and cannot be copied as text".into())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_coded_quote(
     state: State<'_, AppState>,
     job_id: String,
@@ -75,12 +76,12 @@ pub fn get_coded_quote(
     export::coded_quote(&review, &manifest, highlight_index).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn copy_privately(text: String) -> CopyResultDto {
     clipboard::copy_privately(&text)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_models(state: State<'_, AppState>) -> Vec<ModelInfoDto> {
     MODELS
         .into_iter()
@@ -170,7 +171,7 @@ pub async fn export_portable_job(
     .map_err(|e| format!("portable export failed: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_job(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -190,7 +191,8 @@ pub fn delete_job(
     state
         .queue
         .detach_deleted(&job_id, j_root, notify_cb(app.clone()));
-    state.emit_job_changed(&app, &job_id);
+    state.rescan();
+    state.notify_job(&app, &job_id);
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);
     Ok(snap)
@@ -380,7 +382,7 @@ pub async fn export_defense_proof_pack(
     .map_err(|e| format!("save failed: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_saved_folder(folder_path: String) -> Result<(), String> {
     let dir = PathBuf::from(&folder_path);
     storage::preflight_no_network(&dir)?;
@@ -390,13 +392,13 @@ pub fn open_saved_folder(folder_path: String) -> Result<(), String> {
     open_folder_in_shell(&dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_job_folder(state: State<'_, AppState>) -> Result<(), String> {
     let dir = ensure_safe_jobs_root(&state.app_root)?;
     open_folder_in_shell(&dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), String> {
     let folder = state
         .settings
@@ -416,13 +418,13 @@ pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), String> {
     open_folder_in_shell(&dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_windows_sound_settings() -> Result<(), String> {
     open_windows_settings("ms-settings:sound")
 }
 
 /// The page with the switches that lift a blocked microphone. The sound page has none.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_windows_microphone_settings() -> Result<(), String> {
     open_windows_settings("ms-settings:privacy-microphone")
 }
@@ -470,7 +472,7 @@ pub(super) fn web_page_url(page: WebPage) -> &'static str {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_web_page(page: WebPage) -> Result<(), String> {
     #[cfg(windows)]
     {

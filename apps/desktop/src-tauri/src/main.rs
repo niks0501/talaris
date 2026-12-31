@@ -374,7 +374,10 @@ pub fn show_review_window(
     job_id: Option<String>,
     ask: bool,
 ) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    state.rescan();
     if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
+        state.emit_state(app);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -429,16 +432,8 @@ fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String>
     })
     .map_err(|e| format!("could not register wake shortcut '{wake}': {e}"))?;
     gs.on_shortcut(mark, |app, _shortcut, event| {
-        if event.state == ShortcutState::Pressed
-            && let Some(state) = app.try_state::<AppState>()
-        {
-            match commands::mark_moment_inner(&state) {
-                Ok(_) => {
-                    state.clear_error(app);
-                    state.emit_state(app);
-                }
-                Err(err) => state.record_error(app, format!("Mark failed: {err}")),
-            }
+        if event.state == ShortcutState::Pressed {
+            queue_menu(app, "mark".into());
         }
     })
     .map_err(|e| format!("could not register mark shortcut '{mark}': {e}"))?;
@@ -461,6 +456,124 @@ pub fn register_shortcuts_with_rollback(
             }
             Err(err)
         }
+    }
+}
+
+fn queue_menu(handle: &AppHandle, id: String) {
+    let app = handle.clone();
+    handle
+        .state::<AppState>()
+        .writes
+        .submit(move || run_menu(&app, &id));
+}
+
+fn run_menu(app: &AppHandle, id: &str) {
+    match id {
+        "show" => toggle_panel_window(app),
+        "record" => {
+            if let Some(state) = app.try_state::<AppState>() {
+                let active = state
+                    .recording
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some();
+                let result = if active {
+                    commands::stop_recording_inner(&state, Some(app))
+                } else {
+                    commands::start_watched_recording(app, &state, None)
+                };
+                match tray_record_outcome(result.map(|_| ())) {
+                    TrayRecordOutcome::ClearAndSync => {
+                        state.clear_error(app);
+                        state.emit_state(app);
+                    }
+                    // A tooltip is all the tray has, so the panel says why.
+                    TrayRecordOutcome::ReportAndReveal { error } => {
+                        state.hold_tray_failure(&error);
+                        state.record_error(app, error);
+                        if let Err(err) = show_panel_window(app) {
+                            state.record_error(app, err);
+                        }
+                    }
+                }
+            }
+        }
+        "mark" => {
+            if let Some(state) = app.try_state::<AppState>() {
+                match commands::mark_moment_inner(&state) {
+                    Ok(_) => {
+                        state.clear_error(app);
+                        state.emit_state(app);
+                    }
+                    Err(err) => state.record_error(app, format!("Mark failed: {err}")),
+                }
+            }
+        }
+        mode @ ("quiet" | "fast") => {
+            if let Some(state) = app.try_state::<AppState>() {
+                let mode = if mode == "quiet" {
+                    QueueMode::Quiet
+                } else {
+                    QueueMode::Fast
+                };
+                state.queue.set_mode(mode);
+                let saved = {
+                    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                    s.mode = mode;
+                    s.save(&state.app_root)
+                };
+                if saved.is_err() {
+                    let message = "The speed changed. Talaris could not save it for next time.";
+                    state.hold_tray_failure(message);
+                    state.record_error(app, message.into());
+                } else {
+                    state.emit_state(app);
+                }
+            }
+        }
+        "pause" => {
+            if let Some(state) = app.try_state::<AppState>() {
+                state.queue.pause();
+                state.emit_state(app);
+            }
+        }
+        "resume" => {
+            if let Some(state) = app.try_state::<AppState>() {
+                match commands::resume_queue_inner(app, &state) {
+                    Ok(_) => state.clear_error(app),
+                    Err(err) => state.record_error(app, err),
+                }
+            }
+        }
+        "review" => {
+            if let Err(error) = show_review_window(app, None, false) {
+                app.state::<AppState>().record_error(app, error);
+            }
+        }
+        "folder" => {
+            if let Some(state) = app.try_state::<AppState>() {
+                match ensure_safe_jobs_root(&state.app_root) {
+                    Ok(dir) => {
+                        if let Err(err) = commands::open_folder_in_shell(&dir) {
+                            state.record_error(app, err);
+                        }
+                    }
+                    Err(err) => state.record_error(app, err),
+                }
+            }
+        }
+        "quit" => {
+            if let Some(state) = app.try_state::<AppState>() {
+                state.quitting.store(true, Ordering::SeqCst);
+                if let Err(error) = commands::stop_recording_inner(&state, None) {
+                    state.record_error(app, error);
+                }
+                state.queue.pause();
+                state.second_listen.stop(None);
+            }
+            app.exit(0);
+        }
+        _ => {}
     }
 }
 
@@ -494,109 +607,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .tooltip("Talaris — Offline interview transcriber")
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => toggle_panel_window(app),
-            "record" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    let active = state
-                        .recording
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .is_some();
-                    let result = if active {
-                        commands::stop_recording_inner(&state, Some(app))
-                    } else {
-                        commands::start_watched_recording(app, &state, None)
-                    };
-                    match tray_record_outcome(result.map(|_| ())) {
-                        TrayRecordOutcome::ClearAndSync => {
-                            state.clear_error(app);
-                            state.emit_state(app);
-                        }
-                        // A tooltip is all the tray has, so the panel says why.
-                        TrayRecordOutcome::ReportAndReveal { error } => {
-                            state.hold_tray_failure(&error);
-                            state.record_error(app, error);
-                            if let Err(err) = show_panel_window(app) {
-                                state.record_error(app, err);
-                            }
-                        }
-                    }
-                }
-            }
-            "mark" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    match commands::mark_moment_inner(&state) {
-                        Ok(_) => {
-                            state.clear_error(app);
-                            state.emit_state(app);
-                        }
-                        Err(err) => state.record_error(app, format!("Mark failed: {err}")),
-                    }
-                }
-            }
-            mode @ ("quiet" | "fast") => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    let mode = if mode == "quiet" {
-                        QueueMode::Quiet
-                    } else {
-                        QueueMode::Fast
-                    };
-                    state.queue.set_mode(mode);
-                    let saved = {
-                        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-                        s.mode = mode;
-                        s.save(&state.app_root)
-                    };
-                    if saved.is_err() {
-                        let message = "The speed changed. Talaris could not save it for next time.";
-                        state.hold_tray_failure(message);
-                        state.record_error(app, message.into());
-                    } else {
-                        state.emit_state(app);
-                    }
-                }
-            }
-            "pause" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.queue.pause();
-                    state.emit_state(app);
-                }
-            }
-            "resume" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    match commands::resume_queue_inner(app, &state) {
-                        Ok(_) => state.clear_error(app),
-                        Err(err) => state.record_error(app, err),
-                    }
-                }
-            }
-            "review" => {
-                let _ = show_review_window(app, None, false);
-            }
-            "folder" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    match ensure_safe_jobs_root(&state.app_root) {
-                        Ok(dir) => {
-                            if let Err(err) = commands::open_folder_in_shell(&dir) {
-                                state.record_error(app, err);
-                            }
-                        }
-                        Err(err) => state.record_error(app, err),
-                    }
-                }
-            }
-            "quit" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.quitting.store(true, Ordering::SeqCst);
-                    let _ = commands::stop_recording_inner(&state, None);
-                    state.queue.pause();
-                    state.second_listen.stop(None);
-                }
-                app.exit(0);
-            }
-            _ => {}
-        })
+        .on_menu_event(|app, event| queue_menu(app, event.id.as_ref().to_owned()))
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -614,6 +625,119 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     builder = builder.icon(tray_icon);
     builder.build(app)?;
     Ok(())
+}
+
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    commands::dispatch(tauri::generate_handler![
+        commands::get_snapshot,
+        commands::get_recording_status,
+        commands::dismiss_recovery,
+        commands::hide_panel,
+        commands::set_glass_pieces,
+        commands::get_glass_status,
+        commands::open_review_window,
+        commands::open_speech_page,
+        commands::take_asked_page,
+        commands::close_review_window,
+        commands::start_recording,
+        commands::tray_failure_taken,
+        commands::stop_recording,
+        commands::mark_moment,
+        commands::import_audio_file,
+        commands::import_voice_notes,
+        commands::enqueue_transcription,
+        commands::set_queue_mode,
+        commands::pause_queue,
+        commands::resume_queue,
+        commands::cancel_queue,
+        commands::save_settings,
+        commands::get_job_detail,
+        commands::apply_word_match,
+        commands::refuse_word_match,
+        commands::apply_auto_word_matches,
+        commands::undo_applied_word_match,
+        commands::play_word_match,
+        commands::assign_speaker,
+        commands::set_participant_code,
+        commands::move_words,
+        commands::add_highlight,
+        commands::set_highlight_checked,
+        commands::remove_highlight,
+        commands::restore_highlight,
+        commands::set_highlight_note,
+        commands::move_quote_label,
+        commands::toggle_hidden_word,
+        commands::set_last_word,
+        commands::replace_words,
+        commands::choose_second_listen,
+        commands::undo_fix,
+        commands::suggest_labels,
+        commands::get_theme_table,
+        commands::get_chapter_note,
+        commands::move_theme_quote,
+        commands::combine_theme_rows,
+        commands::rename_theme_row,
+        commands::restore_theme_labels,
+        commands::export_theme_table_docx,
+        commands::export_theme_table_csv,
+        commands::export_defense_proof_pack,
+        commands::open_saved_folder,
+        commands::play_range,
+        commands::play_passage,
+        commands::await_passage,
+        commands::check_passage,
+        commands::mark_unclear,
+        commands::replace_job_audio,
+        commands::save_who_in_interview,
+        commands::swap_voices,
+        commands::play_voice_sample,
+        commands::rename_job,
+        commands::list_input_devices,
+        commands::test_microphone,
+        commands::play_from,
+        commands::replay_mark,
+        commands::replay_boundary,
+        commands::stop_playback,
+        commands::export_job,
+        commands::export_highlights,
+        commands::get_job_text_preview,
+        commands::get_coded_quote,
+        ask_ai::ask_status,
+        ask_ai::ask_preview,
+        ask_ai::ask_start,
+        ask_ai::ask_send_draft,
+        ask_ai::ask_discard_draft,
+        ask_ai::ask_seen,
+        ask_ai::ask_sign_in,
+        ask_ai::ask_cancel_sign_in,
+        ask_ai::ask_stop,
+        ask_ai::ask_keep,
+        ask_ai::ask_paste,
+        ask_ai::ask_found,
+        ask_ai::ask_get_program,
+        ask_ai::ask_report,
+        ask_ai::ask_use,
+        commands::copy_privately,
+        protection::recovery_key_create,
+        protection::recovery_key_show,
+        protection::recovery_key_save,
+        protection::unlock_with_recovery_key,
+        protection::start_fresh,
+        study::get_study,
+        study::set_study_cue,
+        study::remove_study_cue,
+        study::restore_study_cue,
+        study::copy_study_text,
+        commands::list_models,
+        commands::import_local_model,
+        commands::export_portable_job,
+        commands::delete_job,
+        commands::open_job_folder,
+        commands::open_notes_folder,
+        commands::open_windows_sound_settings,
+        commands::open_windows_microphone_settings,
+        commands::open_web_page,
+    ])
 }
 
 fn main() {
@@ -634,116 +758,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
-        .invoke_handler(tauri::generate_handler![
-            commands::get_snapshot,
-            commands::get_recording_status,
-            commands::dismiss_recovery,
-            commands::hide_panel,
-            commands::set_glass_pieces,
-            commands::get_glass_status,
-            commands::open_review_window,
-            commands::open_speech_page,
-            commands::take_asked_page,
-            commands::close_review_window,
-            commands::start_recording,
-            commands::tray_failure_taken,
-            commands::stop_recording,
-            commands::mark_moment,
-            commands::import_audio_file,
-            commands::import_voice_notes,
-            commands::enqueue_transcription,
-            commands::set_queue_mode,
-            commands::pause_queue,
-            commands::resume_queue,
-            commands::cancel_queue,
-            commands::save_settings,
-            commands::get_job_detail,
-            commands::apply_word_match,
-            commands::refuse_word_match,
-            commands::apply_auto_word_matches,
-            commands::undo_applied_word_match,
-            commands::play_word_match,
-            commands::assign_speaker,
-            commands::set_participant_code,
-            commands::move_words,
-            commands::add_highlight,
-            commands::set_highlight_checked,
-            commands::remove_highlight,
-            commands::restore_highlight,
-            commands::set_highlight_note,
-            commands::move_quote_label,
-            commands::toggle_hidden_word,
-            commands::set_last_word,
-            commands::replace_words,
-            commands::choose_second_listen,
-            commands::undo_fix,
-            commands::suggest_labels,
-            commands::get_theme_table,
-            commands::get_chapter_note,
-            commands::move_theme_quote,
-            commands::combine_theme_rows,
-            commands::rename_theme_row,
-            commands::restore_theme_labels,
-            commands::export_theme_table_docx,
-            commands::export_theme_table_csv,
-            commands::export_defense_proof_pack,
-            commands::open_saved_folder,
-            commands::play_range,
-            commands::play_passage,
-            commands::await_passage,
-            commands::check_passage,
-            commands::mark_unclear,
-            commands::replace_job_audio,
-            commands::save_who_in_interview,
-            commands::swap_voices,
-            commands::play_voice_sample,
-            commands::rename_job,
-            commands::list_input_devices,
-            commands::test_microphone,
-            commands::play_from,
-            commands::replay_mark,
-            commands::replay_boundary,
-            commands::stop_playback,
-            commands::export_job,
-            commands::export_highlights,
-            commands::get_job_text_preview,
-            commands::get_coded_quote,
-            ask_ai::ask_status,
-            ask_ai::ask_preview,
-            ask_ai::ask_start,
-            ask_ai::ask_send_draft,
-            ask_ai::ask_discard_draft,
-            ask_ai::ask_seen,
-            ask_ai::ask_sign_in,
-            ask_ai::ask_cancel_sign_in,
-            ask_ai::ask_stop,
-            ask_ai::ask_keep,
-            ask_ai::ask_paste,
-            ask_ai::ask_found,
-            ask_ai::ask_get_program,
-            ask_ai::ask_report,
-            ask_ai::ask_use,
-            commands::copy_privately,
-            protection::recovery_key_create,
-            protection::recovery_key_show,
-            protection::recovery_key_save,
-            protection::unlock_with_recovery_key,
-            protection::start_fresh,
-            study::get_study,
-            study::set_study_cue,
-            study::remove_study_cue,
-            study::restore_study_cue,
-            study::copy_study_text,
-            commands::list_models,
-            commands::import_local_model,
-            commands::export_portable_job,
-            commands::delete_job,
-            commands::open_job_folder,
-            commands::open_notes_folder,
-            commands::open_windows_sound_settings,
-            commands::open_windows_microphone_settings,
-            commands::open_web_page,
-        ])
+        .invoke_handler(invoke_handler())
         .on_window_event(|window, event| {
             // A clip cut off by closing was not heard. Here rather than at one
             // close button, so the title bar's Close stops it too.
@@ -769,7 +784,9 @@ fn main() {
                 state.asks.on_change(move |job_id| {
                     let _ = handle.emit("talaris://ask-changed", job_id);
                     // The rows and the Ask AI button read it from the snapshot.
-                    handle.state::<commands::AppState>().emit_state(&handle);
+                    let state = handle.state::<commands::AppState>();
+                    state.refresh_row(job_id, None);
+                    state.emit_state(&handle);
                 });
             }
             commands::spawn_bundled_verification(app.handle().clone());

@@ -40,7 +40,7 @@ pub(super) fn load_all_jobs_with_data(j_root: &Path, my_words: &[MyWordEntry]) -
     out
 }
 
-fn build_theme_table_from_loaded(
+pub(super) fn build_theme_table_from_loaded(
     loaded: &[LoadedJob],
     unreadable: Vec<UnreadableInterview>,
 ) -> ThemeTableDto {
@@ -169,13 +169,13 @@ pub fn build_theme_table(j_root: &Path, my_words: &[MyWordEntry]) -> ThemeTableD
     build_theme_table_from_loaded(&loaded.readable, loaded.unreadable)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     Ok(build_theme_table(&j_root, &current_my_words(&state)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_chapter_note(state: State<'_, AppState>) -> Result<ChapterNoteDto, String> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     Ok(chapter_note(load_all_jobs_with_data(

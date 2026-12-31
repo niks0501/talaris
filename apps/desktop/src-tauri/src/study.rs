@@ -101,19 +101,20 @@ fn copy_checked(
     })
 }
 
-/// Runs `work` while no other job operation holds the interview. Background
+/// The dispatcher holds the interview's reservation around this. Background
 /// speaker writes are not excluded, so a copy rebuilds its text from disk.
-fn with_job<T>(
+pub(crate) fn with_job<T>(
     state: &AppState,
     job_id: &str,
     work: impl FnOnce(&Path) -> Result<T, String>,
 ) -> Result<T, String> {
-    let _guard = state.try_reserve_job_op(job_id, false)?;
     let jobs = ensure_safe_jobs_root(&state.app_root)?;
-    work(&resolve_job_dir(&jobs, job_id)?)
+    let result = work(&resolve_job_dir(&jobs, job_id)?)?;
+    state.refresh_row(job_id, None);
+    Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_study(
     state: State<'_, AppState>,
     job_id: String,

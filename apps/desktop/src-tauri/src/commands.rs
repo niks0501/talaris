@@ -40,8 +40,8 @@ use talaris_core::theme_export::{
     render_theme_docx, save_defense_proof_pack,
 };
 use talaris_core::themes::{
-    DEFAULT_SUGGESTION_LIMIT, InterviewData, build_themes, clean_label, combine_themes, label_key,
-    move_quote, rename_theme, suggest_labels as core_suggest_labels,
+    DEFAULT_SUGGESTION_LIMIT, InterviewData, build_themes, clean_label, label_key, move_quote,
+    rename_theme, suggest_labels as core_suggest_labels,
 };
 use talaris_core::transcript::{Highlight, RAW_FILE, Review};
 use talaris_core::{scratch, vault};
@@ -57,6 +57,13 @@ use crate::storage::{
     models_root, resolve_job_dir,
 };
 
+mod startup;
+use startup::open_interviews;
+pub use startup::reopen;
+mod edits;
+mod rows;
+pub use edits::dispatch;
+use edits::*;
 mod capture;
 mod dto;
 mod factory;
@@ -76,27 +83,38 @@ pub use review::*;
 pub use themes::*;
 
 pub struct BusyExportGuard {
-    active_exports: Arc<Mutex<HashSet<String>>>,
+    active_exports: Arc<Mutex<BTreeMap<String, usize>>>,
     job_id: String,
 }
 
 impl Drop for BusyExportGuard {
     fn drop(&mut self) {
-        self.active_exports
+        let mut active = self
+            .active_exports
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.job_id);
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = active.get_mut(&self.job_id)
+            && *count > 1
+        {
+            *count -= 1;
+        } else {
+            active.remove(&self.job_id);
+        }
     }
 }
 
 pub struct AppState {
+    rows: Mutex<rows::Library>,
+    pub(crate) writes: edits::Fifo,
+    /// Apart from `writes`, so a save never delays the sound.
+    playback_order: edits::Fifo,
     pub app_root: PathBuf,
     pub settings: Mutex<Settings>,
     pub recording: Mutex<Option<ActiveRecording>>,
     pub saved_banner: Mutex<Option<String>>,
     pub recovery: Mutex<Vec<RecoveryItemDto>>,
     pub queue: TranscriptionQueue,
-    pub active_exports: Arc<Mutex<HashSet<String>>>,
+    pub active_exports: Arc<Mutex<BTreeMap<String, usize>>>,
     pub playback: Mutex<Option<Playback>>,
     pub passage: Mutex<Option<PassagePlay>>,
     /// The passage last played to its end, to time the student's answer.
@@ -122,121 +140,6 @@ pub struct AppState {
     instance: Mutex<Option<InstanceLock>>,
 }
 
-/// Repairs every recording that never finished and lists what happened.
-fn recover_recordings(safe_root: &Path) -> Vec<RecoveryItemDto> {
-    let mut recovery_items = Vec::new();
-    let Ok(entries) = fs::read_dir(safe_root) else {
-        return recovery_items;
-    };
-    for entry in entries.filter_map(Result::ok) {
-        let dir = entry.path();
-        let job_id = entry.file_name().to_string_lossy().to_string();
-        // Filter symlinks/reparse points BEFORE calling recover_job so
-        // external files can never be repaired through a junction.
-        if job_id.starts_with('.')
-            || storage::is_link_or_reparse(&dir)
-            || !dir.is_dir()
-            || resolve_job_dir(safe_root, &job_id).is_err()
-            || [STATE_FILE, AUDIO_FILE, SEALED_AUDIO_FILE]
-                .iter()
-                .any(|name| storage::is_link_or_reparse(&dir.join(name)))
-        {
-            continue;
-        }
-        let (duration_ms, error) = match recover_job(&dir) {
-            Ok(None) => continue,
-            Ok(Some(ms)) => (Some(ms), None),
-            Err(_) => (None, Some("recording could not be recovered".into())),
-        };
-        let interview_id = Manifest::load(&dir)
-            .map(|m| m.interview_id)
-            .unwrap_or_else(|_| job_id.clone());
-        recovery_items.push(RecoveryItemDto {
-            job_id,
-            interview_id,
-            duration_ms,
-            error,
-        });
-    }
-    recovery_items
-}
-
-/// What opening the saved interviews found.
-#[derive(Default)]
-struct Startup {
-    error: Option<String>,
-    recovery: Vec<RecoveryItemDto>,
-    instance: Option<InstanceLock>,
-}
-
-/// Opens the vault and repairs interrupted recordings. A locked vault changes
-/// nothing. `instance` is set only when this copy may then encrypt what is still
-/// plain.
-fn open_interviews(app_root: &Path) -> Startup {
-    let mut startup = Startup::default();
-    if let Err(err) = storage::preflight_no_network(app_root) {
-        startup.error = Some(err);
-        return startup;
-    }
-    scratch::set_root(app_root.join("tmp"));
-    match vault::open(app_root) {
-        Ok(vault::Status::Ready) => {}
-        Ok(vault::Status::Locked) => {
-            startup.error = Some(talaris_core::Error::Locked.to_string());
-            return startup;
-        }
-        Err(err) => {
-            startup.error = Some(err.to_string());
-            return startup;
-        }
-    }
-    // A second copy of Talaris must not sweep what the first is using.
-    startup.instance = migrate::lock_instance(app_root);
-    if startup.instance.is_some() {
-        migrate::sweep(app_root);
-    }
-    match ensure_safe_jobs_root(app_root) {
-        Ok(safe_root) => startup.recovery = recover_recordings(&safe_root),
-        Err(err) => {
-            startup.error = Some(err);
-            return startup;
-        }
-    }
-    startup
-}
-
-/// Takes up the app folder again after it was unlocked or started fresh, as a
-/// restart would.
-pub fn reopen(app: &AppHandle, state: &AppState) {
-    let startup = open_interviews(&state.app_root);
-    let settings = Settings::load(&state.app_root);
-    let (wake, mark) = {
-        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-        (s.wake_shortcut.clone(), s.mark_shortcut.clone())
-    };
-    let shortcuts = crate::register_shortcuts_with_rollback(
-        app,
-        &settings.wake_shortcut,
-        &settings.mark_shortcut,
-        Some((&wake, &mark)),
-    );
-    state.queue.set_mode(settings.mode);
-    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
-    *state.recovery.lock().unwrap_or_else(|e| e.into_inner()) = startup.recovery;
-    if startup.instance.is_some() && startup.error.is_none() {
-        state.migration.run(&state.app_root);
-    }
-    if let Some(instance) = startup.instance {
-        *state.instance.lock().unwrap_or_else(|e| e.into_inner()) = Some(instance);
-    }
-    *state.last_error.lock().unwrap_or_else(|e| e.into_inner()) = startup
-        .error
-        .or_else(|| shortcuts.err())
-        .or_else(|| state.migration.failure());
-    protection::watch_preparing(app.clone());
-    state.emit_state(app);
-}
-
 impl AppState {
     pub fn new(app_root: PathBuf) -> Self {
         let startup = open_interviews(&app_root);
@@ -251,14 +154,17 @@ impl AppState {
             Settings::default()
         };
         let initial_mode = settings.mode;
-        Self {
+        let state = Self {
+            rows: Mutex::default(),
+            writes: edits::Fifo::default(),
+            playback_order: edits::Fifo::default(),
             app_root,
             settings: Mutex::new(settings),
             recording: Mutex::new(None),
             saved_banner: Mutex::new(None),
             recovery: Mutex::new(startup.recovery),
             queue: TranscriptionQueue::new(initial_mode),
-            active_exports: Arc::new(Mutex::new(HashSet::new())),
+            active_exports: Arc::default(),
             playback: Mutex::new(None),
             passage: Mutex::new(None),
             heard_at: Mutex::new(None),
@@ -277,7 +183,9 @@ impl AppState {
             quitting: std::sync::atomic::AtomicBool::new(false),
             asks: Arc::default(),
             startup_work: crate::tray::ActivityCounter::default(),
-        }
+        };
+        state.rescan();
+        state
     }
 
     pub fn recording_status(&self) -> RecordingStatusDto {
@@ -318,7 +226,7 @@ impl AppState {
             .active_exports
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if active.contains(job_id) {
+        if active.contains_key(job_id) {
             return Err("wait for the current operation on this job to finish first".into());
         }
         if require_idle {
@@ -335,7 +243,7 @@ impl AppState {
                 );
             }
         }
-        active.insert(job_id.to_string());
+        active.insert(job_id.to_string(), 0);
         Ok(BusyExportGuard {
             active_exports: self.active_exports.clone(),
             job_id: job_id.to_string(),
@@ -412,18 +320,12 @@ impl AppState {
         let j_root = jobs_root(&self.app_root);
         let m_root = models_root(&self.app_root);
         let jobs_root_sync_warning = storage::check_jobs_root_sync(&self.app_root);
-        let mut jobs = if jobs_root_sync_warning.is_none() {
-            storage::list_jobs(
-                &j_root,
-                &queue.queued_job_ids,
-                queue.active_job_id.as_deref(),
-                queue.paused_job_id.as_deref(),
-            )
-        } else {
-            Vec::new()
-        };
+        let (mut jobs, protection) = self.cached_rows(jobs_root_sync_warning.is_none());
         let mut marks = self.asks.marks();
         for job in &mut jobs {
+            job.queued = queue.queued_job_ids.contains(&job.job_id);
+            job.transcribing = queue.active_job_id.as_ref() == Some(&job.job_id);
+            job.paused = queue.paused_job_id.as_ref() == Some(&job.job_id);
             job.ask = marks.remove(&job.job_id);
         }
         let jobs_bytes = jobs
@@ -488,7 +390,7 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
-            protection: protection::snapshot(&self.app_root, &self.migration),
+            protection,
             bundled_speech_ready,
             bundled_both_ready,
             engine_ready,
@@ -535,6 +437,11 @@ impl AppState {
     }
 
     pub fn emit_job_changed(&self, app: &AppHandle, job_id: &str) {
+        self.refresh_row(job_id, None);
+        self.notify_job(app, job_id);
+    }
+    fn notify_job(&self, app: &AppHandle, job_id: &str) {
+        // reason: A closed Review window reloads the saved interview on next open.
         let _ = app.emit("talaris://job-changed", job_id);
     }
 }
@@ -645,7 +552,23 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     else {
         return Ok(stopped);
     };
-    let _guard = state.try_reserve_job_op(&play.job_id, false)?;
+    let guard = state.reserve_edit(&play.job_id)?;
+    let (done, wait) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    state.writes.submit(move || {
+        let _guard = guard;
+        // reason: The window may close before it receives credit for the completed playback.
+        let _ = done.send(credit_passage(&handle, play, stopped));
+    });
+    wait.recv().map_err(|e| e.to_string())?
+}
+
+fn credit_passage(
+    app: &AppHandle,
+    play: PassagePlay,
+    stopped: PassageResultDto,
+) -> Result<PassageResultDto, String> {
+    let state = app.state::<AppState>();
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &play.job_id)?;
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
@@ -683,10 +606,10 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     };
     *state.heard_at.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((play.job_id.clone(), play.first, play.last, Instant::now()));
-    state.emit_job_changed(app, &play.job_id);
+    state.refresh_row(&play.job_id, Some(&review));
     Ok(PassageResultDto {
         completed: true,
-        detail: Some(job_detail(&state, &j_root, &play.job_id)?),
+        detail: Some(saved_detail(&state, app, &play.job_id, &review)?),
         study_unsaved,
     })
 }
@@ -700,17 +623,12 @@ pub fn mark_unclear(
     last: usize,
     words: Vec<usize>,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .mark_unclear(first, last, &words)
-        .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+    edit_detail(&state, &app, &job_id, |review, _| {
+        review
+            .mark_unclear(first, last, &words)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 /// "Sounds right": checks the passage and locks any quote inside it.
@@ -722,13 +640,9 @@ pub fn check_passage(
     first: usize,
     last: usize,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    check_and_lock(&mut review, &dir, first, last)?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-
+    let (review, ()) = edit(&state, &job_id, |r, dir| {
+        check_and_lock(r, dir, first, last)
+    })?;
     let heard = state
         .heard_at
         .lock()
@@ -744,9 +658,7 @@ pub fn check_passage(
             &times[from..].to_vec(),
         );
     }
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+    saved_detail(&state, &app, &job_id, &review)
 }
 
 #[tauri::command]
@@ -795,10 +707,7 @@ pub fn save_who_in_interview(
     job_id: String,
     entries: Vec<SpeakerCodeEntryDto>,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    Manifest::update(&dir, |m| {
+    edit_manifest(&state, &app, &job_id, |m| {
         for entry in entries {
             let label = entry.label.trim().to_string();
             let code = entry.code.trim().to_string();
@@ -812,10 +721,6 @@ pub fn save_who_in_interview(
             }
         }
     })
-    .map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -824,16 +729,17 @@ pub fn swap_voices(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    if core_swap_voices(&mut review) {
-        review.save(&dir).map_err(|e| e.to_string())?;
-        state.emit_job_changed(&app, &job_id);
-        state.emit_state(&app);
+    let (review, changed) = edit_if_changed(&state, &job_id, core_swap_voices)?;
+    if changed {
+        saved_detail(&state, &app, &job_id, &review)
+    } else {
+        review::detail_with_review(
+            &jobs_root(&state.app_root),
+            &job_id,
+            &current_my_words(&state),
+            Some(&review),
+        )
     }
-    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
