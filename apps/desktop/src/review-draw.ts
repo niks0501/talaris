@@ -86,10 +86,13 @@ function drawInto(screen: Screen, container: Element, parts: Part[], drawn: Map<
     else drawn.delete(key);
   }
   // Removing first leaves the kept nodes in order, so none has to move and lose its focus or scroll.
-  for (const node of [...container.childNodes]) {
-    if (kept.has(node)) continue;
-    node.remove();
-    result.changed = true;
+  for (let node = container.firstChild; node; ) {
+    const after = node.nextSibling;
+    if (!kept.has(node)) {
+      node.remove();
+      result.changed = true;
+    }
+    node = after;
   }
 
   let next = container.firstChild;
