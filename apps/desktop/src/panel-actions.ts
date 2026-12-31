@@ -17,7 +17,7 @@ import {
   onVoiceNotesMakeOne,
 } from "./panel-actions-import";
 import { onBack, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
-import { onEnqueueJob, onOpenJob, onQueueCancel, onQueuePause, onQueueResume } from "./panel-actions-queue";
+import { onEnqueueJob, onOpenJob, onQueueCancel, onQueuePause, onQueueResume } from "./panel-actions-transcription";
 import {
   onChangeMic,
   onDismissProblem,
