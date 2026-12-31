@@ -29,7 +29,7 @@ A release needs no separate step: change the site's words or settings for it (th
 
 ## Build
 
-Use Node.js 24 and stable Rust with rustfmt and Clippy. Install the locked dependencies with `npm ci` (`npm.cmd ci` in PowerShell) in both `apps/desktop` and `apps/site`.
+Use Node.js 24 and Rustup. Run `rustup toolchain install` from the repository root to install the pinned Rust version, rustfmt and Clippy. Install the locked dependencies with `npm ci` (`npm.cmd ci` in PowerShell) in both `apps/desktop` and `apps/site`.
 
 Run `node scripts/check.mjs` from the root before finishing. It checks pending changes against `HEAD` and selects work from those changes plus the committed difference from the local merge base with `main` (or a valid `CHECK_BASE`). It never fetches. Missing or ambiguous history widens selection. An empty change or ordinary README edit still runs protections and checks the test inventory. Register new suites in `scripts/affected.mjs` or the verifier and Cargo lists in `scripts/check.mjs`. Unknown tests and missing owners fail the check.
 

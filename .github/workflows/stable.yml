@@ -111,7 +111,8 @@ jobs:
           node-version: "24"
       - run: npm ci
         working-directory: source/apps/desktop
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install --no-self-update && rustc --version
+        working-directory: source
       # No cache: what is submitted is built from downloads checked against their pins.
       - name: Build the package
         shell: pwsh
