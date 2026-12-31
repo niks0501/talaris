@@ -549,6 +549,7 @@ export const verifierTestFiles = [
   "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
   "scripts/desktop-types.test.mjs",
+  "scripts/native-types.test.mjs",
   "scripts/guard.test.mjs",
   "scripts/guard-crlf.test.mjs",
   "scripts/test-patterns.test.mjs",
@@ -743,7 +744,7 @@ function verify(options) {
 }
 
 function runPlan(plan, options) {
-  const { full, hook, preview, files, limits, routes } = options;
+  const { ci, full, hook, preview, files, limits, routes } = options;
   const errors = [];
   if (!preview) for (const file of files) {
     if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !plan.changed.includes(file))) continue;
@@ -792,10 +793,19 @@ function runPlan(plan, options) {
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
   if (plan.desktopTsc) {
-    const tsc = join(root, "apps/desktop/node_modules/typescript/bin/tsc");
-    if (!existsSync(tsc)) throw new Error("TypeScript is missing; run npm ci in apps/desktop");
-    node("apps/desktop", "node_modules/typescript/bin/tsc", "--noEmit");
-    node("apps/desktop", "node_modules/typescript/bin/tsc", "--project", "tsconfig.tests.json", "--noEmit");
+    const native = !ci && !full;
+    const tscRel = native ? "node_modules/typescript-native/bin/tsc" : "node_modules/typescript/bin/tsc";
+    const tsc = join(root, "apps/desktop", tscRel);
+    if (!existsSync(tsc)) {
+      throw new Error(`${native ? "Native TypeScript" : "TypeScript"} is missing; run npm ci in apps/desktop`);
+    }
+    if (native) {
+      const resolver = join(root, "apps/desktop/node_modules/typescript-native/lib/getExePath.js");
+      if (!existsSync(resolver)) throw new Error("Native TypeScript resolver is missing; run npm ci in apps/desktop");
+      process.env.GOMAXPROCS = process.env.GOMAXPROCS === "1" ? "1" : "2";
+    }
+    node("apps/desktop", tscRel, "--noEmit");
+    node("apps/desktop", tscRel, "--project", "tsconfig.tests.json", "--noEmit");
   }
   if (plan.site) {
     const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");

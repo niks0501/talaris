@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node node_modules/typescript/bin/tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --test tests/*.test.ts"
   },
@@ -21,6 +21,7 @@
     "playwright-core": "^1.66.1",
     "postcss": "^8.5.35",
     "typescript": "5.9.3",
+    "typescript-native": "npm:typescript@7.1.2",
     "vite": "^6.2.0"
   }
 }
