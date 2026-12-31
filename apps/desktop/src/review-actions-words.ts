@@ -1,3 +1,4 @@
+import type { ReviewAction } from "./review-actions";
 import { api } from "./api";
 import { addedFixes, wordToRemember } from "./check-quotes";
 import { MAX_MY_WORDS, startsWithTitle } from "./my-words";
@@ -14,7 +15,7 @@ import {
 import { clearToast, render, showError, showToast } from "./review-screen";
 import { type ReviewState } from "./review-state";
 
-export async function onToggleMatchAside(state: ReviewState): Promise<void> {
+export function onToggleMatchAside(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   ui.chapterNote = null;
@@ -25,7 +26,6 @@ export async function onToggleMatchAside(state: ReviewState): Promise<void> {
     ui.matchIndex = 0;
   }
   render();
-  return;
 }
 
 export async function onPlaySpecificMatch(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -35,22 +35,18 @@ export async function onPlaySpecificMatch(state: ReviewState, el: HTMLElement): 
   if (ui.detail) {
     await api.playWordMatch(ui.detail.job_id, startMs, endMs).catch((e) => showError(String(e)));
   }
-  return;
 }
 
 export async function onPlayCurrentMatch(): Promise<void> {
   await playCurrentWordMatch();
-  return;
 }
 
 export async function onAcceptCurrentMatch(): Promise<void> {
   await acceptCurrentWordMatch();
-  return;
 }
 
 export async function onRefuseCurrentMatch(): Promise<void> {
   await refuseCurrentWordMatch();
-  return;
 }
 
 export async function onUndoWordMatch(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -64,21 +60,18 @@ export async function onUndoWordMatch(state: ReviewState, el: HTMLElement): Prom
       showError(String(e));
     }
   }
-  return;
 }
 
-export async function onOpenFixWords(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onOpenFixWords(_state: ReviewState, el: HTMLElement): void {
   const turnIdx = Number(el.dataset.turnIndex);
   if (!Number.isNaN(turnIdx)) openFixEditorForTurn(turnIdx);
-  return;
 }
 
-export async function onCancelFix(state: ReviewState): Promise<void> {
+export function onCancelFix(state: ReviewState): void {
   const { ui } = state;
   ui.fixTurnIndex = null;
   ui.fixDraftText = undefined;
   render();
-  return;
 }
 
 export async function onSaveFix(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -119,7 +112,6 @@ export async function onSaveFix(state: ReviewState, el: HTMLElement): Promise<vo
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onAddMyWord(state: ReviewState): Promise<void> {
@@ -152,7 +144,6 @@ export async function onAddMyWord(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onPickReading(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -160,7 +151,6 @@ export async function onPickReading(state: ReviewState, el: HTMLElement): Promis
   const turnIndex = Number(el.dataset.turnIndex);
   if (ui.selectedTurnIndex !== turnIndex) return;
   await pickReading(el.dataset.side === "second" ? "second" : "first", Number(el.dataset.pair ?? 0));
-  return;
 }
 
 export async function onUndoFix(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -174,10 +164,9 @@ export async function onUndoFix(state: ReviewState, el: HTMLElement): Promise<vo
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
-export async function onMoveWordNext(state: ReviewState, el: HTMLElement, action: string): Promise<void> {
+export async function onMoveWordNext(state: ReviewState, el: HTMLElement, action: ReviewAction): Promise<void> {
   const { ui } = state;
   if (!ui.detail) return;
   const turnIdx = Number(el.dataset.turnIndex);
@@ -202,5 +191,4 @@ export async function onMoveWordNext(state: ReviewState, el: HTMLElement, action
   } catch (e) {
     showError(String(e));
   }
-  return;
 }

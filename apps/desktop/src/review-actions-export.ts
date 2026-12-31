@@ -10,7 +10,6 @@ export async function onExportPrimary(state: ReviewState): Promise<void> {
   if (!state.snapshot) return;
   const fmt = ui.detail?.last_export_format ?? state.snapshot.settings.last_export_format;
   await exportJobFormat(fmt);
-  return;
 }
 
 export async function onExportFormat(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -18,29 +17,25 @@ export async function onExportFormat(state: ReviewState, el: HTMLElement): Promi
   const fmt = el.dataset.format as ExportFormat | undefined;
   ui.menu = null;
   if (fmt) await exportJobFormat(fmt);
-  return;
 }
 
 export async function onPickNotesFolder(state: ReviewState): Promise<void> {
   const { ui } = state;
   ui.menu = null;
   await pickNotesFolder();
-  return;
 }
 
 export async function onOpenWebPage(_state: ReviewState, el: HTMLElement): Promise<void> {
   await api.openWebPage(el.dataset.page as "privacy" | "support").catch((e) => showError(String(e)));
-  return;
 }
 
 export async function onOpenFolder(state: ReviewState): Promise<void> {
   const { ui } = state;
   ui.menu = null;
   await api.openJobFolder().catch((e) => showError(String(e)));
-  return;
 }
 
-export async function onExportPortable(state: ReviewState): Promise<void> {
+export function onExportPortable(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   if (!ui.detail) return;
@@ -51,14 +46,12 @@ export async function onExportPortable(state: ReviewState): Promise<void> {
   ui.copyingJobId = ui.detail.job_id;
   render();
   root.querySelector<HTMLElement>('[data-action="copy-choose-folder"]')?.focus();
-  return;
 }
 
-export async function onCloseCopySheet(state: ReviewState): Promise<void> {
+export function onCloseCopySheet(state: ReviewState): void {
   const { ui } = state;
   ui.copyingJobId = null;
   render();
-  return;
 }
 
 export async function onCopyChooseFolder(state: ReviewState): Promise<void> {
@@ -73,5 +66,4 @@ export async function onCopyChooseFolder(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }

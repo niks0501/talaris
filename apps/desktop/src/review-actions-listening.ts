@@ -3,7 +3,6 @@ import { TIP_IDS, withTipSeen } from "./practice";
 import {
   dropPassage,
   goNext,
-  goToTurn,
   playPassage,
   refreshSuggestionsForTurn,
   startPlaybackTicker,
@@ -16,19 +15,16 @@ import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onNextPassage(): Promise<void> {
   await tabOn();
-  return;
 }
 
 export async function onCheckSpots(state: ReviewState): Promise<void> {
   const { ui } = state;
   ui.checkingSpots = true;
   await goNext(null);
-  return;
 }
 
 export async function onPlayPassage(): Promise<void> {
   await playPassage();
-  return;
 }
 
 export async function onFindAudio(state: ReviewState): Promise<void> {
@@ -49,7 +45,6 @@ export async function onFindAudio(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -86,28 +81,18 @@ export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise
     }
   }
   render();
-  return;
 }
 
-export async function onToggleFix(state: ReviewState): Promise<void> {
+export function onToggleFix(state: ReviewState): void {
   const { ui } = state;
   ui.fixingBoundary = !ui.fixingBoundary;
   render();
-  return;
 }
 
-export async function onPlayTurn(state: ReviewState, el: HTMLElement, action: string): Promise<void> {
+export async function onPlayStart(state: ReviewState): Promise<void> {
   const { ui } = state;
   if (!ui.detail || !ui.detail.has_audio) return;
-  if (action === "play-turn") {
-    const turnIdx = Number(el.dataset.turnIndex);
-    if (!Number.isNaN(turnIdx)) {
-      await goToTurn(turnIdx);
-      await playPassage();
-      return;
-    }
-  }
-  const startMs = action === "play-start" ? 0 : Number(el.dataset.startMs ?? 0);
+  const startMs = 0;
   if (ui.isPractice) {
     startPlaybackTicker(startMs, 8_000);
     return;
@@ -118,24 +103,6 @@ export async function onPlayTurn(state: ReviewState, el: HTMLElement, action: st
   } catch (e) {
     showError(String(e));
   }
-  return;
-}
-
-export async function onReplayMark(state: ReviewState, el: HTMLElement): Promise<void> {
-  const { ui } = state;
-  if (!ui.detail || !ui.detail.has_audio) return;
-  const offsetMs = Number(el.dataset.offsetMs ?? 0);
-  if (ui.isPractice) {
-    startPlaybackTicker(Math.max(0, offsetMs - 5000), 10_000);
-    return;
-  }
-  try {
-    await api.replayMark(ui.detail.job_id, offsetMs);
-    startPlaybackTicker(Math.max(0, offsetMs - 5000), 15_000);
-  } catch (e) {
-    showError(String(e));
-  }
-  return;
 }
 
 export async function onReplayBoundary(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -150,7 +117,6 @@ export async function onReplayBoundary(state: ReviewState, el: HTMLElement): Pro
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onPlayerToggle(state: ReviewState): Promise<void> {
@@ -174,5 +140,4 @@ export async function onPlayerToggle(state: ReviewState): Promise<void> {
       showError(String(e));
     }
   }
-  return;
 }

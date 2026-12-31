@@ -1,3 +1,4 @@
+import type { ReviewAction } from "./review-actions";
 import { forInterview } from "./ask-ai";
 import { focusAskButton, openAsk } from "./review-interviews";
 import {
@@ -15,24 +16,22 @@ import {
 } from "./review-screen";
 import { type ReviewState } from "./review-state";
 
-export async function onToggleHelp(state: ReviewState): Promise<void> {
+export function onToggleHelp(state: ReviewState): void {
   const { ui } = state;
   if (ui.helpOpen) closeHelp();
   else openGuide();
-  return;
 }
 
-export async function onDismissGuideHint(state: ReviewState): Promise<void> {
+export function onDismissGuideHint(state: ReviewState): void {
   const { ui } = state;
   ui.guideHint = false;
   renderKeepingDrafts();
   focusAction("toggle-help");
-  return;
 }
 
-export async function onGuide(state: ReviewState, _el: HTMLElement, action: string): Promise<void> {
+export function onGuide(state: ReviewState, _el: HTMLElement, action: ReviewAction): void {
   const { ui } = state;
-  if (!(ui.guide)) return;
+  if (!ui.guide) return;
   const { step } = ui.guide;
   if (action === "guide-next" && step >= 2) {
     closeHelp();
@@ -45,23 +44,19 @@ export async function onGuide(state: ReviewState, _el: HTMLElement, action: stri
   renderKeepingDrafts();
   if (ui.guide.all) focusAction("guide-return");
   else showGuideStep();
-  return;
 }
 
-export async function onMenuFmt(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onMenuFmt(_state: ReviewState, el: HTMLElement): void {
   toggleMenu({ type: "fmt" }, el);
-  return;
 }
 
-export async function onMenuMore(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onMenuMore(_state: ReviewState, el: HTMLElement): void {
   toggleMenu({ type: "more" }, el);
-  return;
 }
 
-export async function onMenuSpeaker(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onMenuSpeaker(_state: ReviewState, el: HTMLElement): void {
   const idx = Number(el.dataset.turnIndex);
   if (!Number.isNaN(idx)) toggleMenu({ type: "speaker", turnIndex: idx }, el);
-  return;
 }
 
 export async function onToggleAi(state: ReviewState): Promise<void> {
@@ -79,18 +74,15 @@ export async function onToggleAi(state: ReviewState): Promise<void> {
   render();
   if (ui.aiOpen) await asking.open(ui.detail && askMark(ui.detail.job_id));
   else focusAskButton();
-  return;
 }
 
 export async function onShowAnswered(state: ReviewState): Promise<void> {
   clearToast();
   if (state.answeredJob) await openAsk(state.answeredJob);
-  return;
 }
 
-export async function onAsk(_state: ReviewState, el: HTMLElement, action: string): Promise<void> {
+export async function onAsk(_state: ReviewState, el: HTMLElement, action: ReviewAction): Promise<void> {
   await asking.action(action, el);
-  return;
 }
 
 export async function onToastUndo(state: ReviewState): Promise<void> {
@@ -102,5 +94,4 @@ export async function onToastUndo(state: ReviewState): Promise<void> {
       showError(String(e));
     }
   }
-  return;
 }

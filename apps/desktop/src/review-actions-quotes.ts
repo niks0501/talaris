@@ -7,17 +7,14 @@ import { root, type ReviewState } from "./review-state";
 
 export async function onSoundsRight(): Promise<void> {
   await soundsRight();
-  return;
 }
 
 export async function onQuotePassage(): Promise<void> {
   await quotePassage();
-  return;
 }
 
 export async function onCantTell(_state: ReviewState, el: HTMLElement): Promise<void> {
   await cantTell(Number(el.dataset.pair ?? 0));
-  return;
 }
 
 export async function onCantTellSelection(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -33,7 +30,6 @@ export async function onCantTellSelection(state: ReviewState, el: HTMLElement): 
     return;
   }
   await markUnclear(turnIdx, wordsBetween(turnIdx, input.selectionStart, input.selectionEnd));
-  return;
 }
 
 export async function onJumpPin(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -48,15 +44,13 @@ export async function onJumpPin(state: ReviewState, el: HTMLElement): Promise<vo
     await api.replayMark(ui.detail.job_id, offsetMs).catch((e) => showError(String(e)));
     startPlaybackTicker(Math.max(0, offsetMs - 5000), 10_000);
   }
-  return;
 }
 
-export async function onShowFinish(): Promise<void> {
+export function onShowFinish(): void {
   clearToast();
   render();
   const page = root.querySelector<HTMLElement>(".rev-scroll");
   if (page) page.scrollTop = 0;
-  return;
 }
 
 export async function onUnlockHighlight(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -69,19 +63,6 @@ export async function onUnlockHighlight(state: ReviewState, el: HTMLElement): Pr
   } catch (e) {
     showError(String(e));
   }
-  return;
-}
-
-export async function onFocusLabel(state: ReviewState, el: HTMLElement): Promise<void> {
-  const { ui } = state;
-  const turnIdx = Number(el.dataset.turnIndex);
-  if (!Number.isNaN(turnIdx)) {
-    ui.selectedTurnIndex = turnIdx;
-    await refreshSuggestionsForTurn(turnIdx);
-    render();
-    document.getElementById(`rev-label-input-${turnIdx}`)?.focus();
-  }
-  return;
 }
 
 export async function onAddLabel(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -97,7 +78,6 @@ export async function onAddLabel(state: ReviewState, el: HTMLElement): Promise<v
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onRemoveLabel(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -113,16 +93,14 @@ export async function onRemoveLabel(state: ReviewState, el: HTMLElement): Promis
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
-export async function onToggleHiding(state: ReviewState, el: HTMLElement): Promise<void> {
+export function onToggleHiding(state: ReviewState, el: HTMLElement): void {
   const { ui } = state;
   const turnIdx = Number(el.dataset.turnIndex);
   ui.hidingTurn = ui.hidingTurn === turnIdx ? null : turnIdx;
   render();
   root.querySelector<HTMLElement>('[data-action="toggle-hiding"]')?.focus();
-  return;
 }
 
 export async function onToggleHiddenWord(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -136,41 +114,10 @@ export async function onToggleHiddenWord(state: ReviewState, el: HTMLElement): P
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onRemoveHighlight(_state: ReviewState, el: HTMLElement): Promise<void> {
   await removeQuote(Number(el.dataset.highlightIndex), "Quote removed.");
-  return;
-}
-
-export async function onToggleHighlight(state: ReviewState, el: HTMLElement): Promise<void> {
-  const { ui } = state;
-  if (!ui.detail) return;
-  const hlIdx = Number(el.dataset.highlightIndex);
-  const hl = ui.detail.highlights.find((h) => h.index === hlIdx);
-  if (!hl) return;
-  const prevChecked = hl.checked;
-  const jobId = ui.detail.job_id;
-  try {
-    ui.detail = await api.setHighlightChecked(jobId, hlIdx, !prevChecked);
-    showToast(
-      {
-        message: !prevChecked ? "Quote marked checked." : "Quote unchecked.",
-        iconName: "circle-check",
-        actionLabel: "Undo",
-        actionId: "toast-undo",
-      },
-      async () => {
-        ui.detail = await api.setHighlightChecked(jobId, hlIdx, prevChecked);
-        clearToast();
-        render();
-      },
-    );
-  } catch (e) {
-    showError(String(e));
-  }
-  return;
 }
 
 export async function onCopyQuote(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -193,5 +140,4 @@ export async function onCopyQuote(state: ReviewState, el: HTMLElement): Promise<
     const reason = String(e);
     refuse(`${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`);
   }
-  return;
 }

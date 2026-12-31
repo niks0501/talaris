@@ -1,3 +1,4 @@
+import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
 import { handleIncomingAudioPaths, render, setSnapshot, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
@@ -13,10 +14,9 @@ export async function onImportAudio(): Promise<void> {
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
   await handleIncomingAudioPaths(paths);
-  return;
 }
 
-export async function onVoiceNoteSender(state: PanelState, el: HTMLElement): Promise<void> {
+export function onVoiceNoteSender(state: PanelState, el: HTMLElement): void {
   const { ui } = state;
   const idx = Number(el.dataset.index);
   const sender = el.dataset.sender as VoiceNoteSender | undefined;
@@ -24,20 +24,18 @@ export async function onVoiceNoteSender(state: PanelState, el: HTMLElement): Pro
   if (sender !== "participant" && sender !== "me") return;
   ui.voiceNotes = ui.voiceNotes.map((n, i) => (i === idx ? { ...n, sender } : n));
   render();
-  return;
 }
 
-export async function onMoveVoiceNote(state: PanelState, el: HTMLElement, action: string): Promise<void> {
+export function onMoveVoiceNote(state: PanelState, el: HTMLElement, action: PanelAction): void {
   const { ui } = state;
   const idx = Number(el.dataset.index);
   if (!ui.voiceNotes || !Number.isInteger(idx)) return;
   const to = action === "voice-note-move-up" ? idx - 1 : idx + 1;
   ui.voiceNotes = moveVoiceNote(ui.voiceNotes, idx, to);
   render();
-  return;
 }
 
-export async function onVoiceNoteUseRemaining(state: PanelState): Promise<void> {
+export function onVoiceNoteUseRemaining(state: PanelState): void {
   const { ui } = state;
   ui.voiceNoteFailures = [];
   if ((ui.voiceNotes?.length ?? 0) > 0) {
@@ -45,17 +43,15 @@ export async function onVoiceNoteUseRemaining(state: PanelState): Promise<void> 
     ui.sub = ["voice-notes"];
   }
   render();
-  return;
 }
 
-export async function onVoiceNoteLeaveIt(state: PanelState): Promise<void> {
+export function onVoiceNoteLeaveIt(state: PanelState): void {
   const { ui } = state;
   ui.voiceNoteFailures = [];
   ui.voiceNotes = [];
   ui.sub = [];
   ui.tab = "rec";
   render();
-  return;
 }
 
 export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void> {
@@ -85,7 +81,6 @@ export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void>
   } else {
     render();
   }
-  return;
 }
 
 export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
@@ -116,5 +111,4 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
     ui.problemMessage = String(e);
     render();
   }
-  return;
 }

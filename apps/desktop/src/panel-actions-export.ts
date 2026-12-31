@@ -7,7 +7,6 @@ export async function onQuickExport(_state: PanelState, el: HTMLElement): Promis
   const jobId = el.dataset.jobId;
   const format = (el.dataset.format ?? "docx") as ExportFormat;
   if (jobId) await exportWithFormat(jobId, format);
-  return;
 }
 
 export async function onExportPrimary(state: PanelState): Promise<void> {
@@ -17,7 +16,6 @@ export async function onExportPrimary(state: PanelState): Promise<void> {
   const job = state.snapshot.jobs.find((j) => j.job_id === ui.selectedJobId);
   const fmt = job?.last_export_format ?? state.snapshot.settings.last_export_format;
   await exportWithFormat(ui.selectedJobId, fmt);
-  return;
 }
 
 export async function onExportFormat(state: PanelState, el: HTMLElement): Promise<void> {
@@ -25,7 +23,6 @@ export async function onExportFormat(state: PanelState, el: HTMLElement): Promis
   if (!ui.selectedJobId) return;
   const fmt = (el.dataset.format ?? "docx") as ExportFormat;
   await exportWithFormat(ui.selectedJobId, fmt);
-  return;
 }
 
 export async function onGoQuotes(state: PanelState): Promise<void> {
@@ -38,7 +35,6 @@ export async function onGoQuotes(state: PanelState): Promise<void> {
     ui.problemMessage = String(e);
   });
   render();
-  return;
 }
 
 export async function onCopyQuote(state: PanelState, el: HTMLElement): Promise<void> {
@@ -52,7 +48,6 @@ export async function onCopyQuote(state: PanelState, el: HTMLElement): Promise<v
     ui.problemMessage = String(e);
     render();
   }
-  return;
 }
 
 export async function onRetryCopy(state: PanelState): Promise<void> {
@@ -60,7 +55,6 @@ export async function onRetryCopy(state: PanelState): Promise<void> {
   if (ui.copyFailedText) {
     await handlePrivateCopy(ui.copyFailedText, ui.pendingCopyQuoteIndex);
   }
-  return;
 }
 
 export async function onCopyAll(state: PanelState): Promise<void> {
@@ -73,5 +67,4 @@ export async function onCopyAll(state: PanelState): Promise<void> {
     ui.problemMessage = String(e);
     render();
   }
-  return;
 }

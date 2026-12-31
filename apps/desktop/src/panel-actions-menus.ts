@@ -1,16 +1,16 @@
+import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
 import { openMenu, refreshInputDevices, refreshModels, render, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
 import { type PanelMenuKind, type PanelTab } from "./panel-view";
 
-export async function onOpenMenu(_state: PanelState, _el: HTMLElement, action: string): Promise<void> {
+export function onOpenMenu(_state: PanelState, _el: HTMLElement, action: PanelAction): void {
   if (action === "menu-mic") void refreshInputDevices();
   const kind = action.replace("menu-", "") as NonNullable<PanelMenuKind>;
   openMenu(kind);
-  return;
 }
 
-export async function onTab(state: PanelState, el: HTMLElement): Promise<void> {
+export function onTab(state: PanelState, el: HTMLElement): void {
   const { ui } = state;
   ui.tab = el.dataset.tab as PanelTab;
   ui.sub = [];
@@ -22,15 +22,13 @@ export async function onTab(state: PanelState, el: HTMLElement): Promise<void> {
     void refreshInputDevices();
   }
   render();
-  return;
 }
 
-export async function onBack(state: PanelState): Promise<void> {
+export function onBack(state: PanelState): void {
   const { ui } = state;
   ui.sub.pop();
   ui.copyFailedMessage = null;
   render();
-  return;
 }
 
 export async function onOpenReview(state: PanelState, el: HTMLElement): Promise<void> {
@@ -40,7 +38,6 @@ export async function onOpenReview(state: PanelState, el: HTMLElement): Promise<
     ui.problemMessage = String(e);
     render();
   });
-  return;
 }
 
 export async function onGoAi(state: PanelState): Promise<void> {
@@ -49,5 +46,4 @@ export async function onGoAi(state: PanelState): Promise<void> {
   await api.openReviewWindow(ui.selectedJobId, true).catch((e) => {
     showToast({ message: String(e) });
   });
-  return;
 }

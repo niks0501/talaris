@@ -3,19 +3,17 @@ import { passageInHand } from "./check-quotes";
 import { clearToast, render, showError, showToast } from "./review-screen";
 import { root, type ReviewState } from "./review-state";
 
-export async function onOpenWho(state: ReviewState): Promise<void> {
+export function onOpenWho(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   ui.whoOpen = true;
   render();
-  return;
 }
 
-export async function onCloseWho(state: ReviewState): Promise<void> {
+export function onCloseWho(state: ReviewState): void {
   const { ui } = state;
   ui.whoOpen = false;
   render();
-  return;
 }
 
 export async function onSwapVoices(state: ReviewState): Promise<void> {
@@ -27,7 +25,6 @@ export async function onSwapVoices(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onPlayVoiceSample(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -41,7 +38,6 @@ export async function onPlayVoiceSample(state: ReviewState, el: HTMLElement): Pr
   } catch {
     // Sample playback failure is non-blocking; the student can still label speakers.
   }
-  return;
 }
 
 export async function onSaveWho(state: ReviewState): Promise<void> {
@@ -59,7 +55,6 @@ export async function onSaveWho(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onAssignSpeaker(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -100,7 +95,6 @@ export async function onAssignSpeaker(state: ReviewState, el: HTMLElement): Prom
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onSaveSpeakerCode(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -116,5 +110,4 @@ export async function onSaveSpeakerCode(state: ReviewState, el: HTMLElement): Pr
   } catch (e) {
     showError(String(e));
   }
-  return;
 }

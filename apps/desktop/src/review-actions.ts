@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { handleProtectionAction } from "./protection-actions";
 import {
   onCloseCopySheet,
@@ -31,10 +32,9 @@ import {
   onFindAudio,
   onNextPassage,
   onPlayPassage,
-  onPlayTurn,
+  onPlayStart,
   onPlayerToggle,
   onReplayBoundary,
-  onReplayMark,
   onSelectTurn,
   onToggleFix,
 } from "./review-actions-listening";
@@ -55,7 +55,6 @@ import {
   onCantTell,
   onCantTellSelection,
   onCopyQuote,
-  onFocusLabel,
   onJumpPin,
   onQuotePassage,
   onRemoveHighlight,
@@ -64,7 +63,6 @@ import {
   onSoundsRight,
   onToggleHiddenWord,
   onToggleHiding,
-  onToggleHighlight,
   onUnlockHighlight,
 } from "./review-actions-quotes";
 import {
@@ -127,131 +125,235 @@ import {
   onUndoFix,
   onUndoWordMatch,
 } from "./review-actions-words";
+import { startPlaybackTicker } from "./review-listening";
 import { render, showError, showToast } from "./review-screen";
-import { state, ui } from "./review-state";
+import { state, type ReviewState, ui } from "./review-state";
 
-export async function handleAction(action: string, el: HTMLElement): Promise<void> {
-  if (!state.snapshot) return;
-  // It answers the last Copy; whatever is pressed next may make it untrue.
-  ui.copyRefusal = null;
-
-  const protectionHandled = await handleProtectionAction(action, ui.protection!, {
+async function onProtection(state: ReviewState, _el: HTMLElement, action: ReviewAction): Promise<void> {
+  const { ui } = state;
+  await handleProtectionAction(action, ui.protection!, {
     render,
     toast: (message) => showToast({ message, iconName: "circle-check" }),
     fail: showError,
   });
-  if (protectionHandled) return;
+}
 
-  if (action === "open-theme-table") return onOpenThemeTable();
-  if (action === "open-chapter-note") return onOpenChapterNote(state);
-  if (action === "close-chapter-note") return onCloseChapterNote(state);
-  if (action === "copy-chapter-note") return onCopyChapterNote(state);
-  if (action === "tt-menu-save") return onTtMenuSave(state, el);
-  if (action === "tt-save-word") return onTtSaveWord(state);
-  if (action === "tt-save-csv") return onTtSaveCsv(state);
-  if (action === "tt-open-proof-pack") return onTtOpenProofPack(state);
-  if (action === "tt-close-proof-pack") return onTtCloseProofPack();
-  if (action === "tt-save-pack") return onTtSavePack();
-  if (action === "tt-save-retry") return onTtSaveRetry();
-  if (action === "tt-save-copy") return onTtSaveCopy();
-  if (action === "tt-save-error-dismiss") return onTtSaveErrorDismiss();
-  if (action === "tt-open-saved-folder") return onTtOpenSavedFolder(state);
-  if (action === "tt-view-mode") return onTtViewMode(state, el);
-  if (action === "tt-words-mode") return onTtWordsMode(state, el);
-  if (action === "tt-sort-most-people") return onTtSortMostPeople();
-  if (action === "tt-next-quote") return onTtNextQuote(state, el);
-  if (action === "tt-play-quote") return onTtPlayQuote(state, el);
-  if (action === "tt-quote-handle" || action === "tt-quote-menu") return onTtQuoteHandle(state, el, action);
-  if (action === "tt-theme-handle") return onTtThemeHandle(state, el);
-  if (action === "tt-open-move-list" && ui.menu?.type === "tt-quote") return onTtOpenMoveList(state);
-  if (action === "tt-open-also-list" && ui.menu?.type === "tt-quote") return onTtOpenAlsoList(state);
-  if (action === "tt-move-quote-to" && ui.menu?.type === "tt-quote") return onTtMoveQuoteTo(state, el);
-  if (action === "tt-also-put-in" && ui.menu?.type === "tt-quote") return onTtAlsoPutIn(state, el);
-  if (action === "tt-take-out" && ui.menu?.type === "tt-quote") return onTtTakeOut(state);
-  if (action === "tt-new-theme-from-menu" && ui.menu?.type === "tt-quote") return onTtNewThemeFromMenu(state, el);
-  if (action === "tt-confirm-new-theme") return onTtConfirmNewTheme();
-  if (action === "tt-cancel-new-theme") return onTtCancelNewTheme();
-  if (action === "tt-combine-with" && ui.menu?.type === "tt-theme") return onTtCombineWith(state, el);
-  if (action === "tt-start-rename" || action === "tt-start-rename-menu") return onTtStartRename(state, el);
-  if (action === "tt-open-in-interview" && ui.menu?.type === "tt-quote") return onTtOpenInInterview(state, el);
-  if (action === "tt-go-left-out") return onTtGoLeftOut();
-  if (action === "toggle-help" || action === "guide-close") return onToggleHelp(state);
-  if (action === "dismiss-guide-hint") return onDismissGuideHint(state);
-  if (action.startsWith("guide-") && ui.guide) return onGuide(state, el, action);
-  if (action === "toggle-match-aside") return onToggleMatchAside(state);
-  if (action === "play-specific-match") return onPlaySpecificMatch(state, el);
-  if (action === "play-current-match") return onPlayCurrentMatch();
-  if (action === "accept-current-match") return onAcceptCurrentMatch();
-  if (action === "refuse-current-match") return onRefuseCurrentMatch();
-  if (action === "undo-word-match") return onUndoWordMatch(state, el);
-  if (action === "open-practice") return onOpenPractice(state);
-  if (action === "open-notes-folder") return onOpenNotesFolder();
-  if (action === "reset-tips") return onResetTips(state);
-  if (action === "start-record-from-review") return onStartRecordFromReview(state);
-  if (action === "import-audio-review") return onImportAudioReview(state);
-  if (action === "open-study" || action.startsWith("study-")) return onStudy(state, el, action);
-  if (action === "go-list") return onGoList(state);
-  if (action === "open-job") return onOpenJob(state, el);
-  if (action === "continue-job") return onContinueJob(state, el);
-  if (action === "next-passage") return onNextPassage();
-  if (action === "check-spots") return onCheckSpots(state);
-  if (action === "play-passage") return onPlayPassage();
-  if (action === "sounds-right") return onSoundsRight();
-  if (action === "quote-passage") return onQuotePassage();
-  if (action === "cant-tell") return onCantTell(state, el);
-  if (action === "cant-tell-selection") return onCantTellSelection(state, el);
-  if (action === "jump-pin") return onJumpPin(state, el);
-  if (action === "show-finish") return onShowFinish();
-  if (action === "open-who") return onOpenWho(state);
-  if (action === "close-who") return onCloseWho(state);
-  if (action === "swap-voices") return onSwapVoices(state);
-  if (action === "play-voice-sample") return onPlayVoiceSample(state, el);
-  if (action === "save-who") return onSaveWho(state);
-  if (action === "find-audio") return onFindAudio(state);
-  if (action === "open-fix-words") return onOpenFixWords(state, el);
-  if (action === "cancel-fix") return onCancelFix(state);
-  if (action === "save-fix") return onSaveFix(state, el);
-  if (action === "add-my-word") return onAddMyWord(state);
-  if (action === "pick-reading") return onPickReading(state, el);
-  if (action === "undo-fix") return onUndoFix(state, el);
-  if (action === "unlock-highlight") return onUnlockHighlight(state, el);
-  if (action === "focus-label") return onFocusLabel(state, el);
-  if (action === "add-label") return onAddLabel(state, el);
-  if (action === "remove-label") return onRemoveLabel(state, el);
-  if (action === "menu-fmt") return onMenuFmt(state, el);
-  if (action === "menu-more") return onMenuMore(state, el);
-  if (action === "menu-speaker") return onMenuSpeaker(state, el);
-  if (action === "export-primary") return onExportPrimary(state);
-  if (action === "export-format") return onExportFormat(state, el);
-  if (action === "pick-notes-folder") return onPickNotesFolder(state);
-  if (action === "open-web-page") return onOpenWebPage(state, el);
-  if (action === "open-folder") return onOpenFolder(state);
-  if (action === "export-portable") return onExportPortable(state);
-  if (action === "close-copy-sheet") return onCloseCopySheet(state);
-  if (action === "copy-choose-folder") return onCopyChooseFolder(state);
-  if (action === "toggle-marked-only") return onToggleMarkedOnly(state);
-  if (action === "open-speech-page") return onOpenSpeechPage(state, el);
-  if (action === "transcribe-job") return onTranscribeJob(state);
-  if (action === "open-delete") return onOpenDelete(state);
-  if (action === "cancel-delete" || action === "cancel-delete-backdrop") return onCancelDelete(state);
-  if (action === "confirm-delete") return onConfirmDelete(state);
-  if (action === "select-turn") return onSelectTurn(state, el);
-  if (action === "toggle-fix") return onToggleFix(state);
-  if (action === "rename-job") return onRenameJob(state);
-  if (action === "toggle-hiding") return onToggleHiding(state, el);
-  if (action === "toggle-hidden-word") return onToggleHiddenWord(state, el);
-  if (action === "remove-highlight") return onRemoveHighlight(state, el);
-  if (action === "play-turn" || action === "play-start") return onPlayTurn(state, el, action);
-  if (action === "replay-mark") return onReplayMark(state, el);
-  if (action === "replay-boundary") return onReplayBoundary(state, el);
-  if (action === "player-toggle") return onPlayerToggle(state);
-  if (action === "move-word-next" || action === "move-word-prev") return onMoveWordNext(state, el, action);
-  if (action === "toggle-highlight") return onToggleHighlight(state, el);
-  if (action === "copy-quote") return onCopyQuote(state, el);
-  if (action === "assign-speaker") return onAssignSpeaker(state, el);
-  if (action === "save-speaker-code") return onSaveSpeakerCode(state, el);
-  if (action === "toggle-ai") return onToggleAi(state);
-  if (action === "show-answered") return onShowAnswered(state);
-  if (action.startsWith("ask-")) return onAsk(state, el, action);
-  if (action === "toast-undo") return onToastUndo(state);
+function onSeek(state: ReviewState, seekBtn: HTMLElement, _action: ReviewAction, ev?: MouseEvent): void {
+  const { ui, playPositions } = state;
+  if (!ev || !ui.detail?.has_audio) return;
+  const rect = seekBtn.getBoundingClientRect();
+  const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+  const targetMs = Math.round(pct * ui.detail.duration_ms);
+  playPositions.set(ui.detail.job_id, targetMs);
+  api.playFrom(ui.detail.job_id, targetMs).catch((e) => showError(String(e)));
+  startPlaybackTicker(targetMs);
+}
+
+type Handler = (state: ReviewState, el: HTMLElement, action: ReviewAction, event?: MouseEvent) => void | Promise<void>;
+
+export const handlers = {
+  "open-theme-table": onOpenThemeTable,
+  "open-chapter-note": onOpenChapterNote,
+  "close-chapter-note": onCloseChapterNote,
+  "copy-chapter-note": onCopyChapterNote,
+  "tt-menu-save": onTtMenuSave,
+  "tt-save-word": onTtSaveWord,
+  "tt-save-csv": onTtSaveCsv,
+  "tt-open-proof-pack": onTtOpenProofPack,
+  "tt-close-proof-pack": onTtCloseProofPack,
+  "tt-save-pack": onTtSavePack,
+  "tt-save-retry": onTtSaveRetry,
+  "tt-save-copy": onTtSaveCopy,
+  "tt-save-error-dismiss": onTtSaveErrorDismiss,
+  "tt-open-saved-folder": onTtOpenSavedFolder,
+  "tt-view-mode": onTtViewMode,
+  "tt-words-mode": onTtWordsMode,
+  "tt-sort-most-people": onTtSortMostPeople,
+  "tt-next-quote": onTtNextQuote,
+  "tt-play-quote": onTtPlayQuote,
+  "tt-quote-handle": onTtQuoteHandle,
+  "tt-quote-menu": onTtQuoteHandle,
+  "tt-theme-handle": onTtThemeHandle,
+  "tt-open-move-list": onTtOpenMoveList,
+  "tt-open-also-list": onTtOpenAlsoList,
+  "tt-move-quote-to": onTtMoveQuoteTo,
+  "tt-also-put-in": onTtAlsoPutIn,
+  "tt-take-out": onTtTakeOut,
+  "tt-new-theme-from-menu": onTtNewThemeFromMenu,
+  "tt-confirm-new-theme": onTtConfirmNewTheme,
+  "tt-cancel-new-theme": onTtCancelNewTheme,
+  "tt-combine-with": onTtCombineWith,
+  "tt-start-rename": onTtStartRename,
+  "tt-start-rename-menu": onTtStartRename,
+  "tt-open-in-interview": onTtOpenInInterview,
+  "tt-go-left-out": onTtGoLeftOut,
+
+  "toggle-help": onToggleHelp,
+  "guide-close": onToggleHelp,
+  "dismiss-guide-hint": onDismissGuideHint,
+  "guide-next": onGuide,
+  "guide-back": onGuide,
+  "guide-all": onGuide,
+  "guide-return": onGuide,
+
+  "toggle-match-aside": onToggleMatchAside,
+  "play-specific-match": onPlaySpecificMatch,
+  "play-current-match": onPlayCurrentMatch,
+  "accept-current-match": onAcceptCurrentMatch,
+  "refuse-current-match": onRefuseCurrentMatch,
+  "undo-word-match": onUndoWordMatch,
+
+  "open-practice": onOpenPractice,
+  "open-notes-folder": onOpenNotesFolder,
+  "reset-tips": onResetTips,
+  "start-record-from-review": onStartRecordFromReview,
+  "import-audio-review": onImportAudioReview,
+
+  "study-back": onStudy,
+  "study-context": onStudy,
+  "study-times": onStudy,
+  "study-preview": onStudy,
+  "study-refresh": onStudy,
+  "study-copy": onStudy,
+  "study-unhide": onStudy,
+  "study-choose": onStudy,
+  "study-remove": onStudy,
+  "study-open-cue": onStudy,
+  "study-reload": onStudy,
+  "study-step": onStudy,
+  "study-open-transcript": onStudy,
+  "open-study": onStudy,
+
+  "go-list": onGoList,
+  "open-job": onOpenJob,
+  "continue-job": onContinueJob,
+
+  "next-passage": onNextPassage,
+  "check-spots": onCheckSpots,
+  "play-passage": onPlayPassage,
+
+  "sounds-right": onSoundsRight,
+  "quote-passage": onQuotePassage,
+  "cant-tell": onCantTell,
+  "cant-tell-selection": onCantTellSelection,
+  "jump-pin": onJumpPin,
+  "show-finish": onShowFinish,
+
+  "open-who": onOpenWho,
+  "close-who": onCloseWho,
+  "swap-voices": onSwapVoices,
+  "play-voice-sample": onPlayVoiceSample,
+  "save-who": onSaveWho,
+
+  "find-audio": onFindAudio,
+
+  "open-fix-words": onOpenFixWords,
+  "cancel-fix": onCancelFix,
+  "save-fix": onSaveFix,
+  "add-my-word": onAddMyWord,
+  "pick-reading": onPickReading,
+  "undo-fix": onUndoFix,
+
+  "unlock-highlight": onUnlockHighlight,
+  "add-label": onAddLabel,
+  "remove-label": onRemoveLabel,
+
+  "menu-fmt": onMenuFmt,
+  "menu-more": onMenuMore,
+  "menu-speaker": onMenuSpeaker,
+
+  "export-primary": onExportPrimary,
+  "export-format": onExportFormat,
+  "pick-notes-folder": onPickNotesFolder,
+  "open-web-page": onOpenWebPage,
+  "open-folder": onOpenFolder,
+  "export-portable": onExportPortable,
+  "close-copy-sheet": onCloseCopySheet,
+  "copy-choose-folder": onCopyChooseFolder,
+
+  "toggle-marked-only": onToggleMarkedOnly,
+  "open-speech-page": onOpenSpeechPage,
+  "transcribe-job": onTranscribeJob,
+  "open-delete": onOpenDelete,
+  "cancel-delete": onCancelDelete,
+  "cancel-delete-backdrop": onCancelDelete,
+  "confirm-delete": onConfirmDelete,
+
+  "select-turn": onSelectTurn,
+  "toggle-fix": onToggleFix,
+
+  "rename-job": onRenameJob,
+
+  "toggle-hiding": onToggleHiding,
+  "toggle-hidden-word": onToggleHiddenWord,
+  "remove-highlight": onRemoveHighlight,
+
+  "play-start": onPlayStart,
+  "replay-boundary": onReplayBoundary,
+  "player-toggle": onPlayerToggle,
+
+  "move-word-next": onMoveWordNext,
+  "move-word-prev": onMoveWordNext,
+
+  "copy-quote": onCopyQuote,
+
+  "assign-speaker": onAssignSpeaker,
+  "save-speaker-code": onSaveSpeakerCode,
+
+  "toggle-ai": onToggleAi,
+  "show-answered": onShowAnswered,
+  "ask-cancel-sign-in": onAsk,
+  "ask-sign-in": onAsk,
+  "ask-back": onAsk,
+  "ask-go": onAsk,
+  "ask-get-program": onAsk,
+  "ask-answer": onAsk,
+  "ask-send-draft": onAsk,
+  "ask-show-text": onAsk,
+  "ask-discard-draft": onAsk,
+  "ask-waiting": onAsk,
+  "ask-record": onAsk,
+  "ask-claude": onAsk,
+  "ask-chatgpt": onAsk,
+  "ask-antigravity": onAsk,
+  "ask-other": onAsk,
+  "ask-use": onAsk,
+  "ask-recheck": onAsk,
+  "ask-scope": onAsk,
+  "ask-unhide": onAsk,
+  "ask-kind": onAsk,
+  "ask-fix-need": onAsk,
+  "ask-paste": onAsk,
+  "ask-setup": onAsk,
+  "ask-training-help": onAsk,
+  "ask-stop": onAsk,
+  "ask-check": onAsk,
+  "ask-quote": onAsk,
+  "ask-report-cancel": onAsk,
+  "ask-report-open": onAsk,
+  "ask-another": onAsk,
+  "ask-report": onAsk,
+  "toast-undo": onToastUndo,
+
+  "unlock-interviews": onProtection,
+  "ask-start-fresh": onProtection,
+  "keep-locked": onProtection,
+  "start-fresh": onProtection,
+
+  "player-seek": onSeek,
+};
+
+export type ReviewAction = keyof typeof handlers;
+
+function isAction(value: string): value is ReviewAction {
+  return Object.hasOwn(handlers, value);
+}
+
+export async function handleAction(action: string, el: HTMLElement, event?: MouseEvent): Promise<void> {
+  if (!state.snapshot) return;
+  // A new action can invalidate the last Copy result.
+  if (action !== "player-seek") ui.copyRefusal = null;
+  if (!isAction(action)) return;
+  const handle: Handler = handlers[action];
+  await handle(state, el, action, event);
 }

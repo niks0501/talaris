@@ -1,9 +1,10 @@
+import type { PanelAction } from "./panel-actions";
 import { api, formatClock } from "./api";
 import { refreshInputDevices, render, setSnapshot, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
 import { importedMessage, parseStoppedPart } from "./panel-view";
 
-export async function onStartRecord(state: PanelState, el: HTMLElement, action: string): Promise<void> {
+export async function onStartRecord(state: PanelState, el: HTMLElement, action: PanelAction): Promise<void> {
   const { ui } = state;
   if (ui.recordTransitionInFlight || Date.now() < state.stopCooldownUntil) return;
   const partName = action === "record-part-2" ? el.dataset.partName : undefined;
@@ -23,7 +24,6 @@ export async function onStartRecord(state: PanelState, el: HTMLElement, action: 
     ui.recordTransitionInFlight = false;
     render();
   }
-  return;
 }
 
 export async function onStopRecord(state: PanelState): Promise<void> {
@@ -49,10 +49,9 @@ export async function onStopRecord(state: PanelState): Promise<void> {
     ui.recordTransitionInFlight = false;
     render();
   }
-  return;
 }
 
-export async function onChangeMic(state: PanelState): Promise<void> {
+export function onChangeMic(state: PanelState): void {
   const { ui } = state;
   ui.stoppedPart = null;
   ui.problemMessage = null;
@@ -60,7 +59,6 @@ export async function onChangeMic(state: PanelState): Promise<void> {
   ui.sub = [];
   void refreshInputDevices();
   render();
-  return;
 }
 
 export async function onMarkMoment(state: PanelState): Promise<void> {
@@ -73,20 +71,17 @@ export async function onMarkMoment(state: PanelState): Promise<void> {
     ui.problemMessage = String(e);
     render();
   }
-  return;
 }
 
-export async function onDismissProblem(state: PanelState): Promise<void> {
+export function onDismissProblem(state: PanelState): void {
   const { ui } = state;
   ui.problemMessage = null;
   render();
-  return;
 }
 
 export async function onDismissRecovery(): Promise<void> {
   await api.dismissRecovery();
   setSnapshot(await api.getSnapshot());
-  return;
 }
 
 export async function onRecoverJob(state: PanelState, el: HTMLElement): Promise<void> {
@@ -103,5 +98,4 @@ export async function onRecoverJob(state: PanelState, el: HTMLElement): Promise<
       render();
     }
   }
-  return;
 }

@@ -11,12 +11,10 @@ export async function onOpenPractice(state: ReviewState): Promise<void> {
   const { ui } = state;
   ui.helpOpen = false;
   await selectJob(PRACTICE_JOB_ID);
-  return;
 }
 
 export async function onOpenNotesFolder(): Promise<void> {
   await api.openNotesFolder().catch((e) => showError(String(e)));
-  return;
 }
 
 export async function onResetTips(state: ReviewState): Promise<void> {
@@ -27,7 +25,6 @@ export async function onResetTips(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onStartRecordFromReview(state: ReviewState): Promise<void> {
@@ -40,7 +37,6 @@ export async function onStartRecordFromReview(state: ReviewState): Promise<void>
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onImportAudioReview(state: ReviewState): Promise<void> {
@@ -59,7 +55,6 @@ export async function onImportAudioReview(state: ReviewState): Promise<void> {
       showError(String(e));
     }
   }
-  return;
 }
 
 export async function onGoList(state: ReviewState): Promise<void> {
@@ -79,22 +74,19 @@ export async function onGoList(state: ReviewState): Promise<void> {
   ui.deleteDialogOpen = false;
   state.snapshot = await api.getSnapshot().catch(() => state.snapshot!);
   render();
-  return;
 }
 
 export async function onOpenJob(_state: ReviewState, el: HTMLElement): Promise<void> {
   const jobId = el.dataset.jobId;
   if (jobId) await selectJob(jobId);
-  return;
 }
 
 export async function onContinueJob(_state: ReviewState, el: HTMLElement): Promise<void> {
   const jobId = el.dataset.jobId;
   if (jobId) await selectJob(jobId, true);
-  return;
 }
 
-export async function onToggleMarkedOnly(state: ReviewState): Promise<void> {
+export function onToggleMarkedOnly(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   ui.showMarkedOnly = !ui.showMarkedOnly;
@@ -105,7 +97,6 @@ export async function onToggleMarkedOnly(state: ReviewState): Promise<void> {
     ui.selectedWordRange = null;
     render();
   }
-  return;
 }
 
 export async function onOpenSpeechPage(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -113,7 +104,6 @@ export async function onOpenSpeechPage(state: ReviewState, el: HTMLElement): Pro
   ui.menu = null;
   render();
   await api.openSpeechPage(el.dataset.page as "speech-files" | "models").catch((e) => showError(String(e)));
-  return;
 }
 
 export async function onTranscribeJob(state: ReviewState): Promise<void> {
@@ -134,23 +124,20 @@ export async function onTranscribeJob(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
-export async function onOpenDelete(state: ReviewState): Promise<void> {
+export function onOpenDelete(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   ui.deleteDialogOpen = true;
   render();
   root.querySelector<HTMLElement>('[data-action="cancel-delete"]')?.focus({ preventScroll: true });
-  return;
 }
 
-export async function onCancelDelete(state: ReviewState): Promise<void> {
+export function onCancelDelete(state: ReviewState): void {
   const { ui } = state;
   ui.deleteDialogOpen = false;
   render();
-  return;
 }
 
 export async function onConfirmDelete(state: ReviewState): Promise<void> {
@@ -170,7 +157,6 @@ export async function onConfirmDelete(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
 export async function onRenameJob(state: ReviewState): Promise<void> {
@@ -191,5 +177,4 @@ export async function onRenameJob(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }

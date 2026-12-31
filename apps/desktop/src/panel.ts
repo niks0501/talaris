@@ -93,7 +93,11 @@ async function init(): Promise<void> {
       await handleIncomingAudioPaths(event.payload.paths);
     }
   });
+  bindVoiceNoteDrag();
+  bindControls();
+}
 
+function bindVoiceNoteDrag(): void {
   root!.addEventListener("dragstart", (event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>(".voice-note-row[data-note-index]");
     if (!row || row.getAttribute("draggable") !== "true") return;
@@ -132,7 +136,9 @@ async function init(): Promise<void> {
       el.classList.remove("is-dragging", "is-drop-before");
     }
   });
+}
 
+function bindControls(): void {
   root!.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     const actionEl = target.closest<HTMLElement>("[data-action]");

@@ -3,16 +3,7 @@ import { applyAppearance } from "./appearance";
 import { clampSelectionToSameSpeaker, passageInHand, resolveCheckQuoteKey } from "./check-quotes";
 import { handleAction } from "./review-actions";
 import { focusAskButton, openAsk, selectJob } from "./review-interviews";
-import {
-  dropPassage,
-  goToTurn,
-  labelPassage,
-  playPassage,
-  quoteOnTurn,
-  startPlaybackTicker,
-  stopPlaybackTicker,
-  tabOn,
-} from "./review-listening";
+import { dropPassage, goToTurn, labelPassage, playPassage, quoteOnTurn, stopPlaybackTicker, tabOn } from "./review-listening";
 import {
   acceptCurrentWordMatch,
   cantTell,
@@ -24,7 +15,7 @@ import {
   soundsRight,
 } from "./review-quotes";
 import { announceAnswers, asking, closeHelp, render, reviewGated, showError } from "./review-screen";
-import { playPositions, root, state, themeUndoStack, ui } from "./review-state";
+import { root, state, themeUndoStack, ui } from "./review-state";
 import { STUDY_HIDE_FAILED, hideStudyWord, leaveStudy, refreshStudy } from "./review-study";
 import {
   applyCombineThemes,
@@ -66,18 +57,6 @@ root.addEventListener("click", (ev) => {
   const target = ev.target as HTMLElement | null;
   if (!target) return;
 
-  // Seek click on player ribbon
-  const seekBtn = target.closest<HTMLElement>('[data-action="player-seek"]');
-  if (seekBtn && ui.detail && ui.detail.has_audio) {
-    const rect = seekBtn.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-    const targetMs = Math.round(pct * ui.detail.duration_ms);
-    playPositions.set(ui.detail.job_id, targetMs);
-    api.playFrom(ui.detail.job_id, targetMs).catch((e) => showError(String(e)));
-    startPlaybackTicker(targetMs);
-    return;
-  }
-
   const actionEl = target.closest<HTMLElement>("[data-action]");
   if (!actionEl) {
     if (ui.menu && !target.closest(".rev-menu")) {
@@ -90,7 +69,7 @@ root.addEventListener("click", (ev) => {
   const action = actionEl.dataset.action;
   if (!action) return;
   if (action === "cancel-delete-backdrop" && target !== actionEl) return;
-  handleAction(action, actionEl).catch((e) => showError(String(e)));
+  handleAction(action, actionEl, ev).catch((e) => showError(String(e)));
 });
 
 root.addEventListener("mousedown", (ev) => {
@@ -312,16 +291,14 @@ root.addEventListener("change", (ev) => {
   }
 });
 
-document.addEventListener("keydown", (ev) => {
-  const target = ev.target as HTMLElement | null;
-
+function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
   // No review shortcut reaches an interview that is locked or being prepared.
   if (reviewGated()) {
     if (ev.key === "Enter" && target?.dataset.field === "recovery-code") {
       ev.preventDefault();
       root.querySelector<HTMLElement>('[data-action="unlock-interviews"]')?.click();
     }
-    return;
+    return true;
   }
 
   // With the guide up, keys are its own: no passage plays, locks or moves behind it.
@@ -329,10 +306,10 @@ document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       ev.preventDefault();
       closeHelp();
-      return;
+      return true;
     }
     // A field clicked on the page behind still takes its own Enter.
-    if (!target?.matches("input, textarea")) return;
+    if (!target?.matches("input, textarea")) return true;
   }
 
   if (ev.key !== "Escape" && target?.closest(".ask-sheet, .ask-pick")) {
@@ -340,7 +317,7 @@ document.addEventListener("keydown", (ev) => {
       ev.preventDefault();
       void asking.hide(target as HTMLInputElement);
     }
-    return;
+    return true;
   }
 
   if (ev.key === "Enter" && target?.dataset.labelTurn !== undefined && ui.detail) {
@@ -355,7 +332,7 @@ document.addEventListener("keydown", (ev) => {
         if (await labelPassage(turnIdx, label)) render();
       })().catch((e) => showError(String(e)));
     }
-    return;
+    return true;
   }
 
   if (target?.id === "rev-fix-input") {
@@ -363,7 +340,7 @@ document.addEventListener("keydown", (ev) => {
       ev.preventDefault();
       const saveBtn = root.querySelector<HTMLElement>('[data-action="save-fix"]');
       if (saveBtn) handleAction("save-fix", saveBtn).catch((e) => showError(String(e)));
-      return;
+      return true;
     }
     if (ev.key === " " && (ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
@@ -371,21 +348,24 @@ document.addEventListener("keydown", (ev) => {
         ui.selectedTurnIndex = ui.fixTurnIndex;
         void playPassage();
       }
-      return;
+      return true;
     }
     if (ev.key === "Escape") {
       ev.preventDefault();
       ui.fixTurnIndex = null;
       ui.fixDraftText = undefined;
       render();
-      return;
+      return true;
     }
-    return;
+    return true;
   }
 
   const button = (ev.key === "Enter" || ev.key === " ") && target?.closest("button");
-  if (button && (ui.study || button.dataset.action === "open-study")) return;
+  if (button && (ui.study || button.dataset.action === "open-study")) return true;
+  return false;
+}
 
+function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
   // My words keys belong to the transcript; Study cues has its own passage keys.
   if (
     !ui.study &&
@@ -403,17 +383,17 @@ document.addEventListener("keydown", (ev) => {
     if (k === " ") {
       ev.preventDefault();
       void playCurrentWordMatch();
-      return;
+      return true;
     }
     if (k === "n" && heard) {
       ev.preventDefault();
       void refuseCurrentWordMatch();
-      return;
+      return true;
     }
     if (k === "enter" && heard && target?.dataset.action !== "refuse-current-match" && target?.dataset.action !== "play-current-match") {
       ev.preventDefault();
       void acceptCurrentWordMatch();
-      return;
+      return true;
     }
   }
 
@@ -433,7 +413,7 @@ document.addEventListener("keydown", (ev) => {
     if (choice) {
       ev.preventDefault();
       void handleAction("pick-reading", choice);
-      return;
+      return true;
     }
   }
 
@@ -444,23 +424,26 @@ document.addEventListener("keydown", (ev) => {
     // The redraw keeps what is typed, so an added word has to leave the field first.
     input.value = "";
     if (val) hideStudyWord(val).catch(() => showError(STUDY_HIDE_FAILED));
-    return;
+    return true;
   }
 
   if (ev.key === "Enter" && target?.id === "rev-speaker-code-input") {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="save-speaker-code"]');
     if (saveBtn) handleAction("save-speaker-code", saveBtn).catch((e) => showError(String(e)));
-    return;
+    return true;
   }
 
   if (ev.key === "Enter" && target?.id === "rev-rename-input") {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="rename-job"]');
     if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError(String(e)));
-    return;
+    return true;
   }
+  return false;
+}
 
+function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
   if (ev.key === "Escape") {
     // Whatever else Escape closes, it also hands Tab back.
     if (ui.view === "detail") state.tabReleased = true;
@@ -471,64 +454,64 @@ document.addEventListener("keydown", (ev) => {
         ts.drag = null;
         state.dragWasMoved = false;
         render();
-        return;
+        return true;
       }
       if (ts.newThemePrompt) {
         ts.newThemePrompt = null;
         render();
-        return;
+        return true;
       }
       if (ts.renamingThemeKey) {
         ts.renamingThemeKey = null;
         render();
-        return;
+        return true;
       }
     }
     if (ui.deleteDialogOpen) {
       ui.deleteDialogOpen = false;
       render();
-      return;
+      return true;
     }
     if (ui.menu) {
       ui.menu = null;
       render();
-      return;
+      return true;
     }
     if (ui.themeTable?.proofPackOpen) {
       ui.themeTable.proofPackOpen = false;
       render();
-      return;
+      return true;
     }
     if (ui.chapterNote) {
       ui.chapterNote = null;
       render();
-      return;
+      return true;
     }
     if (ui.aiOpen) {
       ui.aiOpen = false;
       render();
       focusAskButton();
-      return;
+      return true;
     }
     if (ui.helpOpen) {
       ui.helpOpen = false;
       render();
-      return;
+      return true;
     }
     if (ui.copyingJobId) {
       ui.copyingJobId = null;
       render();
-      return;
+      return true;
     }
     if (ui.hidingTurn != null && ui.hidingTurn === ui.selectedTurnIndex) {
       ui.hidingTurn = null;
       render();
       root.querySelector<HTMLElement>('[data-action="toggle-hiding"]')?.focus();
-      return;
+      return true;
     }
     if (ui.study) {
       leaveStudy().catch((e) => showError(String(e)));
-      return;
+      return true;
     }
     if (ui.selectedTurnIndex !== null) {
       if (ui.playingTurn != null) {
@@ -541,13 +524,13 @@ document.addEventListener("keydown", (ev) => {
       state.tabReleased = true;
       render();
       (document.activeElement as HTMLElement | null)?.blur();
-      return;
+      return true;
     }
     if (ui.isListening) {
       stopPlaybackTicker();
       api.stopPlayback().catch(() => {});
       render();
-      return;
+      return true;
     }
   }
 
@@ -558,13 +541,13 @@ document.addEventListener("keydown", (ev) => {
       const oldKey = input.dataset.ttRenameKey ?? "";
       const oldName = input.dataset.ttRenameOld ?? "";
       void applyRenameTheme(oldKey, oldName, input.value).catch((e) => showError(String(e)));
-      return;
+      return true;
     }
     if (ev.key === "Enter" && target?.id === "tt-new-theme-input") {
       ev.preventDefault();
       const btn = root.querySelector<HTMLElement>('[data-action="tt-confirm-new-theme"]');
       if (btn) void handleAction("tt-confirm-new-theme", btn).catch((e) => showError(String(e)));
-      return;
+      return true;
     }
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && !inInput) {
@@ -572,10 +555,16 @@ document.addEventListener("keydown", (ev) => {
       if (top) {
         ev.preventDefault();
         void top.undo().catch((e) => showError(String(e)));
-        return;
+        return true;
       }
     }
   }
+  return false;
+}
+
+document.addEventListener("keydown", (ev) => {
+  const target = ev.target as HTMLElement | null;
+  if (handleEditorKey(ev, target) || handleWordKey(ev, target) || handleOverlayKey(ev, target)) return;
 
   // The preview is not a passage, so the checking keys stay out of it.
   const onPreview = Boolean(ui.study && ui.study.mode !== "list");
@@ -688,6 +677,7 @@ document.addEventListener("keydown", (ev) => {
     items[nextIdx]?.focus();
   }
 });
+
 async function init(): Promise<void> {
   state.snapshot = await api.getSnapshot();
   await api.onStateChanged((next) => {

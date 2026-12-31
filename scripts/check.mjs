@@ -779,6 +779,7 @@ function runPlan(plan, options) {
     node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", ...(limits ? [`--threads=${limits.oxlint}`] : []), "--", ...plan.lintFiles);
   }
   if (routes && plan.desktopTsc) {
+    node(".", "scripts/check-actions.mjs");
     node("apps/desktop", "node_modules/oxlint/bin/oxlint", "--config", "oxlint-promises.json", "--type-aware",
       ...(limits ? [`--threads=${limits.oxlint}`] : []), "src");
   }

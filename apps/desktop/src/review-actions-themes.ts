@@ -1,3 +1,4 @@
+import type { ReviewAction } from "./review-actions";
 import { api } from "./api";
 import { chapterNoteText } from "./chapter-note";
 import { replayWindowMs } from "./check-quotes";
@@ -20,7 +21,6 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 
 export async function onOpenThemeTable(): Promise<void> {
   await openThemeTableView();
-  return;
 }
 
 export async function onOpenChapterNote(state: ReviewState): Promise<void> {
@@ -38,14 +38,12 @@ export async function onOpenChapterNote(state: ReviewState): Promise<void> {
   }
   render();
   document.getElementById(ui.chapterNote.counts.quotes ? "rev-note-copy" : "rev-note-close")?.focus();
-  return;
 }
 
-export async function onCloseChapterNote(state: ReviewState): Promise<void> {
+export function onCloseChapterNote(state: ReviewState): void {
   const { ui } = state;
   ui.chapterNote = null;
   render();
-  return;
 }
 
 export async function onCopyChapterNote(state: ReviewState): Promise<void> {
@@ -61,12 +59,10 @@ export async function onCopyChapterNote(state: ReviewState): Promise<void> {
   } catch (e) {
     showError(String(e));
   }
-  return;
 }
 
-export async function onTtMenuSave(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtMenuSave(_state: ReviewState, el: HTMLElement): void {
   toggleMenu({ type: "tt-save" }, el);
-  return;
 }
 
 export async function onTtSaveWord(state: ReviewState): Promise<void> {
@@ -78,7 +74,6 @@ export async function onTtSaveWord(state: ReviewState): Promise<void> {
   });
   if (typeof dest !== "string") return;
   await runThemeSave("docx", dest, getThemeState().wordsMode, false);
-  return;
 }
 
 export async function onTtSaveCsv(state: ReviewState): Promise<void> {
@@ -90,10 +85,9 @@ export async function onTtSaveCsv(state: ReviewState): Promise<void> {
   });
   if (typeof dest !== "string") return;
   await runThemeSave("csv", dest, getThemeState().wordsMode, false);
-  return;
 }
 
-export async function onTtOpenProofPack(state: ReviewState): Promise<void> {
+export function onTtOpenProofPack(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   ui.aiOpen = false;
@@ -102,71 +96,61 @@ export async function onTtOpenProofPack(state: ReviewState): Promise<void> {
   getThemeState().proofPackOpen = true;
   ui.chapterNote = null;
   render();
-  return;
 }
 
-export async function onTtCloseProofPack(): Promise<void> {
+export function onTtCloseProofPack(): void {
   getThemeState().proofPackOpen = false;
   render();
-  return;
 }
 
 export async function onTtSavePack(): Promise<void> {
   const dest = await open({ directory: true });
   if (typeof dest !== "string") return;
   await runThemeSave("pack", dest, getThemeState().wordsMode, false);
-  return;
 }
 
 export async function onTtSaveRetry(): Promise<void> {
   const err = getThemeState().saveError;
   if (!err) return;
   await runThemeSave(err.format, err.destPath, err.wordsMode, false);
-  return;
 }
 
 export async function onTtSaveCopy(): Promise<void> {
   const err = getThemeState().saveError;
   if (!err) return;
   await runThemeSave(err.format, err.destPath, err.wordsMode, true);
-  return;
 }
 
-export async function onTtSaveErrorDismiss(): Promise<void> {
+export function onTtSaveErrorDismiss(): void {
   getThemeState().saveError = null;
   render();
-  return;
 }
 
 export async function onTtOpenSavedFolder(state: ReviewState): Promise<void> {
   if (state.lastSavedFolderPath) {
     await api.openSavedFolder(state.lastSavedFolderPath).catch((e) => showError(String(e)));
   }
-  return;
 }
 
-export async function onTtViewMode(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtViewMode(_state: ReviewState, el: HTMLElement): void {
   const mode = el.dataset.mode === "detailed" ? "detailed" : "overview";
   getThemeState().viewMode = mode;
   render();
-  return;
 }
 
-export async function onTtWordsMode(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtWordsMode(_state: ReviewState, el: HTMLElement): void {
   const mode = el.dataset.mode === "trimmed" ? "trimmed" : "spoken";
   getThemeState().wordsMode = mode;
   render();
-  return;
 }
 
-export async function onTtSortMostPeople(): Promise<void> {
+export function onTtSortMostPeople(): void {
   const ts = getThemeState();
   ts.frozenOrder = ts.table ? ts.table.rows.map((r) => r.key) : null;
   render();
-  return;
 }
 
-export async function onTtNextQuote(_state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtNextQuote(_state: ReviewState, el: HTMLElement): void {
   const ts = getThemeState();
   const cellKey = el.dataset.cellKey ?? "";
   const themeKey = el.dataset.themeKey ?? "";
@@ -178,7 +162,6 @@ export async function onTtNextQuote(_state: ReviewState, el: HTMLElement): Promi
     ts.overviewChoice[cellKey] = next;
     render();
   }
-  return;
 }
 
 export async function onTtPlayQuote(state: ReviewState, el: HTMLElement): Promise<void> {
@@ -206,10 +189,9 @@ export async function onTtPlayQuote(state: ReviewState, el: HTMLElement): Promis
     stopThemeQuotePlayback();
     showError(String(e));
   }
-  return;
 }
 
-export async function onTtQuoteHandle(state: ReviewState, el: HTMLElement, action: string): Promise<void> {
+export function onTtQuoteHandle(state: ReviewState, el: HTMLElement, action: ReviewAction): void {
   const { ui } = state;
   if (state.suppressNextThemeClick) {
     state.suppressNextThemeClick = false;
@@ -236,10 +218,9 @@ export async function onTtQuoteHandle(state: ReviewState, el: HTMLElement, actio
   };
   ui.menuStyle = computeMenuStyle(el);
   render();
-  return;
 }
 
-export async function onTtThemeHandle(state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtThemeHandle(state: ReviewState, el: HTMLElement): void {
   const { ui } = state;
   if (state.suppressNextThemeClick) {
     state.suppressNextThemeClick = false;
@@ -252,28 +233,25 @@ export async function onTtThemeHandle(state: ReviewState, el: HTMLElement): Prom
   };
   ui.menuStyle = computeMenuStyle(el);
   render();
-  return;
 }
 
-export async function onTtOpenMoveList(state: ReviewState): Promise<void> {
+export function onTtOpenMoveList(state: ReviewState): void {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   ui.menu = { ...ui.menu, mode: "move-list" };
   render();
-  return;
 }
 
-export async function onTtOpenAlsoList(state: ReviewState): Promise<void> {
+export function onTtOpenAlsoList(state: ReviewState): void {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   ui.menu = { ...ui.menu, mode: "also-list" };
   render();
-  return;
 }
 
 export async function onTtMoveQuoteTo(state: ReviewState, el: HTMLElement): Promise<void> {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   const m = ui.menu;
   const targetName = el.dataset.targetName ?? "";
   ui.menu = null;
@@ -281,12 +259,11 @@ export async function onTtMoveQuoteTo(state: ReviewState, el: HTMLElement): Prom
   if (found && targetName) {
     await applyMoveThemeQuote(found.quote, m.themeKey, m.themeName, targetName, "move");
   }
-  return;
 }
 
 export async function onTtAlsoPutIn(state: ReviewState, el: HTMLElement): Promise<void> {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   const m = ui.menu;
   const targetName = el.dataset.targetName ?? "";
   ui.menu = null;
@@ -294,24 +271,22 @@ export async function onTtAlsoPutIn(state: ReviewState, el: HTMLElement): Promis
   if (found && targetName) {
     await applyMoveThemeQuote(found.quote, m.themeKey, m.themeName, targetName, "also");
   }
-  return;
 }
 
 export async function onTtTakeOut(state: ReviewState): Promise<void> {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   const m = ui.menu;
   ui.menu = null;
   const found = findThemeQuote(m.themeKey, m.jobId, m.highlightId);
   if (found) {
     await applyMoveThemeQuote(found.quote, m.themeKey, m.themeName, null, "remove");
   }
-  return;
 }
 
-export async function onTtNewThemeFromMenu(state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtNewThemeFromMenu(state: ReviewState, el: HTMLElement): void {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   const m = ui.menu;
   const mode = el.dataset.mode === "also" ? "also" : "move";
   ui.menu = null;
@@ -327,7 +302,6 @@ export async function onTtNewThemeFromMenu(state: ReviewState, el: HTMLElement):
     render();
     document.getElementById("tt-new-theme-input")?.focus();
   }
-  return;
 }
 
 export async function onTtConfirmNewTheme(): Promise<void> {
@@ -345,28 +319,25 @@ export async function onTtConfirmNewTheme(): Promise<void> {
     prompt.mode,
     prompt.afterThemeKey,
   );
-  return;
 }
 
-export async function onTtCancelNewTheme(): Promise<void> {
+export function onTtCancelNewTheme(): void {
   getThemeState().newThemePrompt = null;
   render();
-  return;
 }
 
 export async function onTtCombineWith(state: ReviewState, el: HTMLElement): Promise<void> {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-theme")) return;
+  if (ui.menu?.type !== "tt-theme") return;
   const m = ui.menu;
   const targetName = el.dataset.targetName ?? "";
   ui.menu = null;
   if (targetName) {
     await applyCombineThemes(m.themeKey, m.themeName, targetName);
   }
-  return;
 }
 
-export async function onTtStartRename(state: ReviewState, el: HTMLElement): Promise<void> {
+export function onTtStartRename(state: ReviewState, el: HTMLElement): void {
   const { ui } = state;
   const ts = getThemeState();
   ui.menu = null;
@@ -376,12 +347,11 @@ export async function onTtStartRename(state: ReviewState, el: HTMLElement): Prom
   const input = document.getElementById("tt-rename-input") as HTMLInputElement | null;
   input?.focus();
   input?.select();
-  return;
 }
 
 export async function onTtOpenInInterview(state: ReviewState, el: HTMLElement): Promise<void> {
   const { ui } = state;
-  if (!(ui.menu?.type === "tt-quote")) return;
+  if (ui.menu?.type !== "tt-quote") return;
   const m = ui.menu;
   const openFix = el.dataset.fix === "true";
   ui.menu = null;
@@ -389,7 +359,6 @@ export async function onTtOpenInInterview(state: ReviewState, el: HTMLElement): 
   await selectJob(m.jobId);
   const turnIndex = await goToQuote(m.highlightIndex, m.firstWord);
   if (openFix && turnIndex !== null) openFixEditorForTurn(turnIndex);
-  return;
 }
 
 export async function onTtGoLeftOut(): Promise<void> {
@@ -398,5 +367,4 @@ export async function onTtGoLeftOut(): Promise<void> {
   stopThemeQuotePlayback();
   await selectJob(first.job_id);
   await goToQuote(first.highlight_index, first.first_word);
-  return;
 }
