@@ -1,6 +1,7 @@
 // The parallel Windows build must save time without losing an existing CI failure signal.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import { shouldRunVerifierTests } from "./check.mjs";
 import { parseWorkflowYaml } from "./msix/workflow-checks.mjs";
 import { test } from "node:test";
@@ -18,9 +19,9 @@ const setup = [
   { run: "npm ci", "working-directory": desktop },
   { run: "npm ci", "working-directory": "apps/site" },
 ];
-const rust = { run: "rustup toolchain install stable --profile minimal -c clippy -c rustfmt" };
+const rust = { run: "rustup toolchain install --no-self-update && rustc --version" };
 const windows = { "runs-on": "windows-latest", "timeout-minutes": 30 };
-const microphone = "cargo +stable test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job";
+const microphone = "cargo test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job";
 const exe = '"target/release/talaris-desktop.exe"';
 const dependencies = ["windows", "build", "ubuntu"];
 
@@ -35,7 +36,6 @@ function check(ci) {
     env: {
       CHECK_BASE: "${{ github.event.pull_request.base.sha || github.event.before }}",
       ALLOW_TEST_EDITS: "${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'allow-test-edits')) && '1' || '0' }}",
-      RUSTUP_TOOLCHAIN: "stable",
     },
     jobs: {
       windows: { name: "Windows (MSVC)", ...windows, steps: [
@@ -48,7 +48,7 @@ function check(ci) {
           "node-version": "24", cache: "npm", "cache-dependency-path": "apps/desktop/package-lock.json",
         } },
         { run: "npm ci", "working-directory": desktop },
-        { run: "rustup toolchain install stable --profile minimal" },
+        rust,
         { name: "Require a clean build", shell: "pwsh", run:
           `if (Test-Path -LiteralPath ${exe}) {\n  throw "Unexpected executable before tauri build"\n}\n` },
         { run: "npx tauri build --no-bundle", "working-directory": desktop },
@@ -101,4 +101,32 @@ test("Website uses the same pinned checkout and Node setup as CI", () => {
   const site = parseWorkflowYaml(readFileSync(new URL("../.github/workflows/site.yml", import.meta.url), "utf8"));
   const actions = site.jobs.website.steps.filter(step => step.uses).map(step => step.uses);
   assert.deepEqual(actions, [checkout, setupNode]);
+});
+
+// The compiler used by local checks and every build must follow the same release pin.
+test("Rustup selects the exact repository version with rustfmt and Clippy", () => {
+  const root = new URL("../", import.meta.url);
+  const config = readFileSync(new URL("rust-toolchain.toml", root), "utf8");
+  const version = config.match(/^channel\s*=\s*"(\d+\.\d+\.\d+)"\s*$/m)?.[1];
+  assert.ok(version, "Pin a full Rust release in rust-toolchain.toml");
+  const output = execFileSync("rustc", ["--version"], { cwd: root, encoding: "utf8" });
+  assert.equal(output.split(" ")[1], version);
+  const components = execFileSync("rustup", ["component", "list", "--installed"], { cwd: root, encoding: "utf8" });
+  assert.match(components, /^rustfmt-/m);
+  assert.match(components, /^clippy-/m);
+});
+
+test("workflows install Rust from the checkout without selecting another toolchain", () => {
+  const directory = new URL("../.github/workflows/", import.meta.url);
+  const builds = { "alpha.yml": "build", "release.yml": "msix", "stable.yml": "candidate" };
+  for (const file of readdirSync(directory).filter(name => /\.ya?ml$/.test(name))) {
+    const parsed = parseWorkflowYaml(readFileSync(new URL(file, directory), "utf8"));
+    const content = JSON.stringify(parsed, (key, value) => key === "run" && value === rust.run ? undefined : value);
+    assert.doesNotMatch(content, /RUSTUP_TOOLCHAIN|RUST_VERSION|\brustup\b|\b(?:cargo|rustc|rustfmt)\s+\+|rust-toolchain@|"toolchain":/i, file);
+    if (Object.hasOwn(builds, file)) {
+      const step = parsed.jobs[builds[file]].steps.find(item => item.run === rust.run);
+      assert.ok(step, `${file} must install the pinned toolchain`);
+      assert.equal(step["working-directory"], file === "stable.yml" ? "source" : undefined, file);
+    }
+  }
 });

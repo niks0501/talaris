@@ -33,7 +33,7 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci
         working-directory: apps/desktop
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install --no-self-update && rustc --version
       # Every download is checked against its pin again after it is restored.
       - uses: actions/cache@v4
         with:
