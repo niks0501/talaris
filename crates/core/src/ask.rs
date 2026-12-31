@@ -16,7 +16,7 @@ use crate::fsutil::{FileLock, read_json, write_json};
 use crate::manifest::Manifest;
 use crate::my_words::MyWordEntry;
 use crate::speaker::INTERVIEWER_LABEL;
-use crate::transcript::{MASKED_NAME, Review, Word, join};
+use crate::transcript::{HidingReview, MASKED_NAME, Review, Word, join};
 
 /// The record, inside the interview's own folder so deleting the interview deletes it.
 pub const ASK_FILE: &str = "ask_ai.json";
@@ -220,16 +220,18 @@ const TEST_RULE: &str = "Take the passages below as my quotes. I check their wor
 const NO_TOOLS_RULE: &str =
     "Answer from this text alone. There are no files to look for and no commands to run.";
 
-/// `review` must come from `Review::load_hiding`, so names marked Hidden in My
-/// words are already masked.
-pub fn build_share(review: &Review, manifest: &Manifest, request: &ShareRequest) -> Result<Share> {
+pub fn build_share(
+    review: &HidingReview,
+    manifest: &Manifest,
+    request: &ShareRequest,
+) -> Result<Share> {
     share_of(review, manifest, request, false)
 }
 
 /// For an app that may read locked quotes and nothing else: the labels of quotes
 /// not yet locked stay here too.
 pub fn build_locked_share(
-    review: &Review,
+    review: &HidingReview,
     manifest: &Manifest,
     request: &ShareRequest,
 ) -> Result<Share> {

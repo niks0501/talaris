@@ -468,28 +468,8 @@ function shortcuts(file, text) {
   return issues;
 }
 
-// Match each pre-existing release declaration or intentional no-op once, never its whole file.
-const legacy = new Map([
-  ["apps/site/src/lib/play.ts", ["{ // Without sound the words still light in time. }", "{ // It had not started. }"]],
-  ["apps/desktop/tests/alpha.test.ts", [
-    "function built(change: (report: any) => void = () => {}) {",
-    "const wrong: [string, (report: any) => void][] = [",
-  ]],
-  ["apps/desktop/tests/stable.test.ts", [
-    'function built(change: (report: any) => void = () => {}, bytes = Buffer.from("the package the Store was given")) {',
-    "const wrong: [RegExp, (r: any) => void][] = [",
-  ]],
-]);
-
 export function lint(file, text) {
-  const remaining = new Set(legacy.get(file));
-  const errors = [];
-  for (const { line, problem, code } of shortcuts(file, text)) {
-    if ((problem === "explicit any" || problem === "empty catch") && remaining.delete(code)) continue;
-    errors.push(`${file}:${line}: ${problem}`);
-  }
-  if (remaining.size) errors.push(`${file}: remove stale exceptions from scripts/check.mjs`);
-  return errors;
+  return shortcuts(file, text).map(({ line, problem }) => `${file}:${line}: ${problem}`);
 }
 
 export const siteLabelTest = "every message and button these pages name is one the app shows";
@@ -766,11 +746,6 @@ function runPlan(plan, options) {
   if (!preview) for (const file of files) {
     if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !plan.changed.includes(file))) continue;
     errors.push(...lint(file, read(join(root, file))));
-  }
-  if (plan.all) {
-    for (const file of legacy.keys()) {
-      if (!files.includes(file)) errors.push(`${file}: remove stale exceptions for deleted files`);
-    }
   }
   if (errors.length) throw new Error(errors.join("\n"));
 

@@ -372,21 +372,26 @@ impl Held {
         );
         #[cfg(not(windows))]
         let _ = flags;
-        #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut child = command.spawn().map_err(|_| Failed::Other)?;
-        #[cfg(windows)]
-        {
-            let held = Job::holding(&child).and_then(|job| resume(child.id()).map(|()| job));
-            match held {
-                Ok(job) => Ok(Self { child, job }),
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    Err(Failed::Other)
-                }
+        Self::hold(command.spawn().map_err(|_| Failed::Other)?)
+    }
+
+    #[cfg(windows)]
+    fn hold(mut child: Child) -> Result<Self, Failed> {
+        let held = Job::holding(&child).and_then(|job| resume(child.id()).map(|()| job));
+        match held {
+            Ok(job) => Ok(Self { child, job }),
+            Err(_) => {
+                // reason: a program that could not be held must not run on.
+                let _ = child.kill();
+                // reason: the failure returned below is the one worth telling.
+                let _ = child.wait();
+                Err(Failed::Other)
             }
         }
-        #[cfg(not(windows))]
+    }
+
+    #[cfg(not(windows))]
+    fn hold(child: Child) -> Result<Self, Failed> {
         Ok(Self { child })
     }
 

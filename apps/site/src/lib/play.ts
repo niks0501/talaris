@@ -23,12 +23,13 @@ export function edge(state: "" | "hear" | "record" | "lock", hold = 0): void {
 export const lit = (x: number) => document.body.style.setProperty("--lit", x.toFixed(2));
 
 /** Call inside a press: a browser only lets sound start from one. */
-export function unlock(): void {
+export function unlock(): AudioContext | null {
   try {
     context ??= new AudioContext();
     void context.resume();
+    return context;
   } catch {
-    // Without sound the words still light in time.
+    return null;
   }
 }
 
@@ -52,11 +53,7 @@ export function hush(): void {
   live = null;
   clearInterval(was.timer);
   cancelAnimationFrame(was.frame ?? 0);
-  try {
-    was.node?.stop();
-  } catch {
-    // It had not started.
-  }
+  was.node?.stop();
   edge("");
   was.done(false);
 }
@@ -78,16 +75,17 @@ export async function play(from: number, to: number, on: (ms: number, end: boole
   const me: Playing = { done };
   live = me;
   let heard = false;
-  unlock();
+  const audio = unlock();
   try {
-    const audio = context!;
+    if (!audio) throw new Error("no audio context");
     clip ??= load(audio);
     const buffer = await clip;
     if (live !== me) return { finished: false, heard };
-    me.node = audio.createBufferSource();
-    me.node.buffer = buffer;
-    me.node.connect(audio.destination);
-    me.node.start(0, from / 1000, (to - from) / 1000);
+    const node = audio.createBufferSource();
+    node.buffer = buffer;
+    node.connect(audio.destination);
+    node.start(0, from / 1000, (to - from) / 1000);
+    me.node = node;
     heard = true;
   } catch {
     clip = undefined;

@@ -133,7 +133,7 @@ fn every_saved_file_hides_the_names_my_words_marks_hidden() {
 
     let interviews = [InterviewData {
         manifest,
-        review: loaded,
+        review: loaded.into_review(),
     }];
     let table = build_theme_export_table(&interviews, &[], WordsMode::Spoken);
     let csv = String::from_utf8(render_theme_csv(&table)).unwrap();
@@ -183,7 +183,7 @@ fn a_name_a_fix_wrote_over_stays_silent_and_unspelled() {
     assert_eq!(loaded.first_words(&loaded.fixes[0]), "[name]");
     let interviews = [InterviewData {
         manifest: Manifest::load(dir.path()).unwrap(),
-        review: loaded,
+        review: loaded.into_review(),
     }];
     let table = build_theme_export_table(&interviews, &[], WordsMode::Spoken);
     assert_eq!(table.rows[0].quotes[0].hidden_spans_ms, [(2_000, 3_000)]);

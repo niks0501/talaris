@@ -91,14 +91,6 @@ const labels: any[] = [];
   assert.deepEqual(lint("Player.astro", page), ["Player.astro:2: explicit any", "Player.astro:4: explicit any", "Player.astro:5: empty catch"]);
 });
 
-test("release fixture exceptions cannot be duplicated or kept after removal", () => {
-  const file = "apps/desktop/tests/alpha.test.ts";
-  const contents = read(file);
-  assert.deepEqual(lint(file, contents), []);
-  assert.match(lint(file, contents.replaceAll(": any", ": unknown"))[0], /stale/);
-  assert.match(lint(file, `${contents}\n${contents}`)[0], /explicit any/);
-});
-
 test("Python rejects a bare handler and type suppression, not example text", () => {
   const code = `"""Never use except: or # type: ignore here."""
 try:

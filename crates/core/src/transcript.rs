@@ -306,6 +306,24 @@ pub(crate) fn plain(word: &str) -> String {
         .collect()
 }
 
+/// A review with the names My words marks hidden already masked. Only
+/// [`Review::load_hiding`] makes one.
+pub struct HidingReview(Review);
+
+impl std::ops::Deref for HidingReview {
+    type Target = Review;
+
+    fn deref(&self) -> &Review {
+        &self.0
+    }
+}
+
+impl HidingReview {
+    pub fn into_review(self) -> Review {
+        self.0
+    }
+}
+
 /// The reviewed copy of a transcript.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
@@ -393,10 +411,10 @@ impl Review {
 
     /// The review as it may be written out: the names My words marks hidden are
     /// masked and silenced along with the words hidden by hand.
-    pub fn load_hiding(job_dir: &Path, my_words: &[MyWordEntry]) -> Result<Self> {
+    pub fn load_hiding(job_dir: &Path, my_words: &[MyWordEntry]) -> Result<HidingReview> {
         let mut review = Self::load(job_dir)?;
         review.hide_names(job_dir, my_words)?;
-        Ok(review)
+        Ok(HidingReview(review))
     }
 
     /// `load_hiding` for a review already in hand.

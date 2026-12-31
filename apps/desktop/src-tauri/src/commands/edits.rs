@@ -74,12 +74,12 @@ impl AppState {
             .active_exports
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        // Zero is an exclusive operation. A positive count holds the reservation
-        // across the gap between consecutive saves, including their replies.
-        if active.get(id) == Some(&0) {
-            return Err("wait for the current operation on this job to finish first".into());
+        match active.entry(id.to_owned()).or_insert(Hold::Edits(0)) {
+            Hold::Exclusive => {
+                return Err("wait for the current operation on this job to finish first".into());
+            }
+            Hold::Edits(count) => *count += 1,
         }
-        *active.entry(id.to_owned()).or_default() += 1;
         Ok(BusyExportGuard {
             active_exports: self.active_exports.clone(),
             job_id: id.to_owned(),

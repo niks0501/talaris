@@ -95,7 +95,6 @@ fn save_and_reload(dir: &Path, review: &Review) -> Review {
 fn assert_masked_outputs(
     dir: &Path,
     manifest: &Manifest,
-    review: &Review,
     my_words: &[MyWordEntry],
     forbidden_tokens: &[&str],
     expected_labels: &[&str],
@@ -179,9 +178,6 @@ fn assert_masked_outputs(
             }
         }
     }
-
-    // Silence unused-param warning while keeping contract explicit.
-    let _ = review;
 }
 
 #[test]
@@ -368,7 +364,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
     assert_masked_outputs(
         dir.path(),
         &manifest,
-        &review,
         &[],
         &[&words[3].text],
         &["Opening", "Appeal"],
@@ -509,7 +504,6 @@ fn hiding_more_after_share_snapshot_protects_outputs_and_rejects_stale_hiding() 
     assert_masked_outputs(
         dir.path(),
         &manifest,
-        &review,
         &[hidden_entry],
         &[&hidden_word_text],
         &["Civic"],
@@ -520,8 +514,9 @@ fn hiding_more_after_share_snapshot_protects_outputs_and_rejects_stale_hiding() 
     let q3 = unlocked.add_highlight(7, 9).expect("add unlocked q3");
     let q3_text = join(&unlocked.words[7..=9]);
     assert!(!unlocked.highlights[q3].checked);
+    unlocked.save(dir.path()).expect("save unlocked");
     let share = ask::build_locked_share(
-        &unlocked,
+        &Review::load_hiding(dir.path(), &[]).expect("load unlocked"),
         &manifest,
         &ShareRequest {
             question: Question::Test,

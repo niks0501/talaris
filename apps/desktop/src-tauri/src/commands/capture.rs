@@ -332,16 +332,10 @@ pub fn stop_recording_inner(
     state: &AppState,
     app: Option<&AppHandle>,
 ) -> Result<AppSnapshotDto, String> {
-    // Lock `active_exports` before `recording` (same order as `try_reserve_job_op`)
-    // so the reservation covers the job from before taking the recorder through enqueue.
     let taken = {
-        let mut ops = state
-            .active_exports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut rec = state.recording.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut ops, mut rec) = state.lock_ops_then_recording();
         rec.take().map(|active| {
-            ops.insert(active.job_id.clone(), 0);
+            ops.insert(active.job_id.clone(), Hold::Exclusive);
             let guard = BusyExportGuard {
                 active_exports: state.active_exports.clone(),
                 job_id: active.job_id.clone(),

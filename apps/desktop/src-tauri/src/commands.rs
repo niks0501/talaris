@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -84,8 +84,15 @@ pub use interviews::*;
 pub use review::*;
 pub use themes::*;
 
+/// What keeps an interview busy.
+pub enum Hold {
+    Exclusive,
+    /// Saves still going, counted across the gap between them and their replies.
+    Edits(usize),
+}
+
 pub struct BusyExportGuard {
-    active_exports: Arc<Mutex<BTreeMap<String, usize>>>,
+    active_exports: Arc<Mutex<BTreeMap<String, Hold>>>,
     job_id: String,
 }
 
@@ -95,7 +102,7 @@ impl Drop for BusyExportGuard {
             .active_exports
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(count) = active.get_mut(&self.job_id)
+        if let Some(Hold::Edits(count)) = active.get_mut(&self.job_id)
             && *count > 1
         {
             *count -= 1;
@@ -116,7 +123,7 @@ pub struct AppState {
     pub saved_banner: Mutex<Option<String>>,
     pub recovery: Mutex<Vec<RecoveryItemDto>>,
     pub queue: TranscriptionQueue,
-    pub active_exports: Arc<Mutex<BTreeMap<String, usize>>>,
+    pub active_exports: Arc<Mutex<BTreeMap<String, Hold>>>,
     pub playback: Mutex<Option<Playback>>,
     pub passage: Mutex<Option<PassagePlay>>,
     /// The passage last played to its end, to time the student's answer.
@@ -219,33 +226,37 @@ impl AppState {
         }
     }
 
+    fn lock_ops_then_recording(
+        &self,
+    ) -> (
+        MutexGuard<'_, BTreeMap<String, Hold>>,
+        MutexGuard<'_, Option<ActiveRecording>>,
+    ) {
+        let ops = self
+            .active_exports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let recording = self.recording.lock().unwrap_or_else(|e| e.into_inner());
+        (ops, recording)
+    }
+
     pub fn try_reserve_job_op(
         &self,
         job_id: &str,
         require_idle: bool,
     ) -> Result<BusyExportGuard, String> {
-        let mut active = self
-            .active_exports
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let (mut active, recording) = self.lock_ops_then_recording();
+        let records_job = recording.as_ref().is_some_and(|r| r.job_id == job_id);
+        drop(recording);
         if active.contains_key(job_id) {
             return Err("wait for the current operation on this job to finish first".into());
         }
-        if require_idle {
-            let recording = self
-                .recording
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .is_some_and(|r| r.job_id == job_id);
-            if recording || self.queue.is_job_busy(job_id) {
-                return Err(
-                    "stop recording, pause transcription, or wait for the current job operation"
-                        .into(),
-                );
-            }
+        if require_idle && (records_job || self.queue.is_job_busy(job_id)) {
+            return Err(
+                "stop recording, pause transcription, or wait for the current job operation".into(),
+            );
         }
-        active.insert(job_id.to_string(), 0);
+        active.insert(job_id.to_string(), Hold::Exclusive);
         Ok(BusyExportGuard {
             active_exports: self.active_exports.clone(),
             job_id: job_id.to_string(),
