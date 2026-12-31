@@ -1,5 +1,3 @@
-// Existing msix.test.ts, alpha.test.ts and stable.test.ts retain ownership of
-// version, digest, rerun, Store proof and Latest behavior.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";

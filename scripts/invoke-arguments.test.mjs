@@ -1,4 +1,3 @@
-// The shared-types audit requires Rust-only argument changes to reject unchanged invokes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

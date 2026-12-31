@@ -128,7 +128,6 @@ test("switching interviews during hide keeps hidden words and stop calls bound t
   const ctrl = makeController(ask, () => activeDetail);
   const hidePromise = ctrl.hide({ value: "Ate Liza" } as HTMLInputElement);
 
-  // Switch to interview-b before interview-a's stop completes.
   activeDetail = makeDetail("interview-b");
   forInterview(ask, activeDetail.job_id);
   ask.screen = "share";
@@ -142,7 +141,6 @@ test("switching interviews during hide keeps hidden words and stop calls bound t
   assert.deepEqual(ask.hidden, [], "interview-b must not inherit interview-a's hidden word");
   assert.equal(ask.error, "", "interview-a's stop notice must not land on interview-b");
 
-  // Switching back keeps interview-a's hidden word.
   forInterview(ask, "interview-a");
   assert.deepEqual(ask.hidden, ["Ate Liza"]);
 });
@@ -164,14 +162,12 @@ test("late preview from another interview cannot overwrite active view or author
   const ctrl = makeController(ask, () => activeDetail);
   const pA = ctrl.preview();
 
-  // Switch to interview-b and start its own preview.
   activeDetail = makeDetail("interview-b");
   forInterview(ask, activeDetail.job_id);
   ask.screen = "share";
   chooseQuestion(ask, "test");
   const pB = ctrl.preview();
 
-  // Late answer for interview-a arrives first with unmasked text.
   previewA.resolve({
     text: "UNMASKED_INTERVIEW_A_TEXT",
     question: "Test",
@@ -186,7 +182,6 @@ test("late preview from another interview cannot overwrite active view or author
   assert.equal(ask.stale, true, "interview-b must remain stale until its own preview returns");
   assert.equal(sendButton(ask, activeDetail), " disabled");
 
-  // Resolve interview-b preview.
   previewB.resolve({
     text: "CLEAN_INTERVIEW_B_TEXT",
     question: "Test",
@@ -235,7 +230,6 @@ test("draft send rejected as changed or resolving after switch cannot authorize 
     dataset: {},
   } as HTMLElement);
 
-  // Switch to interview-b while draft send for interview-a is in flight.
   activeDetail = makeDetail("interview-b");
   forInterview(ask, activeDetail.job_id);
   ask.screen = "share";
@@ -247,7 +241,6 @@ test("draft send rejected as changed or resolving after switch cannot authorize 
   assert.equal(ask.jobId, "interview-b");
   assert.equal(ask.screen, "share", "late draft send for interview-a must not move interview-b to wait");
 
-  // Stale draft rejected with "changed" refreshes instead of entering wait.
   ask.status = makeStatus({
     draft: {
       app: "claude",
@@ -288,7 +281,6 @@ test("stale preview and uncommitted hide draft block send and keep warning text"
   const ctrl = makeController(ask, () => detail);
   assert.equal(sendButton(ask, detail), "");
 
-  // Typing a word to hide without pressing Enter blocks send immediately.
   ctrl.typed({
     dataset: { ask: "hide" },
     value: "Ate Maria",
@@ -296,7 +288,6 @@ test("stale preview and uncommitted hide draft block send and keep warning text"
   assert.equal(askNeeds(ask)?.words, "Press Enter to hide that word");
   assert.equal(sendButton(ask, detail), " disabled");
 
-  // Clearing the draft restores send, then a pending preview blocks it again.
   ctrl.typed({
     dataset: { ask: "hide" },
     value: "",

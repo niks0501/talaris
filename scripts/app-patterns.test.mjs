@@ -86,7 +86,7 @@ test("typed lint rejects an unhandled asynchronous save", t => {
   const desktop = resolve(import.meta.dirname, "../apps/desktop");
   const { cwd } = checkout(t, { "tsconfig.json": '{"compilerOptions":{"target":"ES2022"}}',
     "save.ts": "declare function saveSettings(): Promise<void>;\nsaveSettings();" });
-  // Oxlint resolves its type-aware executable from the linted project, not the CLI path.
+  // WHY: Oxlint resolves its type-aware executable from the linted project, not the CLI path.
   symlinkSync(join(desktop, "node_modules"), join(cwd, "node_modules"), "junction");
   const result = spawnSync(process.execPath, [join(desktop, "node_modules/oxlint/bin/oxlint"), "--config",
     join(desktop, "oxlint-promises.json"), "--type-aware", "--threads=1", "save.ts"], { cwd, encoding: "utf8" });

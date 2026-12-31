@@ -1,5 +1,3 @@
-// Uses the yaml package already installed for apps/site so workflow checks run
-// offline without adding a second YAML parser or dependency.
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);

@@ -63,7 +63,6 @@ fn lecture() -> (tempfile::TempDir, String, String) {
         words: texts.iter().zip(starts).map(|(t, s)| word(t, s)).collect(),
         ..Review::default()
     };
-    // Added out of audio order so the list has to sort.
     for (first, last) in [(4, 7), (0, 3)] {
         review.mark_heard(first, last).unwrap();
         let index = review.add_highlight(first, last).unwrap();
@@ -151,7 +150,6 @@ fn a_passage_with_two_listens_to_choose_between_is_neither_added_nor_copied() {
     assert!(!list(tmp.path()).unwrap()[0].current);
 }
 
-// A name locked in My words is hidden wherever text leaves Talaris.
 #[test]
 fn a_name_locked_in_my_words_is_not_copied() {
     let (tmp, _, late) = lecture();
@@ -174,16 +172,12 @@ fn a_name_locked_in_my_words_is_not_copied() {
     assert!(listing.cues[0].current);
 }
 
-// Hiding more never shows more: a mask inside a phrase hidden for Study cues
-// must not leave the rest of that phrase readable.
 #[test]
 fn a_mask_inside_a_hidden_phrase_keeps_the_whole_phrase_hidden() {
     let (tmp, early, _) = lecture();
     let dir = tmp.path();
     include(dir, &early, CueKind::Revisit).unwrap();
 
-    // "Maria" is hidden by hand, inside the phrase hidden for Study cues, which
-    // may be typed as it is spoken or as it reads on screen.
     for phrase in ["about Maria", "about [name]"] {
         let text = read(dir, &[], &[phrase.into()]).unwrap().text;
 
@@ -201,7 +195,6 @@ fn a_passage_nobody_is_named_for_cannot_be_added() {
         r.assign_speaker(4, 7, None).unwrap();
         r.set_checked(0, true).unwrap();
     });
-    // Played as it now is, so only the missing speaker can refuse it.
     play(tmp.path(), 4, 7);
 
     assert!(include(tmp.path(), &late, CueKind::Revisit).is_err());
@@ -297,16 +290,13 @@ fn a_passage_is_added_only_after_it_was_played_as_it_now_is() {
     let dir = tmp.path();
     let refused = || include(dir, &late, CueKind::Revisit).is_err();
 
-    // Locked before anything recorded what was heard.
     fs::remove_file(dir.join(STUDY_DIR).join(CUES_FILE)).unwrap();
     assert!(refused());
-    // A replay that stops short of the passage proves nothing.
     play(dir, 4, 6);
     assert!(refused());
     play(dir, 4, 7);
     assert!(!refused());
 
-    // Replaced before the passage was ever added again.
     wav(dir, 41);
     assert!(refused());
     remove(dir, &late).unwrap();
@@ -334,7 +324,6 @@ fn a_replay_the_passage_changed_under_does_not_verify_it() {
 fn only_a_difference_still_open_inside_the_passage_holds_it_back() {
     let (tmp, _, late) = lecture();
     let dir = tmp.path();
-    // "Cold water", inside the stretch listened to twice but before its difference.
     edit(dir, |r| {
         r.mark_heard(4, 5).unwrap();
         r.add_highlight(4, 5).unwrap();
@@ -477,7 +466,6 @@ fn a_sound_that_cannot_be_read_in_full_verifies_nothing() {
     let (tmp, _, late) = lecture();
     let dir = tmp.path();
     include(dir, &late, CueKind::Revisit).unwrap();
-    // The header still promises the whole lecture; the samples stop early.
     let file = fs::File::options()
         .write(true)
         .open(dir.join(AUDIO_FILE))

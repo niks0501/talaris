@@ -13,8 +13,6 @@ impl Review {
             return Err(Error::Invalid("a line cannot be empty".into()));
         }
         let old_words = self.words[first..=last].to_vec();
-        // The editor shows a hidden name as `[name]`; left alone, it must match
-        // its word, not overwrite it.
         let hunks = if new_texts.contains(&MASKED_NAME) {
             diff_hunks(&self.masked_slice(first, last)?, &new_texts)
         } else {
@@ -24,7 +22,6 @@ impl Review {
             return Ok(Vec::new());
         }
         self.record_quoted();
-        // The word on each side too: a deletion's anchor can join a later fix.
         let len = self.words.len();
         self.record_shown(
             hunks.iter().flat_map(|h| {
@@ -34,7 +31,6 @@ impl Review {
 
         let mut line_last = last;
         let mut added = Vec::with_capacity(hunks.len());
-        // Apply right-to-left so earlier word indices stay valid for later iterations.
         for hunk in hunks.into_iter().rev() {
             let abs_old_start = first + hunk.old_start;
             let abs_old_end = first + hunk.old_end;
@@ -42,8 +38,6 @@ impl Review {
             let new_slice = &new_texts[hunk.new_start..hunk.new_end];
             let new_len = new_slice.len();
 
-            // Check whether this edit overlaps any existing fixes. If so, fold
-            // them together using their original engine `was` words.
             let overlapping: Vec<usize> = self
                 .fixes
                 .iter()
@@ -79,8 +73,6 @@ impl Review {
                         .saturating_sub(old_len);
                     fix_pos = composed.min_first;
                     if remaining_len > 0 {
-                        // A multi-word replacement was partially deleted; keep Replace
-                        // covering ALL surviving words so Undo restores the full original.
                         (
                             composed.orig_was,
                             FixMode::Replace,
@@ -99,9 +91,6 @@ impl Review {
                     (was, FixMode::DeleteBeforeAnchor, fix_pos)
                 };
 
-                // Record partial-overlap quotes for exact mask/bounds restoration.
-                // When composing over existing fixes, map through each actual
-                // component splice so unchanged neighboring quotes keep their bounds.
                 if overlapping.is_empty() {
                     for hl in &self.highlights {
                         let whole_deleted = hl.first >= abs_old_start && hl.last < abs_old_end;
@@ -129,7 +118,6 @@ impl Review {
                                 &components,
                             )
                         {
-                            // An older snapshot lacks what was hidden since it was taken.
                             if let Some(saved) = carried_saved.iter_mut().find(|s| s.id == hl.id) {
                                 saved.hidden.extend(mh);
                                 saved.hidden.sort_unstable();
@@ -146,9 +134,6 @@ impl Review {
                     }
                 }
 
-                // Move wholly-deleted quotes out of active highlights so they never
-                // attach to an unrelated neighbor word, mapping through each actual
-                // component splice and dropping quotes with zero surviving words.
                 let mut kept_highlights = Vec::with_capacity(self.highlights.len());
                 for (hl_idx, mut hl) in self.highlights.drain(..).enumerate() {
                     if hl.first >= abs_old_start && hl.last < abs_old_end {
@@ -163,9 +148,6 @@ impl Review {
                                 hl.last = ml;
                                 hl.hidden = mh;
                             } else {
-                                // Only added words were left to it. Its own
-                                // words may be held by a deletion folded into
-                                // this one, or by one still standing.
                                 match carried_saved.iter().find(|s| s.id == hl.id) {
                                     Some(saved) => carried_removed.push((hl_idx, held(hl, saved))),
                                     None => hold_with_deletion(&mut self.fixes, hl_idx, hl),
@@ -191,8 +173,6 @@ impl Review {
                 self.shift_after_splice(abs_old_start, old_len, 0, first, line_last, None);
                 line_last = line_last.saturating_sub(old_len);
 
-                // A canceled insertion leaves zero original words: drop the fix
-                // and any quote that belonged solely to the inserted words.
                 if mode == FixMode::DeleteAt && combined_was.is_empty() {
                     continue;
                 }
@@ -218,7 +198,6 @@ impl Review {
                     removed_highlights: carried_removed,
                     picked: false,
                 };
-                // Deletions that stood after these words stay after this one.
                 let at = deletions_after
                     .checked_sub(1)
                     .and_then(|nth| {
@@ -313,9 +292,6 @@ impl Review {
         carried_saved: &mut Vec<SavedHighlightSpan>,
         carried_removed: &mut Vec<(usize, Highlight)>,
     ) -> ComposedFixes {
-        // Order descending by start, then non-empty ranges before zero-width
-        // insertions at a tied start, then descending by fix index so equal-slot
-        // deletions restore in their exact original order.
         let mut tagged: Vec<(usize, usize, usize, &[Word])> = overlapping
             .iter()
             .map(|&i| {
@@ -353,10 +329,6 @@ impl Review {
                     .iter()
                     .filter(|(i, _, _, _)| *i != idx)
                     .map(|(i, s, e, l)| match own_meta {
-                        // A fix's snapshots use restored coordinates, so sibling edits
-                        // (including zero-width siblings at a nonempty replacement's end)
-                        // translate by restored minus live width, except when the snapshot
-                        // belongs to the newer of two tied zero-width deletions.
                         Some((_, os, oe, ol)) => {
                             let same_slot_newer = os == oe && *s == *e && *s == os && idx > *i;
                             let (ns, ne) =
@@ -410,7 +382,6 @@ impl Review {
                 let restored: Vec<Word> = fix.was.iter().skip(1).cloned().collect();
                 let new_len = restored.len();
                 self.words.splice(insert_at..insert_at, restored);
-                // Restoring a deletion must not expand an unrelated anchor quote.
                 self.shift_after_splice(
                     insert_at,
                     0,
@@ -443,8 +414,6 @@ impl Review {
                 let old_len = fix.last - fix.first + 1;
                 let new_len = fix.was.len();
                 if new_len == 0 {
-                    // Undoing an insertion removes any quote covering only those
-                    // words rather than clamping it onto an unrelated neighbor.
                     self.drop_quotes_within(fix.first, fix.last);
                 }
                 self.words.splice(fix.first..=fix.last, fix.was.clone());
@@ -470,9 +439,6 @@ impl Review {
             if let Some((_, hl)) = self.highlight_by_id_mut(&saved.id) {
                 merge_highlight_fragment(hl, saved.first, saved.last, &saved.hidden);
             } else {
-                // Quote is still held as a removed fragment in another remaining fix;
-                // immediately activate this restored fragment with the held quote's
-                // metadata so its hidden words stay masked between individual Undos.
                 let held = self.fixes.iter().find_map(|other| {
                     other
                         .removed_highlights

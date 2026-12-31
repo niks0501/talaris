@@ -37,7 +37,7 @@ jobs:
         working-directory: apps/desktop
       - run: rustup toolchain install --no-self-update && rustc --version
       - run: node scripts/check.mjs --full
-      # GitHub's hosted Windows runners have no microphone, so this test can run here.
+      # WHY: GitHub's hosted Windows runners have no microphone, so this test can run here.
       - run: cargo test --locked -p talaris-desktop -- --ignored --exact commands::tests::starting_without_a_microphone_is_refused_and_leaves_no_job
 
   build:

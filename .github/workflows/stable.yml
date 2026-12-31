@@ -1,13 +1,6 @@
 name: Stable release
 
-# Builds the package the Microsoft Store takes, sends the chosen one to the Store,
-# and publishes a release recorded by hand. Only a person starts any of these,
-# from main, and each is a rehearsal unless "live" is ticked. No push, tag or
-# schedule starts one. Only the submit job signs in to the Store, through GitHub's
-# token and with no client secret. A pull request that changes this runs the build
-# as a trial that keeps and publishes nothing. See scripts/msix/STABLE.md.
-
-# The guard against building a version twice reads this title.
+# WHY: The guard against building a version twice reads this title.
 run-name: Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}
 
 on:
@@ -46,7 +39,6 @@ on:
 permissions:
   contents: read
 
-# One release at a time, so two runs cannot both find a version free.
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && 'stable-release' || format('stable-rehearsal-{0}', github.ref) }}
   cancel-in-progress: false
@@ -89,11 +81,10 @@ jobs:
           STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
         run: node scripts/msix/stable.mjs ${{ github.event_name == 'pull_request' && 'rehearse' || 'gate' }}
 
-  # Runs the chosen commit's code, so it can write nothing to the repository.
   candidate:
     name: Build the Store package
     needs: gate
-    # A rerun of this job alone would reuse what the gate answered the first time.
+    # WHY: A rerun of this job alone would reuse what the gate answered the first time.
     if: >-
       github.event_name == 'pull_request' || (inputs.step == 'candidate'
       && (!inputs.live || (github.ref == 'refs/heads/main' && github.run_attempt == 1)))
@@ -102,7 +93,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The sealing and checking code is the workflow's own, the source is the chosen commit's.
       - uses: actions/checkout@v4
         with:
           path: tooling
@@ -119,7 +109,6 @@ jobs:
         working-directory: source/apps/desktop
       - run: rustup toolchain install --no-self-update && rustc --version
         working-directory: source
-      # No cache: what is submitted is built from downloads checked against their pins.
       - name: Build the package
         shell: pwsh
         working-directory: source
@@ -155,7 +144,6 @@ jobs:
           STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
           STORE_CANDIDATE_KEY: ${{ vars.STORE_CANDIDATE_KEY }}
         run: node tooling/scripts/msix/stable.mjs seal source/target/msix sealed
-      # Only the sealed file: never the package, symbols or report in the open.
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && inputs.live
         with:
@@ -232,14 +220,12 @@ jobs:
       group: stable-drafts
       cancel-in-progress: false
       queue: max
-    # The gate refuses unless the environment allows main only.
     environment: stable-release
     permissions:
       contents: write
       actions: read
       pull-requests: read
     steps:
-      # The publishing code is main's, never the chosen commit's, and nothing of that commit runs.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

@@ -1,7 +1,3 @@
-// Every intent here is the website's launch brief: "a home page that works like Talaris: a voice
-// slides under glass and becomes words, the page can play itself, and a list says what works and
-// what does not yet", usable in both themes, by keyboard, at 320 px, with less motion and without
-// scripts.
 import AxeBuilder from "@axe-core/playwright";
 import { readdirSync } from "node:fs";
 import type { Page } from "@playwright/test";
@@ -65,7 +61,6 @@ test("sound is fetched and played only after a press, and ends on what the ear f
 
   await page.getByRole("button", { name: "Hear this line" }).click();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-  // The clip has to play to its end first.
   await expect(page.getByText("The voice says five. The text says fine.")).toBeVisible({ timeout: 20_000 });
   expect(fetched).toHaveLength(1);
 });
@@ -105,7 +100,6 @@ test("with less motion the voice rests at once and a pin jumps without travellin
   await page.goto("/");
   expect(await tape(page).getAttribute("aria-valuetext")).toBe("P00: fine.");
 
-  // Read in the same task as the press: a glide would not have moved yet.
   const top = await page.evaluate(() => {
     document.querySelector<HTMLElement>('[aria-label="5. Themes"]')!.click();
     return Math.abs(document.querySelector('[data-scene="Themes"]')!.getBoundingClientRect().top);
@@ -155,9 +149,7 @@ test("the list says which claims were checked and which are not ready", async ({
   const rows = scene(page, "Proof").getByRole("listitem");
   await expect(rows.filter({ hasText: /^\s*Checked/ })).toHaveCount(9);
   await expect(rows.filter({ hasText: /^\s*Not yet/ })).toHaveCount(1);
-  // The app now counts a quote as heard only when its sound has ended.
   await expect(rows.filter({ hasText: "Waits for the sound to end" })).toContainText("Checked");
-  // The app runs the second listen by itself, so neither the list nor its page may call it missing.
   const twice = rows.filter({ hasText: "key moments twice" });
   await expect(twice).toContainText("Checked");
   await twice.getByRole("link").click();
@@ -175,7 +167,7 @@ test("the keyboard starts at a skip link, on a page with one title and its place
   await expect(page.getByRole("navigation", { name: "Main" }).locator("[aria-current=page]")).toHaveText("Overview");
 });
 
-// The publishing brief's check in Windows high contrast, which paints every background the same.
+// WHY: Windows high contrast paints every background the same.
 test("in Windows high contrast the open page and the current scene keep a mark", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
   await page.goto("/");
@@ -185,7 +177,6 @@ test("in Windows high contrast the open page and the current scene keep a mark",
   expect(await outline(".nav a:not([aria-current]) >> nth=0")).toBe("none");
 });
 
-// Found by the publishing brief's screen reader pass, which read the words as one long one.
 test("a screen reader hears the words Talaris learns one at a time", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".chips")).toHaveText("jeepney Brgy. San Roque GCash sari-sari store commute time");
@@ -235,7 +226,6 @@ test("before the first press the page is small, stays still and asks no one else
             if (!entry.hadRecentInput) shift += entry.value;
         }).observe({ type: "layout-shift", buffered: true });
         const entries = [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")];
-        // The unpacked size: a host that compresses can only send less.
         const bytes = (entries as PerformanceResourceTiming[]).reduce((sum, e) => sum + e.decodedBodySize, 0);
         setTimeout(() => resolve({ bytes, shift }), 500);
       }),
@@ -275,7 +265,6 @@ test("on the narrowest phone the voice notes settle inside their tile", async ({
   await page.goto("/");
   const lengths = page.locator(".notes .num");
   await lengths.first().scrollIntoViewIfNeeded();
-  // A ratio below 1 means the tile is cutting the number off.
   for (const length of await lengths.all()) await expect(length).toBeInViewport({ ratio: 1 });
 });
 

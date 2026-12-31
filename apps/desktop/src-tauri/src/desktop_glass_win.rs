@@ -88,7 +88,7 @@ fn register_backdrop_class() -> Result<(), String> {
         };
         let atom = RegisterClassExW(&wc);
         if atom == 0 {
-            // Error 1410 (ERROR_CLASS_ALREADY_EXISTS) is safe to ignore.
+            // WHY: Error 1410 (ERROR_CLASS_ALREADY_EXISTS) is safe to ignore.
             let err = windows::core::Error::from_win32();
             if err.code().0 as u32 != 0x8007_0582 {
                 return Err(format!("cannot register glass window class: {err}"));
@@ -133,7 +133,7 @@ pub fn fit_panel_to_pieces(
     pieces: &[GlassPiece],
     reported_pixel_scale: Option<f32>,
 ) -> f32 {
-    // WebView2 applies Windows Text Size as page zoom (`devicePixelRatio`), which
+    // WHY: WebView2 applies Windows Text Size as page zoom (`devicePixelRatio`), which
     // GetDpiForWindow alone does not include.
     let scale = resolve_pixel_scale(reported_pixel_scale, read_window_dpi_scale(panel_hwnd));
     apply_panel_region(panel_hwnd, pieces, scale);
@@ -168,7 +168,7 @@ fn apply_panel_region(panel_hwnd: HWND, pieces: &[GlassPiece], pixel_scale: f32)
                 let _ = DeleteObject(rgn.into());
             }
         }
-        // SetWindowRgn takes ownership of `combined` on success.
+        // WHY: SetWindowRgn takes ownership of `combined` on success.
         if SetWindowRgn(panel_hwnd, Some(combined), true) == 0 {
             let _ = DeleteObject(combined.into());
         }
@@ -406,7 +406,7 @@ fn run_glass_thread(
     let mut access_lost_retries = 0u32;
 
     while !shared.stop.load(Ordering::Acquire) {
-        // Pump minimal window messages on the glass window thread.
+        // WHY: Pump minimal window messages on the glass window thread.
         unsafe {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, Some(glass_hwnd), 0, 0, PM_REMOVE).as_bool() {
@@ -456,7 +456,7 @@ fn run_glass_thread(
             }
             last_rect = panel;
         } else {
-            // Keep glass directly beneath panel in Z-order without moving.
+            // WHY: Keep glass directly beneath panel in Z-order without moving.
             unsafe {
                 let _ = SetWindowPos(
                     glass_hwnd,
@@ -547,7 +547,6 @@ fn run_glass_thread(
         thread::sleep(Duration::from_millis(16));
     }
 
-    // Release every GPU, DirectComposition, DXGI, and window resource before exiting.
     drop(pipeline);
     unsafe {
         let _ = DestroyWindow(glass_hwnd);

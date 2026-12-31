@@ -20,7 +20,7 @@ The developer-built offline installer keeps them.
 param([string]$DownloadDir, [switch]$SkipModels)
 
 $ErrorActionPreference = "Stop"
-# Windows PowerShell 5.1 redraws a progress bar per chunk, which makes a large download crawl.
+# WHY: Windows PowerShell 5.1 redraws a progress bar per chunk, which makes a large download crawl.
 $ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -46,7 +46,6 @@ if (Test-Path -LiteralPath $resourcesDir) {
 }
 New-Item -ItemType Directory -Force -Path $speechDir, $speakerDir, $licensesDir, $DownloadDir | Out-Null
 $DownloadDir = (Resolve-Path -LiteralPath $DownloadDir).Path
-# A folder of this run's own: the download folder is the caller's.
 $unpacked = Join-Path $DownloadDir ("unpacked-" + [guid]::NewGuid().ToString("N"))
 
 function Get-Verified([string]$Url, [string]$Sha256, [string]$Name) {
@@ -68,13 +67,12 @@ function Expand-Pinned($Pin, [string]$Name) {
   $archive = Get-Verified $Pin.url $Pin.sha256 $Name
   $dir = Join-Path $unpacked $Name
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  # Windows' own tar reads zip and bzip2; a GNU tar on PATH would take "C:" for a host.
+  # WHY: Windows' own tar reads zip and bzip2; a GNU tar on PATH would take "C:" for a host.
   & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $archive -C $dir
   if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Name." }
   return $dir
 }
 
-# Takes only the files named, so a program added to a later download cannot ship unnoticed.
 function Copy-Named([string]$From, [string[]]$Names, [string]$To) {
   foreach ($name in $Names) {
     $found = @(Get-ChildItem -LiteralPath $From -Recurse -File -Filter $name | Where-Object { $_.FullName -notmatch 'debug_nonredist' })

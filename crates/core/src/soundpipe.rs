@@ -79,9 +79,6 @@ fn serve(mut waiting: OwnedHandle, path: &Path, done: &AtomicBool, header: &[u8]
         };
         let mut pipe = File::from(std::mem::replace(&mut waiting, next));
         if connected {
-            // A reader may only look that the path opens and leave, so a failed
-            // write ends this connection alone. One that gets too few samples
-            // for its header fails by itself.
             let _ = pipe.write_all(header).at(audio).and_then(|()| {
                 copy_samples(audio, &mut |samples| {
                     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
@@ -105,8 +102,8 @@ impl SoundPipe {
             done: Arc::default(),
             servers: Vec::new(),
         };
-        // Two, so that a path opened again straight after a first look finds an
-        // instance listening while the first is still being dealt with.
+        // WHY: Two, so that a path opened again straight after a first look finds an instance
+        // listening while the first is still being dealt with.
         for first in [true, false] {
             let waiting = instance(&pipe.path, first).at(&pipe.path)?;
             let (path, done) = (pipe.path.clone(), pipe.done.clone());
@@ -126,8 +123,8 @@ impl SoundPipe {
 impl Drop for SoundPipe {
     fn drop(&mut self) {
         self.done.store(true, Ordering::SeqCst);
-        // Opening the path wakes a server that waits for a reader. Waiting for
-        // both frees the recording's file before the caller goes on.
+        // WHY: Opening the path wakes a server that waits for a reader. Waiting for both frees the
+        // recording's file before the caller goes on.
         while !self.servers.iter().all(JoinHandle::is_finished) {
             let _ = File::open(&self.path);
             thread::sleep(Duration::from_millis(1));
@@ -155,7 +152,6 @@ mod tests {
         assert_eq!(vault::open(&root).unwrap(), vault::Status::Ready);
         let job = root.join("jobs").join("one");
         fs::create_dir_all(&job).unwrap();
-        // Over a minute, so it is served in more than one block.
         let sound: Vec<i16> = (0..16_000 * 61).map(|i| (i % 30_011) as i16).collect();
         let source = tmp.path().join("in.wav");
         write_wav(&source, &sound).unwrap();

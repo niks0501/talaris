@@ -92,7 +92,6 @@ export function onToggleMarkedOnly(state: ReviewState): void {
   ui.menu = null;
   ui.showMarkedOnly = !ui.showMarkedOnly;
   render();
-  // Keys must not act on a passage the filter just hid.
   if (ui.selectedTurnIndex !== null && !root.querySelector(`.rev-turn[data-turn-index="${ui.selectedTurnIndex}"]`)) {
     ui.selectedTurnIndex = null;
     ui.selectedWordRange = null;

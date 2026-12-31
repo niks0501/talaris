@@ -295,7 +295,6 @@ function renderSecondListenCard(
   if (!isHeard(detail, passage.first, passage.last)) {
     return line("Listen first. Then both readings appear.");
   }
-  // A choice made under an open editor would be undone by its Save.
   if (ui.fixTurnIndex === turn.index) return line("The two readings wait while you fix the words.");
   if (!showsWholeLines(pairs, passage)) {
     const left = pairs.length === 1 ? "1 word" : `${pairs.length} words`;
@@ -357,7 +356,6 @@ function renderTurnTextContent(
 
   return words
     .map((w) => {
-      // Words only the second listen heard are asked after the word they follow.
       const added = asking.pairs
         .map((p, at) => (p.words.length === 0 && p.anchor === w.index ? ` ${renderPair(turn, p, at)}` : ""))
         .join("");
@@ -377,7 +375,6 @@ function renderTurnTextContent(
       const where = `data-word-index="${w.index}" data-turn-index="${turn.index}"`;
       const width = asking.covered.get(w.index);
       if (width !== undefined) {
-        // The word is left out of the page, not only out of sight.
         const covered = classes.filter((c) => c !== "is-unclear" && c !== "is-fixed").join(" ");
         return `<span class="${covered} rev-cover" ${where} style="width:${width}ch"><span class="sr-only">covered until heard</span></span>${added}`;
       }
@@ -402,11 +399,9 @@ function passageState(
   quote = quoteCovering(detail, passage),
   refused = false,
 ) {
-  // A locked quote a second listen disagrees with asks for one more answer.
   const reopened = Boolean(quote?.checked) && openPairs(detail, passage).length > 0;
   const locked = Boolean(quote?.checked) && !reopened;
   const heard = isHeard(detail, passage.first, passage.last);
-  // Words Study cues refuses to act on may sit inside quotes, so "not a quote" would be false.
   const settled = locked || (!quote && !refused && isSettled(detail, passage.first, passage.last));
   const [kind, iconName, label]: [string, Parameters<typeof icon>[0], string] = reopened
     ? ["is-waiting", "quote", "Quote, one word to hear"]
@@ -451,7 +446,6 @@ function renderMarginCard(
   const target = ui.study ? studyTarget(detail, turn.index, ui.study.highlightId, ui.selectedWordRange) : null;
   const hl = target ? target.quote : quoteInHand(detail, passage);
   const slHtml = renderSecondListenCard(turn, detail, ui, passage, isSelected, Boolean(hl));
-  // With no one passage to describe, the card holds only an open second listen.
   if (target?.refusal) return slHtml ? `<div class="rev-card is-cur">${slHtml}</div>` : "";
   const state = target ? passageState(detail, passage, hl) : passageState(detail, passage);
   const found = detail.words?.length
@@ -526,7 +520,6 @@ function renderMarginCard(
   const hideHint = hiding
     ? `<p class="rev-note-text" role="status">Press a word to hide it in saved files and clips. Press [name] to show it again.</p>`
     : "";
-  // The practice interview is never saved, so it has nothing to hide from.
   const hideBtn =
     hl && isSelected && !ui.isPractice
       ? `<button class="btn btn-sm btn-quiet" data-action="toggle-hiding" data-turn-index="${turn.index}" aria-pressed="${hiding}">${icon("lock")}<span>Hide a name</span></button>`
@@ -597,14 +590,12 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
         <span class="rev-note-text">Enter saves and replays. Ctrl+Space plays.</span>
       </div>`
     : `<div class="rev-text ${isQuestion ? "question" : "answer"} rev-turn-words" ${
-        // Buttons cannot stand inside a button.
         isHidingNames(ui, turn, turnHighlights)
           ? `role="group" aria-label="Words to hide"`
           : `data-action="select-turn"${pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`}`
       } data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
 
   const fixDiffHtml = turnFixes
-    // The line beneath a fix would spell a covered word out.
     .filter((fx) => ![...covered.keys()].some((i) => i >= fx.first && i <= fx.last))
     .map(
       (fx) => `<div class="rev-fix-diff">
@@ -670,7 +661,6 @@ function renderStudyScreen(
   });
 }
 
-// Screen 7: Still transcribing / failed / no transcript yet
 function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): string {
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
   const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
@@ -793,7 +783,6 @@ function renderFinishCard(
   spots: NonNullable<JobDetailDto["queue"]>,
 ): string {
   const quotes = d.highlights.filter((h) => h.checked);
-  // Each word once, however many quotes or fixes reach it.
   const quoted = (d.words ?? []).filter((w) => quotes.some((h) => w.index >= h.first && w.index <= h.last));
   const unclear = quoted.filter((w) => w.text.includes("[unclear]")).length;
   const fixed = quoted.filter((w) => w.fixed && !w.swapped_by_talaris && !w.text.includes("[unclear]")).length;
@@ -820,7 +809,6 @@ function renderFinishCard(
     ? `<p>${pluralize(spots.length, "hard-to-hear spot")} left, ${queueTimeText(spots, snapshot.passage_extra_ms)}. ${spots.length === 1 ? "It matters" : "They matter"} only if you quote ${spots.length === 1 ? "it" : "them"}.</p>`
     : "";
 
-  // Jobs come newest first, so the last one with work is the one that has waited longest.
   const next = snapshot.jobs.filter((j) => j.job_id !== d.job_id && (j.to_check ?? 0) > 0).pop();
   const primary =
     quotes.length === 0 || ui.isPractice

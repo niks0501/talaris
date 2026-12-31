@@ -1,4 +1,3 @@
-// The sample voice in the browser. The clip is fetched on the first press, never with the page.
 import { href } from "../settings";
 import { level } from "./voice";
 

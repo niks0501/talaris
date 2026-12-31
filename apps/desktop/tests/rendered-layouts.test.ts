@@ -148,8 +148,6 @@ function makeUi(overrides: Partial<PanelUiState> = {}): PanelUiState {
   };
 }
 
-// #41 (eadfc77): Ask AI warning button must stay inside its warning plate,
-// align left with the warning text, and keep symmetric top/bottom space.
 test("Ask AI warning button sits inside its plate with symmetric spacing in both themes", async (t) => {
   const page = await desktopPage(t);
   const detail = makeDetail();
@@ -201,8 +199,6 @@ test("Ask AI warning button sits inside its plate with symmetric spacing in both
   }
 });
 
-// #43 (005d1ef): Built-in panel headings wrap at 339px instead of truncating,
-// while interview-name headings (h1.is-name) keep their intentional ellipsis.
 test("built-in headings wrap completely at 339px while interview names ellipsize", async (t) => {
   const page = await desktopPage(t);
   await page.setViewportSize({ width: 339, height: 565 });
@@ -261,8 +257,6 @@ test("built-in headings wrap completely at 339px while interview names ellipsize
   }
 });
 
-// #46 (23cc5b5): Both My words layouts (first-open and Settings) keep the match
-// label readable at 372px (100%) and 339px (110% scaling) by wrapping the toggle underneath when needed.
 test("both My words layouts keep match label readable at 339px and 372px", async (t) => {
   const page = await desktopPage(t);
   const firstOpenSnap = makeSnapshot({ jobs: [] });
@@ -319,8 +313,6 @@ test("both My words layouts keep match label readable at 339px and 372px", async
   }
 });
 
-// #55 (6ff5d05): Long device and folder names stay inside their rows without overflow,
-// and closing a panel menu returns keyboard focus to the button that opened it.
 test("Settings long microphone and folder rows stay inside the panel at 339px", async (t) => {
   const page = await desktopPage(t);
   await page.setViewportSize({ width: 339, height: 565 });

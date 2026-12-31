@@ -1,11 +1,3 @@
-// Builds the Windows 11 x64 MSIX from the Tauri release build and the pinned
-// files. Uploads nothing and needs no account.
-//
-//   node scripts/msix/package.mjs [--upgrade-fixture] [--download-dir <dir>] [--out <dir>]
-//     [--identity-name <n>] [--publisher <CN=...>] [--publisher-display-name <n>]
-//     [--preview-version <X.Y.Z.N>]
-//
-// The package carries no speech model.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -20,16 +12,13 @@ const resources = join(app, "src-tauri", "resources");
 
 const { values: options } = parseArgs({
   options: {
-    // A second package of the same files, one version up, to try an upgrade with.
     "upgrade-fixture": { type: "boolean", default: false },
     "download-dir": { type: "string" },
     out: { type: "string", default: join(root, "target", "msix") },
-    // A disposable identity: it belongs to no account and reserves no name.
     "identity-name": { type: "string", default: "Talaris.LocalTest" },
-    // Nothing here signs a package: the Store signs what is submitted to it.
+    // WHY: Nothing here signs a package: the Store signs what is submitted to it.
     publisher: { type: "string", default: TEST_PUBLISHER },
     "publisher-display-name": { type: "string", default: "Talaris Local Test" },
-    // A numbered preview of the version in the source, for the test identity only.
     "preview-version": { type: "string" },
   },
 });
@@ -64,11 +53,11 @@ if (options["upgrade-fixture"] && options["identity-name"] !== "Talaris.LocalTes
 
 const prepare = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "scripts", "prepare-bundled-speech.ps1"), "-SkipModels"];
 if (options["download-dir"]) prepare.push("-DownloadDir", resolve(options["download-dir"]));
-// Windows PowerShell started under PowerShell 7 inherits its module path and then
-// lacks Get-FileHash; without the variable it builds its own.
+// WHY: Windows PowerShell started under PowerShell 7 inherits its module path and then lacks
+// Get-FileHash; without the variable it builds its own.
 const windowsPowerShell = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"));
 run("powershell.exe", prepare, { env: windowsPowerShell });
-// Line tables give the Store crash reports names and lines, without growing the program.
+// WHY: Line tables give the Store crash reports names and lines, without growing the program.
 run(process.execPath, [join(app, "node_modules", "@tauri-apps", "cli", "tauri.js"), "build", "--no-bundle"], {
   cwd: app,
   env: { ...process.env, CARGO_PROFILE_RELEASE_DEBUG: "line-tables-only", CARGO_PROFILE_RELEASE_STRIP: "none" },
@@ -76,7 +65,6 @@ run(process.execPath, [join(app, "node_modules", "@tauri-apps", "cli", "tauri.js
 
 const out = resolve(options.out);
 mkdirSync(out, { recursive: true });
-// Folders of this run's own: --out may hold other things.
 const stage = mkdtempSync(join(out, "stage-"));
 const layout = join(stage, "layout");
 mkdirSync(join(layout, "Assets"), { recursive: true });
@@ -86,7 +74,6 @@ cpSync(join(target, "talaris-desktop.exe"), join(layout, "talaris-desktop.exe"))
 for (const folder of ["speech", "speaker", "licenses"]) {
   cpSync(join(resources, folder), join(layout, folder), { recursive: true });
 }
-// The app loads the Visual C++ runtime from its own folder, as the engine does from its.
 for (const name of peImports(join(layout, "talaris-desktop.exe"))) {
   if (inputs.vcRuntime.files.includes(name)) cpSync(join(resources, "speech", name), join(layout, name));
 }
@@ -133,7 +120,6 @@ const report = {
   inputsSha256: sha256(join(root, "scripts", "release-inputs.json")),
   package: { file: `${name}.msix`, bytes: statSync(msix).size, sha256: sha256(msix) },
   symbols: { file: `${name}.appxsym`, bytes: statSync(symbols).size, sha256: sha256(symbols) },
-  // The files' own sizes. What Windows takes on disk is measured by verify-install.ps1.
   unpackedBytes: files.reduce((sum, f) => sum + f.bytes, 0),
   releaseNotes: notes,
   files,

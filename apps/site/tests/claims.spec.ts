@@ -41,19 +41,12 @@ test("privacy page renders distinct effective and changed dates plus required di
   const latest = main.locator("[data-policy-change]").first();
   await expect(latest).toHaveAttribute("data-policy-change", privacyPolicy.lastChanged);
 
-  // WebView2 background requests disclosure (PR #48).
   await expect(main).toContainText("WebView2’s browser process may still open HTTPS connections to Microsoft while a Talaris window is open and you are online.");
-  // Notifications do not name the interview (PR #44).
   await expect(main).toContainText("It does not name the interview.");
-  // My words withdrawal steps (PR #44).
   await expect(main).toContainText("Remove their name from My words too");
-  // Prompt recipients (PR #60).
   await expect(main).toContainText("You ask Claude, ChatGPT or Antigravity.");
-  // Plain copy consequence (PR #51 / PR #63).
   await expect(main).toContainText("without encryption");
-  // Uninstall deletes interviews in package folder (PR #63).
   await expect(main).toContainText("Removing Talaris then deletes every interview kept there, without asking you first.");
-  // Public reporting (PR #63 / PR #65).
   await expect(main).toContainText("There is no private way to report to us.");
   await expect(main.getByRole("link", { name: "GitHub issues" })).toHaveAttribute("href", "https://github.com/niks0501/talaris/issues");
 });

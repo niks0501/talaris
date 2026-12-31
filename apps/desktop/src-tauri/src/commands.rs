@@ -156,7 +156,6 @@ impl AppState {
         if startup.instance.is_some() && startup.error.is_none() {
             migration.run(&app_root);
         }
-        // Nothing is read from a folder the app refuses to use.
         let settings = if storage::preflight_no_network(&app_root).is_ok() {
             Settings::load(&app_root)
         } else {
@@ -365,7 +364,6 @@ impl AppState {
             storage::bundled_engine_path(bundled.as_deref()).is_some() && has_small;
         let bundled_both_ready = bundled_speech_ready && has_accurate;
         let speech_files_checking = check.as_ref().is_none_or(|c| !c.complete);
-        // Memory is left out: it changes by the minute and is no missing file.
         let selected = select_model_for_settings(&settings, accurate_damaged, None).0;
         let selected_speech_ready = self.speech_file(selected).is_some();
         let runtime_notice = self
@@ -377,7 +375,6 @@ impl AppState {
             runtime_notice
                 .or_else(|| check.and_then(|c| c.notice))
                 .map(|notice| match notice.split_once(" Using Fast") {
-                    // Memory or damage chose Fast before anyone knew its file was unusable.
                     Some((why, _)) if !has_small => why.to_string(),
                     _ => notice,
                 });
@@ -520,7 +517,6 @@ pub fn play_passage(
     let window = review
         .passage_window(first, last, total_ms)
         .map_err(|e| e.to_string())?;
-    // Before the sound is read, so a file replaced from here on earns no credit.
     let listened = talaris_core::study_cues::listening(&dir, &review, first, last).ok();
     let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
     let id = player.id();
@@ -624,9 +620,6 @@ fn credit_passage(
             save_second_listen(&dir, &listen).map_err(|e| e.to_string())?;
         }
     }
-    // Only an unchanged passage earns Study cues' record, and failing to keep it
-    // must not lose the listen.
-    // Sound that could not be read in full, before or after, counts as unsaved.
     let study_unsaved = match (
         play.listened,
         talaris_core::study_cues::listening(&dir, &review, play.first, play.last),
@@ -684,7 +677,6 @@ pub fn check_passage(
         let mut times = check_times(&state.app_root);
         times.push((at.elapsed().as_millis() as u64).min(LONGEST_TIMED_CHECK_MS));
         let from = times.len().saturating_sub(50);
-        // Losing a timing only keeps the estimate on its old value.
         let _ = write_json(
             &state.app_root.join(CHECK_TIMES_FILE),
             &times[from..].to_vec(),
@@ -712,7 +704,7 @@ pub async fn replace_job_audio(
     let src = PathBuf::from(src_path);
     let dir_clone = dir.clone();
     let new_duration_ms = tauri::async_runtime::spawn_blocking(move || {
-        // Importing never overwrites, whichever form the recording takes.
+        // WHY: importing never overwrites, whichever form the recording takes.
         let existing = audio_path(&dir_clone);
         if existing.exists() {
             return Err(format!("{} already exists", existing.display()));

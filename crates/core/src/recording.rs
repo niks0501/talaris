@@ -169,7 +169,6 @@ fn in_package() -> bool {
     use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
     use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
     let mut length = 0;
-    // With no buffer this only answers whether there is a name to give.
     let result = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
     result != APPMODEL_ERROR_NO_PACKAGE
 }
@@ -295,7 +294,7 @@ pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<
         if let Ok(slot) = stream_error.lock()
             && let Some(err) = slot.as_ref()
         {
-            // WASAPI starts on its own thread, so a refused start arrives here.
+            // WHY: WASAPI starts on its own thread, so a refused start arrives here.
             return Err(start_failure(err));
         }
         std::thread::sleep(Duration::from_millis(80));
@@ -497,9 +496,9 @@ impl MicRecorder {
     }
 
     pub fn start_with_device(dir: &Path, preferred_device: Option<&str>) -> Result<Self> {
-        // The session is created only once the stream is running, so a refused
-        // microphone leaves no empty recording behind. Audio heard before the
-        // writer starts waits in the channel.
+        // WHY: The session is created only once the stream is running, so a refused microphone
+        // leaves no empty recording behind. Audio heard before the writer starts waits in the
+        // channel.
         let (device_name, mic) = open_microphone(preferred_device)?;
         let OpenMic {
             stream,
@@ -547,7 +546,6 @@ impl MicRecorder {
 
     /// Most recent microphone block peak amplitude in `0.0..=1.0`.
     pub fn input_level(&self) -> f32 {
-        // The last block's peak would otherwise stand for ever.
         if self.problem().is_some() {
             return 0.0;
         }
@@ -556,7 +554,6 @@ impl MicRecorder {
 
     /// What the user should hear about now, while there is still an interview to save.
     pub fn problem(&self) -> Option<RecordingProblem> {
-        // A stream thread that gives up drops the sender, which ends the writer.
         let stream_ended =
             self.writer.is_finished() || self.stream_error.lock().is_ok_and(|e| e.is_some());
         diagnose(
@@ -569,9 +566,8 @@ impl MicRecorder {
     /// An error when the microphone failed, even though the audio that did
     /// arrive is saved, so a cut-off interview is never reported as complete.
     pub fn stop(self) -> Result<RecordingState> {
-        // Read while the stream still runs: once dropped it is silent by design.
+        // WHY: Read while the stream still runs: once dropped it is silent by design.
         let stalled = self.heartbeat.silent_for() > STALLED_AFTER;
-        // Dropping the stream closes the channel, which ends the writer.
         drop(self.stream);
         let state = self
             .writer
@@ -624,11 +620,10 @@ where
                     })
                     .collect();
                 peak_bits.store(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
-                // The receiver is gone only after a disk error, which `problem` reports.
                 let _ = send.send(block);
             },
             move |e| {
-                // These leave the stream recording.
+                // WHY: These leave the stream recording.
                 if matches!(
                     e.kind(),
                     ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
@@ -660,7 +655,6 @@ pub fn recover_unfinished(jobs_root: &Path) -> Result<Vec<Recovered>> {
     }
     for entry in fs::read_dir(jobs_root).at(jobs_root)? {
         let dir = entry.at(jobs_root)?.path();
-        // One damaged job must not stop the others from being recovered.
         if let Some(duration_ms) = recover_job(&dir).transpose() {
             recovered.push(Recovered { dir, duration_ms });
         }
@@ -678,7 +672,6 @@ pub fn recover_job(dir: &Path) -> Result<Option<u64>> {
     let Some(_lock) = FileLock::try_acquire(&dir.join(RECORDING_LOCK))? else {
         return Ok(None);
     };
-    // Read under the lock: a recording may have finished a moment ago.
     let mut state: RecordingState = read_json(&state_path)?;
     if state.status != RecordingStatus::Recording {
         return Ok(None);
@@ -708,7 +701,7 @@ fn repair_wav_header(path: &Path) -> Result<u64> {
     let mut file = File::options().read(true).write(true).open(path).at(path)?;
     let len = file.metadata().at(path)?.len();
     if len == 0 {
-        // The process died before the header was written, so no audio exists.
+        // WHY: The process died before the header was written, so no audio exists.
         drop(file);
         crate::audio::write_wav(path, &[])?;
         return Ok(0);
@@ -718,7 +711,7 @@ fn repair_wav_header(path: &Path) -> Result<u64> {
         .take(data_start)
         .read_to_end(&mut header)
         .at(path)?;
-    // Everything but the two lengths, the RIFF size and the data size.
+    // WHY: Everything but the two lengths, the RIFF size and the data size.
     let fixed = |bytes: &[u8]| [&bytes[..4], &bytes[8..bytes.len() - 4]].concat();
     if header.len() < blank.len() || fixed(&header) != fixed(&blank) {
         return Err(Error::Audio(format!(
@@ -874,7 +867,6 @@ mod tests {
         assert!(!package.contains("desktop apps"), "{package}");
         let desktop = start_failure_for(&denied, false).to_string();
         assert!(desktop.contains("let desktop apps use it"), "{desktop}");
-        // A test binary is not an installed package.
         assert_eq!(start_failure(&denied).to_string(), desktop);
     }
 

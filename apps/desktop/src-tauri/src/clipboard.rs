@@ -59,7 +59,7 @@ pub fn copy_privately(text: &str) -> CopyResultDto {
 #[cfg(windows)]
 fn set_clipboard_private(text: &str, opts: PrivacyOptions) -> Result<bool, String> {
     let owned = text.to_string();
-    // Run on a dedicated STA thread so WinRT clipboard calls succeed from async Tauri workers.
+    // WHY: Run on a dedicated STA thread so WinRT clipboard calls succeed from async Tauri workers.
     let handle = std::thread::spawn(move || -> Result<bool, String> {
         use windows::ApplicationModel::DataTransfer::{
             Clipboard, ClipboardContentOptions, DataPackage,

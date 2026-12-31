@@ -351,7 +351,6 @@ function isAction(value: string): value is ReviewAction {
 
 export async function handleAction(action: string, el: HTMLElement, event?: MouseEvent): Promise<void> {
   if (!state.snapshot) return;
-  // A new action can invalidate the last Copy result.
   if (action !== "player-seek") ui.copyRefusal = null;
   if (!isAction(action)) return;
   const handle: Handler = handlers[action];

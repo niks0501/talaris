@@ -29,7 +29,7 @@ import { buttonsHtml, fresh, hintHtml, waveViewBox, wavePath, wordsHtml } from "
     words.innerHTML = wordsHtml(rule);
     buttons.innerHTML = buttonsHtml(rule);
     const next = hintHtml(rule);
-    // Rewritten only when it changes, so a screen reader hears it once.
+    // WHY: Rewritten only when it changes, so a screen reader hears it once.
     if (hint.dataset.step !== rule.step) hint.innerHTML = next;
     hint.dataset.step = rule.step;
     if (focus) {
@@ -51,7 +51,6 @@ import { buttonsHtml, fresh, hintHtml, waveViewBox, wavePath, wordsHtml } from "
       progress(remaining(ms));
     });
     rule.now = -1;
-    // Only a line that was really played moves the lock along.
     if (result.finished && result.heard) rule.step = was === "unheard" ? "choose" : was === "again" ? "open" : was;
     draw(rule.step === "open" ? "lock" : rule.step === "choose" ? "five" : "hear");
     if (result.finished && !result.heard) {

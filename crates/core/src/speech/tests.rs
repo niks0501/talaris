@@ -7,8 +7,6 @@ thread_local! {
     static PROBES: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-// Fail closed in the refusal cases even if validation regresses: never send
-// a test name to the OS. A local positive control goes through the same seam.
 pub(super) fn observe(_: &Path) -> Result<()> {
     if let Some(n) = PROBES.get() {
         PROBES.set(Some(n + 1));

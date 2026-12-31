@@ -1,4 +1,3 @@
-// The theme demonstration: made-up quotes moved between themes, by press or by drag.
 export const themes = ["Time", "Cost", "Place to focus"];
 export const people = ["P01", "P02", "P03"];
 export type Quote = [person: string, theme: number, text: string];

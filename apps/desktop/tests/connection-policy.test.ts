@@ -7,7 +7,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Tauri applies --config as JSON Merge Patch: omitted keys inherit, explicit null deletes.
+// WHY: Tauri applies --config as JSON Merge Patch: omitted keys inherit, explicit null deletes.
 function mergePatch(base: unknown, patch: unknown): unknown {
   if (!isObject(patch)) return patch;
   const result = isObject(base) ? { ...base } : {};
@@ -32,7 +32,6 @@ function connectionDirectives(config: unknown) {
     .filter(([name]) => name === "connect-src");
 }
 
-// The offline claim in apps/site/src/claims.ts depends on this policy as well as Rust dependencies.
 test("desktop and installer production policies each require exactly one connect-src 'none'", () => {
   const expected = [["connect-src", "'none'"]];
   assert.deepEqual(connectionDirectives(desktop), expected, "desktop connection policy");

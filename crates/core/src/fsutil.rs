@@ -35,15 +35,15 @@ pub(crate) fn parent_of(path: &Path) -> &Path {
 
 /// Gives `temp` the name `path`, replacing what is there.
 pub(crate) fn publish(temp: NamedTempFile, path: &Path) -> Result<()> {
-    // Without this a power cut can leave the renamed file empty.
+    // WHY: Without this a power cut can leave the renamed file empty.
     temp.as_file().sync_all().at(path)?;
     let mut temp = temp.into_temp_path();
     let mut attempts = 0;
     loop {
         match temp.persist(path) {
             Ok(()) => return Ok(()),
-            // Windows refuses to replace a file while a scanner or a reader
-            // holds it open, which clears within milliseconds.
+            // WHY: Windows refuses to replace a file while a scanner or a reader holds it open,
+            // which clears within milliseconds.
             Err(e) if e.error.kind() == ErrorKind::PermissionDenied && attempts < 100 => {
                 temp = e.path;
                 attempts += 1;
@@ -171,7 +171,7 @@ const SYNC_CLIENT_FOLDERS: [&str; 6] = [
 pub fn synced_folder_reason(dir: &Path) -> Option<String> {
     let network = || Some("it is on a network share".to_string());
     let unresolved = || Some("its location could not be resolved".to_string());
-    // On Unix, absolute() would hide a Windows share prefix behind the working directory.
+    // WHY: On Unix, absolute() would hide a Windows share prefix behind the working directory.
     #[cfg(not(windows))]
     if dir.as_os_str().as_encoded_bytes().starts_with(br"\\") {
         return network();
@@ -179,11 +179,11 @@ pub fn synced_folder_reason(dir: &Path) -> Option<String> {
     let Ok(absolute) = std::path::absolute(dir) else {
         return unresolved();
     };
-    // Checked before anything touches the folder, which would contact the server.
+    // WHY: Checked before anything touches the folder, which would contact the server.
     if is_network(&absolute) {
         return network();
     }
-    // Resolving links stops a junction from hiding the real location.
+    // WHY: Resolving links stops a junction from hiding the real location.
     let Ok(real) = fs::canonicalize(&absolute) else {
         return unresolved();
     };
@@ -259,17 +259,12 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
     for entry in fs::read_dir(src).at(src)? {
         let entry = entry.at(src)?;
         let name = entry.file_name();
-        // Windows opens a name in any case, so it is matched in any case.
+        // WHY: Windows opens a name in any case, so it is matched in any case.
         let text = name.to_string_lossy().to_ascii_lowercase();
-        // What was shared with an AI app belongs to this PC's copy, a half
-        // written one too. Filtered before copying, so it never lands there.
         if text.ends_with(".lock")
-            // A key opens only on the PC that made it; the copy is plain.
             || text == crate::vault::JOB_KEY_FILE
-            // Half-written files of a crash, sealed or not.
             || text.ends_with(".partial")
             || text.ends_with(".scrub")
-            // The sealed recording is the one that is copied.
             || (text == crate::recording::AUDIO_FILE
                 && src.join(crate::recording::SEALED_AUDIO_FILE).exists())
             || text == crate::ask::ASK_FILE
@@ -309,7 +304,7 @@ pub fn copy_dir_no_links_except(src: &Path, dst: &Path, leave_out: Option<&str>)
 pub(crate) fn path_from(dir: &Path, path: &Path) -> PathBuf {
     let base: Vec<Component> = dir.components().collect();
     let target: Vec<Component> = path.components().collect();
-    // The resource folder Tauri names starts `\\?\C:`, which is drive C too.
+    // WHY: The resource folder Tauri names starts `\\?\C:`, which is drive C too.
     let drive = |part: &Component| match part {
         Component::Prefix(prefix) => match prefix.kind() {
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
@@ -327,7 +322,7 @@ pub(crate) fn path_from(dir: &Path, path: &Path) -> PathBuf {
                 || drive(a).is_some_and(|letter| drive(b) == Some(letter))
         })
         .count();
-    // Another drive has no relative path.
+    // WHY: Another drive has no relative path.
     if shared == 0 {
         return path.to_path_buf();
     }

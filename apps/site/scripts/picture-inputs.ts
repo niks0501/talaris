@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { headlines, settings } from "../src/settings.ts";
 
-// Browser rasterisation varies by platform. Track the inputs and the actual files
-// saved together by the generator, ignoring checkout line endings in text files.
+// WHY: Browser rasterisation varies by platform. Track the inputs and the actual files saved
+// together by the generator, ignoring checkout line endings in text files.
 export function pictureHashes() {
   const text = (file: string) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
   const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");

@@ -20,7 +20,7 @@ fn disk_path(path: &Path) -> bool {
             path.is_absolute() && matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
         }
         Component::RootDir => path.is_absolute(),
-        // Verbatim paths do not treat a forward slash as a separator.
+        // WHY: Verbatim paths do not treat a forward slash as a separator.
         Component::Normal(part) => !part
             .as_encoded_bytes()
             .iter()
@@ -41,8 +41,8 @@ fn local_drive(path: &Path) -> bool {
     let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
         return false;
     };
-    // Ask the local DOS device table, not the volume: even a mapped drive
-    // that is currently disconnected must not trigger a redirector lookup.
+    // WHY: Ask the local DOS device table, not the volume: even a mapped drive that is currently
+    // disconnected must not trigger a redirector lookup.
     let drive = [u16::from(letter), u16::from(b':'), 0];
     let mut target = [0u16; 512];
     // SAFETY: drive is terminated and the buffer covers the supplied length.
@@ -52,8 +52,8 @@ fn local_drive(path: &Path) -> bool {
     }
     let end = target.iter().position(|c| *c == 0).unwrap_or(target.len());
     let device = String::from_utf16_lossy(&target[..end]);
-    // Windows mounts USB disks as HarddiskVolume devices too. Do not follow
-    // aliases (including SUBST), which can themselves point through a link.
+    // WHY: Windows mounts USB disks as HarddiskVolume devices too. Do not follow aliases (including
+    // SUBST), which can themselves point through a link.
     [
         r"\Device\HarddiskVolume",
         r"\Device\CdRom",
@@ -95,8 +95,8 @@ impl Candidate {
     }
 
     fn inspect(&self) -> Result<Option<Metadata>> {
-        // Checking the leaf alone follows junctions in its parents. Walk
-        // outwards from the drive root and never probe past a missing entry.
+        // WHY: Checking the leaf alone follows junctions in its parents. Walk outwards from the
+        // drive root and never probe past a missing entry.
         let mut last = None;
         for part in self.0.ancestors().collect::<Vec<_>>().into_iter().rev() {
             #[cfg(test)]

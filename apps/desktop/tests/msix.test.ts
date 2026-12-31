@@ -20,7 +20,6 @@ function scratch(t: TestContext): string {
   return dir;
 }
 
-// Part of a real staged package: the speaker helper and what must travel with it.
 const SPEAKER = [
   "speaker/embedding.onnx",
   "licenses/CAMPPLUS-MODEL-LICENSE.txt",
@@ -74,10 +73,10 @@ function program(imports: string[]): Buffer {
   const raw = 0x400;
   bytes.writeUInt32LE(pe, 0x3c);
   bytes.write("PE", pe);
-  bytes.writeUInt16LE(1, pe + 6); // sections
-  bytes.writeUInt16LE(240, pe + 20); // optional header size
-  bytes.writeUInt16LE(0x20b, optional); // 64-bit
-  bytes.writeUInt32LE(address, optional + 112 + 8); // directory 1: imports
+  bytes.writeUInt16LE(1, pe + 6);
+  bytes.writeUInt16LE(240, pe + 20);
+  bytes.writeUInt16LE(0x20b, optional);
+  bytes.writeUInt32LE(address, optional + 112 + 8);
   bytes.writeUInt32LE(0x200, section + 8);
   bytes.writeUInt32LE(address, section + 12);
   bytes.writeUInt32LE(0x200, section + 16);
@@ -102,15 +101,12 @@ test("a program whose Visual C++ runtime is not beside it stops the package", (t
 
 test("a damaged program stops the package by name", (t) => {
   const dir = scratch(t);
-  // A download that was cut off after its first bytes.
   writeFileSync(join(dir, "whisper.dll"), program(["KERNEL32.dll"]).subarray(0, 100));
   assert.deepEqual(missingDlls(dir, ["whisper.dll"]), ["whisper.dll is not a whole Windows program or library"]);
 });
 
 test("the notice manifest covers exactly the notices prepared for the package", () => {
   const required = inputs.components.flatMap((component: { notices: string[] }) => component.notices);
-  // These come from the segmentation archive, local licences and the dependency
-  // report rather than individual downloads in prepare-bundled-speech.ps1.
   const prepared = [
     "PYANNOTE-SEGMENTATION-LICENSE.txt", "TALARIS-LICENSE.txt", "LUCIDE-LICENSE.txt",
     "VC-RUNTIME-NOTICE.txt", "THIRD-PARTY-NOTICES.txt",
@@ -231,6 +227,5 @@ test("a release the notes pass over is not made", () => {
 test("the upgrade to try is one build later, in the fourth part only for a preview", () => {
   assert.equal(upgradeVersion("2.3.9.0"), "2.3.10.0");
   assert.equal(upgradeVersion("2.3.9.4"), "2.3.9.5");
-  // A part stops at 65535, so the highest preview's upgrade is the next build.
   assert.equal(upgradeVersion("1.0.0.65535"), "1.0.1.65535");
 });

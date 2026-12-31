@@ -289,7 +289,6 @@ impl ShareHub {
             .extract_if(|_, a| self.hides_more(a))
             .map(|(job, _)| job)
             .collect();
-        // Told with the lock let go, since what is told reads the marks.
         for job in &ended {
             self.notify(job);
         }
@@ -434,13 +433,10 @@ mod tests {
             serde_json::from_value(json!([{"text": "quiet", "hidden": true}])).unwrap();
         assert!(hub.current("job").is_none());
 
-        // Shared again with the name hidden, and unhiding it leaks nothing.
         start();
         my_words.lock().unwrap().clear();
         assert!(hub.current("job").is_some());
 
-        // Ended as the name is hidden, the interview is told at once, so no
-        // row or button goes on saying it is being asked about.
         hub.start(active(dir.path(), Hiding::default()));
         *my_words.lock().unwrap() =
             serde_json::from_value(json!([{"text": "quiet", "hidden": true}])).unwrap();
@@ -514,9 +510,7 @@ mod tests {
             assert!(hub.start(shared(&home.path().join(job), job, job, app)));
         }
         assert!(!hub.has_room("d"));
-        // Its own earlier question gives up its place.
         assert!(hub.has_room("a"));
-        // Refused at the start too, where two sends can both have seen room.
         assert!(!hub.start(shared(&home.path().join("d"), "d", "d", "Claude")));
         assert!(hub.current("d").is_none());
 
@@ -526,7 +520,6 @@ mod tests {
             why: Failed::Offline,
         };
         assert!(hub.finish("b", "b", |_| Err(failed.clone())));
-        // Another interview's share of the same name is not this one's.
         assert!(!hub.finish("d", "c", |_| Ok(1)));
         hub.stage("d", "c", Stage::Checking);
         hub.stage("c", "c", Stage::Writing);

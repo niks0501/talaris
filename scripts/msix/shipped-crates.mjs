@@ -6,8 +6,9 @@ export function shippedCrates(root) {
   const cargo = (...args) => execFileSync("cargo", [...args, "--locked", "--color", "never"], {
     cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024,
   });
-  // Metadata unifies features enabled by dev dependencies, even when walking only normal edges.
-  // Let Cargo resolve the production tree, then use metadata only for licence and source details.
+  // WHY: Metadata unifies features enabled by dev dependencies, even when walking only normal
+  // edges. Let Cargo resolve the production tree, then use metadata only for licence and source
+  // details.
   const tree = cargo("tree", "-p", "talaris-desktop", "--target", target, "--edges", "normal", "--prefix", "none", "--format", "{p}");
   const { packages } = JSON.parse(cargo("metadata", "--format-version", "1", "--filter-platform", target));
   const shipped = new Map();

@@ -105,7 +105,6 @@ function renderSpeechFileError(ui: PanelUiState): string {
     : "";
 }
 
-// A refusal lands under the rows, which the footer's Add file never scrolls to.
 export function revealSpeechFileError(): void {
   document.querySelector('.sheet-inner [role="alert"]')?.scrollIntoView({ block: "nearest" });
 }
@@ -143,7 +142,6 @@ export function renderSpeechFilesPage(
   const other = SPEECH_FILES.find(
     (f) => f !== selected && speechFileAdded(snapshot, f.choice),
   );
-  // The other file is never used in its place without this press.
   const switchWay =
     selected && other && !snapshot.selected_speech_ready && !snapshot.speech_files_checking
       ? `<div class="plate plate-stack"><div class="row">
@@ -161,8 +159,6 @@ export function renderSpeechFilesPage(
     `;
 }
 
-// The page is taller than the panel while a file is missing, so its actions sit
-// in the sheet's footer, where Add file and Later never scroll out of sight.
 export function renderSpeechFilesActions(snapshot: AppSnapshotDto, ui: PanelUiState, isFirstOpen: boolean): string {
   const actions = needsSpeechFile(snapshot)
     ? `${isFirstOpen ? `<button class="btn" data-action="skip-speech-files">Later</button>` : ""}

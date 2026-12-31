@@ -97,7 +97,6 @@ test("inline Rust guard replays the #60 removals from f58d4e0", (t) => {
   assert.match(message, /ask_share\.rs: existing Rust test 'tests::fn::a_share_another_company_answers_is_closed_to_the_pipe_and_ends_once' removed or renamed/);
   assert.match(message, /ask_share\.rs: existing Rust test 'tests::fn::each_claude_share_is_read_by_its_own_code' removed or renamed/);
 
-  // Explicit authorization clears test-edit errors even when other guards (line cap, hygiene) still apply.
   assert.throws(
     () => guard(cwd, changes(cwd, base), "1", base),
     (err) => {
@@ -161,7 +160,6 @@ test("inline Rust guard catches removal, rename, disabling, assertion and helper
     assert.throws(() => guard(cwd, changes(cwd, base), "", base), pattern, label);
     assert.throws(() => guard(cwd, changes(cwd, base), "true", base), pattern, `${label} with non-1 allow`);
   }
-  // Explicit authorization allows the inline edit when no other guard fails.
   guard(cwd, changes(cwd, base), "1", base);
 });
 
@@ -173,7 +171,6 @@ test("inline Rust guard catches staged edits hidden by the working copy", (t) =>
 
   write(file, sampleMixed.replace("), 4);", "), 9);"));
   git("add", file);
-  // Restore worktree to hide the staged edit.
   write(file, sampleMixed);
 
   assert.throws(
@@ -211,7 +208,6 @@ test("hygiene guard rejects personal profile paths in commits and pending change
   assert.equal(errors.join("\n").includes(secretUser), false, "error output must redact matched username");
   assert.equal(errors.join("\n").includes(privatePath), false, "error output must redact matched path");
 
-  // Pending legitimate placeholder examples are allowed.
   const newBase = git("rev-parse", "HEAD");
   write("crates/core/tests/fixtures/ok.json", JSON.stringify({
     win: ["C:", "Users", "alice", "file.wav"].join("\\"),
@@ -228,13 +224,11 @@ test("hygiene guard rejects internal task references in public comments and allo
   write("src/a.rs", `${movedLine}\npub fn a() {}\n`);
   const base = commit("seed with legacy line");
 
-  // Moving an unchanged line between files in the same commit is permitted.
   write("src/a.rs", "pub fn a() {}\n");
   write("src/b.rs", `${movedLine}\npub fn b() {}\n`);
   const movedBase = commit("move unchanged line");
   assert.deepEqual(checkMetadataHygiene(cwd, base), []);
 
-  // Adding a new internal task reference in a comment is rejected even if removed later.
   const addedKey = ["AR", "BO-123"].join("");
   write("src/c.rs", `// See ${addedKey} for context\npub fn c() {}\n`);
   const badCommit = commit("add internal ref in comment");
@@ -268,7 +262,6 @@ test("CLI reports inline test failure on stderr with exit 2", (t) => {
     encoding: "utf8",
     env: { ...process.env, CHECK_BASE: base, ALLOW_TEST_EDITS: "" },
   });
-  // Hook cwd check rejects disposable repo when invoking root check.mjs, which proves cwd isolation too.
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Hook cwd does not belong to this repository/);
 });

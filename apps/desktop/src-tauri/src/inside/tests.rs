@@ -107,7 +107,6 @@ fn run(company: Company, mode: &str) -> Run {
 #[test]
 fn chatgpt_gets_only_the_shown_text_and_codex_is_stopped() {
     let run = run(Company::OpenAi, "ok");
-    // Once, however many pieces the answer came in.
     assert_eq!(run.began, 1);
     assert_eq!(run.answer, Ok(ANSWER.into()));
     assert!(run.left);
@@ -174,7 +173,6 @@ fn codex_says_why_there_is_no_answer() {
 
 #[test]
 fn stopping_ends_codex_and_whatever_it_started() {
-    // Stopped once the program has the question.
     let run = run_stopping(Company::OpenAi, "hang", &|log| {
         std::fs::read_to_string(log).is_ok_and(|log| log.contains("turn/start"))
     });
@@ -349,7 +347,6 @@ fn claude_code_says_why_there_is_no_answer() {
     );
     assert_eq!(why("offline"), Err(Failed::Offline));
     assert_eq!(why("quiet"), Err(Failed::NoQuotes));
-    // Text without its final line, or a failed exit after one, is not an answer.
     assert_eq!(why("unfinished"), Err(Failed::Other));
     assert_eq!(why("fails_after"), Err(Failed::Other));
 }
@@ -393,7 +390,6 @@ fn stopping_ends_claude_code_and_whatever_it_started() {
 
 #[test]
 fn stop_is_heard_while_claude_code_takes_no_text() {
-    // More than a pipe holds.
     let long = "a".repeat(4 * 1024 * 1024);
     let (answer, _) = claude_with("stalled", &long, &UNMANAGED, Ok(()), Some("stalled"));
     assert_eq!(answer, Err(Failed::Stopped));
@@ -403,12 +399,10 @@ fn stop_is_heard_while_claude_code_takes_no_text() {
 /// waited for, past every time limit and Stop.
 #[test]
 fn what_claude_code_leaves_running_is_not_waited_for() {
-    // More than a pipe holds, so the writing is still going when it ends.
     let long = "a".repeat(4 * 1024 * 1024);
     for mode in ["holds_output", "holds_input"] {
         let started = Instant::now();
         let _ = claude_with(mode, &long, &UNMANAGED, Ok(()), None);
-        // Far under the half minute either is left running for.
         assert!(started.elapsed() < Duration::from_secs(15), "{mode}");
     }
 }
@@ -526,7 +520,7 @@ fn the_installed_claude_code_does_nothing_but_answer() {
     for kept_here in [folder_name, "USERS-OWN-INSTRUCTIONS-MARKER"] {
         assert!(!requests.contains(kept_here), "{kept_here} was sent");
     }
-    // Claude Code calls Anthropic on its own too, now and then; no other host.
+    // WHY: Claude Code calls Anthropic on its own too, now and then; no other host.
     for line in requests.lines() {
         let reached: Value = serde_json::from_str(line).unwrap();
         if let Some(host) = reached["connect"].as_str() {
@@ -536,7 +530,7 @@ fn the_installed_claude_code_does_nothing_but_answer() {
     assert!(!requests.contains("/telemetry"), "telemetry was sent");
     assert!(!scratch.path().join("add-on-ran.txt").exists());
 
-    // No copy of the conversation is left in Claude Code's own folder.
+    // WHY: No copy of the conversation is left in Claude Code's own folder.
     let mut folders = vec![scratch.path().join("claude-config")];
     while let Some(next) = folders.pop() {
         for entry in std::fs::read_dir(next).unwrap() {
@@ -556,7 +550,6 @@ fn the_installed_claude_code_does_nothing_but_answer() {
 fn only_anthropics_own_program_counts_as_claude_code() {
     let claude = find(Company::Anthropic).expect("Claude Code is installed");
     assert!(claude::signed_by_anthropic(&claude.path));
-    // Signed by others, or not at all.
     let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
     assert!(!claude::signed_by_anthropic(
         &windows.join(r"System32\cmd.exe")
@@ -647,7 +640,6 @@ fn the_installed_codex_offers_a_page_to_sign_in_on() {
     let cancelled = || !opened.borrow().is_empty();
     let came = sign_in(Company::OpenAi, &codex, folder.path(), &open, &cancelled);
     assert_eq!(came, Err(Failed::Stopped));
-    // Only the site is shown: the rest of the address belongs to this attempt.
     let page = opened.into_inner();
     let site: String = page.split('/').take(3).collect::<Vec<_>>().join("/");
     assert_eq!(site, "https://auth.openai.com");

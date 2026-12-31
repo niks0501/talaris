@@ -13,7 +13,6 @@ fn runner() -> TestRunner {
     TestRunner::new(Config {
         cases: 100,
         rng_seed: RngSeed::Fixed(0x54414C41),
-        // Keep minimized failures as named Rust regressions, not local seed files.
         failure_persistence: None,
         ..Config::default()
     })
@@ -62,7 +61,6 @@ fn clipped_locked_passages_hide_the_union_of_overlapping_names() {
                 let mut hidden = vec![
                     tokens[start..end - 1].join(" ").to_uppercase(),
                     tokens[start + 1..end].join(" "),
-                    // A partial match must not redact the visible word “study”.
                     "Stu".into(),
                 ];
                 if reverse {
@@ -93,7 +91,6 @@ fn clipped_locked_passages_hide_the_union_of_overlapping_names() {
                 review.save(job.path())?;
                 let shared = Review::load_hiding(job.path(), &[])?;
                 let share = build_locked_share(&shared, &manifest, &request)?;
-                // Both phrases overlap, so their intersection with the excerpt is one run.
                 let mut expected = Vec::new();
                 for (i, &word) in tokens.iter().enumerate().take(last + 1).skip(first) {
                     if (start..end).contains(&i) {
@@ -218,7 +215,6 @@ fn a_single_replay_must_cover_the_check_and_unlock_only_clears_overlaps() {
             let middle = first + split.min(width - 1);
             let mut heard = Vec::new();
             let mut checks = Vec::new();
-            // The first two replays together cover the quote, but neither authorizes it.
             for (a, b) in [
                 (first - 2, middle),
                 (middle + 1, last + 2),
@@ -266,7 +262,6 @@ fn a_single_replay_must_cover_the_check_and_unlock_only_clears_overlaps() {
         .unwrap();
 }
 
-// Claims and evidence from the library interview answers in ask.rs.
 const CLAIMS: [(&str, [&str; 2]); 5] = [
     (
         "Quietness",

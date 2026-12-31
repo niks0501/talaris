@@ -1,6 +1,3 @@
-// Puts a new render on screen by replacing only the parts whose HTML differs, so what the reader
-// has in the others (focus, caret, scroll, typed text, glass) stays.
-
 /** A piece of the page: HTML that is replaced whole, or a `div` whose pieces are replaced one by one. */
 export type Part = { key: string; html: string } | { key: string; className: string; parts: Part[] };
 
@@ -35,7 +32,6 @@ const screens = new WeakMap<Element, Screen>();
 
 function note(screen: Screen, root: Element, records: MutationRecord[]): void {
   for (const { target, attributeName } of records) {
-    // Glass is given its filter after it is drawn and whenever it changes size.
     if (attributeName === "style" && target instanceof Element && target.matches(".glass")) continue;
     for (let node: Node | null = target; node && node !== root; node = node.parentNode) {
       const owner = screen.owners.get(node);
@@ -85,7 +81,6 @@ function drawInto(screen: Screen, container: Element, parts: Part[], drawn: Map<
     if (part && stillStands(container, part, old)) old.nodes.forEach((node) => kept.add(node));
     else drawn.delete(key);
   }
-  // Removing first leaves the kept nodes in order, so none has to move and lose its focus or scroll.
   for (let node = container.firstChild; node; ) {
     const after = node.nextSibling;
     if (!kept.has(node)) {
@@ -130,7 +125,6 @@ export function draw(root: Element, parts: Part[]): Result {
   const result: Result = { changed: false, added: [] };
   drawInto(screen, root, parts, screen.drawn, result);
   screen.observer.takeRecords();
-  // A box the reader ticked goes back to what is saved, even when its part was kept.
   for (const box of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]')) {
     if (box.checked !== box.defaultChecked) box.checked = box.defaultChecked;
   }

@@ -39,7 +39,6 @@ export async function onDismissKeyReminder(): Promise<void> {
 
 export async function onRemindMakeKey(state: PanelState): Promise<void> {
   const { ui } = state;
-  // Under Storage, so Back shows where the key lives from now on.
   ui.tab = "set";
   ui.sub = ["storage", "recovery-key"];
   protectionUi.code = "";

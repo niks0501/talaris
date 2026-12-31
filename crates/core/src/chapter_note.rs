@@ -135,7 +135,6 @@ pub fn fix_is_talaris_swap(review: &Review, replaced: &BTreeSet<usize>, fix: &Fi
 /// Writing `[unclear]` is counted on its own, not as a correction.
 fn was_corrected(review: &Review, replaced: &BTreeSet<usize>, first: usize, last: usize) -> bool {
     review.fixes.iter().any(|fix| match fix.mode {
-        // A removed word counts only when it sat between two words of the quote.
         FixMode::DeleteAt => fix.first > first && fix.first <= last,
         FixMode::DeleteAfterAnchor => fix.first >= first && fix.first < last,
         FixMode::DeleteBeforeAnchor => fix.first > first && fix.first <= last,

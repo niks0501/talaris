@@ -1,7 +1,3 @@
-/*
- * The website's rules (DESIGN.md, Website). Colours, type, shadows, blurs and timings come from
- * the app's tokens.css; apps/desktop/tests/design.test.ts holds this file to that.
- */
 *, ::before, ::after { box-sizing: border-box; }
 h1, h2, h3, p, ol, ul, figure { margin: 0; padding: 0; }
 ol, ul { list-style: none; }
@@ -10,7 +6,7 @@ a { color: inherit; text-underline-offset: 3px; }
 [hidden] { display: none !important; }
 :is(a, button, [tabindex]):focus-visible { outline: 2px solid var(--selected); outline-offset: 2px; }
 h1[tabindex]:focus-visible, main:focus-visible { outline: none; }
-/* Controls that only work with scripts stay away until the page has them. */
+/* WHY: Controls that only work with scripts stay away until the page has them. */
 html:not(.js) .needs-js { display: none !important; }
 html { background: var(--canvas); scroll-padding: 84px 0 96px; -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--text); font: var(--type-body); position: relative; overflow-x: clip; isolation: isolate; }
@@ -35,7 +31,6 @@ body { margin: 0; color: var(--text); font: var(--type-body); position: relative
 .ok .icon { color: var(--ok); }
 .warn .icon { color: var(--warn); }
 
-/* ---------- Pieces that float over every page ---------- */
 .top { position: fixed; z-index: 20; inset: 14px 20px auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; pointer-events: none; }
 .top > :first-child { justify-self: start; }
 .top > :last-child { justify-self: end; }
@@ -55,7 +50,6 @@ body { margin: 0; color: var(--text); font: var(--type-body); position: relative
   radial-gradient(60% 480px at 82% -60px, color-mix(in srgb, var(--speaker-1) var(--wash-speaker-1), transparent), transparent),
   radial-gradient(46% 420px at 48% 60%, color-mix(in srgb, var(--speaker-2) var(--wash-speaker-2), transparent), transparent); }
 
-/* The edge of the page lights while something is heard. Only opacity changes. */
 .edge { position: fixed; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity var(--move) var(--ease-move);
   mask: linear-gradient(90deg, var(--text), color-mix(in srgb, var(--text) 32%, transparent) 22px, transparent 66px calc(100% - 66px), color-mix(in srgb, var(--text) 32%, transparent) calc(100% - 22px), var(--text)), linear-gradient(var(--text), color-mix(in srgb, var(--text) 32%, transparent) 22px, transparent 66px calc(100% - 66px), color-mix(in srgb, var(--text) 32%, transparent) calc(100% - 22px), var(--text));
   mask-composite: add; }
@@ -64,7 +58,6 @@ body { margin: 0; color: var(--text); font: var(--type-body); position: relative
 [data-edge="hear"] .edge { --a: var(--speaker-1); --b: var(--speaker-2); --c: var(--highlight); opacity: 1; }
 [data-edge="lock"] .edge { --a: var(--highlight); --b: var(--wing); --c: var(--highlight); opacity: 1; }
 
-/* ---------- Home ---------- */
 .scene { position: relative; min-height: 100vh; min-height: 100svh; padding: 104px max(20px, calc(50% - 480px)) 116px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; transition: opacity var(--move) var(--ease-move); }
 .scene:not(.hero)::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; background:
   radial-gradient(46vw 40vh at var(--x, 84%) 46%, color-mix(in srgb, var(--tone, transparent) var(--much, var(--scene-tone)), transparent), transparent),
@@ -101,7 +94,6 @@ body { margin: 0; color: var(--text); font: var(--type-body); position: relative
 .band span { color: var(--text-secondary); }
 .band .now { color: var(--text); font-weight: 600; }
 .playing .band .now { background: var(--selected); color: var(--on-selected); border-radius: var(--radius-check); outline: 4px solid var(--selected); }
-/* Without scripts nothing can slide, so only the line the tape would rest on is shown, centred. */
 html:not(.js) .band { transform: translateX(-50%); }
 html:not(.js) .band span:not(.line-word) { display: none; }
 .core::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, var(--canvas), transparent 16% 84%, var(--canvas)); }
@@ -223,13 +215,11 @@ div.q { cursor: default; }
 .pin:hover { transform: scale(1.12); }
 .where { width: 118px; font: var(--type-detail-strong); }
 
-/* ---------- Plain pages ---------- */
 .solo { max-width: 760px; margin: 0 auto; padding: 112px 28px 90px; text-align: center; min-height: 80vh; }
 .solo h1 { font: var(--type-chapter); letter-spacing: -0.035em; }
 .solo .lead { font: var(--type-answer); margin: 14px 0 24px; }
 .top .away { visibility: hidden; }
 
-/* Get, Privacy and Support: read from the left, in one column. */
 .art { text-align: left; }
 .art h2 { font: var(--type-title); margin: 38px 0 10px; }
 .art p, .art li { font: var(--type-question); }
@@ -250,7 +240,6 @@ div.q { cursor: default; }
 .call { display: flex; gap: 12px; padding: 14px 16px; margin: 18px 0; border-radius: var(--radius-plate); background: var(--fill); }
 .call .icon { margin-top: 4px; }
 
-/* The message finder. */
 .find { position: relative; margin: 18px 0 8px; }
 .find input { width: 100%; height: 44px; border: 0; border-radius: var(--radius-field); background: var(--fill); padding: 0 14px 0 40px; font: var(--type-question); }
 .find input::placeholder { color: var(--text-secondary); opacity: 1; }
@@ -258,11 +247,9 @@ div.q { cursor: default; }
 .msg { padding: 14px 0; border-top: 1px solid var(--line); }
 .art .msg h3 { font: var(--type-question-strong); }
 
-/* ---------- Docs: contents, a reading column, On this page ---------- */
 .docs { display: grid; grid-template-columns: 224px minmax(0, 600px) 180px; justify-content: center; align-items: start; gap: 0 48px; padding: 100px 20px 40px; }
 .toc-open { display: none; }
 .toc { position: sticky; top: 84px; max-height: calc(100vh - 100px); display: flex; flex-direction: column; padding: 4px; }
-/* The search field stays put; only what is under it scrolls. */
 .toc [data-list], .toc .hits { position: relative; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .toc .find { flex: none; margin: 0 0 8px; }
 .toc .find input { padding-right: 36px; font: var(--type-body); }
@@ -322,7 +309,6 @@ kbd { display: inline-block; padding: 0 7px; border-radius: var(--radius-check);
   .live .theme { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .live .theme h3 { grid-column: 1 / -1; padding: 6px 0 0; }
 }
-/* Too narrow for a third column: On this page goes, and the way to suggest a fix stays under the page. */
 @media (max-width: 1060px) {
   .docs { grid-template-columns: 208px minmax(0, 600px); gap: 0 32px; }
   .aside { position: static; grid-column: 2; }
@@ -334,7 +320,6 @@ kbd { display: inline-block; padding: 0 7px; border-radius: var(--radius-check);
   .toc { position: static; max-height: none; margin-bottom: 24px; }
   .toc-open { display: inline-flex; justify-self: start; margin-bottom: 18px; }
   .js .toc:not(.open) { display: none; }
-  /* Without scripts nothing can open the list, so it follows the page. */
   html:not(.js) .toc { order: 1; margin-top: 32px; }
   .path { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .docs h1 { font: var(--type-title); }
@@ -376,10 +361,9 @@ kbd { display: inline-block; padding: 0 7px; border-radius: var(--radius-check);
   .nav a { padding: 0 6px; }
 }
 
-/* The bar's five parts need every pixel on the narrowest phones. */
 @media (max-width: 360px) {
   .brand { min-width: 32px; }
-  /* iPhone and Android fonts run wider than Segoe UI. */
+  /* WHY: iPhone and Android fonts run wider than Segoe UI. */
   .top { inset-inline: 6px; gap: 4px; }
   .nav { padding-inline: 2px; }
   .nav a { padding: 0 3px; }

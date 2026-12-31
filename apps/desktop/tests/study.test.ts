@@ -144,7 +144,6 @@ function studyPage(from: JobDetailDto, selectedWordRange: { first: number; last:
 test("a cue kind is offered only once the passage is a locked quote", () => {
   const unlocked = renderStudyList(ui, study, detail(false), turn, "", options);
   assert.doesNotMatch(unlocked, /data-action="study-choose"/);
-  // Q would take the quote out, so the prompt never asks for it here.
   assert.match(unlocked, /then choose Sounds right\./);
   assert.doesNotMatch(unlocked, /quote it with Q/);
 
@@ -178,8 +177,6 @@ test("an outdated preview offers refresh and no copy", () => {
   assert.match(current, /Other apps can read the clipboard/);
 });
 
-// Approved plan: when the text arrives the times stay and the transcript is
-// offered. Review may already hold the new text when it hears of it.
 test("a times preview offers the transcript once the interview has one", () => {
   const times: StudyUiState = { ...ui, mode: "times", shown: study.times_text };
   const offer = /data-action="study-open-transcript"/;
@@ -235,7 +232,6 @@ test("a cue names the quote of the passage in hand, never a guess", () => {
   assert.deepEqual(offered(two, { first: 2, last: 3 }, "q-2"), ["q-2"]);
   assert.deepEqual(offered(two, null), []);
   assert.match(renderStudyList(ui, study, two, turn, "", options), /Select the words you mean first/);
-  // Words selected in another turn do not travel to this one.
   assert.deepEqual(offered(detail(true), { first: 8, last: 9 }), ["q-1"]);
 });
 
@@ -245,7 +241,6 @@ test("words that cross a quote ask for the whole quote, and unquoted words ask f
 
   assert.match(note(detail(true)), /cross a quote/);
   assert.match(note({ ...detail(true), highlights: [] }), /quote it with Q/);
-  // While the passage shows its own hint, the line under it would repeat it.
   const hinted = renderStudyList(ui, study, detail(true), turn, "", {
     ...options,
     hinted: true,
@@ -266,7 +261,6 @@ test("Sounds right in Study cues locks only its own quote", () => {
   assert.equal(judged(twins, null, "q-2"), "other-quote");
 });
 
-// Another open quote waits in the queue, which Q must not reach from here.
 test("a checked passage with no quote stays, and asks for Q", () => {
   const settled: JobDetailDto = {
     ...detail(false),
@@ -294,7 +288,6 @@ test("a second listen waits only on the words of the passage in hand", () => {
   assert.match(studyPage(listened, { first: 2, last: 3 }), /Choose between the two listens first/);
 });
 
-// Two turns joined by a speaker edit keep a second listen each.
 test("only the second listen of the selected words takes the reading buttons", () => {
   const joined: JobDetailDto = {
     ...twoQuotes(),
@@ -311,7 +304,6 @@ test("only the second listen of the selected words takes the reading buttons", (
     [...studyPage(joined, range).matchAll(/data-action="pick-reading"[^>]*>([^<]*)/g)].map((m) => m[1]);
 
   assert.deepEqual(readings({ first: 2, last: 3 }), ["nitrogen", "oxygen"]);
-  // With neither quote selected there is nothing to answer, by button or hint.
   assert.deepEqual(readings(null), []);
   assert.doesNotMatch(studyPage(joined, null), /Which did you hear|Choose between the two listens/);
   assert.match(studyPage(joined, null), /Select the words you mean first/);
@@ -363,7 +355,6 @@ test("lines that could not be compared are not offered for copying by hand", () 
   assert.doesNotMatch(html, /data-action="study-copy"|copy them yourself|0:18/);
 });
 
-// Two quotes in one passage with neither selected: the passage is not "not a quote".
 test("a passage Study cues cannot act on claims no state of its own", () => {
   const page = studyPage(twoQuotes(), null);
 
@@ -382,14 +373,12 @@ test("a list that could not be read back offers a refresh, not old membership", 
   assert.match(html, /data-action="study-reload"/);
   assert.doesNotMatch(html, /data-action="study-(open-cue|remove|choose|preview)"|included/);
 
-  // An open preview shows the same lines the unread list held.
   const preview: StudyUiState = { ...ui, mode: "preview", shown: listed.text };
   const unread = renderStudyPreview(preview, { ...listed, stale: true }, detail(true), []);
   assert.match(unread, /need checking again/);
   assert.match(unread, /data-action="study-refresh"/);
   assert.doesNotMatch(unread, /data-action="study-copy"|class="study-lines"/);
 
-  // A damaged cue file answers with an error and no lines.
   const damaged = renderStudyPreview({ ...ui, mode: "preview" }, { ...study, error: "unreadable" }, detail(true), []);
   assert.match(damaged, /data-action="study-refresh"/);
   assert.doesNotMatch(damaged, /Nothing to copy/);

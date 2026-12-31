@@ -1,8 +1,3 @@
-// A stand-in for `codex app-server`, `agy acp` and `claude` in tests, so that
-// none needs a plan, a sign-in or the internet:
-// node agent.mjs <mode> <log> app-server|acp|login|--version|auth|-p
-// Message shapes are those of codex-cli 0.179.0, Antigravity's ACP page and
-// Claude Code 2.1.358.
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -112,7 +107,7 @@ function agy({ id, method }) {
   };
   if (mode === "limit") return fail({ code: -32603, message: "RESOURCE_EXHAUSTED: quota" });
   if (mode === "runs") return update({ sessionUpdate: "tool_call", kind: "execute", toolCallId: "1" });
-  // ACP lets a call leave out its kind, and a later word about it too.
+  // WHY: ACP lets a call leave out its kind, and a later word about it too.
   if (mode === "unnamed") return update({ sessionUpdate: "tool_call", toolCallId: "1", title: "Run" });
   if (mode === "unannounced") return update({ sessionUpdate: "tool_call_update", toolCallId: "2", status: "completed" });
   if (mode === "thinks") {
@@ -168,7 +163,7 @@ function claude(text) {
   if (mode === "hook") return system("hook_started", {});
   system("init", { tools: mode === "tool_offered" ? ["Bash"] : [], mcp_servers: [] });
   if (mode === "runs") return block({ type: "tool_use", name: "Bash" });
-  // Ends in "success" all the same, as Claude Code does.
+  // WHY: Ends in "success" all the same, as Claude Code does.
   if (mode === "turned_away") return failed("authentication_failed", { api_error_status: 401 });
   if (mode === "limit") {
     send({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1798230000 } });
@@ -193,7 +188,6 @@ function claude(text) {
   leaveBehind();
 }
 
-// `claude --version`, `claude auth login|status` and `claude -p`.
 if (program === "--version") {
   if (mode === "holds_output") keepOpen("inherit");
   process.stdout.write(`${mode === "old" ? "2.1.258" : "2.1.259"} (Claude Code)\n`);
@@ -206,11 +200,9 @@ if (program === "--version") {
   }
 } else if (program === "-p") {
   if (mode === "holds_input") {
-    // Ends well without taking its input, which what it left still holds.
     keepOpen(["inherit", "ignore", "ignore"]);
     process.exit(0);
   }
-  // Takes none of what it is sent.
   else if (mode === "stalled") {
     note({ stalled: true });
     setInterval(() => {}, 1000);
@@ -221,7 +213,6 @@ if (program === "--version") {
   }
 }
 
-// `agy login` and `agy login --status` say how they went by their exit alone.
 if (program === "login") {
   const status = flags.includes("--status");
   if (mode === "login_waits" && !status) setInterval(() => {}, 1000);

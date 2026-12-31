@@ -58,7 +58,6 @@ const groups = [...new Set(pages.map((page) => page.data.group))];
     if (toc.classList.contains("open")) input.focus();
   });
 
-  // The open page's line is kept in view in a list taller than the window.
   const current = toc.querySelector<HTMLElement>("[aria-current]");
   if (current) list.scrollTop = current.offsetTop - list.clientHeight / 2;
 
@@ -72,7 +71,8 @@ const groups = [...new Set(pages.map((page) => page.data.group))];
     search(words: string): Promise<{ results: { data(): Promise<Found> }[] }>;
   }
   let loading: Promise<Pagefind> | undefined;
-  // Built beside the pages after them, so it is asked for by address and only when first needed.
+  // WHY: Built beside the pages after them, so it is asked for by address and only when first
+  // needed.
   const pagefind = () =>
     (loading ??= (import(/* @vite-ignore */ `${base}pagefind/pagefind.js`) as Promise<Pagefind>).then(async (loaded) => {
       await loaded.options({ baseUrl: base });
@@ -108,7 +108,7 @@ const groups = [...new Set(pages.map((page) => page.data.group))];
         link.href = url;
         link.appendChild(document.createElement("b")).textContent = meta.title;
         link.appendChild(document.createElement("small")).textContent = meta.group;
-        // Pagefind escapes the page's text and adds only its <mark>s.
+        // WHY: Pagefind escapes the page's text and adds only its <mark>s.
         link.appendChild(document.createElement("span")).innerHTML = excerpt;
         return item;
       }),

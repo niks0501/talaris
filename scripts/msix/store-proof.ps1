@@ -1,5 +1,3 @@
-# Writes what Windows reports about the installed Talaris, for the release
-# record. It reads only and needs no administrator.
 param(
   [Parameter(Mandatory)] [string] $IdentityName,
   [Parameter(Mandatory)] [string] $Out
@@ -13,7 +11,6 @@ $package = $found[0]
   publisher         = $package.Publisher
   version           = "$($package.Version)"
   packageFamilyName = $package.PackageFamilyName
-  # Who signed the package, not how or by whom it was acquired.
   signatureKind     = "$($package.SignatureKind)"
 } | ConvertTo-Json | Set-Content -LiteralPath $Out -Encoding ascii
 Get-Content -LiteralPath $Out

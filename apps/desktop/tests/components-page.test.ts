@@ -4,7 +4,6 @@ import type { Locator } from "playwright-core";
 import { createServer } from "vite";
 import { assertGlassLayers, assertWarningBanners, desktopPage, lowContrast } from "./rendered-page.ts";
 
-// DESIGN.md: a group can contain several variants, each needing its own state row.
 const groups = {
   Logo: 0, Buttons: 5, "Icon buttons": 3, "Split button": 1, "Record button": 1,
   "Recording island": 1, Dock: 2, "Segmented control": 1, "Glass sheet, plates and rows": 1,
@@ -19,15 +18,11 @@ const groups = {
   "Screen guide tip": 0, "Ask AI": 0, "Ask AI status": 0, Icons: 0,
 };
 
-// Probes the clickable area: these controls extend it past their box, and pins are rotated.
 function shortTargets(column: Locator) {
-  // A pressed sample is scaled down only after the pointer has already landed.
   return column.locator(":is(.seg-btn, input[type=checkbox], .pin, .who):not(.is-pressed)").evaluateAll(controls => {
     const short: string[] = [];
     for (const control of controls) {
-      // A checkbox's label takes its click too.
       const target = control.closest("label") ?? control;
-      // DESIGN.md: 32px in the panel; pins, speaker codes and passage ticks belong to Review, at 28px.
       const reach = (target.matches(".pin, .who, .ask-pick") ? 28 : 32) / 2 - 0.5;
       target.scrollIntoView({ block: "center" });
       const box = target.getBoundingClientRect();
@@ -63,7 +58,6 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
       const selected = getComputedStyle(probe).color;
       probe.remove();
       const problems: string[] = [];
-      // Frozen press styles declare interactive samples, including controls added after this inventory.
       for (const sheet of document.styleSheets) {
         for (const rule of sheet.cssRules) {
           if (!(rule instanceof CSSStyleRule)) continue;
@@ -85,7 +79,6 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
           const labels = states.map(state => state.querySelector("small")?.textContent?.split(" ").at(-1));
           if (labels.join() !== "rest,hover,pressed,focus,disabled") problems.push(`${title}: restore all five states: ${labels}`);
           const selectors = [":not(.is-hover,.is-pressed,.is-focus,:disabled)", ".is-hover", ".is-pressed", ".is-focus", ":disabled"];
-          // Quiet stays selected while Fast demonstrates the segmented control states.
           for (const [index, selector] of selectors.entries()) {
             const controls = states[index]?.querySelectorAll(":is(button,input,select,textarea):not(.seg-active)");
             if (!controls?.length || [...controls].some(control => !control.matches(selector))) {
@@ -97,7 +90,6 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
             if (style.outline !== `2px solid ${selected}` || style.outlineOffset !== "2px") {
               problems.push(`${title}: use 2px solid --selected with 2px offset, got ${style.outline} at ${style.outlineOffset}`);
             }
-            // These draw smaller than they can be clicked, so hit testing measures them instead.
             if (control.matches(".seg-btn, input[type=checkbox], .pin, .who")) continue;
             const min = control.matches(".play, .rev-pair button, .sl-opt, .tt-handle") ? 28 : 32;
             if (Math.min(control.offsetWidth, control.offsetHeight) < min) {
@@ -108,7 +100,6 @@ test("DESIGN.md component gallery renders both themes, interaction states and se
       }
       return { inventory, problems, scheme: getComputedStyle(root).colorScheme, selected };
     });
-    // DESIGN.md: the Record button is a lens in a glass ring, drawn without a second glass piece.
     const ring = await column.locator("button.record").first().evaluate(button => ({
       rim: getComputedStyle(button, "::before").backgroundImage.startsWith("linear-gradient"),
       glow: getComputedStyle(button, "::after").boxShadow !== "none",

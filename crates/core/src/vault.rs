@@ -195,7 +195,6 @@ mod dpapi {
     fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
         CRYPT_INTEGER_BLOB {
             cbData: bytes.len() as u32,
-            // Both calls only read their input.
             pbData: bytes.as_ptr().cast_mut(),
         }
     }
@@ -500,7 +499,6 @@ pub(crate) fn job_key(job_dir: &Path) -> Result<Option<Key>> {
 /// the job folder, so a copied folder still opens and files cannot be swapped.
 fn key_for(path: &Path) -> Result<Option<(Key, String)>> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    // Job files sit in the job folder or one folder below it.
     let mut inside = name.to_string();
     let mut folder = path.parent();
     for _ in 0..2 {
@@ -539,7 +537,6 @@ fn json_key(secret: &Key, salt: &[u8], name: &str) -> Result<Key> {
 pub(crate) fn seal(path: &Path, plain: &[u8]) -> Result<Option<Vec<u8>>> {
     check_writable(path)?;
     let Some((secret, name)) = key_for(path)? else {
-        // A sealed file is never replaced by a plain one because a key is gone.
         if starts_sealed(path) {
             return Err(Error::Locked);
         }
@@ -686,7 +683,6 @@ pub fn create_recovery_key(root: &Path) -> Result<Zeroizing<String>> {
         let Ok(file) = read_key_file::<JobKeyFile>(&dir.join(JOB_KEY_FILE)) else {
             continue;
         };
-        // A folder from another PC keeps its own vault's copy.
         if file.vault_id == vault.id
             && let Some(dek) = unwrap_dek(&vault.vmk, &file)
         {

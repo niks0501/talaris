@@ -1,6 +1,3 @@
-// Every intent here is the brief for these three pages: visitors and the Microsoft Store "find a
-// true privacy policy, a way to get help, and an honest download page", and help is asked for on
-// GitHub issues only, "where everyone can read them".
 import { readdirSync } from "node:fs";
 import { HELP_KEYS } from "../../desktop/src/practice";
 import { isWordInAppSource, readAppSource } from "./app-source";
@@ -8,7 +5,6 @@ import { expect, test } from "./test";
 
 const docsPages = readdirSync("src/content/docs").map((file) => `/docs/${file.replace(/\.md$/, "")}/`);
 
-// What the app can put on screen: its production code without comments, Rust tests or the component sampler.
 const appSource = readAppSource(["../desktop/src", "../desktop/src-tauri/src"]);
 const inApp = (words: string) => isWordInAppSource(appSource, words);
 
@@ -65,7 +61,6 @@ test("typing the words on the screen finds their fix", async ({ page }) => {
   const box = page.getByRole("searchbox", { name: "Words on your screen" });
   const shown = page.getByRole("main").getByRole("heading", { level: 3 }).filter({ visible: true });
   await expect(shown).toHaveCount(4);
-  // A name the app's icon set lacks still renders an empty picture without an error.
   expect(await page.locator(".find .icon > *").count()).toBeGreaterThan(0);
 
   await box.fill("sound file");
@@ -77,7 +72,6 @@ test("typing the words on the screen finds their fix", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("No message matches. Try one word, such as sound or file.");
 });
 
-// Each word marked as the app's must still be in the app, or a person looks for nothing.
 test("every message and button these pages name is one the app shows", async ({ page }) => {
   const named: string[] = [];
   for (const path of ["/get/", "/privacy/", "/support/", ...docsPages]) {
@@ -88,12 +82,9 @@ test("every message and button these pages name is one the app shows", async ({ 
   expect([...new Set(named)].filter((words) => !inApp(words))).toEqual([]);
 });
 
-// The docs are to take their shortcuts "from the app's source", and fail when one is no longer there.
 test("every key the docs show is one the app takes", async ({ page }) => {
-  // The first two are the app's settings, the last its fix box.
   const combos = ["Ctrl+Shift+Space", "Ctrl+Shift+M", "Ctrl+Space"];
   expect(combos.filter((keys) => !inApp(keys))).toEqual([]);
-  // 1 and 2 choose between two listens; Ctrl and Alt name what a changed shortcut must include.
   const known = new Set([...combos, ...HELP_KEYS.map(({ key }) => key), "Ctrl", "Alt", "1", "2"]);
   const shown: string[] = [];
   for (const path of docsPages) {

@@ -10,7 +10,6 @@ impl TypeVisitor for Bindings {
         if T::output_path().is_none() {
             return;
         }
-        // WebView JSON uses numbers for timestamps and byte counts, never bigint.
         let config =
             Config::default().with_large_int(option_env!("TS_RS_LARGE_INT").unwrap_or("number"));
         let name = T::ident(&config);
@@ -23,7 +22,6 @@ impl TypeVisitor for Bindings {
     }
 }
 
-// The desktop contract requires a checked-in declaration for every command and event payload.
 #[test]
 fn desktop_bindings_match_rust() -> std::io::Result<()> {
     let mut types = Bindings::default();
@@ -67,7 +65,6 @@ fn desktop_bindings_match_rust() -> std::io::Result<()> {
     }
     output.push_str(
         "
-// Only the page knows whether a refresh failed after a save.
 export type StudyDto = StudyPayload & { stale?: boolean };
 ",
     );

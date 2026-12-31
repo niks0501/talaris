@@ -168,7 +168,6 @@ pub fn build_theme_export_table(
                 .unwrap_or(&data.manifest.interview_id);
             let interview_name = data.review.mask_names(interview_name);
             let first_words = first_words_for_quote(&data.review, hl.first, hl.last);
-            // Every hidden word the clip holds, whichever quote carries its mask.
             let from = q.start_ms.saturating_sub(CLIP_PAD_MS);
             let to = q.end_ms.saturating_add(CLIP_PAD_MS);
             let hidden_spans_ms: Vec<(u64, u64)> = hidden_times
@@ -205,7 +204,6 @@ pub fn build_theme_export_table(
         }
         rows.push(ThemeExportRow {
             key: row.key,
-            // A theme spans interviews, so it is masked by the names any of them hides.
             name: interviews
                 .iter()
                 .fold(row.name, |name, d| d.review.mask_names(&name)),
@@ -481,7 +479,8 @@ pub struct SaveErrorInfo {
 pub fn classify_save_error(err: &Error, dest: &Path) -> SaveErrorInfo {
     let file_name = dest
         .file_name()
-        // A Windows destination can reach the portable core on a host where backslash is not a separator.
+        // WHY: A Windows destination can reach the portable core on a host where backslash is not a
+        // separator.
         .and_then(|n| n.to_string_lossy().rsplit('\\').next().map(str::to_owned))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "the file".to_string());
@@ -626,13 +625,13 @@ mod tests {
                     labels: vec!["Cost".into(), "Time lost".into()],
                     note: "=SUM(A1:A2)".into(),
                     heard: true,
-                    hidden: vec![1], // "Maria"
+                    hidden: vec![1],
                 },
                 Highlight {
                     id: "q-2".into(),
                     first: 0,
                     last: 2,
-                    checked: false, // unlocked: must NOT appear
+                    checked: false,
                     labels: vec!["Cost".into()],
                     note: "skip me".into(),
                     heard: false,
@@ -674,7 +673,6 @@ mod tests {
         assert!(text.contains("top us"), "first words missing");
         assert!(text.contains("'=SUM(A1:A2)"), "formula not guarded");
 
-        // Header + 2 rows (one per label on the single locked quote).
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3);
         assert!(
@@ -723,7 +721,6 @@ mod tests {
         let silenced = [vec![(2_400, 2_800)], vec![(2_400, 2_800)]];
         assert_eq!(spans(&interview), silenced);
 
-        // Its text deleted, the name is still in the recording.
         let mut deleted = interview;
         deleted.review.replace_words(0, 2, "ask today").unwrap();
         for quote in &mut deleted.review.highlights {
@@ -814,7 +811,6 @@ mod tests {
         write_atomic(&path, &bytes).unwrap();
         let read_back = fs::read(&path).unwrap();
 
-        // Parsed cleanly by docx-rs.
         let _ = docx_rs::read_docx(&read_back).unwrap();
         let xml = read_docx_xml(&read_back);
         assert!(xml.contains("<w:tblHeader"), "heading row must repeat");
@@ -844,7 +840,6 @@ mod tests {
             sample_format: hound::SampleFormat::Int,
         };
         let mut writer = hound::WavWriter::create(&src_wav, spec).unwrap();
-        // 4 seconds of constant audible tone (amplitude 10_000).
         for _ in 0..(16_000 * 4) {
             writer.write_sample(10_000i16).unwrap();
         }
@@ -857,7 +852,7 @@ mod tests {
             "P01",
             &[
                 ("Hi", 1000, 1400),
-                ("Pedro", 1500, 2000), // hidden word: 1500..=2000 ms
+                ("Pedro", 1500, 2000),
                 ("bye", 2100, 2500),
             ],
             vec![Highlight {
@@ -880,7 +875,6 @@ mod tests {
         let result = save_defense_proof_pack(&table, &audio_paths, &pack_dir).unwrap();
         assert_eq!(result.clip_count, 1);
         assert_eq!(result.missing_audio_count, 0);
-        // Quote 1000..2500 + 500 ms air each side = 500..3000 ms = 2500 ms.
         assert_eq!(result.total_duration_ms, 2500);
 
         let clip_path = pack_dir.join("P01 0-01 Cost.wav");
@@ -889,14 +883,10 @@ mod tests {
         let mut reader = hound::WavReader::open(&clip_path).unwrap();
         let samples: Vec<i16> = reader.samples::<i16>().map(|s| s.unwrap()).collect();
         assert_eq!(samples.len(), 16_000 * 2500 / 1000);
-        // Non-hidden sample near start (clip 600 ms -> source 1100 ms) must be audible.
         assert_eq!(samples[16_000 * 600 / 1000], 10_000);
-        // Hidden word (source 1600 ms -> clip 1100 ms) must be silent (0).
         assert_eq!(samples[16_000 * 1100 / 1000], 0);
-        // Non-hidden sample after hidden word (source 2300 ms -> clip 1800 ms) must be audible.
         assert_eq!(samples[16_000 * 1800 / 1000], 10_000);
 
-        // Word file exists and names the clip.
         let xml = read_docx_xml(&fs::read(&result.docx_path).unwrap());
         assert!(xml.contains("P01 0-01 Cost.wav"));
     }

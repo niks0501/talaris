@@ -1,7 +1,3 @@
-// Runs one of the installed app's own commands through the WebView2 debugging
-// port, as a click in the window would, and prints the answer as JSON.
-//
-//   node drive.mjs <command> [<file holding the arguments as JSON>]
 import { readFileSync } from "node:fs";
 
 const port = process.env.TALARIS_DEBUG_PORT ?? "9333";
@@ -47,7 +43,6 @@ const expression =
   `.then((value) => JSON.stringify(value ?? null))`;
 const { result, closed } = await page.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
 page.close();
-// hide_panel destroys the window that was asked, so its closing is the answer.
 if (closed && command === "hide_panel") {
   console.log("null");
 } else if (!result) {

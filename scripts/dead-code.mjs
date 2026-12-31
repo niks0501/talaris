@@ -1,4 +1,3 @@
-// Whole-project leftovers that neither the compiler nor lint sees from inside one file.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -12,10 +11,8 @@ const siteSrc = "apps/site/src/";
 const commandRegistry = "apps/desktop/src-tauri/src/main.rs";
 const iconFile = `${desktopSrc}icons.ts`;
 const apiFile = `${desktopSrc}api.ts`;
-// The gallery shows every component and icon, so what only it mentions is not in use.
 const gallery = new Set([`${desktopSrc}components-page.ts`, "apps/desktop/components.html"]);
 
-// Classes the component gallery uses and no app screen does.
 const galleryOnly = (reason, ...names) => names.map(name => ({ id: `class:desktop:${name}`, reason }));
 
 export const exceptions = [
@@ -36,11 +33,9 @@ export const exceptions = [
 ];
 
 const HOLE = "\0";
-// An HTML class list, as written whole or as one piece of a built one.
 const classList = /^\s*[a-z0-9_\0-]+(?:\s+[a-z0-9_\0-]+)*\s*$/;
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Names written in full, and shapes of names built from parts such as `c${column}`.
 function names() {
   const exact = new Set();
   const built = new Map();
@@ -50,7 +45,6 @@ function names() {
       const stem = token.replaceAll(HOLE, "");
       if (!stem) return;
       exact.add(stem);
-      // After a dash the built part is a word; glued to letters it is a number, so `c${n}` does not cover `card`.
       const pattern = token.split(HOLE).reduce((left, right) => left + (/[-_]$/.test(left) ? "[\\w-]+" : "\\d+") + escape(right));
       built.set(pattern, new RegExp(`^${pattern}$`));
     },
@@ -62,7 +56,6 @@ function typescript() {
   return require("../apps/desktop/node_modules/typescript");
 }
 
-// The TypeScript in a file, with each piece's offset left out: only its syntax matters here.
 function programs(file, text) {
   if (/\.[cm]?tsx?$/.test(file)) return [{ name: file, code: text }];
   if (!file.endsWith(".astro")) return [];
@@ -81,14 +74,15 @@ function walk(ts, name, code, visit) {
   each(tree);
 }
 
-// Comments never reach these: each string and template literal, with a hole where a value goes in.
+// WHY: Comments never reach these: each string and template literal, with a hole where a value goes
+// in.
 function literals(ts, file, text) {
   const found = [];
   for (const { name, code } of programs(file, text)) {
     walk(ts, name, code, node => {
-      // A quoted property signature in a generated payload is not a runtime string.
+      // WHY: A quoted property signature in a generated payload is not a runtime string.
       if (ts.isStringLiteral(node) && ts.isPropertySignature(node.parent)) return;
-      // Astro's class:list names a class in an object key.
+      // WHY: Astro's class:list names a class in an object key.
       if (ts.isJsxAttribute(node) && node.name.getText() === "class:list") {
         const keys = inner => {
           if (ts.isPropertyAssignment(inner)) found.push(inner.name.text);
@@ -135,7 +129,6 @@ function unusedClasses(ts, files) {
   const postcss = require("../apps/desktop/node_modules/postcss");
   const sources = [...files].filter(([file]) => !gallery.has(file) && !file.endsWith(".css"));
   const desktop = sources.filter(([file]) => file.startsWith("apps/desktop/"));
-  // The site borrows some of the app's modules, and what they draw uses the site's styles too.
   const borrowed = new Set();
   for (const [file, text] of files) {
     if (!file.startsWith(siteSrc)) continue;
@@ -173,14 +166,12 @@ function unusedTokens(ts, files) {
     if (file.endsWith(".css") || gallery.has(file)) continue;
     for (const literal of literals(ts, file, text)) {
       if (literal.startsWith("--")) used.add(literal);
-      // A declaration inside a style attribute, or var() written from code.
       for (const match of literal.matchAll(/var\(\s*(--[\w\0-]+)/g)) used.add(match[1]);
     }
   }
   return [...defined].filter(name => !used.has(name)).map(name => `token:${name}`);
 }
 
-// An icon is used where a string is typed as an icon name, so a view that happens to be called "list" does not count.
 function unusedIcons(ts, files) {
   if (!files.has(iconFile)) return [];
   const declared = [];
@@ -206,7 +197,8 @@ function unusedIcons(ts, files) {
   const program = ts.createProgram([...virtual.keys()], options, host);
   const checker = program.getTypeChecker();
   const known = new Set(declared);
-  // `keyof typeof` loses its alias name, so an icon name is recognised by being a union of exactly the icons.
+  // WHY: `keyof typeof` loses its alias name, so an icon name is recognised by being a union of
+  // exactly the icons.
   const isIconName = type => {
     const members = type?.types ?? [];
     const literals = members.filter(member => member.isStringLiteral());
@@ -215,7 +207,8 @@ function unusedIcons(ts, files) {
   for (const path of virtual.keys()) {
     const visit = node => {
       if (ts.isStringLiteralLike(node) && known.has(node.text) && isIconName(checker.getContextualType(node))) used.add(node.text);
-      // Astro markup passes the name as an attribute of <Icon>, whose props this program does not type.
+      // WHY: Astro markup passes the name as an attribute of <Icon>, whose props this program does
+      // not type.
       if (ts.isJsxAttribute(node) && node.parent.parent.tagName?.getText() === "Icon" && node.initializer?.text) {
         used.add(node.initializer.text);
       }
@@ -244,7 +237,6 @@ function unusedLinks(ts, files) {
   return declared.filter(name => !used.has(name)).map(name => `link:${name}`);
 }
 
-// The reverse of the app-pattern guard: it rejects a call with no command, this a command with no call.
 function unusedCommands(ts, files, registered) {
   const invoked = new Set();
   for (const [file, text] of files) {
@@ -279,7 +271,8 @@ export function knipFindings(app, report) {
   return findings;
 }
 
-// Knip twice: the whole project, then what ships, where an export that only tests use has no user.
+// WHY: Knip twice: the whole project, then what ships, where an export that only tests use has no
+// user.
 function knip(cwd, app) {
   const bin = join(cwd, "apps", app, "node_modules/knip/bin/knip.js");
   if (!existsSync(bin)) throw new Error(`Knip is missing; run npm ci in apps/${app}`);

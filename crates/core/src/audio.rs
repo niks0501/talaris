@@ -273,7 +273,6 @@ fn new_recording(dst: &Path, fill: impl FnOnce(&mut AudioWriter) -> Result<()>) 
     let mut writer = AudioWriter::create(file, dst, false)?;
     fill(&mut writer)?;
     writer.finish()?;
-    // A file that appeared at `dst` meanwhile is kept.
     partial.persist_noclobber(dst).map_err(|e| e.error).at(dst)
 }
 
@@ -361,8 +360,6 @@ fn probe_format(src: &Path) -> Result<Box<dyn symphonia::core::formats::FormatRe
         Ok(MediaSourceStream::new(Box::new(file), Default::default()))
     };
 
-    // Probe by file content first so a mismatched extension (e.g. an Opus note
-    // named .mp3 or .wav) still opens cleanly.
     let stream = open_stream()?;
     if let Ok(format) = symphonia::default::get_probe().probe(
         &Hint::new(),
@@ -428,7 +425,6 @@ fn decode(src: &Path, sink: &mut dyn FnMut(&[i16]) -> Result<()>) -> Result<u64>
         }
         let decoded = match decoder.decode(&packet) {
             Ok(decoded) => decoded,
-            // One damaged packet must not lose the rest of an interview.
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(e) => return Err(unreadable("cannot decode", e)),
         };
@@ -561,7 +557,6 @@ pub fn export_wav(src: &Path, dst: &Path) -> Result<()> {
         Ok(())
     })?;
     writer.finalize().at(dst)?;
-    // Study cues are heard against the recording's time, so a copy keeps it.
     let modified = fs::metadata(src).and_then(|m| m.modified()).at(src)?;
     File::options()
         .write(true)

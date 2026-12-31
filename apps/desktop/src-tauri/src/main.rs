@@ -1,4 +1,3 @@
-// Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ask_ai;
@@ -88,7 +87,7 @@ fn trim_idle_tray_memory() {
         if let Ok(heap) = GetProcessHeap() {
             let _ = HeapCompact(heap, HEAP_FLAGS(0));
         }
-        // Asking for (MAX, MAX) is the Win32 hint to trim the idle working set.
+        // WHY: Asking for (MAX, MAX) is the Win32 hint to trim the idle working set.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
@@ -98,7 +97,6 @@ fn trim_idle_tray_memory() {}
 
 /// Both panel builders start hidden, so it never appears anywhere else first.
 fn open_at_its_place(window: &tauri::WebviewWindow, opening: Opening) {
-    // A panel that cannot be placed still has to open.
     let _ = panel_place::place(window);
     let reveal = panel_reveal(opening);
     if reveal.activate {
@@ -121,7 +119,6 @@ fn raise_without_focus(window: &WebviewWindow) {
     };
     let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
     unsafe {
-        // Restores a minimized panel too.
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(
             hwnd,
@@ -151,8 +148,8 @@ pub fn warn_with_panel(app: &AppHandle) -> Result<(), String> {
 
 fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
-        // A minimized window reports a parking spot off screen instead of its frame.
-        // Restoring it activates it, so a warning leaves that to the raise.
+        // WHY: A minimized window reports a parking spot off screen instead of its frame. Restoring
+        // it activates it, so a warning leaves that to the raise.
         if panel_reveal(opening).unminimize {
             let _ = window.unminimize();
         }
@@ -179,7 +176,6 @@ fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
         if build_desktop_glass_panel(app, opening).is_ok() {
             return Ok(());
         }
-        // Proof/startup failed: clean up any partial window and fall back to frosted/solid.
         destroy_panel_window(app);
     }
     let _ = want_glass;
@@ -252,7 +248,6 @@ fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), St
     Ok(())
 }
 
-// Said by the app because the page's own WebGL probe can pass on a software adapter.
 const SOLID_SCRIPT: &str = "window.__TALARIS_SOLID__ = true;";
 
 fn build_frosted_or_solid_panel(
@@ -260,8 +255,8 @@ fn build_frosted_or_solid_panel(
     opening: Opening,
     accelerated: bool,
 ) -> Result<(), String> {
-    // Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the
-    // title bar is hidden. DWM frosts no window that lacks those frame styles.
+    // WHY: Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the title bar
+    // is hidden. DWM frosts no window that lacks those frame styles.
     let builder = apply_webview_args(WebviewWindowBuilder::new(
         app,
         PANEL_LABEL,
@@ -275,7 +270,7 @@ fn build_frosted_or_solid_panel(
     .decorations(false)
     .focused(opening == Opening::Focused)
     .visible(false);
-    // Frost is a live blur of the desktop, so a PC without graphics acceleration gets none.
+    // WHY: Frost is a live blur of the desktop, so a PC without graphics acceleration gets none.
     let builder = if accelerated {
         #[cfg(windows)]
         let builder = frosted(builder);
@@ -291,8 +286,8 @@ fn build_frosted_or_solid_panel(
     Ok(())
 }
 
-// Windows 11 22H2 is the first build with the system acrylic backdrop. Older builds
-// keep an opaque window, and the page stays solid unless it is told otherwise.
+// WHY: Windows 11 22H2 is the first build with the system acrylic backdrop. Older builds keep an
+// opaque window, and the page stays solid unless it is told otherwise.
 #[cfg(windows)]
 fn frosted<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
@@ -488,7 +483,6 @@ fn run_menu(app: &AppHandle, id: &str) {
                         state.clear_error(app);
                         state.emit_state(app);
                     }
-                    // A tooltip is all the tray has, so the panel says why.
                     TrayRecordOutcome::ReportAndReveal { error } => {
                         state.hold_tray_failure(&error);
                         state.record_error(app, error);
@@ -620,8 +614,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         });
 
-    // Use the pixel-aligned 32x32 RGBA rendition so the three vertical strokes
-    // remain distinct when Windows downsamples the tray icon to 16 px.
+    // WHY: Use the pixel-aligned 32x32 RGBA rendition so the three vertical strokes remain distinct
+    // when Windows downsamples the tray icon to 16 px.
     let tray_icon = tauri::image::Image::new(TRAY_ICON_RGBA, TRAY_ICON_SIZE, TRAY_ICON_SIZE);
     builder = builder.icon(tray_icon);
     builder.build(app)?;
@@ -754,8 +748,6 @@ fn main() -> ExitCode {
         .manage(app_state)
         .invoke_handler(invoke_handler())
         .on_window_event(|window, event| {
-            // A clip cut off by closing was not heard. Here rather than at one
-            // close button, so the title bar's Close stops it too.
             if window.label() == REVIEW_LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
                 commands::stop_playback(window.state::<AppState>());
                 let state = window.state::<AppState>();
@@ -777,7 +769,6 @@ fn main() -> ExitCode {
                 });
                 state.asks.on_change(move |job_id| {
                     let _ = handle.emit("talaris://ask-changed", job_id);
-                    // The rows and the Ask AI button read it from the snapshot.
                     let state = handle.state::<commands::AppState>();
                     state.refresh_row(job_id, None);
                     state.emit_state(&handle);
@@ -813,8 +804,6 @@ fn main() -> ExitCode {
             let quitting = app_handle
                 .try_state::<AppState>()
                 .is_some_and(|s| s.quitting.load(Ordering::SeqCst));
-            // Keep tray icon, single-instance lock, and global shortcuts alive
-            // with zero WebView2 windows open until the user explicitly quits.
             let windows_empty = app_handle.webview_windows().is_empty();
             let is_idle = !quitting
                 && code.is_none()

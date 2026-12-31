@@ -84,7 +84,6 @@ test("all seven Cargo integration targets route from direct, nested, config and 
   assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/lib.rs"]), [...allCoreIntegrationTargets].sort());
   assert.deepEqual(selectCoreIntegrationTargets(["Cargo.lock"]), [...allCoreIntegrationTargets].sort());
   assert.deepEqual(selectCoreIntegrationTargets(["crates/core/tests/fixtures/jfk.wav"]), [...allCoreIntegrationTargets].sort());
-  // Negative control: unrelated files select no core integration target.
   assert.deepEqual(selectCoreIntegrationTargets(["README.md", "apps/site/src/pages/404.astro"]), []);
 });
 
@@ -189,7 +188,6 @@ test("CHECK_BASE tracks committed branches, renames, deletions, and ALLOW_TEST_E
   assert.ok(delta.touched.has("crates/core/src/moved.rs"));
   assert.deepEqual(selectCoreIntegrationTargets([...delta.touched]), ["checking"]);
 
-  // Missing routed integration target fails explicitly instead of skipping silently.
   const missingTarget = run([], { ALLOW_TEST_EDITS: "1" });
   assert.equal(missingTarget.status, 2);
   assert.match(missingTarget.stderr, /Missing routed Cargo integration target|TypeScript is missing|Oxlint is missing/);

@@ -1,6 +1,3 @@
-// What the Ask AI sheet's controls do. The page gives it its way to draw, to
-// speak and to open a passage.
-
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api.ts";
 import {
@@ -54,7 +51,6 @@ export function askController(host: AskHost) {
     const mine = ++seq;
     let share = null;
     let error = "";
-    // The button goes off now; drawn later, as this may be called while drawing.
     ask.stale = true;
     queueMicrotask(() => mine === seq && ask.stale && render());
     try {
@@ -99,7 +95,6 @@ export function askController(host: AskHost) {
    * another interview or app must not lose how the wait ended.
    */
   let waiting: AskAppKind | null = null;
-  // Several interviews can be waiting at once, so each keeps its own.
   /** Interviews shared with an app, which may be on before any status says so. */
   const sent = new Set<string>();
   /** The answer saved before the share waited on began; only another one is its own. */
@@ -124,7 +119,6 @@ export function askController(host: AskHost) {
     const before = sharingHere() ? ask.status!.active : null;
     ask.status = status;
     if (!status.active) sent.delete(job);
-    // A wait for sign-in that ends on an app now set up ended well.
     if (waiting && !status.sign_in && status.set_up.includes(waiting)) {
       ask.signedIn.add(waiting);
       if (waiting === ask.app && ask.screen === "setup" && ready(ask.app, status)) ask.screen = "share";
@@ -132,7 +126,6 @@ export function askController(host: AskHost) {
     waiting = status.sign_in && !status.sign_in.failed ? status.sign_in.app : null;
     ask.problem = null;
     ask.error = "";
-    // An answer asked for inside Talaris ends its own share, with or without words.
     const why = !sharingHere() && status.unanswered?.app === appName(ask.app) ? status.unanswered : null;
     const answer = status.record.answer?.share_id;
     if (status.active?.job_id === ask.jobId && answer !== status.active.record_id) earlier.set(job, answer);
@@ -150,10 +143,8 @@ export function askController(host: AskHost) {
       ask.screen = "findings";
       if (host.showing()) seen(job);
     } else if (ask.screen === "wait" && status.draft && !status.active) {
-      // There was no internet, so the question was saved instead of sent.
       ask.screen = "share";
     } else if (reading && before && !sharingHere() && !landed && !status.unanswered) {
-      // A share that a mere reading finds gone was ended by hiding more.
       if (ask.screen === "wait") ask.screen = "apps";
       ask.error = stopped;
     }
@@ -166,7 +157,6 @@ export function askController(host: AskHost) {
     const mine = ++latest;
     const reading = command === read;
     const turn = reading ? commands : ++commands;
-    // A later read only brings fresher facts; a later command replaces this one.
     const wanted = () => (reading ? mine === latest : turn === commands);
     try {
       const status = await command(job);
@@ -200,7 +190,6 @@ export function askController(host: AskHost) {
     const status = ask.status!;
     const why = status.unanswered;
     if (status.active?.job_id === ask.jobId) {
-      // Findings may have come in while another interview was in view.
       if (ask.screen === "apps") ask.screen = answered(status) ? "findings" : "wait";
       if (ask.screen === "wait") followShare();
       return;
@@ -218,7 +207,6 @@ export function askController(host: AskHost) {
       return;
     }
     const { draft, last_app } = status;
-    // A name hidden in the saved question stays hidden on the screen beside it.
     if (draft) ask.hidden = [...new Set([...ask.hidden, ...draft.hidden])];
     const app = draft?.app ?? (last_app && ready(last_app, status) ? last_app : null);
     if (ask.screen !== "apps" || !app || status.record.keep_on_pc) return;
@@ -259,7 +247,6 @@ export function askController(host: AskHost) {
 
     /** A share or a sign-in moved on. */
     async changed(jobId: string): Promise<void> {
-      // A sign-in announces itself under the interview it was started from.
       if (jobId === ask.jobId || waiting) await refresh();
     },
 
@@ -269,7 +256,6 @@ export function askController(host: AskHost) {
     },
 
     async action(action: string, el: HTMLElement): Promise<void> {
-      // A sheet drawn for one interview must never act while another is shown.
       if (ask.jobId !== host.detail()?.job_id) return;
       if (action === "ask-back") return show("apps");
       const picked = ANSWERING_HERE.find((kind) => action === `ask-${kind}`);
@@ -297,12 +283,10 @@ export function askController(host: AskHost) {
         } catch (e) {
           return failed(e);
         }
-        // Noted before the status is read, as it may be over by then.
         waiting = ask.app;
         return refresh();
       }
       if (action === "ask-cancel-sign-in") {
-        // A wait given up is not one that ended well.
         waiting = null;
         if (await run(api.askCancelSignIn)) render();
         return;
@@ -347,7 +331,6 @@ export function askController(host: AskHost) {
       if (action === "ask-another") {
         const answer = viewed(ask);
         if (!answer) return;
-        // What the AI reads and the hidden words stay; only the question is new.
         chooseApp(ask, appNamed(answer.app) ?? "other");
         const scope = ask.status?.record.shares.find((s) => s.id === answer.share_id)?.scope;
         if (scope && ask.app !== "antigravity") ask.scope = scope;
@@ -364,7 +347,6 @@ export function askController(host: AskHost) {
         ask.reporting = action === "ask-report" && !ask.reporting;
         ask.error = "";
         render();
-        // Cancel takes the focus, so a second Enter opens nothing; closing gives it back.
         globalThis.document?.getElementById(ask.reporting ? "ask-report-cancel" : "ask-report")?.focus();
         return;
       }
@@ -410,7 +392,6 @@ export function askController(host: AskHost) {
         const target =
           id === "ask-pick" ? document.querySelector<HTMLElement>(".ask-pick input") : document.getElementById(id);
         const control = target?.matches("input, [tabindex]") ? target : target?.querySelector<HTMLElement>("button");
-        // The floating player covers the foot of the page, so a passage tick goes to the middle.
         control?.scrollIntoView({ block: id === "ask-pick" ? "center" : "nearest" });
         control?.focus();
         return;
@@ -421,7 +402,6 @@ export function askController(host: AskHost) {
         const agreed = { consent: true, training_off: true, read_to_end: ask.readToEnd };
         const job = ask.jobId!;
         const hidden = ask.hidden;
-        // A share stays live until it is read or answered; a copy is out of reach once made.
         const live = ask.app !== "other";
         if (live) sent.add(job);
         earlier.set(job, ask.status?.record.answer?.share_id);
@@ -437,7 +417,6 @@ export function askController(host: AskHost) {
           return preview();
         }
         if (ask.jobId !== job) return;
-        // A word hidden while this was on its way has already ended the share.
         if (ask.hidden.some((term) => !hidden.includes(term))) return;
         ask.answer = "";
         if (!live) ask.kind = "interview";
@@ -470,7 +449,6 @@ export function askController(host: AskHost) {
           first: quote.first,
           last: quote.last,
         };
-        // Checked against the words as they are now before the passage opens.
         const found = run((id) => api.askFound(id, pressed));
         const turn = commands;
         if (!(await found)) {
@@ -496,7 +474,6 @@ export function askController(host: AskHost) {
     async change(target: HTMLInputElement): Promise<void> {
       const what = target.dataset.ask;
       if (what === "keep") {
-        // A withdrawn yes is never reused.
         if (target.checked) {
           ask.consented.delete(consentKey(ask, "interview"));
           ask.consented.delete(consentKey(ask, "lecture"));
@@ -535,7 +512,6 @@ export function askController(host: AskHost) {
         void preview();
       } else if (what === "answer") {
         ask.answer = target.value;
-        // Drawing again would move the caret of a long pasted answer.
         const check = document.querySelector<HTMLButtonElement>('[data-action="ask-check"]');
         if (check) check.disabled = !target.value.trim();
       }
@@ -550,8 +526,6 @@ export function askController(host: AskHost) {
       ask.hidden = [...ask.hidden, term];
       render();
       void preview();
-      // A share made before this still holds the word. The stop is asked even when
-      // none is known, since one just sent may not have been heard of yet.
       const on = sharingHere() || sent.has(ask.jobId!);
       if ((await run(api.askStop)) && on) {
         ask.error = stopped;
@@ -563,7 +537,6 @@ export function askController(host: AskHost) {
     measure(box: HTMLElement): void {
       if (ask.readToEnd || !ask.share || ask.stale) return;
       if (box.scrollTop + box.clientHeight < box.scrollHeight - 4) return;
-      // Its end has to be in view, not below the fold of the sheet.
       const view = box.closest(".rev-side-body")?.getBoundingClientRect();
       const end = box.getBoundingClientRect().bottom;
       if (view && (end > view.bottom + 4 || end < view.top)) return;

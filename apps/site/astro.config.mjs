@@ -7,6 +7,5 @@ export default defineConfig({
   base: settings.base,
   trailingSlash: "ignore",
   devToolbar: { enabled: false },
-  // The app's tokens, icons, glass and logo are imported from where they live.
   vite: { server: { fs: { allow: ["../.."] } } },
 });

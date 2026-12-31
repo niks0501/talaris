@@ -165,7 +165,6 @@ impl JobDetailDto {
         }
         let range = |(first, last)| RangeDto { first, last };
         self.checks = review.checked_ranges().into_iter().map(range).collect();
-        // A passage whose second listen arrived after it was heard is heard again.
         let unheard = self
             .second_listen
             .as_ref()
@@ -332,8 +331,6 @@ pub fn choose_second_listen(
     saved_detail(&state, &app, &job_id, &review)
 }
 
-// A second-listen failure must not turn a saved edit into a rejected command: Review
-// needs the updated quote to offer Undo or continue applying its label.
 fn quote_detail(
     state: &AppState,
     app: &AppHandle,
@@ -769,13 +766,12 @@ pub fn restore_highlight(
     heard: bool,
     hidden: Vec<usize>,
 ) -> Result<JobDetailDto, String> {
-    // Undo receives the displayed quote but only the saved copy can authorize a lock or redaction.
     let _displayed = (first, last, checked, labels, note, heard, hidden);
     let dir = job_dir(&state, &job_id)?;
     let mut removed = state.removed.lock().unwrap_or_else(|e| e.into_inner());
     let (review, ()) = save_review(&state, &job_id, |r, _| {
         restore_quote(removed.as_ref(), r, &job_id, index, &id)
-    })?; // Spent only once the quote is back on disk, so a failed save can be tried again.
+    })?; // WHY: the quote is spent only once it is back on disk, so a failed save can be retried.
     *removed = None;
     drop(removed);
     let listen = if let Some(quote) = review.highlights.iter().find(|h| h.id == id) {

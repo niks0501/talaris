@@ -34,7 +34,6 @@ const { all = false } = Astro.props;
   const input = $<HTMLInputElement>("input", finder);
   const found = $("[role=status]", finder);
   const rows = $$(".msg", finder);
-  // Where help is asked for, only the first few show before typing, so asking a person stays in reach.
   const show = () => {
     const words = input.value.toLowerCase().trim();
     let count = 0;

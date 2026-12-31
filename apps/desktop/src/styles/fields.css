@@ -1,5 +1,3 @@
-/* ---------- Fields, checks, tags ---------- */
-
 input[type="text"],
 select,
 textarea,
@@ -202,7 +200,7 @@ kbd {
   font: var(--type-heading);
 }
 
-/* The orange needs a plate under it; the drawing stays 40px inside the disc. */
+/* WHY: The orange needs a plate under it; the drawing stays 40px inside the disc. */
 .drop-target > .icon {
   width: 56px;
   height: 56px;
@@ -211,8 +209,6 @@ kbd {
   background: var(--plate);
   color: var(--selected);
 }
-
-/* ---------- Progress, ribbon, player, transcript ---------- */
 
 .ring {
   width: 26px;
@@ -386,7 +382,7 @@ kbd {
   cursor: pointer;
 }
 
-/* A solid backing: the grey wash would drop the teal code below 4.5 to 1. */
+/* WHY: A solid backing: the grey wash would drop the teal code below 4.5 to 1. */
 .who:hover:not(:disabled),
 .who.is-hover {
   background: var(--glass);

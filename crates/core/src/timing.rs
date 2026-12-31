@@ -35,7 +35,6 @@ fn seconds_per_hour(run: ClipRun) -> u32 {
 pub fn time_one_hour(engine: &WhisperCli, dir: &Path, control: &Control) -> Result<Option<u32>> {
     let folder = crate::speech::Candidate::new(dir)?.destination()?;
     std::fs::create_dir_all(&folder).at(&folder)?;
-    // A previous interrupted run may have left named entries under timing.
     let work = tempfile::tempdir_in(&folder).at(&folder)?;
     let dir = work.path();
     let speech = dir.join("speech.flac");

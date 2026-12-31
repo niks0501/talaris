@@ -5,7 +5,6 @@ import { createPracticeDetail, TIP_IDS } from "../src/practice.ts";
 import { makeSnapshot } from "./panel-fixtures.ts";
 import { desktopPage } from "./rendered-page.ts";
 
-// The page split must preserve the journey through both real entry points, including IPC arguments.
 test("Review checks, quotes, fixes, undoes, changes speaker and opens themes; panel records and stops", async (t) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
   t.after(() => server.close());

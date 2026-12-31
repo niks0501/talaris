@@ -179,7 +179,6 @@ pub fn usable_model_path(
         return None;
     }
     let path = resolve_model_path(models_dir, bundled_dir, spec)?;
-    // A fallback of the same size has not inherited the other file's hash.
     if let Some(checked) =
         check.and_then(|c| c.checked.iter().find(|f| f.path().ends_with(spec.file)))
         && (checked.path() != path || !checked.current())
@@ -194,7 +193,6 @@ fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
         return None;
     }
     let joined = check.damaged_files.join(", ");
-    // Speech model lists every model, so it repairs whatever Speech files cannot.
     let speech_files_only = check.damaged_files.iter().all(|f| {
         f == talaris_core::models::SMALL.file || f == talaris_core::models::LARGE_V3_TURBO_Q5_0.file
     });
@@ -278,7 +276,7 @@ pub fn is_low_battery() -> bool {
     if unsafe { GetSystemPowerStatus(&mut status).is_err() } {
         return false;
     }
-    // ACLineStatus == 0 means offline (on battery); 255 means unknown.
+    // WHY: ACLineStatus == 0 means offline (on battery); 255 means unknown.
     if status.ACLineStatus != 0 {
         return false;
     }
@@ -461,7 +459,6 @@ pub fn create_job_dir(
     if let Some(reason) = synced_folder_reason(jobs_root) {
         return Err(format!("refused to create job: {reason}"));
     }
-    // A locked vault would otherwise leave an empty folder behind.
     talaris_core::vault::check_writable(jobs_root).map_err(|e| e.to_string())?;
     let job_id = next_job_id();
     let neutral = neutral_interview_id_for(&job_id);
@@ -618,7 +615,6 @@ pub fn read_row(
     } else {
         (0, 0, false, 0, 0, None, Vec::new())
     };
-    // Hard-to-hear spots are extra, so a row does not count them.
     let needed: Vec<&QueueItem> = queue.iter().filter(|q| q.kind != QueueKind::Spot).collect();
     let (chunks_done, chunks_total) = manifest
         .as_ref()
@@ -751,8 +747,6 @@ mod tests {
         let (job_id, dir, manifest) = create_job_dir(&root, None).unwrap();
         assert!(manifest.interview_id.starts_with("INT-"));
         append_mark(&dir, 1_500).unwrap();
-        // Intent: the approved plan keeps study cue links, and their temporary
-        // writes, out of portable copies.
         let study = dir.join(talaris_core::study_cues::STUDY_DIR);
         fs::create_dir_all(&study).unwrap();
         fs::write(study.join("cues.json"), b"{}").unwrap();
@@ -766,7 +760,6 @@ mod tests {
         assert!(exported.join(MANIFEST_FILE).is_file());
         assert!(exported.join("marks.json").is_file());
         assert!(!exported.join(talaris_core::study_cues::STUDY_DIR).exists());
-        // Intent: TALA-62, the record of what left this PC is not copied with it.
         assert!(!exported.join("ask_ai.json").exists());
         assert!(!exported.join(".ASK_AI.json1234.partial").exists());
 
@@ -889,7 +882,6 @@ mod tests {
         let settled = slot.clone().unwrap();
         assert!(settled.complete && settled.damaged_files.is_empty());
 
-        // Other bytes found on use keep it out, even past a late startup check.
         slot.as_mut().unwrap().rejected(fast.file);
         assert!(!usable(slot.as_ref()));
         settle_check(
@@ -931,7 +923,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundled = tmp.path().join("speech");
         fs::create_dir_all(&bundled).unwrap();
-        // Write a file of the exact expected size for Large v3 Turbo with wrong bytes.
         let bad_path = bundled.join(talaris_core::models::LARGE_V3_TURBO_Q5_0.file);
         let f = fs::File::create(&bad_path).unwrap();
         f.set_len(talaris_core::models::LARGE_V3_TURBO_Q5_0.size)

@@ -21,11 +21,9 @@ from kokoro_onnx import Kokoro
 HERE = Path(__file__).parent
 SITE = HERE.parent
 RATE = 24000
-STEP = 60  # milliseconds each bar stands for
+STEP = 60
 INTERVIEWER, PARTICIPANT = "am_michael", "af_heart"
 
-# (speaker, voice, silence before in ms, what the voice says, what the text shows)
-# The text of one line differs from the voice on purpose: that wrong word is what the page teaches.
 SCRIPT = [
     (0, INTERVIEWER, 100, "What do you like about working in the library?", None),
     (1, PARTICIPANT, 500, "It is quiet, and nobody asks me to help with the dishes.", None),
@@ -58,8 +56,8 @@ def main(models: Path) -> None:
         if number == KEY_LINE:
             key = start * 1000 // RATE
 
-        # A second, independent model hears each line: it gives the word times and proves the words.
-        # The listener takes 16 kHz samples; handing them over skips its own file decoding.
+        # WHY: A second, independent model hears each line: it gives the word times and proves the
+        # words. The listener takes 16 kHz samples; handing them over skips its own file decoding.
         heard_at = 16000
         resampled = np.interp(np.arange(0, len(samples), RATE / heard_at), np.arange(len(samples)), samples)
         segments, _ = listener.transcribe(resampled.astype(np.float32), language="en", word_timestamps=True)
@@ -84,7 +82,6 @@ def main(models: Path) -> None:
     bars = ""
     for i, level in enumerate(levels):
         middle = i * per + per // 2
-        # Silence between lines belongs to the line that follows.
         speaker = next((who for _, end, who in speakers if middle < end), speakers[-1][2])
         letter = "abcdefghijklmnopqrstuvwxyz"[round((level / loudest) ** 0.62 * 25)]
         bars += letter if speaker else letter.upper()

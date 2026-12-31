@@ -1,6 +1,3 @@
-// Which surfaces this window draws. Colour, motion and Windows transparency are followed live by
-// CSS media queries; only what CSS cannot see is set here.
-
 declare global {
   interface Window {
     /** Set by the app before the page loads when Windows frosts this window. */

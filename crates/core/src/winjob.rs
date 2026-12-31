@@ -72,7 +72,7 @@ fn quote(argument: &OsStr, line: &mut Vec<u16>) {
         if unit == slash {
             slashes += 1;
         } else {
-            // Backslashes are literal unless a quotation mark follows them.
+            // WHY: Backslashes are literal unless a quotation mark follows them.
             if unit == mark {
                 line.extend(std::iter::repeat_n(slash, slashes + 1));
             }
@@ -113,10 +113,9 @@ impl Process {
         let exe = exe.path();
         let job = new_job(priority_class)?;
         let nul = File::options().read(true).write(true).open("NUL")?;
-        // A handle may appear once in the list, so no input gets its own NUL.
+        // WHY: A handle may appear once in the list, so no input gets its own NUL.
         let no_input = File::open("NUL")?;
         let input = input.map_or_else(|| no_input.as_raw_handle(), AsRawHandle::as_raw_handle);
-        // Only these are inherited, whatever else is inheritable.
         let mut inherited: Vec<HANDLE> = vec![nul.as_raw_handle(), errors.as_raw_handle(), input];
         inherited.extend(output.map(AsRawHandle::as_raw_handle));
         for &handle in &inherited {
@@ -139,7 +138,7 @@ impl Process {
         let mut size = 0;
         // SAFETY: a null list asks only for the size the list needs.
         unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size) };
-        // Pointer-sized elements keep the list aligned.
+        // WHY: Pointer-sized elements keep the list aligned.
         let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
         let list = storage.as_mut_ptr().cast();
         // SAFETY: `storage` holds at least `size` bytes.

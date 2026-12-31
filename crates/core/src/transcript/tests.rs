@@ -28,7 +28,6 @@ fn shown(review: &Review) -> Vec<(Option<&str>, String)> {
 /// boundaries.
 #[test]
 fn undo_puts_a_quote_back_on_its_own_words() {
-    // A deletion beside the quote and a repeat in its place become one fix.
     let mut review = jfk();
     review.words.truncate(6);
     let quote = review.add_highlight(2, 2).unwrap();
@@ -42,7 +41,6 @@ fn undo_puts_a_quote_back_on_its_own_words() {
     let restored = &review.highlights[quote];
     assert_eq!((restored.first, restored.last), (2, 2));
 
-    // Two fixes, the older undone first: the newer one saw the quote widened.
     let mut review = jfk();
     review.words.truncate(6);
     let quote = review.add_highlight(2, 3).unwrap();
@@ -61,10 +59,7 @@ fn undo_puts_a_quote_back_on_its_own_words() {
 /// Intent: undoing every edit keeps each quote that was there before them.
 #[test]
 fn undo_keeps_a_quote_left_on_added_words() {
-    // In each, an added word joins the quote and the quote's own words are
-    // then deleted, so for a while it stands on the added word alone.
     let cases: [((usize, usize), &[&str]); 4] = [
-        // The addition is undone first, after or before the quoted word.
         (
             (2, 2),
             &[
@@ -79,7 +74,6 @@ fn undo_keeps_a_quote_left_on_added_words() {
                 "And so, about fellow Americans, ask",
             ],
         ),
-        // The added word is deleted too, while the first deletion stands.
         (
             (2, 3),
             &[
@@ -88,7 +82,6 @@ fn undo_keeps_a_quote_left_on_added_words() {
                 "And so, Americans, ask",
             ],
         ),
-        // The added word is deleted by an edit that absorbs that deletion.
         (
             (1, 2),
             &[
@@ -128,7 +121,6 @@ fn undo_hides_what_the_quote_hid_and_what_was_hidden_since() {
         let last = review.words.len() - 1;
         review.replace_words(0, last, text).unwrap();
     };
-    // "my" is hidden, then rewritten together with its neighbour.
     let mut review = jfk();
     review.words.truncate(6);
     let quote = review.add_highlight(2, 3).unwrap();
@@ -139,7 +131,6 @@ fn undo_hides_what_the_quote_hid_and_what_was_hidden_since() {
     assert!(review.fixes.is_empty());
     assert_eq!(review.highlights[quote].hidden, [2]);
 
-    // The word a deletion is anchored on was never typed over itself.
     let mut review = jfk();
     review.words.truncate(6);
     let quote = review.add_highlight(0, 4).unwrap();
@@ -152,7 +143,6 @@ fn undo_hides_what_the_quote_hid_and_what_was_hidden_since() {
     }
     assert_eq!(review.highlights[quote].hidden, [3]);
 
-    // Hidden between two deletions, then taken out by the second.
     let mut review = jfk();
     review.words.truncate(6);
     let quote = review.add_highlight(1, 4).unwrap();
@@ -164,8 +154,6 @@ fn undo_hides_what_the_quote_hid_and_what_was_hidden_since() {
     }
     assert!(review.highlights[quote].hidden.contains(&4));
 
-    // Hidden only after the rewrite, so which of the old words it names is
-    // unknown and both stay hidden.
     let mut review = jfk();
     review.words.truncate(6);
     let quote = review.add_highlight(2, 3).unwrap();
@@ -334,7 +322,6 @@ fn editing_twice_keeps_engine_origin_and_prepends_inherit_line_speaker() {
         .mark_heard(review.highlights[hl].first, review.highlights[hl].last)
         .unwrap();
 
-    // Prepend to speaker 2's line (starting at index 2); adjacent speaker-1 quote stays locked.
     let s1_hl = review.add_highlight(0, 1).unwrap();
     review
         .mark_heard(
@@ -361,7 +348,6 @@ fn editing_twice_keeps_engine_origin_and_prepends_inherit_line_speaker() {
     review.undo_fix(ins[0]).unwrap();
     assert_eq!(review.words[2].text, orig_my.text);
 
-    // Edit A -> B then B -> C: Undo must restore original A.
     assert!(review.replace_words(2, 4, "   ").is_err());
     review
         .replace_words(2, 4, "your fellow Americans,")
@@ -373,7 +359,6 @@ fn editing_twice_keeps_engine_origin_and_prepends_inherit_line_speaker() {
     assert_eq!(review.words[2].text, "my");
     assert_eq!(review.words[2].start_ms, orig_my.start_ms);
 
-    // Replace B -> X then delete X: Undo must restore B (never drop it).
     review.replace_words(2, 4, "our fellow Americans,").unwrap();
     let del_x = review.replace_words(2, 4, "fellow Americans,").unwrap();
     assert_eq!(review.words[2].text, "fellow");
@@ -402,8 +387,6 @@ fn deletion_and_undo_preserve_anchor_and_quote_state() {
     review.set_hidden(victim_hl, vec![1]).unwrap();
     review.set_last_word(Some(4)).unwrap();
 
-    // Deleting the only word of victim_hl keeps it in removed_highlights
-    // rather than attaching its labels/note to anchor word "And".
     let del = review.replace_words(0, 3, "And my fellow").unwrap();
     assert_eq!(review.highlights.len(), 1);
     assert_eq!(review.highlights[0].id, "q-1");
@@ -429,8 +412,6 @@ fn deletion_and_undo_preserve_anchor_and_quote_state() {
     assert_eq!(review.masked_words()[2].text, "my");
     assert_eq!(review.last_word, Some(4));
 
-    // Multi-edit mask restoration: delete hidden word 2 ("my"), prepend "Well",
-    // then undo the deletion: "my" returns at index 3 and stays masked while "so," stays unmasked.
     let mut r2 = jfk();
     let h2 = r2.add_highlight(0, 4).unwrap();
     r2.set_hidden(h2, vec![2]).unwrap();
@@ -464,7 +445,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     r2.undo_fix(del2[0]).unwrap();
     assert_eq!(r2.words, orig_words2);
 
-    // Delete B then replace A -> X: Undo must restore full A B C without losing A.
     let mut r3 = jfk();
     r3.words.truncate(3);
     let orig_words3 = r3.words.clone();
@@ -474,7 +454,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     r3.undo_fix(rep[0]).unwrap();
     assert_eq!(r3.words, orig_words3);
 
-    // Deleting B from A B C, hiding C, then undoing deletion keeps C masked.
     let mut r4 = jfk();
     r4.words.truncate(3);
     let q4 = r4.add_highlight(0, 2).unwrap();
@@ -483,8 +462,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     r4.undo_fix(d4[0]).unwrap();
     assert_eq!(r4.masked_words()[2].text, "[name]");
 
-    // Inserting X, labeling only X, then undoing insertion drops the quote
-    // instead of clamping it onto neighbor A.
     let mut r5 = jfk();
     r5.words.truncate(2);
     let ins5 = r5.replace_words(0, 1, "And X so,").unwrap();
@@ -492,7 +469,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     r5.undo_fix(ins5[0]).unwrap();
     assert!(r5.highlights.is_empty());
 
-    // Bad saved fix ranges return Err instead of panicking or overflowing.
     let mut bad = jfk();
     bad.fixes.push(Fix {
         first: 0,
@@ -510,8 +486,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     bad.save(dir.path()).unwrap();
     assert!(Review::load(dir.path()).is_err());
 
-    // Canceled insertion (insert X, label X, delete X via replace_words)
-    // must not leave an orphan quote attached to B.
     let mut r6 = jfk();
     r6.words.truncate(2);
     r6.replace_words(0, 1, "And X so,").unwrap();
@@ -520,8 +494,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert!(r6.highlights.is_empty());
     assert!(r6.fixes.is_empty());
 
-    // Insert X into A B C, quote/hide B, delete B, undo insertion BEFORE deletion:
-    // deletion must rebase from disappearing anchor X onto DeleteAt so Undo restores B.
     let mut r7 = jfk();
     r7.words.truncate(3);
     let orig_r7 = r7.words.clone();
@@ -531,14 +503,11 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     let del7 = r7.replace_words(0, 3, "And X my").unwrap();
     assert_eq!(del7, vec![1]);
     r7.undo_fix(ins7[0]).unwrap();
-    // After removing fix 0, the rebased deletion fix is now at index 0.
     r7.undo_fix(0).unwrap();
     assert_eq!(r7.words, orig_r7);
     assert_eq!(r7.masked_words()[1].text, "[name]");
     assert_eq!(r7.masked_words()[2].text, "my");
 
-    // Quote A B C, hide B, replace B -> X Y Z, delete Z, undo composed fix:
-    // words return to A B C with only B masked (never spilling onto C).
     let mut r8 = jfk();
     r8.words.truncate(3);
     let orig_r8 = r8.words.clone();
@@ -552,8 +521,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r8.masked_words()[1].text, "[name]");
     assert_eq!(r8.masked_words()[2].text, "my");
 
-    // Replace A -> X Y before B C, quote/hide B, delete B, undo X Y replacement
-    // then undo deletion: anchor Y was replaced, so B must return at index 1 masked.
     let mut r9 = jfk();
     r9.words.truncate(3);
     let orig_r9 = r9.words.clone();
@@ -568,7 +535,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r9.masked_words()[1].text, "[name]");
     assert_eq!(r9.masked_words()[2].text, "my");
 
-    // Quote A B C, hide B, replace B -> X, delete X, undo: B stays masked.
     let mut r10 = jfk();
     r10.words.truncate(3);
     let orig_r10 = r10.words.clone();
@@ -585,8 +551,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r10.masked_words()[1].text, "[name]");
     assert_eq!(r10.masked_words()[2].text, "my");
 
-    // Quote and hide B C in A B C D, replace B C -> X, delete X, undo:
-    // removed quote must map back to 1..=2 with both B and C masked.
     let mut r11 = jfk();
     r11.words.truncate(4);
     let orig_r11 = r11.words.clone();
@@ -600,8 +564,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r11.masked_words()[1].text, "[name]");
     assert_eq!(r11.masked_words()[2].text, "[name]");
 
-    // Neighboring quote preservation: quote/label/hide C alone in A B C D,
-    // replace B -> X, delete X C together, undo: quote stays on C alone (2..=2).
     let mut r12 = jfk();
     r12.words.truncate(4);
     let orig_r12 = r12.words.clone();
@@ -617,8 +579,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r12.masked_words()[1].text, "so,");
     assert_eq!(r12.masked_words()[2].text, "[name]");
 
-    // Expand B -> X Y in A B C D, quote/hide C, delete C, then delete X Y and undo:
-    // carried removed quote must rebase from index 3 back to C at index 2 (not D at 3).
     let mut r13 = jfk();
     r13.words.truncate(4);
     let orig_r13 = r13.words.clone();
@@ -633,8 +593,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r13.masked_words()[2].text, "[name]");
     assert_eq!(r13.masked_words()[3].text, "fellow");
 
-    // Insert X into A B C, label X alone, delete X B together, undo:
-    // zero-original component drops X's quote rather than attaching it to B.
     let mut r14 = jfk();
     r14.words.truncate(3);
     let orig_r14 = r14.words.clone();
@@ -645,7 +603,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     assert_eq!(r14.words, orig_r14);
     assert!(r14.highlights.is_empty());
 
-    // Delete A from A B C, prepend X to B C, undo: restores full A B C.
     let mut r15 = jfk();
     r15.words.truncate(3);
     let orig_r15 = r15.words.clone();
@@ -654,8 +611,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
     r15.undo_fix(prep15[0]).unwrap();
     assert_eq!(r15.words, orig_r15);
 
-    // Quote/hide B in A B C D, delete B then C separately, delete A, undo:
-    // restores A B C D in original order with B masked and C unmasked.
     let mut r16 = jfk();
     r16.words.truncate(4);
     let orig_r16 = r16.words.clone();
@@ -676,7 +631,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
 /// words and masks.
 #[test]
 fn individual_undo_and_tied_start_restore_exact_order() {
-    // r16 undo C then B: B's mask must stay on B (index 1), not shift to C (index 2).
     let mut r16_cb = jfk();
     r16_cb.words.truncate(4);
     let orig = r16_cb.words.clone();
@@ -694,7 +648,6 @@ fn individual_undo_and_tied_start_restore_exact_order() {
     assert_eq!(r16_cb.masked_words()[1].text, "[name]");
     assert_eq!(r16_cb.masked_words()[2].text, "my");
 
-    // r16 undo B then C: C must shift past restored B so order is A B C D.
     let mut r16_bc = jfk();
     r16_bc.words.truncate(4);
     let orig_bc = r16_bc.words.clone();
@@ -712,8 +665,6 @@ fn individual_undo_and_tied_start_restore_exact_order() {
     assert_eq!(r16_bc.masked_words()[1].text, "[name]");
     assert_eq!(r16_bc.masked_words()[2].text, "my");
 
-    // r17: change C -> X in A B C D, delete B, delete A X together, undo:
-    // non-empty replacement (X -> C) must restore before zero-width insertion (B).
     let mut r17 = jfk();
     r17.words.truncate(4);
     let orig_r17 = r17.words.clone();
@@ -729,7 +680,6 @@ fn individual_undo_and_tied_start_restore_exact_order() {
 /// not erased by an adjacent canceled insertion sharing the same index.
 #[test]
 fn multiword_removed_run_and_adjacent_insertion_preserve_mask() {
-    // r18: quote/hide C in A B C D E, delete B C together, delete D, undo D then B C.
     let mut r18 = jfk();
     r18.words.truncate(5);
     let orig_r18 = r18.words.clone();
@@ -744,8 +694,6 @@ fn multiword_removed_run_and_adjacent_insertion_preserve_mask() {
     assert_eq!(r18.masked_words()[1].text, "so,");
     assert_eq!(r18.masked_words()[2].text, "[name]");
 
-    // r19: insert X after B in A B C, quote/hide B alone, delete B,
-    // then delete A X together and undo.
     let mut r19 = jfk();
     r19.words.truncate(3);
     let orig_r19 = r19.words.clone();
@@ -767,7 +715,6 @@ fn multiword_removed_run_and_adjacent_insertion_preserve_mask() {
 /// in bounds and masked.
 #[test]
 fn surviving_quote_end_maps_through_replacement_on_undo() {
-    // r20: quote B C D in A B C D, hide D, delete B, replace C D with X, undo B.
     let mut r20 = jfk();
     r20.words.truncate(4);
     let q20 = r20.add_highlight(1, 3).unwrap();
@@ -790,7 +737,6 @@ fn surviving_quote_end_maps_through_replacement_on_undo() {
 /// restored quote and its mask aligned with the restored final word.
 #[test]
 fn deleted_end_quote_survives_preceding_deletion() {
-    // r21: quote/hide D alone in A B C D, delete D, delete A, undo D.
     let mut r21 = jfk();
     r21.words.truncate(4);
     let q21 = r21.add_highlight(3, 3).unwrap();
@@ -815,8 +761,6 @@ fn deleted_end_quote_survives_preceding_deletion() {
 /// offset intact when undoing the replacement.
 #[test]
 fn replacement_absorbing_deletion_keeps_mask_on_later_edit() {
-    // r22: quote/hide D alone in A B C D E, delete D, replace C with X,
-    // delete E, undo only X.
     let mut r22 = jfk();
     r22.words.truncate(5);
     let q22 = r22.add_highlight(3, 3).unwrap();
@@ -836,8 +780,6 @@ fn replacement_absorbing_deletion_keeps_mask_on_later_edit() {
     assert_eq!(r22.masked_words()[2].text, "my");
     assert_eq!(r22.masked_words()[3].text, "[name]");
 
-    // r23: same setup through deleting E, then delete X and undo the combined fix:
-    // E's zero-width sibling at the replacement's live end must translate to 4 so D stays masked.
     let mut r23 = jfk();
     r23.words.truncate(5);
     let orig_r23 = r23.words.clone();
@@ -859,7 +801,6 @@ fn replacement_absorbing_deletion_keeps_mask_on_later_edit() {
 /// newer word masked.
 #[test]
 fn newer_tied_deletion_keeps_mask_on_combined_undo() {
-    // r24: quote/hide C alone in A B C D, delete B, delete C, delete A, undo.
     let mut r24 = jfk();
     r24.words.truncate(4);
     let orig_r24 = r24.words.clone();
@@ -880,7 +821,6 @@ fn newer_tied_deletion_keeps_mask_on_combined_undo() {
 /// all restore the full B C quote with B masked and C unmasked.
 #[test]
 fn partial_quote_fragments_reconcile_in_every_undo_order() {
-    // Order 1: undo B then C.
     let mut bc = jfk();
     bc.words.truncate(4);
     let orig = bc.words.clone();
@@ -896,7 +836,6 @@ fn partial_quote_fragments_reconcile_in_every_undo_order() {
     assert_eq!(bc.masked_words()[1].text, "[name]");
     assert_eq!(bc.masked_words()[2].text, "my");
 
-    // Order 2: undo C then B.
     let mut cb = jfk();
     cb.words.truncate(4);
     let q2 = cb.add_highlight(1, 2).unwrap();
@@ -910,7 +849,6 @@ fn partial_quote_fragments_reconcile_in_every_undo_order() {
     assert_eq!(cb.masked_words()[1].text, "[name]");
     assert_eq!(cb.masked_words()[2].text, "my");
 
-    // Order 3: delete A and undo combined fix.
     let mut comb = jfk();
     comb.words.truncate(4);
     let q3 = comb.add_highlight(1, 2).unwrap();
@@ -924,8 +862,6 @@ fn partial_quote_fragments_reconcile_in_every_undo_order() {
     assert_eq!(comb.masked_words()[1].text, "[name]");
     assert_eq!(comb.masked_words()[2].text, "my");
 
-    // r27: older snapshots must translate a surviving mask past a later
-    // tied deletion so D stays hidden instead of spilling onto C.
     let mut r27 = jfk();
     r27.words.truncate(4);
     let orig_r27 = r27.words.clone();
@@ -953,7 +889,6 @@ fn review_assert_text(review: &Review, expected: &[&str]) {
 fn undoing_deletions_that_meet_keeps_the_engine_word_order() {
     let original = jfk().words;
 
-    // The first word of one line, then the last word of the line before it.
     let mut lines = jfk();
     lines.replace_words(2, 3, "fellow").unwrap();
     lines.replace_words(0, 1, "And").unwrap();
@@ -961,7 +896,6 @@ fn undoing_deletions_that_meet_keeps_the_engine_word_order() {
     lines.undo_fix(0).unwrap();
     assert_eq!(lines.words, original);
 
-    // An added word keeps two deletions apart until its own Undo.
     let mut added = jfk();
     added.replace_words(0, 3, "And X so, my fellow").unwrap();
     added.replace_words(0, 4, "And X my fellow").unwrap();
@@ -996,8 +930,6 @@ fn two_separate_fixes_in_one_line_stay_separate() {
     assert_eq!(review.words[0].text, "And");
     assert_eq!(review.words[3].text, "dear");
 
-    // Expanding A -> X Y Z then editing both ends P Y Q returns one unique fix index,
-    // and undoing it restores A.
     let mut r3 = jfk();
     r3.words.truncate(1);
     let orig_r3 = r3.words.clone();
@@ -1056,7 +988,6 @@ fn masking_validates_bounds_and_duplicate_ids_are_repaired() {
     review.ensure_highlight_ids().unwrap();
     assert_ne!(review.highlights[0].id, review.highlights[1].id);
 
-    // Exhausted numeric ID returns Err instead of hanging.
     review.highlights[0].id = format!("q-{}", u64::MAX);
     review.highlights[1].id = String::new();
     assert!(review.ensure_highlight_ids().is_err());

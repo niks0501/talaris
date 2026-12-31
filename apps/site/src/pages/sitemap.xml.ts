@@ -1,7 +1,6 @@
 import { docsInOrder } from "../docs";
 import { href } from "../settings";
 
-// Every page with an address of its own. /docs/ only leads on to the first page, so it is left out.
 export const GET = async ({ site }: { site: URL }) => {
   const paths = ["", "get/", "privacy/", "support/", ...(await docsInOrder()).map((page) => `docs/${page.id}/`)];
   const urls = paths.map((path) => `  <url><loc>${new URL(href(path), site).href}</loc></url>`).join("\n");

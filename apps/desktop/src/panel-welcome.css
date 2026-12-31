@@ -1,8 +1,3 @@
-/*
- * First-run welcome sheet sizing. Keeps the default layout intact at 100% and 110%
- * Windows Text Size and compacts spacing at 125% (298x496) and 150% (248x414) so all
- * content and actions remain visible without scrolling or clipping.
- */
 .welcome-setup-hero {
   padding: 4px 12px 10px;
 }

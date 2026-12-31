@@ -1,6 +1,6 @@
 name: Website
 
-# Vercel holds each release of the site until the check named Website passes on that commit, so
+# WHY: Vercel holds each release of the site until the check named Website passes on that commit, so
 # every push to main runs it. A pull request runs it when it changes something the site is built
 # from or tested against; apps/site/scripts/skip-preview.ts reads the same list.
 on:
@@ -22,7 +22,6 @@ permissions:
 jobs:
   website:
     name: Website
-    # The browser tests play the site in Edge, which Windows ships.
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

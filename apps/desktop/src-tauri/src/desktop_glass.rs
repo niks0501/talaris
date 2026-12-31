@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_GLASS_PIECES: usize = 16;
 
-// DESIGN.md glass parameters (logical pixels, scaled by per-window DPI).
 pub const BEND_PX: f32 = 46.0;
 pub const RIM_PX: f32 = 26.0;
 pub const BLUR_SHEET_PX: f32 = 9.0;
@@ -66,7 +65,7 @@ pub fn blur_for_kind(kind: &str) -> f32 {
 /// Microsoft's Basic Render Driver shades every pixel on the processor, which takes that time
 /// from a running transcription. Windows makes it the first adapter when no graphics driver works.
 pub fn is_software_adapter(vendor_id: u32, device_id: u32, flags: u32) -> bool {
-    const SOFTWARE: u32 = 2; // DXGI_ADAPTER_FLAG_SOFTWARE
+    const SOFTWARE: u32 = 2;
     flags & SOFTWARE != 0 || (vendor_id, device_id) == (0x1414, 0x8c)
 }
 

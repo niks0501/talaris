@@ -25,7 +25,6 @@ const scratch = mkdtempSync(join(tmpdir(), "talaris-stable-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-// A small history of this repository's shape, with its real inputs and notes.
 const root = join(scratch, "repo");
 const git = (...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", ...args], {
@@ -62,7 +61,6 @@ const offMain = commit({ "apps/x": "3" });
 git("switch", "-q", "main");
 const notes = notesText.split("## 1.0.0\n\n")[1].trim();
 
-// The shapes Partner Center gives; the reserved values do not exist yet.
 const identity = {
   name: "12345ExamplePublisher.Talaris",
   publisher: "CN=1A2B3C4D-1111-2222-3333-444455556666",
@@ -310,26 +308,22 @@ test("a live candidate takes only Partner Center's identity and a public key", a
   ];
   for (const [run, reason] of wrong) await assert.rejects(candidate({ run }), reason);
   assert.deepEqual((await candidate()).identity, identity);
-  // A rehearsal needs none of them.
   assert.equal((await candidate({ live: false, run: { STORE_IDENTITY_NAME: "", STORE_CANDIDATE_KEY: "" } })).request.windows, "1.0.0.0");
 });
 
 test("a version already released or passed is not built again", async () => {
   await assert.rejects(candidate({ world: { tags: { "v1.0.0": good } } }), /already exists\. Raise the version/);
   await assert.rejects(candidate({ world: { tags: { "v1.2.0": good } } }), /v1\.2\.0 is newer/);
-  // Alphas of this version do not stand in its way.
   await candidate({ world: { tags: { "v1.0.0-alpha.1": good } } });
 });
 
 test("a version that was built once is not built again, even when its artifact is gone", async () => {
   const run = { id: 6001, run_attempt: 1, conclusion: "success", display_title: "Stable candidate 1.0.0 live" };
   await assert.rejects(candidate({ world: { builds: [run] } }), /already has a candidate, from run 6001/);
-  // A later rerun's failure does not hide that the first attempt built.
   const rerun = { ...run, run_attempt: 2, conclusion: "failure" };
   await assert.rejects(candidate({ world: { builds: [rerun], first: run } }), /already has a candidate, from run 6001/);
   await assert.rejects(candidate({ mainRef: recorded }), /already has a release record/);
   await assert.rejects(candidate({ now: Date.now() + 81 * 86_400_000 }), /set more than 80 days ago/);
-  // Rehearsals, failed builds and other versions use up nothing.
   await candidate({
     world: {
       builds: [
@@ -391,7 +385,7 @@ test("a record that does not show the public Store launch of this candidate is r
   for (const checkRun of [{ conclusion: "failure" }, { head_sha: unchecked }, { event: "pull_request" }]) {
     await assert.rejects(ask({ world: { checkRun } }), /names a ci\.yml run that did not pass/, JSON.stringify(checkRun));
   }
-  // The Store may set the fourth part of the version it delivers.
+  // WHY: The Store may set the fourth part of the version it delivers.
   const delivered = record();
   delivered.installed.version = "1.0.0.7";
   await ask({ mainRef: mainWith({ "1.0.0": delivered }) });
@@ -408,7 +402,6 @@ test("evidence used twice, unreviewed or from another run is refused", async () 
   ]) {
     await assert.rejects(ask({ world: { run } }), /no successful candidate run/, JSON.stringify(run));
   }
-  // A rerun is judged by the first attempt, the only one that could have built.
   const rerun = { run_attempt: 2, conclusion: "success" };
   await assert.rejects(ask({ world: { run: rerun, first: { conclusion: "failure" } } }), /no successful candidate run/);
   await ask({ world: { run: { ...rerun, conclusion: "failure" }, first: { conclusion: "success" } } });
@@ -429,7 +422,6 @@ test("an approved promotion tags the commit and publishes Latest with the Store 
   for (const words of ["https://apps.microsoft.com/detail/9NBLGGH4R315", good, notes, "no installer to download"]) {
     assert.ok(release.body!.includes(words), words);
   }
-  // Asking again finds it done.
   await send(api);
   assert.equal(state.writes.length, 3);
   await assert.rejects(send(api, "candidate"), /Only the promote step publishes/);
@@ -476,10 +468,8 @@ test("a release GitHub answers back differently is never taken as published", as
   for (const draftDrift of [{ body: "Other words" }, { name: "Talaris" }, { tag_name: "v9.0.0" }]) {
     const { api, state } = await standIn({ draftDrift });
     await assert.rejects(send(api), /has another \w+.*\n.*is left unpublished/, JSON.stringify(draftDrift));
-    // Stopped after the draft, before any tag or publication.
     assert.deepEqual(state.writes, ["POST releases"]);
   }
-  // Read back only once public, so every write has happened by then.
   const { api, state } = await standIn({ shownDrift: { body: "Other words" } });
   await assert.rejects(send(api), /has another notes/);
   assert.deepEqual(state.writes, ["POST releases", "POST git/refs", "PATCH releases/N"]);
@@ -556,7 +546,6 @@ test("the candidate opens only with the private key and yields the package and i
   writeFileSync(changed, held);
   assert.throws(() => open({ sealed: changed, privateKey, out: elsewhere() }), /was changed/);
 
-  // The record takes what was built from the candidate and what Windows reports.
   const proof = join(scratch, "proof.json");
   writeFileSync(proof, `\uFEFF${JSON.stringify(record().installed)}`);
   const { store } = record();

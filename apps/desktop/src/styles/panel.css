@@ -1,5 +1,3 @@
-/* ---------- The panel window ---------- */
-
 .panel-body {
   background: var(--canvas);
   overflow: hidden;
@@ -25,7 +23,6 @@
   justify-content: flex-end;
 }
 
-/* Windows frosts what is behind; the page adds only the tint and turns its pieces into plates. */
 .desktop-glass body,
 .desktop-glass .panel-body,
 .desktop-glass .panel-shell {
@@ -58,7 +55,7 @@
   background: var(--glass-sheet);
 }
 
-/* A plate here is set into glass, where the grey wash drops words below 4.5 to 1. */
+/* WHY: A plate here is set into glass, where the grey wash drops words below 4.5 to 1. */
 .frosted .sheet,
 .frosted .notice,
 .frosted .chip,
@@ -303,7 +300,6 @@
   height: 16px;
 }
 
-/* A plain label is Talaris's own and stays whole; the value beside it gives way. */
 .row > .grow:not(:has(*)):has(+ .row-value) {
   flex: 1 0 auto;
 }
@@ -314,7 +310,6 @@
   text-overflow: ellipsis;
 }
 
-/* A row's own button moves under its words when the longest of them no longer fits beside it. */
 .panel-shell .row:not(.shortcut-row, :has(.is-name)):has(> .btn) {
   flex-wrap: wrap;
 }
@@ -334,7 +329,6 @@
   white-space: normal;
 }
 
-/* A large Windows text size zooms the page, which leaves the panel this narrow. */
 @media (max-width: 300px) {
   .panel-shell .dock {
     gap: var(--space-xs);
@@ -350,7 +344,6 @@
     min-width: 0;
   }
 
-  /* By label length, so the longest one is not cut. */
   .panel-shell .tab {
     flex: 1 1 auto;
     min-width: 0;
@@ -372,12 +365,10 @@
   flex: 1 0 auto;
 }
 
-/* In the panel only a name the person gave is cut to one line. */
 .panel-shell .row-title:not(.is-name) {
   white-space: normal;
 }
 
-/* An error sentence takes the row's width without widening the label beside the button. */
 .shortcut-row .row-error {
   width: 0;
   min-width: 100%;
@@ -409,7 +400,6 @@
   color: var(--warn);
 }
 
-/* DESIGN.md, Colors: the red goes on the icon and the words stay in the text role. */
 .row-error,
 .key-error {
   display: flex;
@@ -496,12 +486,10 @@
   max-width: calc(100% - var(--space-md));
 }
 
-/* The list scrolls, not the menu, so the glass rim stays put. */
 .panel-menu:not(.rev-menu) .panel-menu-list {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* Unlike the sheet, a short menu has to show that there is more below. */
   scrollbar-width: thin;
   scrollbar-color: var(--text-secondary) transparent;
 }
@@ -547,13 +535,11 @@
   transform-origin: center;
 }
 
-/* Two facts, not buttons: short rows keep the way into Review in sight. */
 .plate-stack.listen-rows .row {
   min-height: 36px;
   padding-block: var(--space-sm);
 }
 
-/* A pause reason is a sentence and must be read whole. */
 .listen-rows .row-title {
   white-space: normal;
 }

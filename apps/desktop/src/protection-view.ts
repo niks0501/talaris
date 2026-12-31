@@ -184,7 +184,6 @@ export function renderEncryptionStatus(protection: ProtectionDto): string {
 
 export function renderRecoveryKey(protection: ProtectionDto, ui: ProtectionUi): string {
   const away = protection.locked_interviews + protection.set_aside_interviews;
-  // One filled button: bringing interviews back comes before making a key.
   const filled = away ? "btn" : "btn btn-primary";
   const back = away
     ? `<p class="section-label">Bring back ${interviews(away)}</p>

@@ -1,4 +1,3 @@
-// The sample clip and what was measured from it. voice/make-voice.py writes data/voice.json.
 import data from "../data/voice.json";
 
 export interface Voice {

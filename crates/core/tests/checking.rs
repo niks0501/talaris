@@ -69,7 +69,6 @@ fn nothing_locks_or_checks_until_the_passage_was_heard() {
     review.set_checked(quote, true).unwrap();
     assert!(review.highlights[quote].checked);
 
-    // Unlocking takes the check back too, so the passage is open again.
     review.add_check(first, last).unwrap();
     review.set_checked(quote, false).unwrap();
     assert!(!review.is_settled(first, last));
@@ -80,7 +79,6 @@ fn nothing_locks_or_checks_until_the_passage_was_heard() {
 #[test]
 fn a_checked_passage_leaves_the_queue_and_never_becomes_a_quote() {
     let (_job, mut review) = open("checked");
-    // The student's second mark, during the last answer.
     let marks = [Mark {
         offset_ms: 51_290,
         created_unix_ms: 0,
@@ -144,7 +142,6 @@ fn a_review_saved_by_the_previous_release_opens_unchanged() {
     assert_eq!(review.fixes.len(), 1);
     assert_eq!(review.fixes[0].was[0].text, "Hati-hati");
     assert!(review.checked_ranges().is_empty());
-    // The previous release set `heard` as playback started, so it proves nothing.
     assert!(!review.is_heard(34, 43));
     assert!(review.clone().set_checked(1, true).is_err());
 
@@ -213,14 +210,12 @@ fn a_passage_the_recording_does_not_reach_is_not_played() {
 
     let window = review.passage_window(first, last, ends - 200).unwrap();
     assert_eq!((window.start_ms, window.end_ms), (starts - 500, ends - 200));
-    // Only the half second before the words is on the recording.
     assert!(review.passage_window(first, last, starts).is_err());
-    // The recording stops as the last word begins, inside the drift allowed.
     let last_word = review.words[last].start_ms;
     assert!(review.passage_window(first, last, last_word).is_err());
     assert!(review.passage_window(first, last, ends - 1_001).is_err());
 
-    // The engine may give a word no length, which leaves nothing of it to hear.
+    // WHY: The engine may give a word no length, which leaves nothing of it to hear.
     let mut review = review;
     review.words[first].end_ms = starts;
     assert!(review.passage_window(first, first, ends).is_err());

@@ -95,7 +95,6 @@ export function renderStudyPreview(
 ): string {
   const times = ui.mode === "times";
   const current = times ? study.times_text : study.text;
-  // Lines that could not be read again cannot be compared with what is shown.
   const unread = Boolean(ui.unchecked || study.stale || (!times && study.error));
   const stale = unread || current !== ui.shown || ((times ? study.times_stamp : study.stamp) ?? "") !== ui.stamp;
   const hidden = redactions
@@ -113,7 +112,6 @@ export function renderStudyPreview(
   const staleNote = stale
     ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${unread ? "These lines need checking again. Refresh the preview before you copy." : `${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.`}</span></p>`
     : "";
-  // Copying by hand is safe only for lines that still match.
   const failed = ui.copyFailed && !stale
     ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.copyFailed)} Select the lines above to copy them yourself.</span></p>`
     : "";
@@ -122,7 +120,6 @@ export function renderStudyPreview(
     : ui.shown
       ? `<button class="btn btn-primary" data-action="study-copy">${icon("copy")}<span>${times ? "Copy times" : "Copy study cues"}</span></button>`
       : "";
-  // Review may reload the interview before it hears that the text arrived.
   const ready = ui.textReady || (times && detail.has_raw_transcript)
     ? `<div class="rev-state-card" role="status">
         <p>The transcript is ready.</p>
@@ -137,7 +134,6 @@ export function renderStudyPreview(
     ${ready}
     ${staleNote}
     ${
-      // Outdated lines could still name someone just hidden, and can be selected.
       stale
         ? ""
         : `<div class="plate study-preview"><pre class="study-lines" tabindex="0" aria-label="Lines that will be copied">${escapeHtml(ui.shown || "Nothing to copy.")}</pre></div>`
@@ -162,7 +158,6 @@ function renderChoice(
   const highlight = target.quote;
   const locked = Boolean(highlight?.checked);
   const cue = study.cues.find((c) => c.highlight === highlight?.id);
-  // The passage's hint answers the last key, often in these same words.
   const note = (text: string) => (hinted ? "" : `<p class="study-note">${escapeHtml(text)}</p>`);
 
   if (!detail.has_audio) return note("Find the sound file before adding a passage.");
@@ -177,7 +172,6 @@ function renderChoice(
         : "Play the passage to the end, choose Sounds right, and quote it with Q.",
     );
   }
-  // Q would take this quote out, so it is not offered here.
   if (!highlight.id || !locked) return note("Play the passage to the end, then choose Sounds right.");
   const choice = (kind: CueKind) =>
     `<button class="btn btn-sm study-kind" data-action="study-choose" data-highlight-id="${escapeHtml(highlight.id!)}" data-kind="${kind}" aria-pressed="${Boolean(cue?.current && cue.kind === kind)}">${cue?.current && cue.kind === kind ? icon("check") : ""}<span>${CUE_LABEL[kind]}</span></button>`;

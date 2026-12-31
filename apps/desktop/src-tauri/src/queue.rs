@@ -631,7 +631,6 @@ mod tests {
             Some(job_a.as_str())
         );
 
-        // Reject duplicate enqueue of paused A and keep paused ownership when B arrives.
         assert!(
             queue
                 .enqueue(
@@ -652,7 +651,6 @@ mod tests {
             .unwrap();
         assert_eq!(queue.snapshot().status, QueueStatus::Paused);
 
-        // Resume with a different fallback factory; paused A must still run with "A".
         assert!(queue.resume(tmp.path().to_path_buf(), mk("WRONG", None), on_change));
         wait_for_status(
             &status_rx,
@@ -696,7 +694,6 @@ mod tests {
         {
             let mut g = queue.inner.lock().unwrap();
             g.status = QueueStatus::Idle;
-            // Contended lock must report not idle rather than blocking.
             assert!(!queue.try_is_idle());
             drop(g);
         }

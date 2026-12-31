@@ -38,7 +38,6 @@ export function changes(cwd, base = "HEAD") {
   const touched = new Set(paths("ls-files", "-z", "--others", "--exclude-standard"));
   const staged = [];
   const edited = new Set();
-  // Treat a rename as deletion + addition so both the old test and the new source are checked.
   for (const cached of [false, true]) {
     const entries = paths("diff", "--no-renames", "--name-status", "-z", ...(cached ? ["--cached"] : []),
       "--end-of-options", base, "--");
@@ -293,7 +292,7 @@ export function readRustTestItems(requests) {
   return map;
 }
 
-// Rust folds CRLF before tokenization, but the syntax reader preserves it inside literals.
+// WHY: Rust folds CRLF before tokenization, but the syntax reader preserves it inside literals.
 function normalizeRustSource(source) {
   return source.replaceAll("\r\n", "\n");
 }
@@ -375,7 +374,6 @@ export function guard(cwd, delta, allow, base = "HEAD", onAdvisory) {
     const path = join(cwd, file);
     if (capped(file) && existsSync(path) && lstatSync(path).isFile()) size(file, read(path));
   }
-  // A smaller working copy must not hide an oversized version about to be committed.
   for (const file of staged.filter(capped)) size(`${file} (staged)`, git(cwd, "show", `:${file}`));
   errors.push(...checkInlineRustTests(cwd, base, delta, allow));
   const testPatternsPath = join(import.meta.dirname, "test-patterns.mjs");
@@ -411,7 +409,6 @@ function scanProgram(ts, name, text, report) {
       report(node.getStart(file), "empty catch", node.block.getText(file).replace(/\s+/g, " "));
     }
     if (ts.isToken(node)) {
-      // Only inspect trivia between parsed tokens, not strings, regexes or template text.
       ts.forEachLeadingCommentRange(text, node.pos, checkComment);
       ts.forEachTrailingCommentRange(text, node.pos, checkComment);
     } else {
@@ -424,7 +421,7 @@ function scanProgram(ts, name, text, report) {
 function scanAstro(ts, file, text, report) {
   const { convertToTsx } = require("../apps/site/node_modules/@astrojs/astro2tsx");
   const result = convertToTsx(text, { filename: file });
-  // Only original source spans count. Astro adds declarations containing its own `any` types.
+  // WHY: Only original source spans count. Astro adds declarations containing its own `any` types.
   scanProgram(ts, `${file}.tsx`, result.code, (at, problem) => {
     const span = result.mappings.find(([start, length, , , kind]) => kind === 0 && start <= at && at < start + length);
     if (span) report(span[2] + at - span[0], problem);
@@ -452,7 +449,6 @@ function shortcuts(file, text) {
   if (file.endsWith(".py")) scanPython(text, report);
   else if (scripts.test(file)) {
     if (!existsSync(join(root, "apps/desktop/node_modules/typescript"))) {
-      // Offer preliminary diagnostics, but never report a clean AST scan without the parser.
       for (const token of text.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?:\bas|:)\s+any\b|\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g)) {
         if (/^["']/.test(token[0])) continue;
         const issue = token[0].startsWith("/") ? commentProblem(token[0]) : token[0];
@@ -660,7 +656,6 @@ export function selectionBase(cwd, explicit = process.env.CHECK_BASE) {
   return { base: "HEAD", uncertain: true };
 }
 
-// CI compares with origin/main, so it comes first: a stale local main would blame this branch for merged work.
 function branchBase(cwd) {
   for (const ref of ["refs/remotes/origin/main", "refs/heads/main"]) {
     const result = spawnSync("git", ["merge-base", "HEAD", ref], { cwd, encoding: "utf8" });
@@ -697,7 +692,6 @@ function verify(options) {
   const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
   const { base, uncertain, explicitBase } = selectionBase(root);
   const delta = changes(root, base);
-  // Some consumers copy just this file into a minimal Git repository for scoped diagnostics.
   const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
     && !gitObjectExists(root, "HEAD:scripts/affected.mjs") && !gitObjectExists(root, `${base}:scripts/affected.mjs`);
   const routes = standalone ? null : require("./affected.mjs");
@@ -718,7 +712,6 @@ function verify(options) {
     } : undefined;
     if (!preview) {
       if (since === "HEAD") onAdvisory?.(["No history shared with main, so only uncommitted changes are guarded. Fetch main or set CHECK_BASE."]);
-      // Hooks run on every edit, so a commit with an authorized test edit must not block the ones after it.
       if (!hook || explicitBase || !pending) guard(root, branch, process.env.ALLOW_TEST_EDITS, since, onAdvisory);
       if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS, "HEAD", onAdvisory);
     }
@@ -781,11 +774,10 @@ function runPlan(plan, options) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
     if (!hook) cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
-    // Integration helpers outside #[cfg(test)] do not inherit Clippy's test exceptions.
+    // WHY: Integration helpers outside #[cfg(test)] do not inherit Clippy's test exceptions.
     if (!hook) cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
       "-D", "clippy::ignore_without_reason", "-D", "clippy::should_panic_without_expect",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
-    // After Clippy, whose compiled dependencies it reuses.
     if (routes && !hook && windows) node(".", "scripts/rust-dead-code.mjs");
   }
   let reportedLimits = limits;
@@ -824,7 +816,7 @@ function runPlan(plan, options) {
     cargo("clippy", "--locked", "--manifest-path", rustGuardManifest, "--", "-D", "warnings");
   }
   if (!windows && (full || plan.rustIntegrationTargets.includes("offline"))) {
-    // Core-only builds leave the desktop graph uncached for the offline dependency audit.
+    // WHY: Core-only builds leave the desktop graph uncached for the offline dependency audit.
     cargo("tree", "--locked", "-p", "talaris-desktop", "--edges", "normal,build", "--depth", "1");
   }
   process.env.TS_RS_LARGE_INT = "number";
@@ -881,7 +873,7 @@ function runPlan(plan, options) {
 function skip(event) {
   if (event.hookEventName === "Stop") return event.terminationReason !== "NO_TOOL_CALL" || event.continuationActive;
   const tool = event.toolCall?.name ?? event.tool_name;
-  // Antigravity must preserve shell output; its Stop hook checks any edits left by commands.
+  // WHY: Antigravity must preserve shell output; its Stop hook checks any edits left by commands.
   if (tool === "run_command") return true;
   if (!["Bash", "PowerShell"].includes(tool)) return false;
   const command = event.tool_input?.command ?? "";
@@ -910,7 +902,6 @@ export function main(args) {
     if (hook && json && !preview) throw new Error("Hook JSON is reserved for host responses");
     if (hook && !preview) {
       event = JSON.parse(readFileSync(0, "utf8")) ?? {};
-      // Never let a tool payload redirect the verifier into an unrelated checkout.
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }

@@ -150,7 +150,6 @@ fn sound_hash(path: &Path) -> Result<(u64, Vec<u8>)> {
 fn seal_audio(dir: &Path) -> Result<()> {
     let plain = dir.join(AUDIO_FILE);
     let sealed = dir.join(SEALED_AUDIO_FILE);
-    // Refuses any other layout before anything is made.
     wav_len(&plain)?;
     let expected = sound_hash(&plain)?;
     let different = || {
@@ -169,14 +168,13 @@ fn seal_audio(dir: &Path) -> Result<()> {
         let mut writer = AudioWriter::create(file, &sealed, false)?;
         copy_samples(&plain, &mut |samples| writer.push(samples))?;
         writer.finish()?;
-        // The sealed copy keeps the time study cues were heard against.
         let modified = fs::metadata(&plain).and_then(|m| m.modified()).at(&plain)?;
         File::options()
             .write(true)
             .open(&temp)
             .and_then(|f| f.set_modified(modified))
             .at(&temp)?;
-        // Read back from disk before the only plain copy is touched.
+        // WHY: the sealed copy is read back from disk before the only plain copy is touched.
         if sound_hash(&temp)? != expected {
             return Err(different());
         }
@@ -240,7 +238,6 @@ pub(crate) fn migrate_job(dir: &Path) -> Result<bool> {
     if !ours || (!has_audio && json.is_empty()) {
         return Ok(false);
     }
-    // The lock files are new entries too, so the time is taken before them.
     keep_modified(dir, || seal_job(dir, has_audio, &json))?;
     Ok(true)
 }
@@ -261,7 +258,6 @@ fn seal_job(dir: &Path, has_audio: bool, json: &[PathBuf]) -> Result<()> {
         || JOB_FILES
             .iter()
             .any(|name| vault::starts_sealed(&dir.join(name)));
-    // A new key could never open what an earlier one sealed.
     if sealed_before && !dir.join(JOB_KEY_FILE).exists() {
         return Err(Error::Locked);
     }

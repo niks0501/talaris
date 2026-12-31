@@ -267,7 +267,6 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
         ${detailTableBtn}
         ${myWordsBtn}
         ${
-          // The practice interview is never saved, so there is nothing to share or record.
           ui.isPractice
             ? ""
             : askButton(ui.aiOpen, snapshot.jobs.find((j) => j.job_id === d?.job_id)?.ask)
@@ -303,7 +302,6 @@ export function askButton(open: boolean, mark: AskMark | null | undefined): stri
   const said = !open && mark && mark.state !== "failed" ? mark : null;
   const label = said ? markLine(said) : "Ask AI";
   const name = said?.state === "ready" ? "circle-check" : said ? "circle-dashed" : "message-square-text";
-  // Marked, since what it says is longer than its own name and the bar makes room.
   return `<button class="rev-cap-btn" data-action="toggle-ai" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" aria-pressed="${open}"${said ? " data-mark" : ""}>${icon(name)}<span>${escapeHtml(label)}</span></button>`;
 }
 

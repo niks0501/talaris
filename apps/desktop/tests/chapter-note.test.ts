@@ -6,7 +6,6 @@ import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, ChapterNoteCounts, JobDetailDto } from "../src/types.ts";
 import { makeSnapshot } from "./panel-fixtures.ts";
 
-// The counts of TALA-40's prototype note: 24 quotes from 4 interviews, 6 corrected.
 const prototype: ChapterNoteCounts = {
   unreadable: [],
   transcribed: 4,

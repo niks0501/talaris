@@ -1,4 +1,3 @@
-// Regression: a Windows checkout made the legacy settings JSON look like an inline test edit.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

@@ -41,9 +41,6 @@ export function showError(msg: string | null): void {
   render();
 }
 
-// The top banner sits above a scrolled reader, out of sight of the control just pressed.
-// A pending Undo outlives the failure that replaces its toast; `after` is what
-// still holds once it has run out.
 export function showStudyError(message: string, after = message): void {
   const undo = state.undoAction;
   const left = ui.toast?.actionId === "toast-undo" ? state.toastUntil - Date.now() : 0;
@@ -157,10 +154,8 @@ export function closeHelp(): void {
 export function render(): void {
   if (!state.snapshot) return;
   heedMasks();
-  // The guide is about one screen, so leaving that screen shuts it.
   if (ui.helpOpen && state.guideOpening && screenInView() !== state.guideOpening.screen) ui.helpOpen = false;
   if (reviewGated()) ui.helpOpen = false;
-  // Anything else that shuts the sheet ends the guide, with nothing to put back.
   if (!ui.helpOpen) {
     ui.guide = null;
     state.guideOpening = null;
@@ -171,7 +166,6 @@ export function render(): void {
   const focusId = active?.id || null;
   const focusAction = active?.dataset.action || null;
   const focusTurn = active?.dataset.turnIndex;
-  // A clip ends while the student may be typing a label or a note.
   const typed = focusId && active instanceof HTMLInputElement ? active.value : null;
   const caret =
     active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.type === "text")
@@ -197,7 +191,6 @@ export function render(): void {
   const prevScroll = root.querySelector<HTMLElement>(".rev-scroll")?.scrollTop ?? 0;
 
   const noteOpen = Boolean(ui.chapterNote) && ui.view !== "list";
-  // One side sheet at a time: any other one takes the Copy sheet's place.
   if (noteOpen || ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.view !== "detail") ui.copyingJobId = null;
   const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
   root.classList.toggle("has-side", Boolean(noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
@@ -208,7 +201,6 @@ export function render(): void {
   if (nextScroll && prevScroll > 0) nextScroll.scrollTop = prevScroll;
   if (askScreen === root.querySelector<HTMLElement>(".ask-sheet")?.dataset.screen) {
     askScroll().forEach((el, i) => {
-      // New text starts from its top, to be read again.
       if (el && (el.id !== "ask-text" || el.textContent === askText)) el.scrollTop = askScrolled[i] ?? 0;
     });
   }
@@ -217,7 +209,6 @@ export function render(): void {
     const box = ui.ask.screen === "share" ? document.getElementById("ask-text") : null;
     if (box) asking.measure(box);
   }
-  // The finish card comes in above the passage; the passage stays where it was.
   const after = inHand()?.getBoundingClientRect().top;
   const cardChanged = hadFinishCard !== Boolean(root.querySelector(".rev-done"));
   if (nextScroll && cardChanged && before !== undefined && after !== undefined) {
@@ -230,7 +221,6 @@ export function render(): void {
     }
   }
 
-  // A part that was kept still has the focus, with its caret and typed text.
   if (active && document.activeElement === active) return;
   if (focusId) {
     const el = document.getElementById(focusId);
@@ -272,7 +262,6 @@ export function announceAnswers(before: AppSnapshotDto | null, next: AppSnapshot
     const was = before?.jobs.find((j) => j.job_id === job.job_id)?.ask;
     if (was?.state !== "asking" || !job.ask || job.ask.state === "asking") continue;
     if (ui.aiOpen && ui.view === "detail" && ui.detail?.job_id === job.job_id) continue;
-    // An Undo still on offer is not given up for this; the interview's row says it too.
     if (ui.toast?.actionId === "toast-undo") continue;
     state.answeredJob = job.job_id;
     showToast({

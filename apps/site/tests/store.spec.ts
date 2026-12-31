@@ -1,4 +1,3 @@
-// The public release uses the same Philippine Store listing as GitHub, not a second installer.
 import { expect, test } from "./test";
 
 const listing = "https://apps.microsoft.com/detail/9PNQV7478SPV";

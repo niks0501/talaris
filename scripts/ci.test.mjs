@@ -1,4 +1,3 @@
-// The parallel Windows build must save time without losing an existing CI failure signal.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -8,8 +7,8 @@ import { test } from "node:test";
 
 const workflow = parseWorkflowYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 const desktop = "apps/desktop";
-const checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"; // v7.0.1
-const setupNode = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"; // v7.2.0
+const checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+const setupNode = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"; // WHY: v7.2.0 is the release this commit pin names.
 const setup = [
   { uses: checkout, with: { "fetch-depth": 0 } },
   { uses: setupNode, with: {
@@ -96,14 +95,12 @@ test("hooks run the workflow contract for CI and its test, not unrelated edits",
   assert.equal(shouldRunVerifierTests("codex", ["README.md"]), false);
 });
 
-// Website shares CI's verified action commits, not its checkout depth or cache inputs.
 test("Website uses the same pinned checkout and Node setup as CI", () => {
   const site = parseWorkflowYaml(readFileSync(new URL("../.github/workflows/site.yml", import.meta.url), "utf8"));
   const actions = site.jobs.website.steps.filter(step => step.uses).map(step => step.uses);
   assert.deepEqual(actions, [checkout, setupNode]);
 });
 
-// The compiler used by local checks and every build must follow the same release pin.
 test("Rustup selects the exact repository version with rustfmt and Clippy", () => {
   const root = new URL("../", import.meta.url);
   const config = readFileSync(new URL("rust-toolchain.toml", root), "utf8");

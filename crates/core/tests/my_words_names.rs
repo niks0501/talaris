@@ -166,7 +166,6 @@ fn every_saved_file_hides_the_names_my_words_marks_hidden() {
         ]
     );
 
-    // Nothing is stored: unmarking the entry shows the name again.
     let shown = Review::load_hiding(dir.path(), &[entry("Aling Rosa", false)]).unwrap();
     assert_eq!(shown.masked_words()[1].text, "Aling");
 }

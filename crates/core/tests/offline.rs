@@ -47,8 +47,6 @@ fn linked(package: &str) -> Vec<String> {
 
 #[test]
 fn no_http_or_tls_client_is_linked() {
-    // The desktop shell's own framework brings tokio, so only the core is held
-    // to having no async runtime at all.
     for (package, proof, also) in [
         ("talaris-core", "symphonia", Some("tokio")),
         ("talaris-desktop", "tauri", None),

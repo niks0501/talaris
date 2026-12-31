@@ -1,5 +1,3 @@
-// Writes the notices for every Rust crate and npm package built into the app,
-// and says where to get the source of the ones whose licence asks for that.
 import { shippedCrates } from "./shipped-crates.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -11,9 +9,9 @@ import { allowed } from "./licences.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
 
-// Versions published without a licence text. Each gets the standard text of the
-// licence named, under the copyright line its repository carries. A new version is
-// refused until someone has checked its repository again.
+// WHY: Versions published without a licence text. Each gets the standard text of the licence named,
+// under the copyright line its repository carries. A new version is refused until someone has
+// checked its repository again.
 const NO_FILE = {
   "alloc-stdlib@0.3.0": ["BSD-3-Clause", "BSD-3-Clause", "Copyright (c) 2016 Dropbox, Inc. All rights reserved."],
   "dasp_sample@0.11.0": ["MIT OR Apache-2.0", "MIT", "Copyright (c) 2016 RustAudio Developers"],
@@ -49,7 +47,7 @@ function texts(dependency) {
     file,
     text: readFileSync(join(dependency.dir, file), "utf8").trim(),
   }));
-  // A NOTICE file adds to a licence and does not stand for one.
+  // WHY: A NOTICE file adds to a licence and does not stand for one.
   if (read.some((r) => r.text && !/^notice/i.test(r.file))) return read.map((r) => r.text);
   const known = dependency.crate && NO_FILE[`${dependency.name}@${dependency.version}`];
   if (!known || known[0] !== dependency.license) {
@@ -63,9 +61,9 @@ function texts(dependency) {
   return [...read.map((r) => r.text), copyright, fallback];
 }
 
-// The notices promise these addresses, so each must give the very bytes built in.
-// Not fetch: it marks each request as a browser's cross-origin one, which GitLab
-// refuses for an archive it has not cached.
+// WHY: The notices promise these addresses, so each must give the very bytes built in. Not fetch:
+// it marks each request as a browser's cross-origin one, which GitLab refuses for an archive it has
+// not cached.
 const download = (address, signal, redirects = 5) =>
   new Promise((resolve, reject) => {
     get(address, { signal, headers: { "user-agent": "talaris-release-build" } }, (response) => {
@@ -83,7 +81,6 @@ const download = (address, signal, redirects = 5) =>
   });
 
 async function checkSource({ name, version, source, sha256 }) {
-  // One deadline for the whole fetch, so a source that stalls stops the build.
   const signal = AbortSignal.timeout(120_000);
   const got = await download(source, signal).catch((error) => {
     const why = signal.aborted ? "no whole answer in two minutes" : error.message;
@@ -99,7 +96,7 @@ if (refused.length) {
   throw new Error(`Not cleared to ship: ${refused.map((d) => `${d.name} ${d.version} (${d.license})`).join(", ")}`);
 }
 
-// Cargo.lock holds the SHA-256 of each crate as it was downloaded and built.
+// WHY: Cargo.lock holds the SHA-256 of each crate as it was downloaded and built.
 const locked = new Map(
   readFileSync(join(root, "Cargo.lock"), "utf8")
     .split("[[package]]")

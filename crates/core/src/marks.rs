@@ -46,7 +46,6 @@ pub fn load_marks(job_dir: &Path) -> Result<Vec<Mark>> {
 
 /// Adds a mark. A file that cannot be read is left as it is and reported.
 pub fn append_mark(job_dir: &Path, offset_ms: u64) -> Result<Mark> {
-    // Two shortcut presses may race; each must keep the other's mark.
     let _lock = FileLock::acquire(&job_dir.join("marks.lock"))?;
     let mut marks = load_marks(job_dir)?;
     let mark = Mark {
@@ -165,7 +164,6 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
     let mut used_turns = BTreeSet::new();
     let mut unclear_count = 0usize;
 
-    // Live marks always win their turn.
     for mark in marks {
         let target_ms = mark.offset_ms.saturating_sub(MARK_LOOKBACK_MS);
         if let Some(turn_index) = turn_at_ms(&turns, target_ms) {
@@ -181,8 +179,6 @@ pub fn key_moments(review: &Review, marks: &[Mark], threshold: f32) -> Vec<KeyMo
         }
     }
 
-    // Prefer lowest confidence (`[inaudible]` scores 0.0), then longest span,
-    // before enforcing limits.
     let mut unclear_candidates: Vec<(f32, usize, KeyMoment)> = Vec::new();
     for (turn_index, turn) in turns.iter().enumerate() {
         if used_turns.contains(&turn_index) {
@@ -280,8 +276,6 @@ mod tests {
                 ));
             }
         }
-        // Turn 1 speaks 2000..2800ms; turn 2 speaks 4000..4800ms.
-        // Mark pressed at 4200ms hits turn 2 without lookback, turn 1 with 2s lookback.
         words.push(make_word("[inaudible]", 40_000, 40_500, 14, Some(0.95)));
         let mut review = Review {
             words,
@@ -310,7 +304,6 @@ mod tests {
         assert_eq!(unclear_count, 12);
         assert!(moments.iter().any(|m| m.turn_index == 14));
 
-        // Correcting a spot clears p, so it leaves and the next candidate fills the cap.
         let target = moments.iter().find(|m| m.turn_index == 0).unwrap();
         review
             .replace_words(target.first_word, target.last_word, "clear mumble mumble")
@@ -325,7 +318,6 @@ mod tests {
             12
         );
 
-        // Locking only one word of the first moment does NOT satisfy resume_point.
         let partial = review
             .add_highlight(after_fix[0].first_word, after_fix[0].first_word)
             .unwrap();
@@ -409,8 +401,6 @@ mod tests {
             Some(ResumeTarget::LastRead(5))
         );
 
-        // Clear neighbors must stay outside the restored bounds so locking 1..=4
-        // advances Continue after whole, partial, or retyped replacements.
         let base_words = review.words.clone();
         for (start, end, edits) in [
             (0, 5, &["[inaudible]"][..]),

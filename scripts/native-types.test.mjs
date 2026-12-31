@@ -17,7 +17,6 @@ const legacyCli = join(desktopDir, "node_modules/typescript/bin/tsc");
 const nativeCli = join(desktopDir, "node_modules/typescript-native/bin/tsc");
 const require = module.createRequire(import.meta.url);
 
-// Preserve duplicates and file names so a dropped diagnostic sharing a TS code fails parity.
 function diagnostics(output) {
   const found = [];
   for (const line of output.split(/\r?\n/)) {

@@ -205,7 +205,7 @@ fn send_windows_ready_notification() {
         let body = "A transcript is ready to read.";
         let escaped_title = title.replace('\'', "''");
         let escaped_body = body.replace('\'', "''").replace(['\r', '\n'], " ");
-        // Windows drops a packaged app's notification under any name but its own.
+        // WHY: Windows drops a packaged app's notification under any name but its own.
         let app_id = crate::packaged::app_user_model_id()
             .unwrap_or_else(|| "Talaris".into())
             .replace('\'', "''");
@@ -280,8 +280,6 @@ pub(super) fn stop_failure_message(
 ) -> String {
     let at = export::clock(stopped_at_ms);
     let next = talaris_core::recording::next_part_name(interview_id);
-    // `Error::Device` is raised only once the audio has been saved whole.
-    // Anything else is the writer's, and may have lost the end of it.
     if matches!(error, talaris_core::Error::Device(_)) {
         format!(
             "The microphone stopped at {at}. Everything up to then is saved. The rest becomes {next}."
@@ -365,9 +363,6 @@ pub fn stop_recording_inner(
             Ok(state.snapshot())
         }
         Err(e) => {
-            // The writer has ended and let go of the job. A disk still too full
-            // refuses the repair, which Transcribe then makes, so the stop's own
-            // words stand either way.
             let _ = repair_unfinished(&active.job_dir);
             state.rescan();
             let msg = stop_failure_message(&e, stopped_at_ms, &active.interview_id);
@@ -419,7 +414,6 @@ pub fn hide_panel(app: AppHandle) {
     crate::destroy_panel_window(&app);
 }
 
-// Window regions must follow the panel updates in dispatch order on the window thread.
 #[tauri::command]
 pub fn set_glass_pieces(
     window: tauri::WebviewWindow,
@@ -439,7 +433,6 @@ pub fn set_glass_pieces(
         controller.update_pieces(pieces, pixel_scale);
         return;
     }
-    // The solid panel still needs a window region, but no capture or shader thread.
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         crate::desktop_glass::fit_panel_to_pieces(
@@ -468,7 +461,6 @@ pub async fn open_speech_page(
 ) -> Result<(), String> {
     *state.asked_page.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
     crate::show_panel_window(&app)?;
-    // A new panel is not listening yet and takes the page as it starts.
     let _ = app.emit_to(crate::PANEL_LABEL, "talaris://open-page", ());
     Ok(())
 }
@@ -505,8 +497,6 @@ pub fn stop_recording(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<AppSnapshotDto, String> {
-    // A failed stop has still let go of the recorder, so the tray and the panel
-    // are told either way.
     let snap = stop_recording_inner(&state, Some(&app)).inspect_err(|_| state.emit_state(&app))?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
@@ -529,14 +519,10 @@ pub async fn import_audio_file(
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     vault::check_writable(&j_root).map_err(|e| e.to_string())?;
     let final_id = storage::next_job_id();
-    // Hold the per-job reservation from before rename through optional enqueue so
-    // portable export cannot see a newly renamed import as idle.
     let guard = state.try_reserve_job_op(&final_id, false)?;
     let task_id = final_id.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let src = PathBuf::from(&path);
-        // Decode into a hidden `.importing-*` sibling so incomplete imports
-        // never appear in the job list or recovery scan.
         let stage_id = format!(".importing-{}", storage::next_job_id());
         let stage_dir = j_root.join(&stage_id);
         fs::create_dir(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
@@ -614,7 +600,6 @@ pub async fn import_voice_notes(
             let mut valid: Vec<(PathBuf, VoiceNoteSender)> = Vec::new();
             let mut failures: Vec<VoiceNoteFailureDto> = Vec::new();
 
-            // Check each note individually first so one bad note never blocks the others.
             for item in notes {
                 let src = PathBuf::from(&item.path);
                 let file_name = src
@@ -825,7 +810,6 @@ pub fn save_settings(
     if words_changed {
         state.rescan();
     }
-    // My words may now hide something a share still holds.
     state.asks.prune();
     state.clear_error(&app);
     if prev_glass != next_glass && app.get_webview_window(crate::PANEL_LABEL).is_some() {

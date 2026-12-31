@@ -1,5 +1,3 @@
-// Every component of DESIGN.md in every state, in both themes. Development only: `npm run dev`,
-// then open /components.html. It is not part of the app's build.
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { chooseApp, createAskState, forInterview, markRow, renderAskSheet, type AskState } from "./ask-ai.ts";
@@ -140,7 +138,6 @@ function askSheets(theme: string): string {
       online: true,
     };
     change(ask);
-    // Radio groups of two columns must not share a name.
     return renderAskSheet(ask, sampleDetail)
       .replaceAll('name="ask-question"', `name="ask-question-${theme}-${++sheets}"`)
       .replace('class="glass thick rev-side ask-sheet"', 'class="glass thick rev-side ask-sheet" style="position:relative;inset:auto;width:372px;max-width:100%;height:680px"');

@@ -8,7 +8,7 @@ import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto, JobSummaryDto } from "../src/types.ts";
 import { makeSnapshot } from "./panel-fixtures.ts";
 
-// The sample interview the app ships, read as a saved one.
+// WHY: The sample interview the app ships, read as a saved one.
 const interview = (over: Partial<JobDetailDto> = {}): JobDetailDto => ({
   ...createPracticeDetail(),
   job_id: "int-library",
@@ -157,7 +157,6 @@ test("All Help keeps the reference and offers the way back to the guide", () => 
   const snap = snapshot([job()]);
   const all = sheetOf(renderReviewHtml(snap, review({ helpOpen: true, guide: { step: 1, all: true } })));
   assert.match(all, /Keys while checking[\s\S]*data-page="privacy"[\s\S]*data-action="guide-return"/);
-  // Help reached without the guide has no guide to go back to.
   assert.doesNotMatch(renderReviewHtml(snap, review({ helpOpen: true })), /guide-return/);
 });
 

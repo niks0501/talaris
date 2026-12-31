@@ -312,14 +312,12 @@ test("renderThemeTablePage renders Overview/Detailed, As spoken/Trimmed, tips, l
   assert.ok(html.includes("the bus fare is too high, really really high."));
   assert.ok(!html.includes("Um, the bus fare"));
 
-  // Detailed shows start-end times and notes
   ts.viewMode = "detailed";
   const detailedHtml = renderThemeTablePage(snap, ts);
   assert.ok(detailedHtml.includes("0:12\u20130:18"));
   assert.ok(detailedHtml.includes("Morning commute"));
   assert.ok(detailedHtml.includes("jeepney costs doubled."));
 
-  // Review header hides Theme table until locked labeled quote exists, and shows menu options
   const listHtml = renderReviewHtml(snap, {
     view: "themes",
     selectedJobId: null,
@@ -428,7 +426,6 @@ test("Theme table save split button and menu show Excel CSV and proof pack with 
   assert.ok(html.includes('data-action="tt-menu-save"'));
   assert.ok(html.includes("Save as Excel (.csv)"));
   assert.ok(html.includes("Save defense proof pack"));
-  // Waveform seal icon (audio-lines path) appears on Save defense proof pack menu item.
   assert.ok(html.includes("M2 10v3"));
 });
 

@@ -249,7 +249,6 @@ test("Numbers, not-words and dates are covered, everyday words are not", () => {
   detail.words = words.map((text, index) => ({ ...detail.words![0], index, text, start_ms: index * 300, end_ms: index * 300 + 250 }));
   const all = { first: 0, last: words.length - 1 };
 
-  // Hindi, tatlong, May (beside 12) and 12; the lower-case "may" means "there is".
   assert.deepEqual([...coveredWords(detail, all, "until_heard").keys()], [0, 4, 10, 11]);
   assert.equal(coveredWords(detail, all, "off").size, 0);
   detail.heard = [all];

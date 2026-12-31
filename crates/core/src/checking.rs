@@ -27,7 +27,6 @@ pub struct Passage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QueueKind {
-    // The order of the variants is the order the student is asked in.
     Quote,
     Marked,
     Spot,
@@ -94,7 +93,7 @@ impl Review {
     /// one, or a replay short of them would count as hearing them.
     pub fn passage_window(&self, first: usize, last: usize, total_ms: u64) -> Result<Window> {
         let passage = self.passage(first, last)?;
-        // The recognizer may time a last word a little past the file.
+        // WHY: The recognizer may time a last word a little past the file.
         let end_ms = passage.end_ms.min(total_ms);
         if passage.start_ms >= end_ms
             || self.words[last].start_ms >= total_ms
@@ -142,7 +141,6 @@ impl Review {
         let text = text.join(" ");
         let before = self.words.len();
         self.replace_words(from, to, &text)?;
-        // A word that held a space splits, which moves the passage's end.
         let last = (last + self.words.len()).saturating_sub(before);
         self.mark_heard(first, last)
     }

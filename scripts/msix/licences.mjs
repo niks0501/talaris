@@ -1,5 +1,3 @@
-// Which licence expressions may ship. Anything else stops the build until a
-// person has read its terms.
 const ALLOWED = new Set([
   "0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "ISC", "MIT", "MIT-0",
   "MPL-2.0", "Unicode-3.0", "Unlicense", "Zlib",

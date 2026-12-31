@@ -79,7 +79,6 @@ pub fn run(app: &AppHandle) {
     state.timing.in_progress.store(true, Ordering::SeqCst);
     let mut failed = false;
     for (spec, measured) in ways {
-        // A way with no speech file is waiting for one, not failing.
         if measured(&mut state.settings.lock().unwrap_or_else(|e| e.into_inner())).is_none()
             && state.speech_file(spec).is_some()
             && measure(app, &state, spec, measured).is_err()
@@ -88,7 +87,6 @@ pub fn run(app: &AppHandle) {
         }
         state.emit_state(app);
     }
-    // Said only once nothing is left to time.
     state.timing.failed.store(failed, Ordering::SeqCst);
     state.timing.in_progress.store(false, Ordering::SeqCst);
     state.emit_state(app);
@@ -112,7 +110,6 @@ fn measure(
     spec: &ModelSpec,
     measured: Measured,
 ) -> Result<(), ()> {
-    // Nothing under a locked app folder is changed, so no time could be kept.
     let root = talaris_core::speech::local_directory(&state.app_root).map_err(|_| ())?;
     vault::check_writable(&root).map_err(|_| ())?;
     let bundled = storage::bundled_speech_dir();
@@ -125,7 +122,6 @@ fn measure(
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let control = Arc::new(Control::new(settings.mode.into()));
-        // Set before looking, so a recording that starts afterwards finds it.
         state.timing.current(Some(control.clone()));
         if busy(state) {
             std::thread::sleep(LOOK_AGAIN);
@@ -149,14 +145,12 @@ fn measure(
         let timed = time_one_hour(&engine, &root.join("timing"), &control);
         drop(engine);
         state.timing.current(None);
-        // A transcription that began meanwhile slowed the run down.
         let Some(seconds) = timed.map_err(|_| ())?.filter(|_| !busy(state)) else {
             std::thread::sleep(LOOK_AGAIN);
             continue;
         };
         let mut current = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         *measured(&mut current) = Some(seconds);
-        // Unsaved, the time still shows now and is measured again next start.
         if let Err(err) = current.save(&state.app_root) {
             drop(current);
             state.record_error(app, err);

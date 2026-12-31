@@ -65,7 +65,6 @@ export async function onToggleAi(state: ReviewState): Promise<void> {
   ui.chapterNote = null;
   ui.aiOpen = !ui.aiOpen;
   if (ui.aiOpen) {
-    // Bound before the first draw, so nothing of another interview is shown.
     if (ui.detail) forInterview(ui.ask, ui.detail.job_id);
     ui.matchAsideOpen = false;
     ui.helpOpen = false;

@@ -1,4 +1,3 @@
-/* Voice notes sheet and joined note breaks */
 .voice-notes-ordered {
   display: flex;
   gap: var(--space-sm);
@@ -116,7 +115,6 @@
   background: var(--line);
 }
 
-/* Check quotes */
 .rev-queue kbd,
 .rev-done kbd {
   margin-left: var(--space-xs);
@@ -606,7 +604,6 @@ button.rev-word:focus-visible {
   align-items: center;
 }
 
-/* My words sheet and Review word-match aside */
 .my-words-sub {
   margin: 0 0 var(--space-sm);
   font: var(--type-detail);
@@ -683,7 +680,6 @@ button.rev-word:focus-visible {
 
 .my-words-mode {
   display: flex;
-  /* The toggle never shrinks, so without wrapping the label breaks word by word. */
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;

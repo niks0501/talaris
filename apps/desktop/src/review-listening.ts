@@ -55,7 +55,6 @@ export function startPlaybackTicker(startMs: number, stopAfterMs?: number, passa
   const maxDuration = ui.detail?.duration_ms ?? 0;
 
   render();
-  // A passage is already where the student is looking.
   if (!passage) scrollActiveTurnIntoView();
 
   state.playTimer = window.setInterval(() => {
@@ -216,7 +215,6 @@ export async function playPassage(): Promise<void> {
   const detail = ui.detail;
   const p = currentPassage();
   if (!detail?.has_audio || !p) return;
-  // Stopping a clip is always allowed.
   if (ui.playingTurn == null && studyRefuses(p.turnIndex)) return;
   if (ui.playingTurn != null) {
     dropPassage();
@@ -233,12 +231,10 @@ export async function playPassage(): Promise<void> {
     ui.playingTurn = p.turnIndex;
     render();
   };
-  // A function, so the check is read again after each wait.
   const sounding = () => ui.playingTurn === p.turnIndex;
   const current = () => run === state.passageRun && ui.detail?.job_id === detail.job_id;
   try {
     if (ui.isPractice) {
-      // No sound file stands behind the practice interview, so its clock does.
       started();
       await new Promise((done) => window.setTimeout(done, p.end_ms - startMs));
       if (!current() || !sounding()) return;
@@ -255,7 +251,6 @@ export async function playPassage(): Promise<void> {
     started();
     const result = await api.awaitPassage(id);
     if (!current()) {
-      // This reply is dropped, and Review skips the event for its own command.
       if (result.completed) await refreshJob(detail.job_id);
       return;
     }
@@ -297,12 +292,10 @@ export async function goToTurn(turnIndex: number, range: { first: number; last: 
   state.tabReleased = false;
   await refreshSuggestionsForTurn(turnIndex);
   render();
-  // "Marked moments only" may hide where Tab, Enter or a pin is going.
   if (ui.showMarkedOnly && !root.querySelector(`.rev-turn[data-turn-index="${turnIndex}"]`)) {
     ui.showMarkedOnly = false;
     render();
   }
-  // Keys act on the passage, not on whichever button was pressed to get here.
   (document.activeElement as HTMLElement | null)?.blur();
   showTurn(turnIndex);
 }
@@ -326,7 +319,6 @@ export async function goNext(from: QueueItemDto | null = currentItem()): Promise
     render();
     return;
   }
-  // A turn with two items needs to say which one is in hand.
   const shared = (detail.queue ?? []).filter((q) => q.turn_index === next.turn_index).length > 1;
   await goToTurn(next.turn_index, shared ? { first: next.first, last: next.last } : null);
   await playPassage();

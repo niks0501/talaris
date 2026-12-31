@@ -77,7 +77,6 @@ impl Control {
             Stop::Pause => 1,
             Stop::Cancel => 2,
         };
-        // A cancel is not downgraded by a later pause.
         self.stop.fetch_max(value, Ordering::SeqCst);
     }
 
@@ -161,8 +160,8 @@ pub(crate) struct Offsets {
 
 /// Reads the file `whisper-cli --output-json-full` writes.
 pub fn parse_whisper_json(bytes: &[u8]) -> Result<Vec<Segment>> {
-    // A token can end inside a multi-byte letter, which makes its own text
-    // invalid UTF-8. The segment text is whole, so words are taken from it.
+    // WHY: A token can end inside a multi-byte letter, which makes its own text invalid UTF-8. The
+    // segment text is whole, so words are taken from it.
     let text = String::from_utf8_lossy(bytes);
     let output: Output = serde_json::from_str(&text)
         .map_err(|e| Error::Engine(format!("unreadable recognizer output: {e}")))?;
@@ -177,8 +176,6 @@ pub fn parse_whisper_json(bytes: &[u8]) -> Result<Vec<Segment>> {
 
 fn segment_words(segment: &OutputSegment) -> Segment {
     let words: Vec<&str> = segment.text.split_whitespace().collect();
-    // A token that starts with a space starts a word. Keep the lowest token
-    // probability across a word's pieces so unclear spots stay conservative.
     let mut spans: Vec<Offsets> = Vec::new();
     let mut probs: Vec<Option<f32>> = Vec::new();
     for token in segment.tokens.iter().filter(|t| !t.text.starts_with("[_")) {
@@ -266,8 +263,6 @@ mod sidecar {
     pub struct WhisperCli {
         exe: LocalFile,
         model: LocalFile,
-        // Keep the hashed bytes read-only while the recognizer reopens this
-        // name across chunks. A size and timestamp check alone is not a hash.
         _model_guard: fs::File,
         /// SHA-256 of the model file, so checkpoints made with another file of
         /// the same name are not reused.
@@ -381,8 +376,6 @@ mod sidecar {
             if !self.exe.current() || !self.model.current() {
                 return Err(Error::Engine("The speech engine or model changed".into()));
             }
-            // The private folder the process starts in and writes its
-            // transcript to.
             let scratch = Scratch::new()?;
             let dir = scratch.path();
             let json = dir.join("whisper.json");
@@ -406,7 +399,7 @@ mod sidecar {
                 "--output-file".as_ref(),
                 "whisper".as_ref(),
             ];
-            // The timings are printed with everything else.
+            // WHY: The timings are printed with everything else.
             if !timings {
                 arguments.push("--no-prints".as_ref());
             }
@@ -433,10 +426,9 @@ mod sidecar {
                 priority,
             )
             .map_err(failed_io)?;
-            // Ours are closed, so each pipe ends when the recognizer does.
             drop((input_end, errors_end));
-            // Neither thread is joined: a process started elsewhere at the same
-            // moment can inherit a pipe end and hold it open.
+            // WHY: Neither thread is joined: a process started elsewhere at the same moment can
+            // inherit a pipe end and hold it open.
             thread::spawn(move || {
                 let _ = writer.write_all(&sound);
             });
@@ -473,15 +465,15 @@ mod sidecar {
                 }
             };
             let took = started.elapsed();
-            // whisper-cli can exit successfully without having read the audio,
-            // so a missing output counts as failure too.
+            // WHY: whisper-cli can exit successfully without having read the audio, so a missing
+            // output counts as failure too.
             let failed = status != 0 || LocalFile::new(&json).is_err();
             if timings {
                 let _ = wait_closed.recv_timeout(Duration::from_secs(1));
             }
             let errors = tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if failed {
-                // A custom recognizer may print personal paths or words on stderr.
+                // WHY: A custom recognizer may print personal paths or words on stderr.
                 return Err(Error::Engine(format!(
                     "recognition failed (exit code {status})"
                 )));
@@ -576,7 +568,7 @@ mod tests {
                 "ask what you can do for your country."
             ]
         );
-        // The first spoken token of the file, after the start marker.
+        // WHY: The first spoken token of the file, after the start marker.
         assert_eq!(segments[0].words[0].start_ms, 320);
         assert!(segments[0].words[0].p.is_some());
         assert!(
@@ -585,7 +577,6 @@ mod tests {
                 .iter()
                 .all(|w| w.p.is_some_and(|p| (0.0..=1.0).contains(&p)))
         );
-        // "so," combines " so" (0.991144) and "," (0.242793); keep the minimum.
         let so_p = segments[0].words[1].p.unwrap();
         assert!((so_p - 0.242_793).abs() < 1e-4);
         assert!(

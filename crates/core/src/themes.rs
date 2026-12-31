@@ -464,7 +464,6 @@ mod tests {
         let words_before = data.review.words.clone();
         let known = vec!["Cost".into(), "Time lost".into(), "Safety First".into()];
 
-        // Move to a theme used on another quote with different casing/symbols.
         let u1 = move_quote(
             &mut data.review,
             0,
@@ -482,7 +481,6 @@ mod tests {
         assert_eq!(u1.highlight_id, "q-1");
         assert_eq!(u1.old_labels, vec!["Cost", "Time lost"]);
 
-        // Move to a theme the quote already has: only removes `from`.
         let u2 = move_quote(
             &mut data.review,
             0,
@@ -494,7 +492,6 @@ mod tests {
         assert_eq!(data.review.highlights[0].labels, vec!["Time lost"]);
         assert_eq!(u2.old_labels, vec!["Safety First", "Time lost"]);
 
-        // Add another theme (from = None) and remove down to empty.
         move_quote(&mut data.review, 0, None, Some("Commute"), &known).unwrap();
         move_quote(&mut data.review, 0, Some("Commute"), None, &known).unwrap();
         move_quote(&mut data.review, 0, Some("Time lost"), None, &known).unwrap();
@@ -564,9 +561,7 @@ mod tests {
             ),
             sample_interview("INT-5", "1", "P05", &["fare", "late"], &["Unlocked"], false),
         ];
-        // Mask "Maria" in INT-1.
         interviews[0].review.set_hidden(0, vec![1]).unwrap();
-        // Add an unattributed quote (no participant code).
         let mut uncoded =
             sample_interview("INT-6", "1", "P06", &["secret", "word"], &["Uncoded"], true);
         uncoded.manifest.participant_codes.clear();
@@ -582,9 +577,6 @@ mod tests {
         assert!(rows[1].quotes[0].text.contains("[name]"));
         assert!(!rows[1].quotes[0].text.contains("Maria"));
 
-        // Offline suggestions exclude masked names and excluded/unlocked quotes.
-        // Both Alpha and Beta share "bus" and "fare" once Maria is masked, so Beta
-        // ranks first by people count (2 vs 1).
         let suggestions = suggest_labels(
             "Maria bus fare",
             &interviews,
@@ -594,7 +586,6 @@ mod tests {
         );
         assert_eq!(suggestions, vec!["Beta", "Alpha"]);
 
-        // Export masking hides "Maria" in rendered output without changing stored words.
         let rendered = crate::export::render(
             crate::export::ExportFormat::Txt,
             &interviews[0].review,
@@ -605,7 +596,6 @@ mod tests {
         assert!(txt.contains("[name]"));
         assert!(!txt.contains("Maria"));
 
-        // Renaming onto an existing theme combines them and respects excluded_ids.
         rename_theme(&mut interviews, &excluded, "Beta", "Alpha").unwrap();
         assert_eq!(interviews[3].review.highlights[0].labels, vec!["Beta"]);
         assert_eq!(build_themes(&interviews, &excluded).len(), 1);

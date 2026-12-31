@@ -24,7 +24,6 @@ export async function refreshStudy(): Promise<boolean> {
 
 /** Reads the list after a saved change. A failed read is not a failed save. */
 async function readBackStudy(): Promise<boolean> {
-  // An unreadable cue file answers with an error and no cues rather than rejecting.
   const read = await refreshStudy().then(
     () => !ui.studyData?.error,
     () => false,
@@ -50,7 +49,6 @@ function studyMasksChanged(): void {
 export function heedMasks(): void {
   const masks = JSON.stringify([
     (state.snapshot?.settings.my_words ?? []).filter((w) => w.hidden).map((w) => w.text),
-    // Not the Study cues list: adding or removing there already reads the cues again.
     ui.detail ? hiddenFor(ui.ask, ui.detail.job_id) : [],
   ]);
   if (masks === state.heededMasks) return;
@@ -89,7 +87,6 @@ function focusStudyTurn(turnIndex: number, highlightId: string | null = null): v
   }
   ui.study.highlightId = highlightId;
   ui.study.highlightTurn = turnIndex;
-  // An opened quote's words are the passage in hand, so every tool acts on them.
   const opened = ui.detail?.highlights.find((h) => h.id === highlightId);
   if (opened) ui.selectedWordRange = { first: opened.first, last: opened.last };
   else if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
@@ -100,7 +97,6 @@ function focusStudyTurn(turnIndex: number, highlightId: string | null = null): v
 }
 
 async function showStudyPreview(mode: "preview" | "times"): Promise<void> {
-  // A newer read is on its way and will show itself.
   if (!(await refreshStudy()) || !ui.studyData) return;
   ui.study ??= newStudyState(mode);
   ui.study.mode = mode;
@@ -174,7 +170,6 @@ export async function runStudyAction(action: string, el: HTMLElement): Promise<v
       ? "Play this passage to the end, then choose again."
       : (STUDY_FAILED[action] ?? STUDY_READ_FAILED);
     if (action === "study-copy" && ui.study) {
-      // Nothing was compared, so the lines are not offered for copying by hand.
       ui.study.unchecked = true;
       render();
     } else {

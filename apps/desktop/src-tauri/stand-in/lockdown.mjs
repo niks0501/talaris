@@ -1,6 +1,3 @@
-// Runs the installed Codex against a model on this PC that asks it for tools, in
-// a scratch Codex home with an add-on server and instructions of its own. No
-// account and no internet: node lockdown.mjs <scratch> <codex> app-server
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -31,7 +28,6 @@ const server = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     for (const event of [
       { type: "response.created", response: { id: "r" } },
-      // The text in two pieces, as a model streams it.
       { type: "response.output_item.added", item: { ...item, content: [] } },
       { type: "response.output_text.delta", delta: "Finding. " },
       { type: "response.output_text.delta", delta: "\"hello there\"" },

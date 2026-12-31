@@ -96,7 +96,6 @@ fn family_name() -> Option<String> {
 mod tests {
     use super::*;
 
-    // Intent: trying a test package never touches the interviews on this PC.
     #[test]
     fn only_a_test_package_takes_its_own_data_folder() {
         let set = |v: &str| Some(v.to_string());
@@ -122,8 +121,6 @@ mod tests {
         }
     }
 
-    // Intent: "Open interviews folder" in the installed package shows the
-    // interviews, which Windows keeps under the package's folder.
     #[test]
     fn a_folder_the_package_holds_is_found_there() {
         let local = tempfile::tempdir().unwrap();
