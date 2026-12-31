@@ -73,6 +73,15 @@ function dependents(files, changed, fallbacks) {
   return closure;
 }
 
+// A crate-level Windows guard compiles the whole target to zero tests elsewhere, which testCount rejects.
+function skipWindowsOnly(plan) {
+  const skipped = plan.rustIntegrationTargets.map(name => `crates/core/tests/${name}.rs`)
+    .filter(path => /^#!\[cfg\(windows\)\]/m.test(readFileSync(join(root, path), "utf8")));
+  return { ...plan,
+    rustIntegrationTargets: plan.rustIntegrationTargets.filter(name => !skipped.includes(`crates/core/tests/${name}.rs`)),
+    skippedPlatforms: [...plan.skippedPlatforms, ...skipped.map(path => `Skipping Windows-only ${path}.`)] };
+}
+
 export function select(plan, { files, changed, windows, hook, full, ci, uncertain, integrations }) {
   const hits = pattern => changed.some(path => pattern.test(path));
   const fallback = uncertain ? ["No unique local merge base with main"] : [];
@@ -84,7 +93,9 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   const local = !ci && !full;
   const mode = hook ? `hook:${hook}` : full ? "full" : ci ? "ci" : "affected";
   const result = { ...plan, mode, changed, reasons: {}, fallback: local ? fallback : [], siteSpecs: [], claims: false };
-  if (!local && !hook) return result;
+  // planChecks leaves full runs to Cargo's workspace selection; owner reports and non-Windows commands need them named.
+  if (full) Object.assign(result, { rustCoreLib: true, rustIntegrationTargets: unique(integrations) });
+  if (!local && !hook) return windows ? result : skipWindowsOnly(result);
 
   const native = hits(/^apps\/desktop\/src-tauri\//);
   const core = hits(/^(?:crates\/core\/|Cargo\.|clippy\.toml)/);
@@ -156,7 +167,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   }
   result.desktopTests = unique(selected);
   result.desktop = selected.size > 0;
-  return result;
+  return windows ? result : skipWindowsOnly(result);
 }
 
 export function limits(env) {
