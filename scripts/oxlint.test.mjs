@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
-import { changes, lint, shouldRunVerifierTests } from "./check.mjs";
+import { lint, shouldRunVerifierTests } from "./check.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const realOxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");

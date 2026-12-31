@@ -1,0 +1,5 @@
+{
+  "entry": ["components.html!", "src-tauri/stand-in/*.mjs!", "tests/**/*.test.ts"],
+  "project": ["src/**/*.ts!", "src-tauri/stand-in/**/*.mjs!", "tests/**/*.ts"],
+  "ignoreExportsUsedInFile": true
+}

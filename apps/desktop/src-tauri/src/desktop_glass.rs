@@ -132,16 +132,6 @@ pub fn select_best_output_index(panel: PhysRect, outputs: &[PhysRect]) -> Option
         .map(|(i, _)| i)
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct GlassLayerStatus {
-    pub active: bool,
-    pub mode: String,
-    pub reason: Option<String>,
-    pub renders: u64,
-    pub skipped_frames: u64,
-    pub dpi_scale: f32,
-}
-
 #[cfg(not(windows))]
 pub struct DesktopGlassController;
 
@@ -151,16 +141,6 @@ impl DesktopGlassController {
         Err("desktop glass is only supported on Windows 11".into())
     }
     pub fn update_pieces(&self, _pieces: Vec<GlassPiece>, _pixel_scale: Option<f32>) {}
-    pub fn status(&self) -> GlassLayerStatus {
-        GlassLayerStatus {
-            active: false,
-            mode: "solid".into(),
-            reason: Some("not Windows".into()),
-            renders: 0,
-            skipped_frames: 0,
-            dpi_scale: 1.0,
-        }
-    }
     pub fn stop(self) {}
 }
 

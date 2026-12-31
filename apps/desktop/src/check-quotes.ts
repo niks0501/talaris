@@ -65,11 +65,6 @@ export function resolveKeyMoments(detail: JobDetailDto): KeyMomentDto[] {
   return out;
 }
 
-/** Counts unlocked key moments remaining in an interview detail. */
-export function countRemainingKeyMoments(detail: JobDetailDto): number {
-  return resolveKeyMoments(detail).filter((m) => !m.locked).length;
-}
-
 /** Returns the exact word range `[startMs, endMs]` for Replay, starting 500ms early and clamping to `[0, durationMs]`. */
 export function replayWindowMs(
   startMs: number,
@@ -254,12 +249,6 @@ export function fixesForTurn(detail: JobDetailDto, turn: TurnDto) {
 export function turnNeedsSpeaker(turn: TurnDto): boolean {
   const sp = (turn.speaker ?? "").trim();
   return sp.length === 0;
-}
-
-/** Returns true if the interview has speakers that still need participant codes. */
-export function needsWhoScreen(detail: JobDetailDto): boolean {
-  if (detail.speakers.length === 0) return false;
-  return detail.speakers.some((s) => !(detail.participant_codes[s] ?? "").trim());
 }
 
 /**

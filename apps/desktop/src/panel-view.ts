@@ -58,29 +58,15 @@ export {
   type PanelTab,
   type PanelSubpage,
   type PanelMenuKind,
-  type StoppedPartState,
   type PanelToast,
   type PanelUiState,
-  MIC_TEST_VOICE_THRESHOLD,
   jobDisplayName,
-  classifyMicTest,
-  nextPartName,
-  describeTranscriptionError,
   parseStoppedPart,
-  problemAdvice,
-  problemHeading,
   EXPORT_FORMATS,
-  MODEL_META,
-  LANGUAGE_OPTIONS,
   escapeHtml,
   pluralize,
-  languageLabel,
   formatExportButtonLabel,
   currentPanelView,
-  formatMeasuredDuration,
-  suggestedListeningChoice,
-  listeningChoiceLabel,
-  listeningSummaryText,
 } from "./panel-common.ts";
 export {
   sameControl,
@@ -88,7 +74,6 @@ export {
   describeSpeechFileError,
   revealSpeechFileError,
   importedMessage,
-  isFirstRun,
 } from "./panel-settings.ts";
 
 export function voiceRibbonSvg(seed: string, barCount = 16, className = "ribbon"): string {
@@ -765,7 +750,7 @@ export function renderPanelHtml(
   }
 
   const view = currentPanelView(ui);
-  let mainPiece = "";
+  let mainPiece: string;
 
   if (ui.dropping) {
     mainPiece = `<div class="glass drop-target drop-panel" data-glass-piece="drop-target" data-glass-kind="drop">

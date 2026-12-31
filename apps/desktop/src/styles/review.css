@@ -1,0 +1,930 @@
+/* ---------- The Review window ---------- */
+
+.review-body {
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.rev-shell {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+.rev-shell::before,
+.rev-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 104px;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--canvas) 86%, transparent) 30%, transparent);
+}
+
+.rev-shell::after {
+  inset: auto 0 0;
+  height: 140px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--canvas) 80%, transparent) 55%);
+}
+
+.rev-scroll {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 96px 0 148px;
+  scrollbar-width: thin;
+}
+
+.rev-page {
+  container-type: inline-size;
+  position: relative;
+  width: min(860px, 100% - 64px);
+  margin: 0 auto;
+}
+
+.rev-page::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 420px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(52% 380px at 12% -40px, color-mix(in srgb, var(--wing) 20%, transparent), transparent),
+    radial-gradient(56% 420px at 78% -60px, color-mix(in srgb, var(--speaker-1) 24%, transparent), transparent);
+}
+
+.has-side .rev-page {
+  margin-left: var(--space-xl);
+  width: calc(100% - 452px);
+}
+
+.has-side .rev-turn {
+  display: block;
+}
+
+.has-side .rev-player {
+  left: 16px;
+  right: 404px;
+  width: auto;
+  transform: none;
+}
+
+.has-side .rev-player time {
+  display: none;
+}
+
+.rev-bar {
+  position: absolute;
+  inset: 14px 16px auto 16px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  pointer-events: none;
+}
+
+.rev-bar > * {
+  pointer-events: auto;
+}
+
+/* The count and the save button keep their words; the rest give way to them.
+   The widths are what the labelled bar needs with the longest save format. */
+.rev-bar.is-reading {
+  container-type: inline-size;
+}
+
+@container (max-width: 1020px) {
+  .is-reading .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+/* What Ask AI says while it waits or has findings is longer than its name. */
+@container (max-width: 1066px) {
+  .is-reading:has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+/* The count takes room of its own, so beside it the labels give way sooner. */
+@container (max-width: 1300px) {
+  .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has(.rev-queue) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+@container (max-width: 1316px) {
+  .is-reading:has(.rev-queue):has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading:has(.rev-queue):has([data-mark]) .rev-cap:not(.rev-queue) .rev-cap-btn span {
+    display: none;
+  }
+}
+
+@container (max-width: 880px) {
+  .is-reading .rev-cap {
+    padding-inline: 3px;
+  }
+
+  .is-reading .rev-queue .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .is-reading .rev-queue span {
+    max-width: 15ch;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.2;
+  }
+
+  .is-reading .rev-split > .btn:first-child {
+    padding: 0 12px;
+  }
+
+  /* The spacers keep their share of the free room; only the least gap shrinks. */
+  .is-reading > * + * {
+    margin-left: calc(6px - var(--space-gap));
+  }
+}
+
+.rev-cap {
+  height: 46px;
+  padding: 5px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  border-radius: var(--radius-full);
+}
+
+.rev-cap-btn {
+  appearance: none;
+  border: 0;
+  background: none;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font: var(--type-body-strong);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-press);
+}
+
+.rev-cap-btn:hover:not(:disabled),
+.rev-cap-btn[aria-pressed="true"] {
+  background: var(--control, var(--fill));
+}
+
+.rev-cap-btn[aria-pressed="true"] {
+  color: var(--selected);
+}
+
+.rev-cap-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.rev-cap-icon {
+  width: 36px;
+  height: 36px;
+  background: none;
+}
+
+.rev-cap-icon:hover:not(:disabled) {
+  background: var(--control, var(--fill));
+}
+
+.rev-logo {
+  display: block;
+  width: 26px;
+  height: auto;
+  flex: none;
+}
+
+.rev-logo-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .rev-logo-light {
+    display: none;
+  }
+
+  .rev-logo-dark {
+    display: block;
+  }
+}
+
+[data-theme="dark"] .rev-logo-light {
+  display: none;
+}
+
+[data-theme="dark"] .rev-logo-dark {
+  display: block;
+}
+
+[data-theme="light"] .rev-logo-light {
+  display: block;
+}
+
+[data-theme="light"] .rev-logo-dark {
+  display: none;
+}
+
+.rev-split {
+  flex: none;
+}
+
+.rev-split > .btn-primary,
+.rev-single-primary {
+  height: 46px;
+}
+
+.rev-split > .btn + .btn {
+  flex: 0 0 44px;
+}
+
+.rev-display {
+  font: var(--type-display);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.rev-subtitle {
+  font: var(--type-question);
+  color: var(--text-secondary);
+  margin: var(--space-sm) 0 42px;
+}
+
+.rev-wait-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap);
+}
+
+.rev-filter-note {
+  margin-bottom: var(--space-lg);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.rev-lib {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.rev-lib-row {
+  appearance: none;
+  border: 0;
+  background: none;
+  width: calc(100% + 40px);
+  margin-left: -20px;
+  min-height: 92px;
+  padding: 16px 20px;
+  border-radius: var(--radius-chip);
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-press);
+}
+
+.rev-lib-row:hover:not(:disabled) {
+  background: var(--fill);
+}
+
+.rev-lib-row:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.rev-lib-ribbon {
+  width: 240px;
+  height: 44px;
+  flex: none;
+}
+
+.rev-lib-title {
+  display: block;
+  font: var(--type-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rev-lib-sub {
+  display: block;
+  font: var(--type-body);
+  color: var(--text-secondary);
+}
+
+.rev-lib-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rev-lib-state .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ok);
+}
+
+.rev-turn {
+  display: grid;
+  grid-template-columns: minmax(0, 600px) minmax(0, 1fr);
+  column-gap: 44px;
+  padding-bottom: 30px;
+  transition: opacity var(--arrive) var(--ease-move);
+}
+
+.is-listening .rev-turn:not(.is-now) {
+  opacity: 0.3;
+}
+
+.rev-turn-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.rev-who {
+  margin: 0 0 3px -8px;
+}
+
+.rev-who time {
+  color: var(--text-secondary);
+  font: var(--type-detail);
+  font-variant-numeric: tabular-nums;
+}
+
+.rev-text {
+  appearance: none;
+  border: 0;
+  background: none;
+  display: block;
+  width: calc(100% + 24px);
+  margin: 0 -12px;
+  padding: 4px 12px;
+  border-radius: var(--radius-field);
+  text-align: left;
+  cursor: pointer;
+  user-select: text;
+  transition: background var(--press) var(--ease-press);
+}
+
+.rev-text:hover,
+.rev-turn.is-sel .rev-text {
+  background: var(--fill);
+}
+
+.rev-bubble {
+  margin: var(--space-sm) 0 0 -8px;
+  max-width: 100%;
+}
+
+.rev-bubble button {
+  appearance: none;
+  border: 0;
+  background: none;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: var(--type-detail-strong);
+  cursor: pointer;
+}
+
+/* A fifth labelled tool would otherwise wrap in the reading column. */
+.rev-bubble:has([data-action="open-study"]) button {
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.rev-bubble button:hover:not(:disabled) {
+  background: var(--control, var(--fill));
+}
+
+.rev-bubble button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.rev-bubble button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* The names stay readable to a screen reader when a narrow page hides them. */
+@container (max-width: 620px) {
+  .rev-bubble button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.rev-margin {
+  padding-top: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.rev-margin-copy {
+  margin-left: -14px;
+  height: 28px;
+}
+
+.rev-copy-refusal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  align-self: stretch;
+  scroll-margin-bottom: 120px;
+}
+
+.rev-copy-refusal .km-why {
+  align-items: flex-start;
+  color: var(--text);
+}
+
+.rev-player {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  width: min(720px, 100% - 40px);
+  transform: translateX(-50%);
+  z-index: 8;
+}
+
+.rev-track {
+  position: relative;
+}
+
+.rev-seek {
+  appearance: none;
+  border: 0;
+  background: none;
+  width: 100%;
+  height: 52px;
+  padding: 0;
+  display: grid;
+  align-items: center;
+  cursor: pointer;
+}
+
+.rev-playhead {
+  margin-left: -1.5px;
+  pointer-events: none;
+}
+
+.rev-pin {
+  margin-left: -11px;
+  z-index: 2;
+}
+
+.rev-side {
+  position: absolute;
+  right: 16px;
+  top: 74px;
+  bottom: 16px;
+  width: 372px;
+  max-width: calc(100% - 32px);
+  z-index: 12;
+  padding: var(--space-md);
+  border-radius: var(--radius-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.rev-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.rev-side-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font: var(--type-heading);
+  padding-left: var(--space-xs);
+}
+
+.rev-side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 2px;
+}
+
+.rev-side-body::-webkit-scrollbar {
+  display: none;
+}
+
+.rev-side-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--line);
+}
+
+.rev-side-footer > span {
+  flex: 1;
+  min-width: 0;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+/* Chapter 3 note: the words the student takes away, then what Talaris says about them. */
+.rev-ch3-text {
+  margin: 0;
+  padding: var(--space-md);
+  border-radius: var(--radius-plate);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-body);
+  color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.rev-ch3-line {
+  margin: var(--space-gap) 0 0;
+  padding: 0 var(--space-xs);
+  font: var(--type-detail);
+  color: var(--text);
+}
+
+.rev-menu {
+  z-index: 30;
+}
+
+.rev-menu small {
+  margin-left: auto;
+  padding-left: var(--space-md);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.rev-menu button:is(:hover, :focus-visible) small {
+  color: var(--on-selected);
+}
+
+.rev-menu .rev-menu-danger {
+  color: var(--danger);
+}
+
+.rev-menu button:is(:hover, :focus-visible).rev-menu-danger {
+  color: var(--on-selected);
+}
+
+.rev-menu-field {
+  display: flex;
+  gap: var(--space-xs);
+  padding: 4px 10px 8px;
+}
+
+.rev-menu-field input {
+  flex: 1;
+  width: 90px;
+}
+
+/* The menu is only as wide as its rows ask, so a name needs its own width. */
+#rev-rename-input {
+  width: 180px;
+}
+
+/* Menu rows fill the menu; a button sharing a line with a field must not. */
+.rev-menu-field button {
+  width: auto;
+  flex: none;
+}
+
+.mic-meter {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  overflow: hidden;
+  margin-top: var(--space-xs);
+}
+
+.mic-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--selected);
+  transform-origin: left center;
+}
+
+.mic-meter.is-ok > i {
+  background: var(--ok);
+}
+
+.mic-meter.is-warn > i {
+  background: var(--warn);
+}
+
+.mic-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+.rev-margin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.rev-margin-actions .btn[aria-pressed="true"] {
+  background: var(--fill);
+}
+
+.rev-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 108px;
+  transform: translateX(-50%);
+  z-index: 15;
+  max-width: calc(100% - 32px);
+}
+
+.rev-toast .danger-icon {
+  color: var(--danger);
+}
+
+.rev-error-wrap {
+  width: min(860px, 100% - 64px);
+  margin: 0 auto var(--space-md);
+}
+
+@media (max-width: 900px) {
+  .rev-turn {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rev-margin {
+    padding-top: var(--space-sm);
+  }
+
+  .rev-lib-ribbon {
+    display: none;
+  }
+
+  .rev-display {
+    font: var(--type-title);
+  }
+}
+
+@media (max-width: 620px) {
+  .rev-bar {
+    inset: 10px 10px auto;
+    gap: 6px;
+  }
+
+  .rev-cap-btn {
+    padding: 0 10px;
+  }
+
+  .rev-split > .btn {
+    padding: 0 12px;
+  }
+
+  .has-side .rev-page {
+    width: calc(100% - 64px);
+    margin: 0 auto;
+  }
+
+  .has-side .rev-player,
+  .has-side .rev-bar {
+    display: none;
+  }
+
+  .rev-player time {
+    display: none;
+  }
+}
+
+.welcome-big-mic {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto var(--space-md);
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--card, var(--plate));
+}
+
+.welcome-big-mic .icon {
+  width: 28px;
+  height: 28px;
+}
+
+.welcome-big-mic.is-warn {
+  color: var(--warn);
+}
+
+.welcome-actions {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+}
+
+.welcome-center {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) 0 2px;
+}
+
+.tip-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: var(--space-sm);
+  padding: 6px 12px 6px 10px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-field);
+  background: color-mix(in srgb, var(--highlight) 45%, var(--canvas));
+  color: var(--text);
+  font: var(--type-detail);
+}
+
+.tip-pill .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.empty-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.empty-way {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  background: var(--fill);
+}
+
+.empty-way b {
+  font: var(--type-heading);
+  margin-top: var(--space-sm);
+}
+
+.empty-way p {
+  flex: 1;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.practice-notice {
+  max-width: 600px;
+  margin-bottom: var(--space-lg);
+}
+
+.help-keys {
+  margin-bottom: var(--space-gap);
+}
+
+/* A control on glass is white on white, and these two have to read as buttons,
+   apart from the practice and tips pair under them. */
+.help-links {
+  --control: var(--fill);
+  margin-bottom: var(--space-lg);
+}
+
+.listen-way {
+  appearance: none;
+  border: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: var(--radius-plate);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  color: var(--text);
+  cursor: pointer;
+  margin-bottom: var(--space-gap);
+  transition: transform var(--press) var(--ease-press);
+}
+
+.listen-way:hover:not(:disabled),
+.listen-way.is-hover {
+  filter: brightness(1.05);
+}
+
+.listen-way:active:not(:disabled),
+.listen-way.is-pressed {
+  transform: scale(0.99);
+}
+
+.listen-way:focus-visible,
+.listen-way.is-focus {
+  outline: 2px solid var(--selected);
+  outline-offset: 2px;
+}
+
+.listen-way:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.listen-way.is-rec {
+  box-shadow: var(--shadow-selected);
+}
+
+.listen-way b {
+  font: var(--type-heading);
+}
+
+.listen-way-min {
+  font: var(--type-heading);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.listen-way-desc {
+  grid-column: 1 / -1;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.listen-way-tag {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: 6px;
+  font: var(--type-detail-strong);
+}
+
+.listen-sub {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: 0 var(--space-sm);
+  margin: -6px 0 12px;
+}
+
+.listen-foot {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: 2px var(--space-sm) 0;
+}
+
+@media (max-width: 760px) {
+  .empty-ways {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

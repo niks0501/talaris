@@ -2,7 +2,6 @@ import type { MyWordEntryDto, SettingsDto } from "./types.ts";
 
 export const MAX_MY_WORDS = 60;
 export const MAX_MY_WORD_LEN = 60;
-export const MAX_PROMPT_TOKENS = 224;
 
 const TITLE_PREFIX =
   /^(ate|kuya|prof|dr|ma'am|maam|sir|lola|lolo|aling|mang|mr|ms|mrs|tita|tito)\.?$/i;
@@ -63,13 +62,4 @@ export function myWordsSummaryText(settings: SettingsDto): string {
   if (hiddenCount === 0) return wordLabel;
   const nameLabel = `${hiddenCount} name${hiddenCount === 1 ? "" : "s"} hidden`;
   return `${wordLabel}, ${nameLabel}`;
-}
-
-export function estimatePromptTokens(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  const charCount = [...trimmed].length;
-  const wordCount = trimmed.split(/\s+/).length;
-  const punctCount = (trimmed.match(/[^\p{L}\p{N}\s]/gu) ?? []).length;
-  return Math.max(Math.ceil(charCount / 3), wordCount + punctCount);
 }

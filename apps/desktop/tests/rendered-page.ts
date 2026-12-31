@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
+import { componentStyles } from "./stylesheet.ts";
 
 export async function desktopPage(t: TestContext): Promise<Page> {
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : undefined });
@@ -17,7 +18,7 @@ export async function assertGlassLayers(page: Page, view: string) {
 }
 
 const css = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
-const stylesheet = `${css("tokens.css")}${css("components.css").replace(/@import[^;]+;/, "")}`;
+const stylesheet = `${css("tokens.css")}${componentStyles()}`;
 
 // An app view drawn with the app's own styles, at the clearest glass and at rest.
 export async function renderView(page: Page, html: string, bodyClass: "panel-body" | "review-body") {

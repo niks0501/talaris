@@ -6,13 +6,14 @@ import { test } from "node:test";
 import postcss, { type Root, type AtRule } from "postcss";
 import { icon, iconNames } from "../src/icons.ts";
 import { lensShape } from "../src/glass.ts";
+import { componentStyles } from "./stylesheet.ts";
 
 type Tree = { [key: string]: string | Tree };
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const tokensCss = read("../src/tokens.css");
 const rules = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "");
-const componentsCss = rules("../src/components.css");
+const componentsCss = componentStyles().replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const siteCss = rules("../../site/src/styles/site.css");
 
 // The front matter is nested maps of scalars, so indentation is all there is to parse.

@@ -48,7 +48,7 @@ use talaris_core::{scratch, vault};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::clipboard::{self, CopyResultDto};
-use crate::desktop_glass::{DesktopGlassController, GlassLayerStatus, GlassPiece};
+use crate::desktop_glass::{DesktopGlassController, GlassPiece};
 use crate::protection::{self, ProtectionDto};
 use crate::queue::{EngineFactory, QueueSnapshotDto, TranscriptionQueue};
 use crate::settings::{ListeningChoice, QueueMode, Settings};

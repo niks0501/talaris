@@ -1,0 +1,685 @@
+/* ---------- Buttons ---------- */
+
+.btn,
+.round {
+  appearance: none;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  flex: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform var(--press) var(--ease-press), filter var(--press) var(--ease-press);
+}
+
+.btn {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-full);
+  background: var(--control, var(--fill));
+  font: var(--type-body-strong);
+}
+
+.btn:hover:not(:disabled),
+.btn.is-hover,
+.round:hover:not(:disabled),
+.round.is-hover {
+  filter: brightness(1.08);
+  box-shadow: var(--shadow-hairline);
+}
+
+.btn:active:not(:disabled),
+.btn.is-pressed,
+.round:active:not(:disabled),
+.round.is-pressed {
+  transform: scale(0.95);
+}
+
+.btn:disabled,
+.round:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.btn-primary {
+  height: 52px;
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.btn-sm {
+  height: 32px;
+  padding: 0 14px;
+  font: var(--type-detail-strong);
+}
+
+.btn-quiet {
+  background: none;
+}
+
+/* Red words sit only on a solid surface or thick glass; elsewhere the icon carries the red. */
+.btn-danger,
+.btn-danger-ghost {
+  color: var(--danger);
+  background: var(--canvas);
+}
+
+.glass:not(.thick) :is(.btn-danger, .btn-danger-ghost) {
+  color: var(--text);
+}
+
+.glass:not(.thick) :is(.btn-danger, .btn-danger-ghost) .icon {
+  color: var(--danger);
+}
+
+.btn-link {
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-field);
+  background: none;
+  padding: 7px 4px;
+  font: var(--type-detail);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.round {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--radius-full);
+}
+
+/* A round that is its own piece of glass keeps the glass tint: a control's wash alone lets
+   whatever is behind the panel swallow the icon. */
+.round:where(:not(.glass)) {
+  background: var(--control, var(--fill));
+}
+
+.round-sm {
+  width: 32px;
+  height: 32px;
+}
+
+.round-lg {
+  width: 64px;
+  height: 64px;
+}
+
+.round[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.split {
+  display: flex;
+  gap: 2px;
+}
+
+.split > .btn {
+  flex: 1;
+  border-radius: var(--radius-chip) var(--space-sm) var(--space-sm) var(--radius-chip);
+}
+
+.split > .btn + .btn {
+  flex: 0 0 56px;
+  padding: 0;
+  border-radius: var(--space-sm) var(--radius-chip) var(--radius-chip) var(--space-sm);
+}
+
+/* ---------- Record button and recording island ---------- */
+
+.record {
+  appearance: none;
+  border: 0;
+  position: relative;
+  background: transparent;
+  box-shadow: var(--shadow-glass);
+  width: 104px;
+  height: 104px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: transform var(--move) var(--ease-arrive);
+}
+
+.record > i {
+  position: relative;
+  z-index: 1;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-full);
+  background:
+    radial-gradient(circle at 34% 26%, var(--lens-shine), transparent 38%),
+    radial-gradient(circle at 50% 110%, var(--lens-glow), transparent 45%),
+    var(--record);
+  box-shadow: var(--shadow-record);
+  transition: transform var(--move) var(--ease-arrive);
+}
+
+.record:hover:not(:disabled) > i,
+.record.is-hover > i {
+  transform: scale(1.06);
+}
+
+.record:active:not(:disabled),
+.record.is-pressed {
+  transform: scale(0.93);
+}
+
+.record:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.island {
+  display: flex;
+  /* The last resort, after the padding has run out. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 80px;
+  padding: 12px 12px 12px 26px;
+  border-radius: var(--radius-full);
+}
+
+/* The clock's column is never narrower than the clock, whose length changes while recording. */
+.island > .grow {
+  flex: 1 0 auto;
+}
+
+.island .timer {
+  font: var(--type-timer);
+  font-variant-numeric: tabular-nums;
+}
+
+.level {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+
+.level i {
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--record);
+  transform: scaleY(0.2);
+}
+
+/* A recording that lost its sound must not look live. */
+.island.is-stopped > .grow {
+  margin-left: calc(0px - var(--space-md));
+  padding: 0 var(--space-md);
+  background: var(--card, var(--plate));
+  border-radius: var(--radius-plate);
+  box-shadow: var(--shadow-hairline);
+}
+
+.island.is-stopped .timer {
+  color: var(--text-secondary);
+}
+
+.island.is-stopped .level i {
+  background: var(--text-secondary);
+}
+
+.stop {
+  appearance: none;
+  border: 0;
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--record);
+  cursor: pointer;
+  transition: transform var(--move) var(--ease-arrive);
+}
+
+.stop i {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  background: var(--on-record);
+}
+
+.stop:hover:not(:disabled),
+.stop.is-hover {
+  filter: brightness(1.08);
+}
+
+.stop:active:not(:disabled),
+.stop.is-pressed {
+  transform: scale(0.92);
+}
+
+.stop:disabled {
+  opacity: 0.42;
+}
+
+.mark {
+  height: 56px;
+  padding: 0 20px;
+}
+
+/* In the island, Mark's side padding is two spacers that shrink before the row wraps.
+   Its grow factor outweighs the clock column's, so free space restores them first. */
+.island .mark {
+  flex: 1000 0 min-content;
+  /* The fixed width is for a WebView without calc-size(). */
+  max-width: 99px;
+  max-width: calc-size(min-content, size + 28px);
+  gap: 0;
+  padding: 0 6px;
+}
+
+.island .mark::before,
+.island .mark::after {
+  content: "";
+  flex: 1 1 0;
+  max-width: 14px;
+}
+
+.island .mark .icon {
+  margin-right: var(--space-sm);
+}
+
+@media (max-width: 360px) {
+  .island {
+    gap: var(--space-xs);
+    padding-left: var(--space-md);
+  }
+}
+
+/* ---------- Dock and segmented controls ---------- */
+
+.dock {
+  display: flex;
+  gap: var(--space-gap);
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  height: 64px;
+  padding: 5px;
+}
+
+.tab {
+  appearance: none;
+  border: 0;
+  background: none;
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  border-radius: var(--radius-full);
+  font: var(--type-tab);
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-press);
+}
+
+.tab:hover:not(:disabled):not([aria-selected="true"]),
+.tab.is-hover:not([aria-selected="true"]) {
+  background: var(--control, var(--fill));
+}
+
+.tab:active:not(:disabled),
+.tab.is-pressed {
+  transform: scale(0.95);
+}
+
+.tab:disabled {
+  opacity: 0.42;
+}
+
+.tab[aria-selected="true"] {
+  background: var(--canvas);
+  color: var(--selected);
+  box-shadow: var(--shadow-thumb);
+}
+
+.mode-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: var(--control, var(--fill));
+}
+
+.seg-btn {
+  appearance: none;
+  border: 0;
+  background: none;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  font: var(--type-detail-strong);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-press);
+}
+
+.seg-btn:hover:not(:disabled):not(.seg-active),
+.seg-btn.is-hover {
+  background: var(--control, var(--fill));
+}
+
+.seg-btn:active:not(:disabled),
+.seg-btn.is-pressed {
+  transform: scale(0.95);
+}
+
+.seg-btn:disabled {
+  opacity: 0.42;
+}
+
+.seg-btn.seg-active {
+  background: var(--canvas);
+  color: var(--selected);
+  box-shadow: var(--shadow-thumb);
+}
+
+/* ---------- Hit areas of compact controls ---------- */
+
+/* These draw smaller than DESIGN.md's targets, so an unpainted layer takes the rest of the pointer:
+   32px in the panel, 28px for pins and speaker codes, which only Review has. The pin's turns with it. */
+.seg-btn,
+input[type="checkbox"],
+.who {
+  position: relative;
+}
+
+.seg-btn::before,
+input[type="checkbox"]:not(label *)::before,
+.pin::before,
+.who::before {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+
+/* A labelled checkbox is clicked through its label; a layer of its own would reach into its neighbours. */
+input[type="checkbox"]:not(label *)::before {
+  inset: -6px;
+}
+
+.pin::before {
+  inset: -3px;
+}
+
+/* ---------- Rows, chips, tiles ---------- */
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-hairline);
+}
+
+button.row {
+  appearance: none;
+  border: 0;
+  background: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.row:hover:not(:disabled),
+button.row.is-hover {
+  background: var(--control, var(--fill));
+}
+
+button.row:active:not(:disabled),
+button.row.is-pressed {
+  transform: scale(0.99);
+}
+
+button.row:disabled {
+  opacity: 0.42;
+}
+
+.job-title {
+  display: block;
+  font: var(--type-body-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-sub {
+  display: block;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 60px;
+  padding: 10px 10px 10px 18px;
+  border-radius: var(--radius-chip);
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-gap);
+}
+
+.tile {
+  appearance: none;
+  border: 0;
+  height: 92px;
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-radius: var(--radius-plate);
+  background: var(--plate);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-detail-strong);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-press);
+}
+
+.tile:hover:not(:disabled),
+.tile.is-hover {
+  box-shadow: var(--shadow-selected);
+}
+
+.tile:active:not(:disabled),
+.tile.is-pressed {
+  transform: scale(0.95);
+}
+
+.tile:disabled {
+  opacity: 0.42;
+}
+
+/* ---------- Notices, toast, alert, menu ---------- */
+
+.notice,
+.toast {
+  --surface: var(--glass-notice);
+}
+
+.notice {
+  padding: 16px 18px;
+  border-radius: var(--radius-notice);
+}
+
+.notice-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font: var(--type-body-strong);
+}
+
+.notice .danger-icon {
+  color: var(--danger);
+}
+
+.notice .ok-icon,
+.toast .ok-icon {
+  color: var(--ok);
+}
+
+.actions,
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.banner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: 12px 14px 12px 42px;
+  border-radius: var(--radius-plate);
+  background: var(--glass-notice);
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-detail);
+}
+
+.banner::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  width: 18px;
+  height: 18px;
+  mask: var(--mask-alert) center / contain no-repeat;
+}
+
+.banner-danger::before {
+  background: var(--danger);
+}
+
+.banner-warn::before {
+  background: var(--warn);
+}
+
+.banner-ok::before {
+  mask-image: var(--mask-ok);
+  background: var(--ok);
+}
+
+.banner-title {
+  font-weight: 600;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  min-height: 48px;
+  padding: 6px 8px 6px 16px;
+  border-radius: var(--radius-menu);
+  font: var(--type-body-strong);
+}
+
+.menu {
+  --surface: var(--glass-thick);
+  min-width: 220px;
+  padding: 7px;
+  border-radius: var(--radius-menu);
+}
+
+.menu button {
+  appearance: none;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-field);
+  cursor: pointer;
+}
+
+.menu button:is(:hover, :focus-visible, .is-hover, .is-focus):not(:disabled) {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.menu button:active:not(:disabled),
+.menu button.is-pressed {
+  transform: scale(0.98);
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.menu button:disabled {
+  opacity: 0.42;
+}
+
+.menu hr {
+  border: 0;
+  height: 1px;
+  margin: 5px 12px;
+  background: var(--line);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: var(--space-md);
+  background: var(--scrim);
+}
+
+.modal-card {
+  width: 340px;
+  max-width: 100%;
+  padding: 26px 20px 18px;
+  text-align: center;
+}
+
+.modal-card h2 {
+  text-wrap: balance;
+  font: var(--type-heading);
+}
+
+.modal-card p {
+  margin: var(--space-sm) 6px var(--space-lg);
+}
+
+.modal-card .modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.modal-card .modal-actions .btn {
+  height: 46px;
+  padding: 0 10px;
+}

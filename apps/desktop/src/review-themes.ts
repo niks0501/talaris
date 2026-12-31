@@ -270,7 +270,7 @@ export async function applyMoveThemeQuote(
     ts.frozenOrder = prevFrozen;
   }
 
-  let message = "";
+  let message: string;
   const sourceStillExists = res.table.rows.some((r) => r.key === sourceThemeKey);
   if (mode === "remove") {
     message = `Took ${quote.speaker_code}\u2019s quote out of ${sourceThemeName}.`;

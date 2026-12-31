@@ -26,9 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use super::gpu::GpuPipeline;
-use super::{
-    GlassLayerStatus, GlassPiece, PhysRect, is_software_adapter, resolve_pixel_scale, scale_piece,
-};
+use super::{GlassPiece, PhysRect, is_software_adapter, resolve_pixel_scale, scale_piece};
 
 const CLASS_NAME: windows::core::PCWSTR = w!("TalarisDesktopGlassBackdrop");
 
@@ -288,27 +286,6 @@ impl DesktopGlassController {
             .store(effective_scale.to_bits(), Ordering::Release);
         *self.shared.pieces.lock().unwrap_or_else(|e| e.into_inner()) = pieces;
         self.shared.pieces_dirty.store(true, Ordering::Release);
-    }
-
-    pub fn status(&self) -> GlassLayerStatus {
-        let active = self.shared.active.load(Ordering::Acquire);
-        GlassLayerStatus {
-            active,
-            mode: if active {
-                "desktop-glass".into()
-            } else {
-                "frosted".into()
-            },
-            reason: self
-                .shared
-                .reason
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone(),
-            renders: self.shared.renders.load(Ordering::Acquire),
-            skipped_frames: self.shared.skipped_frames.load(Ordering::Acquire),
-            dpi_scale: f32::from_bits(self.shared.dpi_bits.load(Ordering::Acquire)),
-        }
     }
 
     pub fn stop(mut self) {

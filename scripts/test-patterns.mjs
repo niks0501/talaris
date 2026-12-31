@@ -10,7 +10,6 @@ const root = resolve(import.meta.dirname, "..");
 
 const scriptExt = /\.[cm]?[jt]sx?$/i;
 const testFileRe = /(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/|\.)(?:tests?|spec)\.[^.]+$/i;
-const nodeTestFileRe = /(?:^|\/)[^/]+\.test\.[cm]?[jt]sx?$/i;
 const siteSpecRe = /^apps\/site\/tests\/[^/]+\.spec\.[cm]?[jt]sx?$/i;
 const desktopTestRe = /^apps\/desktop\/tests\/[^/]+\.[cm]?[jt]sx?$/i;
 const prodFileRe = /^apps\/(?:desktop|site)\/src\/.*\.[cm]?[jt]sx?$/i;
