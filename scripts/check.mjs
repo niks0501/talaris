@@ -803,6 +803,8 @@ function runPlan(plan, options) {
     if (native) {
       const resolver = join(root, "apps/desktop/node_modules/typescript-native/lib/getExePath.js");
       if (!existsSync(resolver)) throw new Error("Native TypeScript resolver is missing; run npm ci in apps/desktop");
+    }
+    if (!ci) {
       const gomaxprocs = Number(process.env.GOMAXPROCS) === 1 ? 1 : 2;
       process.env.GOMAXPROCS = String(gomaxprocs);
       reportedLimits = limits ? { ...limits, gomaxprocs } : { gomaxprocs };

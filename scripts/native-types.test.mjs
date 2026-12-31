@@ -216,7 +216,7 @@ test("check planner uses native tsc locally and keeps legacy tsc for CI and --fu
   const fullPlan = plan(["--full"]);
   assert.equal(fullPlan.cmds.length, 2);
   assert.ok(fullPlan.cmds.every(cmd => cmd.args[0] === "node_modules/typescript/bin/tsc"));
-  assert.equal(fullPlan.limits?.gomaxprocs, undefined);
+  assert.equal(fullPlan.limits.gomaxprocs, 2);
 });
 
 test("native tsc child process receives clamped GOMAXPROCS (default 2, override 1, clamp 8 to 2)", t => {
