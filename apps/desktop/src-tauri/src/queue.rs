@@ -12,6 +12,7 @@ use talaris_core::manifest::Manifest;
 use crate::settings::QueueMode;
 use crate::storage::resolve_job_dir;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QueueStatus {
@@ -23,6 +24,7 @@ pub enum QueueStatus {
     Failed,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct QueueSnapshotDto {
     pub active_job_id: Option<String>,

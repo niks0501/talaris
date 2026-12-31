@@ -18,6 +18,7 @@ pub const BLUR_SHEET_PX: f32 = 9.0;
 pub const BLUR_CONTROL_PX: f32 = 4.0;
 pub const SATURATION: f32 = 1.5;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct GlassPiece {
     pub id: String,

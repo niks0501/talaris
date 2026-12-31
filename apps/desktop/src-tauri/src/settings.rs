@@ -10,6 +10,7 @@ pub const SETTINGS_FILE: &str = "settings.json";
 pub const DEFAULT_WAKE_SHORTCUT: &str = "Ctrl+Shift+Space";
 pub const DEFAULT_MARK_SHORTCUT: &str = "Ctrl+Shift+M";
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QueueMode {
@@ -17,6 +18,7 @@ pub enum QueueMode {
     Fast,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ListeningChoice {
@@ -25,6 +27,7 @@ pub enum ListeningChoice {
     Accurate,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum FirstOpenListeningMode {
@@ -33,6 +36,7 @@ pub enum FirstOpenListeningMode {
     None,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TableShape {
@@ -59,6 +63,7 @@ fn default_second_listen_enabled() -> bool {
     true
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SettingsDto"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub wake_shortcut: String,

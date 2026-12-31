@@ -8,6 +8,7 @@ use crate::theme_export::{WordsMode, build_theme_export_table};
 use crate::themes::InterviewData;
 use crate::transcript::{Fix, FixMode, Review, join};
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct NoteCounts {
     /// Every interview with a transcript, quoted or not.

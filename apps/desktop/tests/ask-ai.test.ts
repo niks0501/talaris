@@ -187,7 +187,7 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
       now = status({ active });
       ask.screen = "wait";
       await asking.changed("library");
-      now = status({ unanswered: { app: "ChatGPT", kind } });
+      now = status({ unanswered: kind === "limit" ? { app: "ChatGPT", kind, resets_unix_ms: null } : { app: "ChatGPT", kind } });
       await asking.changed("library");
     }
     assert.equal(ask.screen, "share", kind);
@@ -198,9 +198,9 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   ask.screen = "wait";
   now = status({ active });
   await asking.changed("library");
-  const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 0, text: TEXT, read: true };
-  const answer = { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" };
-  now = status({ record: { keep_on_pc: false, shares: [sent], answer, found: [] } });
+  const sent = { terms: [], question: "What did I miss?", id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 0, text: TEXT, read: true };
+  const answer = { question: "What did I miss?", app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" };
+  now = status({ record: { earlier: [], draft: null, keep_on_pc: false, shares: [sent], answer, found: [] } });
   await asking.changed("library");
   assert.equal(ask.screen, "findings");
   assert.doesNotMatch(renderAskSheet(ask, detail), /Sharing stopped|sharing stopped/);
@@ -231,11 +231,11 @@ test("a failure seen from the app list is not blamed on hidden words, and Stop n
   // Intent: TALA-64, each failure says what happened.
   const ask = sharing();
   ask.app = "chatgpt";
-  const old = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 0, text: TEXT, read: true };
-  const record = {
+  const old = { terms: [], question: "What did I miss?", id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 0, text: TEXT, read: true };
+  const record = { earlier: [], draft: null,
     keep_on_pc: false,
     shares: [old],
-    answer: { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" },
+    answer: { question: "What did I miss?", app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" },
     found: [],
   };
   const active = activeShare("ChatGPT", "two");
@@ -280,8 +280,8 @@ test("a lecture stays a lecture, with its permission, until a company's program 
 
   now = status({ active });
   await asking.action("ask-go", {} as HTMLElement);
-  const answer = { app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" };
-  now = status({ record: { keep_on_pc: false, shares: [], answer, found: [] } });
+  const answer = { question: "What did I miss?", app: "ChatGPT", at_unix_ms: 2, findings: [], hidden: [], share_id: "one" };
+  now = status({ record: { earlier: [], draft: null, keep_on_pc: false, shares: [], answer, found: [] } });
   await asking.changed("library");
   assert.equal(ask.screen, "findings");
   assert.equal(ask.kind, "interview");
@@ -387,9 +387,10 @@ test("a pressed quote opens its passage only if it is still the one that was che
   const quoted = { text: "It is quiet", kind: "exact" as const, first: 3, last: 5, turn: 0 };
   const answered = status({
     record: {
+      earlier: [], draft: null,
       keep_on_pc: false,
       shares: [],
-      answer: { share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
+      answer: { question: "What did I miss?", share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
       found: [],
     },
     findings: [{ finding: "Quiet.", quotes: [quoted] }],
@@ -475,9 +476,10 @@ test("findings saved while another interview was in view show on the way back", 
     status({
       active: activeShare("Claude", "one"),
       record: {
+        earlier: [], draft: null,
         keep_on_pc: false,
         shares: [],
-        answer: { app: "Claude", share_id: "one", at_unix_ms: 1, findings: [], hidden: [] },
+        answer: { question: "What did I miss?", app: "Claude", share_id: "one", at_unix_ms: 1, findings: [], hidden: [] },
         found: [],
       },
     }));
@@ -555,9 +557,10 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
   const quoted = (first: number) => ({ text: "q" + first, kind: "exact" as const, first, last: first, turn: 0 });
   const answered = status({
     record: {
+      earlier: [], draft: null,
       keep_on_pc: false,
       shares: [],
-      answer: { share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
+      answer: { question: "What did I miss?", share_id: "one", app: "Claude", at_unix_ms: 7, hidden: [], findings: [] },
       found: [],
     },
     findings: [{ finding: "Quiet.", quotes: [quoted(1), quoted(2)] }],
@@ -687,7 +690,7 @@ test("an interview kept on this PC offers no AI app", () => {
   // Intent: TALA-62, Keep this interview on this PC removes every AI app for it.
   const ask = sharing();
   ask.screen = "apps";
-  ask.status = status({ record: { keep_on_pc: true, shares: [], answer: null, found: [] } });
+  ask.status = status({ record: { earlier: [], draft: null, keep_on_pc: true, shares: [], answer: null, found: [] } });
   const html = renderAskSheet(ask, detail);
   for (const action of ["ask-claude", "ask-chatgpt", "ask-antigravity", "ask-other"]) {
     assert.match(html, new RegExp(`data-action="${action}"[^>]*disabled`));
@@ -750,7 +753,7 @@ test("the sheet opens on what has not been looked at, then on the app asked last
   assert.deepEqual(looked, ["library"]);
 
   const failed = await opened(
-    { ...PROGRAMS, unanswered: { app: "ChatGPT", kind: "limit" } },
+    { ...PROGRAMS, unanswered: { app: "ChatGPT", kind: "limit", resets_unix_ms: null } },
     { app: "ChatGPT", state: "failed" },
   );
   assert.equal(failed.ask.screen, "share");
@@ -762,9 +765,9 @@ test("every answer stays as a row, and asking again keeps what the AI reads and 
   // another question keeping scope and redactions".
   const quote = { finding: "Home is loud.", quotes: [] };
   const first = { app: "ChatGPT", at_unix_ms: 1, share_id: "one", question: "Do my quotes hold up?", hidden: ["Ate Liza"], findings: [quote] };
-  const second = { app: "Claude", at_unix_ms: 2, question: "What did I miss?", hidden: [], findings: [quote, quote] };
-  const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 1, text: TEXT, read: true };
-  const record = { keep_on_pc: false, shares: [sent], answer: second, earlier: [first], found: [] };
+  const second = { share_id: null, app: "Claude", at_unix_ms: 2, question: "What did I miss?", hidden: [], findings: [quote, quote] };
+  const sent = { terms: [], question: "What did I miss?", id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 1, text: TEXT, read: true };
+  const record = { draft: null, keep_on_pc: false, shares: [sent], answer: second, earlier: [first], found: [] };
   const asked: (number | null | undefined)[] = [];
   t.mock.method(api, "askStatus", async (_job: string, viewing?: number | null) => {
     asked.push(viewing);
@@ -932,10 +935,10 @@ test("the wait ticks each step only once the answer has come that far", () => {
   const ask = sharing();
   ask.app = "chatgpt";
   ask.screen = "wait";
-  const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 2, hidden: 0, text: TEXT, read: false };
+  const sent = { terms: [], question: "What did I miss?", id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 2, hidden: 0, text: TEXT, read: false };
   const ticked = (stage: AskStage) => {
     ask.status = status({
-      record: { keep_on_pc: false, shares: [sent], answer: null, found: [] },
+      record: { earlier: [], draft: null, keep_on_pc: false, shares: [sent], answer: null, found: [] },
       active: { app: "ChatGPT", record_id: "one", job_id: "library", stage },
     });
     return renderAskSheet(ask, detail).match(/class="is-done"/g)?.length ?? 0;
@@ -967,8 +970,8 @@ test("reporting an answer warns that it is public before anything opens, and nam
   const opened = t.mock.method(api, "askReport", async () => {});
   const ask = sharing();
   ask.screen = "findings";
-  const answer = { app: "ChatGPT", at_unix_ms: 1, findings: [] };
-  ask.status = status({ record: { keep_on_pc: false, shares: [], answer, found: [] }, viewing: 1 });
+  const answer = { hidden: [], share_id: null, question: "What did I miss?", app: "ChatGPT", at_unix_ms: 1, findings: [] };
+  ask.status = status({ record: { earlier: [], draft: null, keep_on_pc: false, shares: [], answer, found: [] }, viewing: 1 });
 
   await press(ask, "ask-report");
   assert.match(renderAskSheet(ask, detail), /Your report will be public/);

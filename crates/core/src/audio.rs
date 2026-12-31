@@ -29,6 +29,7 @@ pub const SAMPLE_RATE: u32 = 16_000;
 pub const VOICE_NOTE_GAP_MS: u64 = 500;
 pub const VOICE_NOTES_FILE: &str = "voice_notes.json";
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceNoteSender {

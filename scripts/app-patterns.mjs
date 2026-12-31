@@ -39,7 +39,10 @@ function scan(file, text) {
         entries.push({ kind: "catch", id: `${scope}:${node.getText(tree)}`, line: start });
       }
       if (desktop.test(file) && (names.has(target.text) || member === "invoke")) {
-        entries.push({ kind: "invoke", id: arg && ts.isStringLiteralLike(arg) ? arg.text : "<dynamic>", line: start });
+        const payload = node.arguments[1];
+        const keys = !payload ? [] : ts.isObjectLiteralExpression(payload)
+          ? payload.properties.map(prop => prop.name?.text ?? "<dynamic>") : ["<dynamic>"];
+        entries.push({ kind: "invoke", id: arg && ts.isStringLiteralLike(arg) ? arg.text : "<dynamic>", line: start, keys });
       }
     }
     ts.forEachChild(node, child => visit(child, scope, allowed));
@@ -54,16 +57,22 @@ const messages = {
   blocking: "Main-thread Tauri command. Use async fn or #[tauri::command(async)].",
 };
 
-function compare(label, before, after, registered) {
+function compare(label, before, after, registered, signatures) {
   const errors = [];
   // Consume each base occurrence once. Deleting a synchronous command retires its allowance.
   const remaining = [...before];
   for (const entry of after) {
     const { kind, id, line, lines } = entry;
     const fail = message => errors.push(`${label}:${line}: ${message}`);
-    if (kind === "registered") continue;
+    if (kind === "registered" || kind === "signature") continue;
     if (kind === "invoke") {
       if (!registered.has(id)) fail(`Unregistered Tauri invoke: ${id}`);
+      const expected = signatures.get(id);
+      if (registered.has(id) && signatures.size && !expected) fail(`Missing Tauri signature: ${id}`);
+      const actual = entry.keys.toSorted();
+      if (expected && (expected.length !== actual.length || expected.some((key, i) => key !== actual[i]))) {
+        fail(`Arguments for ${id}: expected [${expected}], received [${actual}]`);
+      }
       continue;
     }
     const index = remaining.findIndex(old => old.kind === kind && old.id === id
@@ -92,13 +101,15 @@ export function checkAppPatterns(cwd, base, { touched, staged }, { git, gitObjec
     return key;
   }
   const checks = [];
+  const native = /^apps\/desktop\/src-tauri\/src\/.*\.rs$/;
+  const sources = git(cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/desktop/src", "apps/desktop/src-tauri/src")
+    .split("\0").filter(file => !testFile.test(file));
+  const signatures = new Map();
   for (const version of ["work", ""]) {
     const files = new Set(paths.filter(file => version || staged.includes(file)));
-    if (files.has(registry)) {
-      // Removing a registration can break callers that weren't edited.
-      for (const file of git(cwd, "ls-files", "-z", "--", "apps/desktop/src").split("\0")) {
-        if (desktop.test(file) && !testFile.test(file)) files.add(file);
-      }
+    // A Rust-only rename can break callers that weren't edited.
+    if ([...files].some(file => native.test(file))) {
+      for (const file of sources) if (desktop.test(file)) files.add(file);
     }
     for (const file of files) {
       const changed = paths.includes(file);
@@ -106,12 +117,23 @@ export function checkAppPatterns(cwd, base, { touched, staged }, { git, gitObjec
       const current = add(file, changed ? version : "work");
       const previous = changed ? add(file, base) : current;
       const handlers = parsed.get(current).some(item => item.kind === "invoke") ? add(registry, version) : null;
-      checks.push({ label: version ? file : `${file} (staged)`, current, previous, handlers });
+      if (handlers && !signatures.has(version)) {
+        signatures.set(version, sources.filter(file => native.test(file)).map(file => add(file, paths.includes(file) ? version : "work")));
+      }
+      checks.push({ label: version ? file : `${file} (staged)`, current, previous, handlers, version });
     }
   }
   if (requests.length) for (const [key, entries] of readRustTestItems(requests)) parsed.set(key, entries);
-  return checks.flatMap(({ label, current, previous, handlers }) => {
+  const parameters = new Map();
+  for (const [version, files] of signatures) {
+    const byName = new Map();
+    for (const { kind, id, keys, snake } of files.flatMap(file => parsed.get(file))) {
+      if (kind === "signature") byName.set(id, keys.map(key => snake ? key : key.replace(/_+(\w)/g, (_, c) => c.toUpperCase())).sort());
+    }
+    parameters.set(version, byName);
+  }
+  return checks.flatMap(({ label, current, previous, handlers, version }) => {
     const registered = new Set(parsed.get(handlers)?.filter(item => item.kind === "registered").map(item => item.id));
-    return compare(label, parsed.get(previous), parsed.get(current), registered);
+    return compare(label, parsed.get(previous), parsed.get(current), registered, parameters.get(version));
   });
 }

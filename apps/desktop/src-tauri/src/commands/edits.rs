@@ -7,12 +7,14 @@ type Work = Box<dyn FnOnce() + Send>;
 
 /// The command a window sent. Review skips the job-changed events of its own
 /// commands, whose replies already carry what changed.
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Serialize)]
 pub(crate) struct Cause {
     pub(crate) window: String,
     pub(crate) command: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "JobChangedDto"))]
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct JobChanged<'a> {

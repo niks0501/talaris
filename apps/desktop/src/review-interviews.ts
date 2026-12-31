@@ -35,7 +35,7 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
       ui.activeTurnIndex = null;
       ui.selectedWordRange = null;
       ui.checkingSpots = false;
-      ui.hint = undefined;
+      delete ui.hint;
       ui.detail = withPracticeQueue(ui.detail);
       state.landed = false;
       render();
@@ -50,10 +50,10 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
       ui.fixingBoundary = false;
       ui.whoOpen = false;
       ui.fixTurnIndex = null;
-      ui.fixDraftText = undefined;
+      delete ui.fixDraftText;
       ui.selectedWordRange = null;
       ui.checkingSpots = false;
-      ui.hint = undefined;
+      delete ui.hint;
       ui.suggestedLabels = [];
       ui.askingWhoForTurn = null;
       ui.audioLengthWarning = null;

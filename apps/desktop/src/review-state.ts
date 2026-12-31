@@ -55,7 +55,6 @@ export class ReviewState {
     isPractice: false,
     fixWordsEnabled: true,
     fixTurnIndex: null,
-    fixDraftText: undefined,
     selectedWordRange: null,
     suggestedLabels: [],
     askingWhoForTurn: null,

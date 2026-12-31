@@ -8,6 +8,7 @@ import { makeSnapshot } from "./panel-fixtures.ts";
 
 // The counts of TALA-40's prototype note: 24 quotes from 4 interviews, 6 corrected.
 const prototype: ChapterNoteCounts = {
+  unreadable: [],
   transcribed: 4,
   quotes: 24,
   interviews: 4,
@@ -84,6 +85,10 @@ const snapshot: AppSnapshotDto = makeSnapshot({
 });
 
 const detail: JobDetailDto = {
+  second_listen_warning: null, display_name: null, words: [], key_moments: [], checks: [], heard: [],
+  fixes: [], last_word: null, resume_word: null, has_locked_labelled_quote: false,
+  speakers_guessed: false, speaker_samples: {}, word_matches: [], applied_word_matches: [],
+  second_listen: null,
   job_id: "int-1",
   interview_id: "INT-1",
   duration_ms: 134_000,
@@ -93,6 +98,7 @@ const detail: JobDetailDto = {
   turns: [],
   highlights: [
     {
+      id: "q-1", labels: [], note: "", heard: false, hidden: [],
       index: 0,
       first: 0,
       last: 3,

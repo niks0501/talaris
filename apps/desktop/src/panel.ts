@@ -236,7 +236,7 @@ function bindControls(): void {
       const idx = items.indexOf(target as HTMLButtonElement);
       if (idx >= 0 && items.length > 0) {
         const next = event.key === "ArrowDown" ? (idx + 1) % items.length : (idx + items.length - 1) % items.length;
-        items[next].focus();
+        items[next]?.focus();
       }
       return;
     }

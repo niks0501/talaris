@@ -251,7 +251,8 @@ export function shortcutKey(event: KeyboardEvent): string {
   // Shift is already a modifier. The parser needs the base key, not the resulting character (like ! or +).
   if (event.shiftKey) {
     if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(-1);
-    if (shortcutSymbols[event.code]) return shortcutSymbols[event.code];
+    const symbol = shortcutSymbols[event.code];
+    if (symbol) return symbol;
   }
   if (event.key === " ") return "Space";
   return event.key.length === 1 ? event.key.toUpperCase() : event.key;

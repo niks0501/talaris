@@ -12,6 +12,10 @@ import { desktopPage, renderView } from "./rendered-page.ts";
 
 function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
   return {
+    second_listen_warning: null, display_name: null, words: [], key_moments: [], checks: [], heard: [],
+    fixes: [], last_word: null, resume_word: null, has_locked_labelled_quote: false,
+    speakers_guessed: false, speaker_samples: {}, word_matches: [], applied_word_matches: [],
+    second_listen: null,
     job_id: "job-1",
     interview_id: "INT-Market-02",
     duration_ms: 134_000,
@@ -30,7 +34,15 @@ function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
 
 function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
   return {
+    passage_extra_ms: 5000, jobs_bytes: 0, tray_failure: null,
+    protection: {locked: false, can_unlock: false, recovery_key: false, preparing: null, unsealed: 0, locked_interviews: 0, set_aside_interviews: 0},
+    bundled_speech_ready: false, bundled_both_ready: false, engine_ready: true, listening_notice: null,
+    damaged_model_files: [], speech_files_checking: false, timing_in_progress: false, timing_failed: false,
     settings: {
+      tips_seen: [], listening_choice: "fast", listening_setup_done: false,
+      measured_fast_seconds_per_hour: null, measured_accurate_seconds_per_hour: null, my_words: [],
+      speech_files_setup_done: false, word_match_mode: "auto", table_shape: "auto",
+      second_listen_enabled: true, recovery_reminder_dismissed: false,
       wake_shortcut: "Ctrl+Shift+Space",
       mark_shortcut: "Ctrl+Shift+M",
       mode: "quiet",
@@ -57,6 +69,7 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
       problem: null,
     },
     queue: {
+      estimated_minutes_left: null, last_error_message: null,
       active_job_id: null,
       active_interview_id: null,
       paused_job_id: null,
@@ -70,6 +83,8 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
     recovery: [],
     jobs: [
       {
+        unreadable: null, size_bytes: 0, has_locked_labelled_quote: false, total_key_moments: 0,
+        remaining_key_moments: 0, to_check: 0, to_check_sound_ms: 0, resume_word: null, ask: null,
         job_id: "job-1",
         interview_id: "INT-Market-02",
         display_name: "Market Vendors Round 2 with Very Long Unbroken Fieldwork Identifier_20261229",

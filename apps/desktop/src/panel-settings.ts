@@ -84,7 +84,7 @@ function speechFilesSummary(snapshot: AppSnapshotDto): string {
   if (SPEECH_FILES.some((f) => damaged.includes(f.file))) return "Check a file";
   const added = SPEECH_FILES.filter((f) => speechFileAdded(snapshot, f.choice));
   if (added.length === SPEECH_FILES.length) return "Both added";
-  return added.length === 0 ? "Not added" : `${added[0].name} added`;
+  return !added[0] ? "Not added" : `${added[0].name} added`;
 }
 
 /** Plain words for a refused file. The text from Windows holds paths. */

@@ -144,7 +144,7 @@ export function closeHelp(): void {
   if (before) {
     ui.aiOpen = before.aiOpen;
     ui.matchAsideOpen = before.matchAsideOpen;
-    ui.chapterNote = before.chapterNote;
+    ui.chapterNote = before.chapterNote ?? null;
     ui.copyingJobId = before.copyingJobId;
     if (ui.themeTable) ui.themeTable.proofPackOpen = before.proofPackOpen;
   }
@@ -209,7 +209,7 @@ export function render(): void {
   if (askScreen === root.querySelector<HTMLElement>(".ask-sheet")?.dataset.screen) {
     askScroll().forEach((el, i) => {
       // New text starts from its top, to be read again.
-      if (el && (el.id !== "ask-text" || el.textContent === askText)) el.scrollTop = askScrolled[i];
+      if (el && (el.id !== "ask-text" || el.textContent === askText)) el.scrollTop = askScrolled[i] ?? 0;
     });
   }
   if (ui.aiOpen && ui.view === "detail") {

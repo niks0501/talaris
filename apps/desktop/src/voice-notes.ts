@@ -1,3 +1,6 @@
+import type { VoiceNoteSender } from "./types.ts";
+export type { VoiceNoteSender } from "./types.ts";
+
 // Pure frontend helpers for phone voice notes (naming, ordering, failures, labels).
 
 export const SUPPORTED_AUDIO_EXTENSIONS = [
@@ -13,8 +16,6 @@ export const SUPPORTED_AUDIO_EXTENSIONS = [
 ] as const;
 
 export const VOICE_NOTE_EXTENSIONS = new Set<string>(["opus", "oga", "ogg", "m4a", "mp4", "aac"]);
-
-export type VoiceNoteSender = "participant" | "me";
 
 export interface VoiceNoteDraft {
   path: string;
@@ -226,7 +227,7 @@ export function moveVoiceNote(
   }
   const next = [...notes];
   const [item] = next.splice(fromIndex, 1);
-  next.splice(toIndex, 0, item);
+  if (item) next.splice(toIndex, 0, item);
   return next;
 }
 

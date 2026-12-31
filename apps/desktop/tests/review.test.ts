@@ -14,7 +14,18 @@ import type { AppSnapshotDto, AskMark, JobDetailDto } from "../src/types.ts";
 
 function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
   return {
+    passage_extra_ms: 5000, jobs_bytes: 0, tray_failure: null,
+    protection: {locked: false, can_unlock: false, recovery_key: false, preparing: null, unsealed: 0, locked_interviews: 0, set_aside_interviews: 0},
+    bundled_speech_ready: false, bundled_both_ready: false, engine_ready: true, listening_notice: null,
+    damaged_model_files: [], fast_file_added: true, accurate_file_added: false,
+    speech_files_checking: false, selected_model: "Small", selected_speech_ready: true,
+    timing_in_progress: false, timing_failed: false,
     settings: {
+      input_device: null, mic_setup_done: false, tips_seen: [], listening_choice: "fast",
+      listening_setup_done: false, first_open_listening: "minutes", measured_fast_seconds_per_hour: null,
+      measured_accurate_seconds_per_hour: null, my_words: [], my_words_setup_done: false,
+      speech_files_setup_done: false, word_match_mode: "auto", table_shape: "auto",
+      second_listen_enabled: true, recovery_reminder_dismissed: false,
       wake_shortcut: "Ctrl+Shift+Space",
       mark_shortcut: "Ctrl+Shift+M",
       mode: "quiet",
@@ -35,6 +46,7 @@ function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto
       problem: null,
     },
     queue: {
+      estimated_minutes_left: null, last_error_message: null,
       active_job_id: "int-clinic-04",
       active_interview_id: "INT-Clinic-04",
       paused_job_id: null,
@@ -48,6 +60,9 @@ function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto
     recovery: [],
     jobs: [
       {
+        unreadable: null, display_name: null, size_bytes: 0, has_locked_labelled_quote: false,
+        total_key_moments: 0, remaining_key_moments: 0, to_check: 0, to_check_sound_ms: 0, resume_word: null,
+        ask: null,
         job_id: "int-market-02",
         interview_id: "INT-Market-02",
         recording_status: "finished",
@@ -65,6 +80,9 @@ function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto
         chunks_total: 4,
       },
       {
+        unreadable: null, display_name: null, size_bytes: 0, has_locked_labelled_quote: false,
+        total_key_moments: 0, remaining_key_moments: 0, to_check: 0, to_check_sound_ms: 0, resume_word: null,
+        ask: null,
         job_id: "int-clinic-04",
         interview_id: "INT-Clinic-04",
         recording_status: "finished",
@@ -92,6 +110,10 @@ function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto
 
 function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
   return {
+    second_listen_warning: null, display_name: null, words: [], key_moments: [{ turn_index: 2, first_word: 31, last_word: 38, time_ms: 39_000, source: "marked", locked: false }], queue: [], checks: [],
+    heard: [], fixes: [], last_word: null, resume_word: null, has_locked_labelled_quote: false,
+    speakers_guessed: false, speaker_samples: {}, word_matches: [], applied_word_matches: [],
+    second_listen: null,
     job_id: "int-market-02",
     interview_id: "INT-Market-02",
     duration_ms: 134_000,
@@ -103,6 +125,7 @@ function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
     ],
     turns: [
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 0,
         first_word: 0,
         last_word: 16,
@@ -114,6 +137,7 @@ function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
         boundary_ms_after: 9_000,
       },
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 1,
         first_word: 17,
         last_word: 30,
@@ -125,6 +149,7 @@ function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
         boundary_ms_after: 34_000,
       },
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 2,
         first_word: 31,
         last_word: 38,
@@ -138,6 +163,7 @@ function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
     ],
     highlights: [
       {
+        id: "q-1", labels: [], note: "", heard: false, hidden: [],
         index: 0,
         first: 17,
         last: 26,
@@ -148,6 +174,7 @@ function sampleDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
         time_range: "0:09–0:18",
       },
       {
+        id: "q-2", labels: [], note: "", heard: false, hidden: [],
         index: 1,
         first: 31,
         last: 38,
@@ -431,6 +458,7 @@ test("Review's More and speaker menus keep their fields usable beside Save", asy
 test("Failed interview in Review waiting screen shows plain reason, says sound is safe, and offers Go on", () => {
   const snap = sampleSnapshot({
     queue: {
+      estimated_minutes_left: null,
       active_job_id: null,
       active_interview_id: "Interview 02",
       paused_job_id: "int-clinic-04",
@@ -468,6 +496,7 @@ test("Review offers the speech file page, not a retry, until the file is added",
     sampleSnapshot({
       selected_speech_ready: ready,
       queue: {
+        estimated_minutes_left: null,
         active_job_id: null,
         active_interview_id: "Interview 02",
         paused_job_id: "int-clinic-04",
@@ -612,6 +641,7 @@ test("doubtful speaker code shows ? mark when unlocked and hides it when locked"
   // Mark the quote overlapping turn 1 as locked; ? should disappear.
   detail.highlights = [
     {
+      id: "q-1", labels: [], note: "", heard: false, hidden: [],
       index: 0,
       first: detail.turns[1].first_word,
       last: detail.turns[1].last_word,
@@ -718,7 +748,7 @@ test("Study cues opens from the transcript and takes the filled button", () => {
 
   const open = renderReviewHtml(sampleSnapshot(), {
     ...ui,
-    studyData: { contexts: [], times_text: "", cues: [], text: "", error: null },
+    studyData: { times_stamp: "times-1", stamp: "cues-1", contexts: [], times_text: "", cues: [], text: "", error: null },
     study: {
       mode: "list",
       shown: "",
@@ -748,7 +778,8 @@ test("a paused interview with marks keeps the retry quiet beside Preview times",
     selectedJobId: detail.job_id,
     detail,
     studyData: {
-      contexts: [{ mark_ms: 30_000, start_ms: 20_000, end_ms: 35_000 }],
+      times_stamp: "times-1", stamp: "cues-1",
+      contexts: [{ past_sound: false, mark_ms: 30_000, start_ms: 20_000, end_ms: 35_000 }],
       times_text: "",
       cues: [],
       text: "",
@@ -778,7 +809,7 @@ function previewBesideAsk(jobId: string): ReviewUiState {
       [detail.job_id, ["Barangay Uno"]],
       ["another-interview", ["Mang Ben"]],
     ]),
-    studyData: { contexts: [], times_text: "", cues: [], text: "", error: null },
+    studyData: { times_stamp: "times-1", stamp: "cues-1", contexts: [], times_text: "", cues: [], text: "", error: null },
     study: {
       mode: "preview",
       shown: "",

@@ -1,5 +1,5 @@
 import { formatClock } from "./api.ts";
-import { isSettled, resolveKeyMoments, studyTarget, turnNeedsSpeaker, type StudyTarget } from "./check-quotes.ts";
+import { isSettled, momentsFromMarks, studyTarget, turnNeedsSpeaker, type StudyTarget } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, jobDisplayName } from "./panel-view.ts";
 import type {
@@ -55,9 +55,8 @@ export const CUE_LABEL: Record<CueKind, string> = {
 export function turnForMark(detail: JobDetailDto, markMs: number): number | null {
   const key = detail.key_moments?.find((m) => m.source === "marked" && m.time_ms === markMs);
   if (key) return key.turn_index;
-  const [found] = resolveKeyMoments({
+  const [found] = momentsFromMarks({
     ...detail,
-    key_moments: undefined,
     marks: [{ offset_ms: markMs, created_unix_ms: 0 }],
   });
   return found?.turn_index ?? null;

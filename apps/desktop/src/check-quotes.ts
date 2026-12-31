@@ -40,7 +40,10 @@ export interface PositionedPin {
 
 /** Returns key moments from the backend DTO, or falls back to live marks mapped to turns for legacy/mocked data. */
 export function resolveKeyMoments(detail: JobDetailDto): KeyMomentDto[] {
-  if (detail.key_moments) return detail.key_moments;
+  return detail.key_moments ?? momentsFromMarks(detail);
+}
+
+export function momentsFromMarks(detail: JobDetailDto): KeyMomentDto[] {
   if (detail.turns.length === 0 || detail.marks.length === 0) return [];
   const seenTurns = new Set<number>();
   const out: KeyMomentDto[] = [];
@@ -158,15 +161,19 @@ export function layoutPins(detail: JobDetailDto): PositionedPin[] {
 
   for (let i = 1; i < pins.length; i++) {
     const prev = pins[i - 1];
-    if (pins[i].displayLeftPct - prev.displayLeftPct < PIN_MIN_GAP_PCT) {
-      pins[i].displayLeftPct = Math.min(98, prev.displayLeftPct + PIN_MIN_GAP_PCT);
+    const pin = pins[i];
+    if (!prev || !pin) continue;
+    if (pin.displayLeftPct - prev.displayLeftPct < PIN_MIN_GAP_PCT) {
+      pin.displayLeftPct = Math.min(98, prev.displayLeftPct + PIN_MIN_GAP_PCT);
     }
   }
   // If pushing right hit the edge, walk backwards so nothing overflows past 98%.
   for (let i = pins.length - 2; i >= 0; i--) {
     const next = pins[i + 1];
-    if (next.displayLeftPct - pins[i].displayLeftPct < PIN_MIN_GAP_PCT) {
-      pins[i].displayLeftPct = Math.max(2, next.displayLeftPct - PIN_MIN_GAP_PCT);
+    const pin = pins[i];
+    if (!next || !pin) continue;
+    if (next.displayLeftPct - pin.displayLeftPct < PIN_MIN_GAP_PCT) {
+      pin.displayLeftPct = Math.max(2, next.displayLeftPct - PIN_MIN_GAP_PCT);
     }
   }
   return pins;
@@ -181,11 +188,12 @@ export function turnWords(detail: JobDetailDto, turn: TurnDto): WordDto[] {
     let low = 0;
     for (let high = words.length; low < high; ) {
       const middle = (low + high) >> 1;
-      if (words[middle].index < turn.first_word) low = middle + 1;
+      const word = words[middle];
+      if (word && word.index < turn.first_word) low = middle + 1;
       else high = middle;
     }
     let end = low;
-    while (end < words.length && words[end].index <= turn.last_word) end += 1;
+    for (let word = words[end]; word && word.index <= turn.last_word; word = words[end]) end += 1;
     return words.slice(low, end);
   }
   const tokens = turn.text.trim().split(/\s+/).filter(Boolean);
@@ -221,20 +229,17 @@ export function firstUnclearRangeInTurn(
   const startIdx = words.findIndex((w) => w.unclear);
   if (startIdx < 0) return null;
   let endIdx = startIdx;
-  while (endIdx + 1 < words.length && words[endIdx + 1].unclear) {
+  while (endIdx + 1 < words.length && words[endIdx + 1]?.unclear) {
     endIdx += 1;
   }
-  let charStart = 0;
-  for (let i = 0; i < startIdx; i++) {
-    charStart += words[i].text.length + 1;
-  }
-  let charEnd = charStart;
-  for (let i = startIdx; i <= endIdx; i++) {
-    charEnd += words[i].text.length + (i < endIdx ? 1 : 0);
-  }
+  const first = words[startIdx];
+  const last = words[endIdx];
+  if (!first || !last) return null;
+  const charStart = words.slice(0, startIdx).reduce((n, w) => n + w.text.length + 1, 0);
+  const charEnd = charStart + words.slice(startIdx, endIdx + 1).map(w => w.text).join(" ").length;
   return {
-    first: words[startIdx].index,
-    last: words[endIdx].index,
+    first: first.index,
+    last: last.index,
     charStart,
     charEnd,
   };
@@ -270,7 +275,7 @@ export function clampSelectionToSameSpeaker(
     return { first, last };
   }
   const slice = detail.words.filter((w) => w.index >= first && w.index <= last);
-  if (slice.length === 0) return null;
+  if (!slice[0]) return null;
   const speaker = slice[0].speaker;
   if (slice.some((w) => w.speaker !== speaker)) return null;
   return { first, last };
@@ -482,10 +487,10 @@ export function nextInQueue(
   queue: QueueItemDto[],
   current: { kind: QueueItemDto["kind"]; first: number; last: number } | null,
 ): QueueItemDto | null {
-  if (queue.length === 0) return null;
+  if (!queue[0]) return null;
   if (!current) return queue[0];
   const at = queue.findIndex((q) => q.first === current.first && q.last === current.last);
-  if (at >= 0) return queue[(at + 1) % queue.length];
+  if (at >= 0) return queue[(at + 1) % queue.length] ?? null;
   const after = queue.find(
     (q) => (KIND_ORDER[q.kind] - KIND_ORDER[current.kind] || q.first - current.first) > 0,
   );
@@ -526,12 +531,14 @@ export function openPairs(detail: JobDetailDto, range: RangeDto): OpenPair[] {
     let run: number[] = [];
     const close = () => {
       if (run.length === 0) return;
-      const diffs = run.map((i) => win.diffs[i]);
-      const words = diffs.filter((d) => d.first_text !== "").map((d) => d.first_word_index!);
+      const diffs = run.map((i) => win.diffs[i]).filter(d => d !== undefined);
+      const words = diffs.flatMap(d => d.first_text && d.first_word_index != null ? [d.first_word_index] : []);
+      const anchor = words[0] ?? diffs[0]?.first_word_index;
+      if (anchor == null) return;
       const read = (side: "first_text" | "second_text") => diffs.map((d) => d[side]).filter(Boolean);
       const pair: OpenPair = {
         words,
-        anchor: words[0] ?? diffs[0].first_word_index!,
+        anchor,
         first: read("first_text").join(" "),
         second: read("second_text").join(" "),
         length: Math.max(read("first_text").length, read("second_text").length),
@@ -801,13 +808,15 @@ export function withPracticeQueue(detail: JobDetailDto): JobDetailDto {
   const quotes = detail.highlights
     .filter((h) => !h.checked)
     .map((h) => at(h.first, h.last, detail.turns.find((t) => h.first >= t.first_word && h.first <= t.last_word)!.index, "quote"));
-  const moments = resolveKeyMoments(detail).filter(
+  const key_moments = momentsFromMarks(detail);
+  const moments = key_moments.filter(
     (m) =>
       !isSettled(detail, m.first_word, m.last_word) &&
       !quotes.some((q) => covers(q, m.first_word, m.last_word)),
   );
   return {
     ...detail,
+    key_moments,
     queue: [...quotes, ...moments.map((m) => at(m.first_word, m.last_word, m.turn_index, "marked"))],
   };
 }

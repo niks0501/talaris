@@ -36,6 +36,7 @@ pub const THEME_CSV_NAME: &str = "Theme table.csv";
 /// Default folder name for the defense proof pack.
 pub const PROOF_PACK_FOLDER_NAME: &str = "Defense proof pack";
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WordsMode {
@@ -458,6 +459,7 @@ pub fn save_defense_proof_pack(
     })
 }
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SaveErrorKind {

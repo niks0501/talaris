@@ -17,6 +17,7 @@ use crate::commands::{self, AppState};
 /// Encrypting that ends sooner than this never shows a progress sheet.
 const QUIET_FOR: Duration = Duration::from_secs(1);
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct PreparingDto {
     pub done: usize,
@@ -24,6 +25,7 @@ pub struct PreparingDto {
     pub percent: u8,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProtectionDto {
     pub locked: bool,

@@ -11,6 +11,7 @@ use crate::clipboard::{self, CopyResultDto};
 use crate::commands::{AppState, current_my_words};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "StudyPayload"))]
 #[derive(Debug, Serialize)]
 pub struct StudyDto {
     pub contexts: Vec<MarkContext>,
@@ -25,6 +26,7 @@ pub struct StudyDto {
     pub error: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct StudyCopyDto {
     pub ok: bool,
@@ -34,6 +36,7 @@ pub struct StudyCopyDto {
     pub text: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CopyWhich {

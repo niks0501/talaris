@@ -38,6 +38,7 @@ const VERSION: u32 = 1;
 const LEAD_MS: u64 = 10_000;
 const TAIL_MS: u64 = 5_000;
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CueKind {
@@ -56,12 +57,14 @@ impl CueKind {
 
 /// Which list a cue belongs to. A file naming a list this version does not know
 /// is refused whole rather than rewritten without it.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CueList {
     Study,
 }
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "StoredCueDto"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cue {
     pub list: CueList,
@@ -92,6 +95,7 @@ pub struct Listened {
     identity: String,
 }
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "StudyCueDto"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CueView {
     pub highlight: String,
@@ -103,6 +107,11 @@ pub struct CueView {
 }
 
 /// What to replay for one mark: from ten seconds before the tap.
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "MarkContextDto")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MarkContext {
     /// The tap as it was made, even where the sound stops before it.

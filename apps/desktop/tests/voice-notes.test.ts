@@ -13,7 +13,18 @@ import {
 
 function makeSnapshot(): AppSnapshotDto {
   return {
+    passage_extra_ms: 5000, jobs_bytes: 0, tray_failure: null,
+    protection: {locked: false, can_unlock: false, recovery_key: false, preparing: null, unsealed: 0, locked_interviews: 0, set_aside_interviews: 0},
+    bundled_speech_ready: false, bundled_both_ready: false, engine_ready: true, listening_notice: null,
+    damaged_model_files: [], fast_file_added: true, accurate_file_added: false,
+    speech_files_checking: false, selected_model: "Small", selected_speech_ready: true,
+    timing_in_progress: false, timing_failed: false,
     settings: {
+      input_device: null, mic_setup_done: false, tips_seen: [], listening_choice: "fast",
+      listening_setup_done: false, first_open_listening: "minutes", measured_fast_seconds_per_hour: null,
+      measured_accurate_seconds_per_hour: null, my_words: [], my_words_setup_done: false,
+      speech_files_setup_done: false, word_match_mode: "auto", table_shape: "auto",
+      second_listen_enabled: true, recovery_reminder_dismissed: false,
       wake_shortcut: "Ctrl+Shift+Space",
       mark_shortcut: "Ctrl+Shift+M",
       mode: "quiet",
@@ -34,6 +45,7 @@ function makeSnapshot(): AppSnapshotDto {
       problem: null,
     },
     queue: {
+      estimated_minutes_left: null, last_error_message: null,
       active_job_id: null,
       active_interview_id: null,
       paused_job_id: null,

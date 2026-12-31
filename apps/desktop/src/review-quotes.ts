@@ -96,7 +96,7 @@ export async function soundsRight(): Promise<void> {
     return;
   }
   ui.askingWhoForTurn = null;
-  ui.hint = undefined;
+  delete ui.hint;
   if (locks.length > 0) showToast({ message: "Quote locked.", iconName: "lock" });
   // Study cues stays on the passage just judged, so it can be added.
   if (ui.study) {
@@ -167,7 +167,7 @@ export async function quotePassage(): Promise<void> {
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
   if (studyRefuses(p.turnIndex, true)) return;
   // Study cues stays on the passage, so an earlier "Press Q" would outlive the quote.
-  if (ui.study) ui.hint = undefined;
+  if (ui.study) delete ui.hint;
   const target = studyTargetOn(p.turnIndex);
   const existing = target ? target.quote : quoteCovering(detail, p);
   if (existing) {
@@ -184,6 +184,7 @@ export async function quotePassage(): Promise<void> {
         highlights: [
           ...detail.highlights,
           {
+            id: `practice-${p.first}-${p.last}`,
             index: Math.max(-1, ...detail.highlights.map((h) => h.index)) + 1,
             first: p.first,
             last: p.last,
@@ -244,7 +245,7 @@ export async function markUnclear(turnIndex: number, words: number[]): Promise<v
     );
     const added = addedFixes(detail.fixes ?? [], ui.detail.fixes ?? []);
     ui.fixTurnIndex = null;
-    ui.fixDraftText = undefined;
+    delete ui.fixDraftText;
     showToast(
       {
         message: "Written as [unclear].",
@@ -306,7 +307,7 @@ export async function pickReading(side: "first" | "second", at = 0): Promise<voi
       pairs = openPairs(ui.detail, { first: p.first, last });
     } while (whole);
     ui.selectedWordRange = { first: p.first, last };
-    ui.hint = undefined;
+    delete ui.hint;
   } catch (e) {
     showError(String(e));
     return;
@@ -377,6 +378,7 @@ export async function playCurrentWordMatch(): Promise<void> {
   if (!ui.detail || matches.length === 0) return;
   const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
   const cur = matches[idx];
+  if (!cur) return;
   const key = `${cur.entry.toLowerCase()}:${cur.first}-${cur.last}`;
   ui.matchPlaying = true;
   render();
@@ -396,6 +398,7 @@ export async function acceptCurrentWordMatch(): Promise<void> {
   if (!ui.detail || matches.length === 0) return;
   const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
   const cur = matches[idx];
+  if (!cur) return;
   try {
     takeEdited(await api.applyWordMatch(ui.detail.job_id, cur.first, cur.last, cur.entry));
     ui.matchResults = [...(ui.matchResults ?? []), { entry: cur.entry, text: cur.text, accepted: true }];
@@ -411,6 +414,7 @@ export async function refuseCurrentWordMatch(): Promise<void> {
   if (!ui.detail || matches.length === 0) return;
   const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1);
   const cur = matches[idx];
+  if (!cur) return;
   try {
     ui.detail = await api.refuseWordMatch(ui.detail.job_id, cur.first, cur.last, cur.entry);
     ui.matchResults = [...(ui.matchResults ?? []), { entry: cur.entry, text: cur.text, accepted: false }];

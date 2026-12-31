@@ -1,6 +1,6 @@
 // Writes the notices for every Rust crate and npm package built into the app,
 // and says where to get the source of the ones whose licence asks for that.
-import { execFileSync } from "node:child_process";
+import { shippedCrates } from "./shipped-crates.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
@@ -28,41 +28,6 @@ const licenceFiles = (dir) =>
   readdirSync(dir)
     .filter((f) => /^(licen[cs]e|copying|notice|unlicense)/i.test(f) && statSync(join(dir, f)).isFile())
     .sort();
-
-function crates() {
-  const meta = JSON.parse(
-    execFileSync(
-      "cargo",
-      ["metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"],
-      { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
-    ),
-  );
-  const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
-  const packages = new Map(meta.packages.map((p) => [p.id, p]));
-  const app = meta.packages.find((p) => p.name === "talaris-desktop").id;
-  const seen = new Set([app]);
-  const queue = [app];
-  while (queue.length) {
-    for (const dep of nodes.get(queue.pop()).deps) {
-      // Development and build dependencies are not part of the shipped program.
-      if (dep.dep_kinds.every((k) => k.kind) || seen.has(dep.pkg)) continue;
-      seen.add(dep.pkg);
-      queue.push(dep.pkg);
-    }
-  }
-  return [...seen]
-    .map((id) => packages.get(id))
-    .filter((p) => p.source)
-    .map((p) => ({
-      crate: true,
-      name: p.name,
-      version: p.version,
-      license: p.license,
-      authors: p.authors,
-      dir: dirname(p.manifest_path),
-      source: `https://static.crates.io/crates/${p.name}/${p.name}-${p.version}.crate`,
-    }));
-}
 
 function npmPackages() {
   const app = join(root, "apps", "desktop");
@@ -128,7 +93,7 @@ async function checkSource({ name, version, source, sha256 }) {
   if (got.sha256 !== sha256) throw new Error(`The source at ${source} is not the ${name} ${version} that was built.`);
 }
 
-const dependencies = [...crates(), ...npmPackages()].sort((a, b) => a.name.localeCompare(b.name));
+const dependencies = [...shippedCrates(root), ...npmPackages()].sort((a, b) => a.name.localeCompare(b.name));
 const refused = dependencies.filter((d) => !allowed(d.license));
 if (refused.length) {
   throw new Error(`Not cleared to ship: ${refused.map((d) => `${d.name} ${d.version} (${d.license})`).join(", ")}`);

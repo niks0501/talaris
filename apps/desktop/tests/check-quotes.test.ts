@@ -26,7 +26,18 @@ import type { AppSnapshotDto, JobDetailDto } from "../src/types.ts";
 
 function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
   return {
+    passage_extra_ms: 5000, jobs_bytes: 0, tray_failure: null,
+    protection: {locked: false, can_unlock: false, recovery_key: false, preparing: null, unsealed: 0, locked_interviews: 0, set_aside_interviews: 0},
+    bundled_speech_ready: false, bundled_both_ready: false, engine_ready: true, listening_notice: null,
+    damaged_model_files: [], fast_file_added: true, accurate_file_added: false,
+    speech_files_checking: false, selected_model: "Small", selected_speech_ready: true,
+    timing_in_progress: false, timing_failed: false,
     settings: {
+      input_device: null, mic_setup_done: false, listening_choice: "fast", listening_setup_done: false,
+      first_open_listening: "minutes", measured_fast_seconds_per_hour: null,
+      measured_accurate_seconds_per_hour: null, my_words: [], my_words_setup_done: false,
+      speech_files_setup_done: false, word_match_mode: "auto", table_shape: "auto",
+      second_listen_enabled: true, recovery_reminder_dismissed: false,
       wake_shortcut: "Ctrl+Shift+Space",
       mark_shortcut: "Ctrl+Shift+M",
       mode: "quiet",
@@ -48,6 +59,7 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
       problem: null,
     },
     queue: {
+      estimated_minutes_left: null, last_error_message: null,
       active_job_id: null,
       active_interview_id: null,
       paused_job_id: null,
@@ -61,6 +73,8 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
     recovery: [],
     jobs: [
       {
+        unreadable: null, size_bytes: 0, has_locked_labelled_quote: false, to_check: 0, to_check_sound_ms: 0,
+        ask: null,
         job_id: "job-1",
         interview_id: "INT-01",
         display_name: "Interview 01",
@@ -92,6 +106,8 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
 
 function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
   return {
+    second_listen_warning: null, checks: [], heard: [], speakers_guessed: false, speaker_samples: {},
+    word_matches: [], applied_word_matches: [], second_listen: null,
     job_id: "job-1",
     interview_id: "INT-01",
     display_name: "Interview 01",
@@ -114,15 +130,15 @@ function makeDetail(overrides: Partial<JobDetailDto> = {}): JobDetailDto {
       { turn_index: 2, first_word: 6, last_word: 7, time_ms: 12_600, source: "unclear", locked: false },
     ],
     fixes: [
-      { index: 0, first: 3, last: 4, was_text: "top us", now_text: "tapos", by_talaris: false },
+      { picked: false, index: 0, first: 3, last: 4, was_text: "top us", now_text: "tapos", by_talaris: false },
     ],
     last_word: 2,
     resume_word: 2,
     has_locked_labelled_quote: false,
     turns: [
-      { index: 0, first_word: 0, last_word: 1, speaker: "Interviewer", participant_code: "INT", start_ms: 0, end_ms: 1_000, text: "How long?", boundary_ms_after: 5_000 },
-      { index: 1, first_word: 2, last_word: 5, speaker: "Participant 1", participant_code: "P01", start_ms: 10_000, end_ms: 12_000, text: "About top us hours.", boundary_ms_after: 12_250 },
-      { index: 2, first_word: 6, last_word: 7, speaker: null, participant_code: null, start_ms: 12_500, end_ms: 13_800, text: "Yes really.", boundary_ms_after: null },
+      { speaker_unsure: false, speaker_guessed: false, index: 0, first_word: 0, last_word: 1, speaker: "Interviewer", participant_code: "INT", start_ms: 0, end_ms: 1_000, text: "How long?", boundary_ms_after: 5_000 },
+      { speaker_unsure: false, speaker_guessed: false, index: 1, first_word: 2, last_word: 5, speaker: "Participant 1", participant_code: "P01", start_ms: 10_000, end_ms: 12_000, text: "About top us hours.", boundary_ms_after: 12_250 },
+      { speaker_unsure: false, speaker_guessed: false, index: 2, first_word: 6, last_word: 7, speaker: null, participant_code: null, start_ms: 12_500, end_ms: 13_800, text: "Yes really.", boundary_ms_after: null },
     ],
     highlights: [
       {
@@ -261,8 +277,8 @@ test("Active word tracking, unclear pre-selection, resume turn, and same-speaker
 test("The line under a passage says Talaris made its own word swap", () => {
   const detail = makeDetail({
     fixes: [
-      { index: 0, first: 3, last: 4, was_text: "ji kash", now_text: "GCash", by_talaris: true },
-      { index: 1, first: 5, last: 5, was_text: "ours", now_text: "hours.", by_talaris: false },
+      { picked: false, index: 0, first: 3, last: 4, was_text: "ji kash", now_text: "GCash", by_talaris: true },
+      { picked: false, index: 1, first: 5, last: 5, was_text: "ours", now_text: "hours.", by_talaris: false },
     ],
   });
   const html = renderReviewHtml(makeSnapshot(), makeUi({ detail }));
@@ -563,7 +579,7 @@ test("Can't tell marks the selected words of an edited line", () => {
 
 // Intent: Undo takes back what this edit did and no earlier fix.
 test("Undo covers only the fixes an edit added", () => {
-  const fix = (index: number, was_text: string, now_text: string) => ({ index, first: index, last: index, was_text, now_text, by_talaris: false });
+  const fix = (index: number, was_text: string, now_text: string) => ({ index, first: index, last: index, was_text, now_text, by_talaris: false, picked: false });
   const old = fix(0, "top us", "tapos");
   assert.deepEqual(addedFixes([old], [old, fix(1, "Yes", "Yeah"), fix(2, "really.", "rarely.")]), [2, 1]);
   assert.deepEqual(addedFixes([old], [old]), []);

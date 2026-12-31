@@ -55,6 +55,8 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+ts-rs = "=12.0.1"
+talaris-core = { path = "../../../crates/core", features = ["typescript"] }
 tempfile = "3"
 
 [lints]

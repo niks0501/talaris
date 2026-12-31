@@ -16,6 +16,7 @@ use crate::inside::Failed;
 pub const INSIDE_AT_ONCE: usize = 3;
 
 /// How far an answer has come.
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AskStage"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
@@ -27,6 +28,7 @@ pub enum Stage {
 }
 
 /// What an interview's row, the Ask AI button and a toast say of its question.
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AskMark"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Mark {
     pub app: String,
@@ -34,6 +36,7 @@ pub struct Mark {
     pub state: MarkState,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum MarkState {
@@ -46,6 +49,7 @@ pub enum MarkState {
 }
 
 /// Why an answer asked for inside Talaris did not come.
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Unanswered {
     pub app: String,

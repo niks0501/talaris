@@ -70,7 +70,7 @@ export function onOpenFixWords(_state: ReviewState, el: HTMLElement): void {
 export function onCancelFix(state: ReviewState): void {
   const { ui } = state;
   ui.fixTurnIndex = null;
-  ui.fixDraftText = undefined;
+  delete ui.fixDraftText;
   render();
 }
 
@@ -92,7 +92,7 @@ export async function onSaveFix(state: ReviewState, el: HTMLElement): Promise<vo
     const added = addedFixes(fixesBefore, ui.detail.fixes ?? []);
     const jobId = ui.detail.job_id;
     ui.fixTurnIndex = null;
-    ui.fixDraftText = undefined;
+    delete ui.fixDraftText;
     ui.selectedTurnIndex = turnIdx;
     ui.selectedWordRange = null;
     state.pendingWord = wordToRemember(turn.text, nextText, state.snapshot.settings.my_words ?? [], MAX_MY_WORDS);
@@ -101,9 +101,9 @@ export async function onSaveFix(state: ReviewState, el: HTMLElement): Promise<vo
         message: "Words saved. Listen again before locking.",
         iconName: "rotate-ccw",
         ...(added.length > 0 ? { actionLabel: "Undo", actionId: "toast-undo" } : {}),
-        second: state.pendingWord
-          ? { label: `Add \u201c${state.pendingWord}\u201d to My words`, actionId: "add-my-word" }
-          : undefined,
+        ...(state.pendingWord
+          ? { second: { label: `Add \u201c${state.pendingWord}\u201d to My words`, actionId: "add-my-word" } }
+          : {}),
       },
       added.length > 0 ? () => undoFixes(jobId, added) : undefined,
       state.pendingWord ? 10_000 : undefined,

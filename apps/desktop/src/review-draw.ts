@@ -73,7 +73,7 @@ function stillStands(container: Element, part: Part, old: Drawn): boolean {
   if (old.html !== part.html) return false;
   if (!old.touched) return true;
   const fresh = parse(part.html);
-  old.touched = fresh.length !== old.nodes.length || fresh.some((node, i) => !node.isEqualNode(old.nodes[i]));
+  old.touched = fresh.length !== old.nodes.length || fresh.some((node, i) => !node.isEqualNode(old.nodes[i] ?? null));
   return !old.touched;
 }
 
@@ -111,7 +111,7 @@ function drawInto(screen: Screen, container: Element, parts: Part[], drawn: Map<
       result.changed ||= nodes.length > 0;
     } else if (entry.nodes.length > 0) {
       if (entry.nodes[0] !== next) entry.nodes.forEach((node) => container.insertBefore(node, next));
-      next = entry.nodes[entry.nodes.length - 1].nextSibling;
+      next = entry.nodes.at(-1)?.nextSibling ?? null;
     }
     if ("parts" in part) {
       const box = entry.nodes[0] as HTMLElement;

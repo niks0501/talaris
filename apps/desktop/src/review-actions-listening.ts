@@ -53,7 +53,7 @@ export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise
   if (!state.snapshot) return;
   const idx = Number(el.dataset.turnIndex);
   ui.menu = null;
-  ui.hint = undefined;
+  delete ui.hint;
   ui.hidingTurn = null;
   state.landed = false;
   state.tabReleased = false;

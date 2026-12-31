@@ -14,6 +14,10 @@ import type { AppSnapshotDto, JobDetailDto, SettingsDto } from "../src/types.ts"
 
 function baseSettings(overrides: Partial<SettingsDto> = {}): SettingsDto {
   return {
+    input_device: null, tips_seen: [], listening_choice: "fast", first_open_listening: "minutes",
+    measured_fast_seconds_per_hour: null, measured_accurate_seconds_per_hour: null,
+    speech_files_setup_done: false, table_shape: "auto", second_listen_enabled: true,
+    recovery_reminder_dismissed: false,
     wake_shortcut: "Ctrl+Shift+Space",
     mark_shortcut: "Ctrl+Shift+M",
     mode: "quiet",
@@ -34,6 +38,10 @@ function baseSettings(overrides: Partial<SettingsDto> = {}): SettingsDto {
 
 function baseSnapshot(settings: SettingsDto, bundledBothReady = true): AppSnapshotDto {
   return {
+    passage_extra_ms: 5000, jobs_bytes: 0, tray_failure: null,
+    protection: {locked: false, can_unlock: false, recovery_key: false, preparing: null, unsealed: 0, locked_interviews: 0, set_aside_interviews: 0},
+    engine_ready: true, listening_notice: null, damaged_model_files: [], speech_files_checking: false,
+    selected_model: "Small", selected_speech_ready: true, timing_in_progress: false, timing_failed: false,
     settings,
     recording: {
       active: false,
@@ -45,6 +53,7 @@ function baseSnapshot(settings: SettingsDto, bundledBothReady = true): AppSnapsh
       problem: null,
     },
     queue: {
+      estimated_minutes_left: null, last_error_message: null,
       active_job_id: null,
       active_interview_id: null,
       paused_job_id: null,
@@ -167,6 +176,9 @@ test("first open orders My words after listening picker or mic test", () => {
 // with Undo and leaves look-alike words unchanged under Check these yourself.
 test("word match aside gates Yes/No on play in hear mode and lists Undo in auto mode", () => {
   const detail: JobDetailDto = {
+    second_listen_warning: null, display_name: null, words: [], key_moments: [], queue: [], checks: [],
+    heard: [], fixes: [], last_word: null, resume_word: null, has_locked_labelled_quote: false,
+    speakers_guessed: false, speaker_samples: {}, second_listen: null,
     job_id: "j1",
     interview_id: "INT-04",
     duration_ms: 10_000,

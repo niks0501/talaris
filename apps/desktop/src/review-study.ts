@@ -93,7 +93,7 @@ function focusStudyTurn(turnIndex: number, highlightId: string | null = null): v
   const opened = ui.detail?.highlights.find((h) => h.id === highlightId);
   if (opened) ui.selectedWordRange = { first: opened.first, last: opened.last };
   else if (ui.selectedTurnIndex !== turnIndex) ui.selectedWordRange = null;
-  ui.hint = undefined;
+  delete ui.hint;
   ui.selectedTurnIndex = turnIndex;
   ui.fixingBoundary = false;
   ui.fixTurnIndex = null;
@@ -128,7 +128,7 @@ export async function leaveStudy(): Promise<void> {
   }
   dropPassage();
   void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
-  ui.hint = undefined;
+  delete ui.hint;
   ui.selectedTurnIndex = study.back.selectedTurnIndex;
   ui.selectedWordRange = study.back.selectedWordRange;
   ui.showMarkedOnly = study.back.showMarkedOnly;

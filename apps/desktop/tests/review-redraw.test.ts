@@ -22,7 +22,8 @@ test("Review redraws only the checked passage, reads its own edit once and nothi
   detail.interview_id = snapshot.jobs[0].interview_id;
   detail.heard = [{ first: 9, last: 20 }];
   const answer = detail.turns[1];
-  detail.highlights = [{ index: 0, first: 9, last: 20, checked: false, text: answer.text,
+  detail.highlights = [{
+    id: "q-1", note: "", heard: false, hidden: [], index: 0, first: 9, last: 20, checked: false, text: answer.text,
     speaker: answer.speaker, participant_code: answer.participant_code, labels: ["Quiet"], time_range: "0:12–0:22" }];
   detail.queue = [{ kind: "quote", turn_index: 1, first: 9, last: 20, start_ms: 12000, end_ms: 22000 }];
   await page.addInitScript(({ snapshot, detail }) => {

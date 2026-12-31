@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  Agreed,
+  CopyWhich,
+  HighlightDto,
+  ListenChoice,
+  SpeechPage,
+  VoiceNoteInputDto,
+  VoiceNotesImportResultDto,
+  WordDirection,
+  WordsMode,
   WebPage,
   AskAppKind,
   AskPressedQuote,
@@ -29,7 +38,7 @@ import type {
   CueKind,
   StoredCueDto,
   StudyCopyDto,
-  StudyDto,
+  StudyPayload,
 } from "./types";
 
 export const api = {
@@ -42,8 +51,8 @@ export const api = {
   openWebPage: (page: WebPage) => invoke<void>("open_web_page", { page }),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
-  openSpeechPage: (page: "speech-files" | "models") => invoke<void>("open_speech_page", { page }),
-  takeAskedPage: () => invoke<"speech-files" | "models" | null>("take_asked_page"),
+  openSpeechPage: (page: SpeechPage) => invoke<void>("open_speech_page", { page }),
+  takeAskedPage: () => invoke<SpeechPage | null>("take_asked_page"),
   openReviewWindow: (jobId?: string, ask = false) =>
     invoke<void>("open_review_window", { jobId: jobId ?? null, ask }),
 
@@ -56,14 +65,10 @@ export const api = {
   importAudio: (path: string, enqueue: boolean) =>
     invoke<AppSnapshotDto>("import_audio_file", { path, enqueue }),
   importVoiceNotes: (
-    notes: { path: string; sender: "participant" | "me" }[],
+    notes: VoiceNoteInputDto[],
     enqueue: boolean,
   ) =>
-    invoke<{
-      snapshot: AppSnapshotDto;
-      joined_count: number;
-      failures: { file_name: string; reason: string }[];
-    }>("import_voice_notes", { notes, enqueue }),
+    invoke<VoiceNotesImportResultDto>("import_voice_notes", { notes, enqueue }),
   enqueueTranscription: (jobId: string) =>
     invoke<AppSnapshotDto>("enqueue_transcription", { jobId }),
   setQueueMode: (mode: QueueMode) => invoke<AppSnapshotDto>("set_queue_mode", { mode }),
@@ -89,7 +94,7 @@ export const api = {
     invoke<JobDetailDto>("assign_speaker", { jobId, first, last, label }),
   setParticipantCode: (jobId: string, label: string, code: string) =>
     invoke<JobDetailDto>("set_participant_code", { jobId, label, code }),
-  moveWords: (jobId: string, turn: number, direction: "next" | "previous", count: number) =>
+  moveWords: (jobId: string, turn: number, direction: WordDirection, count: number) =>
     invoke<JobDetailDto>("move_words", { jobId, turn, direction, count }),
   addHighlight: (jobId: string, first: number, last: number, checked: boolean) =>
     invoke<JobDetailDto>("add_highlight", { jobId, first, last, checked }),
@@ -103,13 +108,7 @@ export const api = {
     first: number,
     last: number,
     checked: boolean,
-    meta?: {
-      id?: string;
-      labels?: string[];
-      note?: string;
-      heard?: boolean;
-      hidden?: number[];
-    },
+    meta: Pick<HighlightDto, "id" | "labels" | "note" | "heard" | "hidden">,
   ) =>
     invoke<JobDetailDto>("restore_highlight", {
       jobId,
@@ -117,11 +116,11 @@ export const api = {
       first,
       last,
       checked,
-      id: meta?.id,
-      labels: meta?.labels,
-      note: meta?.note,
-      heard: meta?.heard,
-      hidden: meta?.hidden,
+      id: meta.id,
+      labels: meta.labels,
+      note: meta.note,
+      heard: meta.heard,
+      hidden: meta.hidden,
     }),
   renameJob: (jobId: string, name: string) =>
     invoke<JobDetailDto>("rename_job", { jobId, name }),
@@ -139,7 +138,7 @@ export const api = {
     jobId: string,
     windowId: number,
     diffs: number[],
-    choice: "first" | "second",
+    choice: ListenChoice,
     first: number,
     last: number,
   ) =>
@@ -172,7 +171,7 @@ export const api = {
     invoke<ThemeTableDto>("restore_theme_labels", { entries }),
   exportThemeTableDocx: (
     destPath: string,
-    wordsMode: "spoken" | "trimmed",
+    wordsMode: WordsMode,
     saveAsCopy = false,
   ) =>
     invoke<ThemeSaveResultDto>("export_theme_table_docx", {
@@ -182,7 +181,7 @@ export const api = {
     }),
   exportThemeTableCsv: (
     destPath: string,
-    wordsMode: "spoken" | "trimmed",
+    wordsMode: WordsMode,
     saveAsCopy = false,
   ) =>
     invoke<ThemeSaveResultDto>("export_theme_table_csv", {
@@ -192,7 +191,7 @@ export const api = {
     }),
   exportDefenseProofPack: (
     destDir: string,
-    wordsMode: "spoken" | "trimmed",
+    wordsMode: WordsMode,
     saveAsCopy = false,
   ) =>
     invoke<ThemeSaveResultDto>("export_defense_proof_pack", {
@@ -238,14 +237,14 @@ export const api = {
   getCodedQuote: (jobId: string, highlightIndex: number) =>
     invoke<string>("get_coded_quote", { jobId, highlightIndex }),
   getStudy: (jobId: string, redactions: string[]) =>
-    invoke<StudyDto>("get_study", { jobId, redactions }),
+    invoke<StudyPayload>("get_study", { jobId, redactions }),
   setStudyCue: (jobId: string, highlightId: string, kind: CueKind) =>
     invoke<void>("set_study_cue", { jobId, highlightId, kind }),
   removeStudyCue: (jobId: string, highlightId: string) =>
     invoke<StoredCueDto | null>("remove_study_cue", { jobId, highlightId }),
   restoreStudyCue: (jobId: string, cue: StoredCueDto) =>
     invoke<void>("restore_study_cue", { jobId, cue }),
-  copyStudyText: (jobId: string, which: "times" | "cues", shown: string, stamp: string, redactions: string[]) =>
+  copyStudyText: (jobId: string, which: CopyWhich, shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
   askStatus: (jobId: string, viewing: number | null = null) =>
     invoke<AskStatusDto>("ask_status", { jobId, viewing }),
@@ -261,7 +260,7 @@ export const api = {
     app: AskAppKind,
     request: AskShareRequest,
     shown: string,
-    agreed: { consent: boolean; training_off: boolean; read_to_end: boolean },
+    agreed: Agreed,
   ) => invoke<void>("ask_start", { jobId, app, request, shown, agreed }),
   askStop: (jobId: string) => invoke<AskStatusDto>("ask_stop", { jobId }),
   askKeep: (jobId: string, keep: boolean) => invoke<AskStatusDto>("ask_keep", { jobId, keep }),

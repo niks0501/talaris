@@ -144,7 +144,7 @@ export function askController(host: AskHost) {
     if (why && (ask.screen === "wait" || ask.screen === "share")) {
       ask.screen = "share";
       ask.problem = why.kind === "stopped" ? null : why.kind;
-      ask.resetsAt = why.resets_unix_ms ?? null;
+      ask.resetsAt = why.kind === "limit" ? why.resets_unix_ms : null;
       if (host.showing()) seen(job);
     } else if (ask.screen === "wait" && (answered(status) || (!status.active && landed))) {
       ask.screen = "findings";
@@ -214,7 +214,7 @@ export function askController(host: AskHost) {
       chooseApp(ask, appNamed(why.app) ?? ask.app);
       ask.screen = "share";
       ask.problem = why.kind === "stopped" ? null : why.kind;
-      ask.resetsAt = why.resets_unix_ms ?? null;
+      ask.resetsAt = why.kind === "limit" ? why.resets_unix_ms : null;
       return;
     }
     const { draft, last_app } = status;
@@ -467,8 +467,8 @@ export function askController(host: AskHost) {
           quote: index,
           answered_at_unix_ms: answer.at_unix_ms,
           text: quote.text,
-          first: quote.first!,
-          last: quote.last!,
+          first: quote.first,
+          last: quote.last,
         };
         // Checked against the words as they are now before the passage opens.
         const found = run((id) => api.askFound(id, pressed));

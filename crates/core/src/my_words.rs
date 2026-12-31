@@ -11,6 +11,7 @@ pub const MAX_WORD_MATCHES: usize = 40;
 const MAX_MATCH_SPAN_WORDS: usize = 4;
 
 /// How Review handles words that sound like a My words entry.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum WordMatchMode {
@@ -20,6 +21,11 @@ pub enum WordMatchMode {
 }
 
 /// A saved entry in My words.
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "MyWordEntryDto")
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MyWordEntry {
     pub text: String,
@@ -28,6 +34,7 @@ pub struct MyWordEntry {
 }
 
 /// A sound-alike candidate found in a transcript.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "WordMatchDto"))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WordMatch {
     /// Entry spelling from My words.
@@ -66,6 +73,11 @@ pub struct RejectedWordMatch {
 }
 
 /// A replacement made automatically from My words so each can be undone.
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "AppliedWordMatchDto")
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedWordMatch {
     pub id: String,
@@ -79,6 +91,7 @@ pub struct AppliedWordMatch {
     pub undone: bool,
     /// Made by Talaris on its own, not accepted by the student. Records saved
     /// before this flag read as accepted.
+    #[cfg_attr(feature = "typescript", ts(as = "Option<bool>", optional))]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
 }

@@ -4,9 +4,10 @@ pub(super) fn set_up_marker(app: AiApp) -> String {
     format!("ask-ai-{}", app.slug())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct SignInDto {
-    app: &'static str,
+    app: AiApp,
     failed: Option<Failed>,
 }
 
@@ -64,7 +65,7 @@ impl SignInSlot {
 
     pub(super) fn status(&self) -> Option<SignInDto> {
         self.lock().as_ref().map(|s| SignInDto {
-            app: s.app.slug(),
+            app: s.app,
             failed: s.failed.clone(),
         })
     }

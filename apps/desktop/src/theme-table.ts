@@ -144,7 +144,7 @@ export function pickOverviewQuote(
   overviewChoice: Record<string, string>,
   cellKey: string,
 ): { current: ThemeQuoteDto; moreCount: number } | null {
-  if (quotes.length === 0) return null;
+  if (!quotes[0]) return null;
   const preferredId = overviewChoice[cellKey];
   const found = preferredId
     ? quotes.find((q) => `${q.job_id}:${q.highlight_id}` === preferredId)
@@ -165,7 +165,7 @@ export function nextOverviewQuoteKey(
     ? quotes.findIndex((q) => `${q.job_id}:${q.highlight_id}` === currentKey)
     : 0;
   const next = quotes[(Math.max(0, idx) + 1) % quotes.length];
-  return `${next.job_id}:${next.highlight_id}`;
+  return next ? `${next.job_id}:${next.highlight_id}` : null;
 }
 
 /** Groups a theme row's quotes by speaker code while keeping deterministic order. */

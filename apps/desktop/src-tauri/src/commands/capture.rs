@@ -479,7 +479,7 @@ pub async fn open_review_window(
 pub async fn open_speech_page(
     app: AppHandle,
     state: State<'_, AppState>,
-    page: String,
+    page: SpeechPage,
 ) -> Result<(), String> {
     *state.asked_page.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
     crate::show_panel_window(&app)?;
@@ -489,7 +489,7 @@ pub async fn open_speech_page(
 }
 
 #[tauri::command(async)]
-pub fn take_asked_page(state: State<'_, AppState>) -> Option<String> {
+pub fn take_asked_page(state: State<'_, AppState>) -> Option<SpeechPage> {
     state
         .asked_page
         .lock()
@@ -581,18 +581,21 @@ pub async fn import_audio_file(
     Ok(snap)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct VoiceNoteInputDto {
     pub path: String,
     pub sender: VoiceNoteSender,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceNoteFailureDto {
     pub file_name: String,
     pub reason: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceNotesImportResultDto {
     pub snapshot: AppSnapshotDto,
