@@ -140,9 +140,9 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["stable.yml submitted on a schedule", (w) => { w["stable.yml"].on.schedule = [{ cron: "0 0 * * *" }]; }, /only a person's manual run/],
     ["stable.yml submit bypassed with || always()", (w) => { w["stable.yml"].jobs.submit.if += " || always()"; }, /exact manual live guard/],
     ["stable.yml submit without environment", (w) => { delete w["stable.yml"].jobs.submit.environment; }, /submit must require environment/],
-    ["stable.yml submit unpinned setup action", (w) => {
-      w["stable.yml"].jobs.submit.steps.find((s: { uses?: string }) => s.uses?.startsWith("microsoft/")).uses = "microsoft/setup-msstore-cli@v1";
-    }, /pinned setup-msstore-cli/],
+    ["stable.yml submit runs another's action", (w) => {
+      w["stable.yml"].jobs.submit.steps.push({ uses: "another/action@v1" });
+    }, /no action but GitHub's own/],
     ["stable.yml submit takes a client secret", (w) => {
       w["stable.yml"].jobs.submit.steps.find((s: { name?: string }) => s.name === "Submit").env.STORE_CLIENT_SECRET = "${{ secrets.STORE_CLIENT_SECRET }}";
     }, /secret reference not allowed/],

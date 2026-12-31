@@ -496,6 +496,17 @@ export function sealBuild({ folder, out, request, checks, identity, inputs, publ
   return { file, name: candidateName(request, build.sha256), candidate };
 }
 
+/** Zips the folder's files under any name. Windows ships tar, which writes a zip for .zip alone. */
+export function zip(folder, archive, names) {
+  if (process.platform === "win32") {
+    const tar = join(process.env.SystemRoot, "System32", "tar.exe");
+    execFileSync(tar, ["-a", "-cf", `${archive}.zip`, ...names], { cwd: folder });
+    renameSync(join(folder, `${archive}.zip`), join(folder, archive));
+  } else {
+    execFileSync("zip", ["-q", "-X", archive, ...names], { cwd: folder });
+  }
+}
+
 export function open({ sealed, privateKey, out }) {
   const files = unseal(readFileSync(sealed), privateKey);
   if (existsSync(out) && readdirSync(out).length) refuse(`${out} is not empty.`);
@@ -503,16 +514,9 @@ export function open({ sealed, privateKey, out }) {
   for (const [name, bytes] of files) writeFileSync(join(out, name), bytes);
   const candidate = JSON.parse(readFileSync(join(out, "candidate.json"), "utf8"));
   if (digest(readFileSync(join(out, candidate.package.file))) !== candidate.package.sha256) refuse("The package is not the one the candidate names.");
-  if (process.platform === "win32") {
-    // An .msixupload is a zip of the package and its symbols; tar writes a zip by that name.
-    const base = candidate.package.file.replace(/\.msix$/, "");
-    const tar = join(process.env.SystemRoot, "System32", "tar.exe");
-    execFileSync(tar, ["-a", "-cf", `${base}.zip`, candidate.package.file, `${base}.appxsym`], { cwd: out });
-    renameSync(join(out, `${base}.zip`), join(out, `${base}.msixupload`));
-  } else {
-    const base = candidate.package.file.replace(/\.msix$/, "");
-    execFileSync("zip", ["-q", "-X", `${base}.msixupload`, candidate.package.file, `${base}.appxsym`], { cwd: out });
-  }
+  // An .msixupload is a zip of the package and its symbols.
+  const base = candidate.package.file.replace(/\.msix$/, "");
+  zip(out, `${base}.msixupload`, [candidate.package.file, `${base}.appxsym`]);
   return candidate;
 }
 

@@ -32,7 +32,9 @@ The Store goes first.
 4. For the first update sent this way, select **Publish now** in Partner Center
    once it is certified. Later updates need nothing more.
 
-The submit step uploads the package, sets the en-us release notes from
+The submit step makes a submission through Microsoft's
+[submission API](https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions),
+uploads the package, sets the en-us release notes from
 [release-notes.md](release-notes.md) (1500 characters at most) and commits the
 submission. It leaves the price and markets as they are, and commits nothing if
 they would change or the price is not Free.
@@ -77,7 +79,7 @@ nothing, and checks less than the live run:
    - deployment branches limited to the one branch `main`;
    - **Allow administrators to bypass** off;
    - no required reviewer: you start each submission yourself;
-   - the variables `STORE_TENANT_ID`, `STORE_SELLER_ID` and `STORE_CLIENT_ID`;
+   - the variables `STORE_TENANT_ID` and `STORE_CLIENT_ID`;
    - the secret `STORE_CANDIDATE_PRIVATE_KEY`, all of `candidate-private.pem`:
 
      ```powershell
@@ -94,8 +96,7 @@ nothing, and checks less than the live run:
    IDs to it, as in `repo:OWNER@OWNER-ID/REPOSITORY@REPOSITORY-ID:environment:stable-release`;
    `gh api repos/OWNER/REPOSITORY/actions/oidc/customization/sub` says which. In Partner
    Center, add that application to the account's users with the **Manager** role.
-   Its tenant ID and client ID, and the account's Seller ID, are the three
-   environment variables above.
+   Its tenant ID and client ID are the two environment variables above.
 
 6. **Retention** (Settings, Actions, General): keep artifacts and logs for 90
    days. A version's earlier build is found in that history.

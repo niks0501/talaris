@@ -68,14 +68,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: microsoft/setup-msstore-cli@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
-        with:
-          version: v0.4.5
       - name: Check certification
         env:
           GITHUB_TOKEN: ${{ github.token }}
           STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
           STORE_TENANT_ID: ${{ vars.STORE_TENANT_ID }}
-          STORE_SELLER_ID: ${{ vars.STORE_SELLER_ID }}
           STORE_CLIENT_ID: ${{ vars.STORE_CLIENT_ID }}
         run: node scripts/msix/stable-submit.mjs certify

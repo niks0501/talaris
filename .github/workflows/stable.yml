@@ -194,9 +194,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: microsoft/setup-msstore-cli@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
-        with:
-          version: v0.4.5
       - name: Fetch the chosen candidate
         uses: actions/download-artifact@v4
         with:
@@ -217,7 +214,6 @@ jobs:
           STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
           STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
           STORE_TENANT_ID: ${{ vars.STORE_TENANT_ID }}
-          STORE_SELLER_ID: ${{ vars.STORE_SELLER_ID }}
           STORE_CLIENT_ID: ${{ vars.STORE_CLIENT_ID }}
           STORE_CANDIDATE_PRIVATE_KEY: ${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}
         run: node scripts/msix/stable-submit.mjs submit target/candidate

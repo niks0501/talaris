@@ -1,6 +1,6 @@
 // Sends the candidate a person chose to the Microsoft Store, and announces it on
 // GitHub only once the Store reports that submission published. STABLE.md says how
-// to run it. It needs Node, git, a full clone and the msstore CLI (0.4.5).
+// to run it. It needs Node, git, a full clone and, to submit, zip.
 //
 //   submit <folder with the downloaded candidate>   in the Stable release workflow
 //   waiting                                         says whether a submission is followed
@@ -8,22 +8,24 @@
 //
 // Until then the release is a draft, which only this repository's writers see. A
 // hidden line at its end names the Store submission it waits for.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { github, Refused } from "./alpha.mjs";
 import {
   checkCandidate, checkEnvironment, checkNewest, checkSource, gate, notesAt, open, parseProductId, releasesAndTags,
-  showAsLatest, SIZE_LIMIT, stableNotes, standing,
+  showAsLatest, SIZE_LIMIT, stableNotes, standing, zip,
 } from "./stable.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Partner Center's limit for "What's new in this version".
 const NOTES_LIMIT = 1500;
 const AUDIENCE = "api://AzureADTokenExchange";
+const ASSERTION = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+// Microsoft's submission API: https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions
+const STORE = "https://manage.devcenter.microsoft.com";
 const FAILED = ["CommitFailed", "PreProcessingFailed", "CertificationFailed", "ReleaseFailed", "PublishFailed", "Canceled"];
 /** A submission of our own that a new upload may take the place of. */
 const REPLACEABLE = ["PendingCommit", ...FAILED];
@@ -77,14 +79,14 @@ const sorted = (value) => {
 
 /** A digest of what must come back unchanged from the published submission. */
 function pricingOf(submission) {
-  const { PriceId, MarketSpecificPricings } = submission.Pricing ?? {};
-  if (PriceId !== "Free" || !MarketSpecificPricings) {
-    refuse(`Submission ${submission.Id} shows the price ${PriceId ?? "nothing"}, not Free with its markets.`);
+  const { priceId, marketSpecificPricings } = submission.pricing ?? {};
+  if (priceId !== "Free" || !marketSpecificPricings) {
+    refuse(`Submission ${submission.id} shows the price ${priceId ?? "nothing"}, not Free with its markets.`);
   }
-  return digest(JSON.stringify(sorted({ PriceId, MarketSpecificPricings })));
+  return digest(JSON.stringify(sorted({ priceId, marketSpecificPricings })));
 }
 
-/** A fresh token each time: GitHub's last only minutes, less than an upload. */
+/** GitHub's token for this job, which Microsoft Entra takes in place of a secret. */
 async function idToken(env, request) {
   if (!env.ACTIONS_ID_TOKEN_REQUEST_URL || !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
     refuse("This job is offered no sign-in token. It needs id-token: write.");
@@ -99,53 +101,58 @@ async function idToken(env, request) {
 }
 
 /**
- * Runs msstore with a token of its own and none of the job's other credentials.
- * @param {Record<string, string | undefined>} env
- * @param {{ run?: (file: string, args: string[], options: { env: Record<string, string> }) => string,
- *   request?: (url: URL, init?: RequestInit) => Promise<Response> }} [with_]
+ * Signs in once, for longer than a job may run, and names every submission it
+ * reads, writes or deletes by its ID: one somebody else opens is never touched.
  */
-export function msstoreCli(env, { run = execFileSync, request = fetch } = {}) {
-  const passed = Object.fromEntries(
-    Object.entries(env).filter(([key]) => !/^(GITHUB_TOKEN$|ACTIONS_|STORE_CANDIDATE_PRIVATE_KEY$)/.test(key)),
-  );
-  return async (args) =>
-    run("msstore", args, {
-      encoding: "utf8",
-      env: { ...passed, MSSTORE_CLIENT_ASSERTION: await idToken(env, request) },
-      stdio: ["ignore", "pipe", "inherit"],
-      maxBuffer: 32 * 1024 * 1024,
-    });
-}
-
-async function signIn(exec, env) {
-  for (const name of ["STORE_TENANT_ID", "STORE_SELLER_ID", "STORE_CLIENT_ID"]) {
+async function storeFor(env, productId, request) {
+  for (const name of ["STORE_TENANT_ID", "STORE_CLIENT_ID"]) {
     if (!env[name]) refuse(`The ${name} variable of the stable-release environment is not set.`);
   }
-  await exec([
-    "reconfigure", "--tenantId", env.STORE_TENANT_ID, "--sellerId", env.STORE_SELLER_ID,
-    "--clientId", env.STORE_CLIENT_ID, "--clientAssertion",
-  ]);
-  // Only after signing in: before that the command fails.
-  await exec(["settings", "--enableTelemetry", "false"]);
-}
+  const answered = async (response, what) => {
+    if (!response.ok) refuse(`${what} answered ${response.status}: ${(await response.text()).slice(0, 500)}`);
+    return response.text();
+  };
+  const signedIn = await request(`https://login.microsoftonline.com/${env.STORE_TENANT_ID}/oauth2/v2.0/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: env.STORE_CLIENT_ID,
+      client_assertion_type: ASSERTION,
+      client_assertion: await idToken(env, request),
+      scope: `${STORE}/.default`,
+    }),
+  });
+  const { access_token: token } = JSON.parse(await answered(signedIn, "Microsoft Entra"));
+  process.stdout.write(`::add-mask::${token}\n`);
 
-function storeFor(exec, productId, temporary) {
-  const read = async (args) => {
-    const text = await exec(args);
-    return JSON.parse(text.slice(text.indexOf("{")));
+  const call = async (method, path, body) => {
+    const response = await request(`${STORE}/v1.0/my/applications/${productId}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body && { "content-type": "application/json" }) },
+      body: body && JSON.stringify(body),
+    });
+    const text = await answered(response, `The Store, to ${method} ${path || "the product"},`);
+    return text ? JSON.parse(text) : null;
   };
   return {
-    app: () => read(["apps", "get", productId]),
-    /** The pending submission, or the published one when none is pending. */
-    submission: () => read(["submission", "get", productId]),
-    // Deletes a pending submission first, so ask what is pending before calling.
-    upload: (file) => exec(["publish", file, "--appId", productId, "--noCommit", "--replacePackages"]),
-    update: (submission) => {
-      const file = join(temporary, "submission.json");
-      writeFileSync(file, JSON.stringify(submission));
-      return exec(["submission", "update", productId, file]);
+    app: () => call("GET", ""),
+    get: (id) => call("GET", `/submissions/${id}`),
+    /** A copy of the published submission. The Store refuses while another is pending. */
+    create: () => call("POST", "/submissions"),
+    update: (submission) => call("PUT", `/submissions/${submission.id}`, submission),
+    remove: (id) => call("DELETE", `/submissions/${id}`),
+    commit: (id) => call("POST", `/submissions/${id}/commit`),
+    async upload(address, file) {
+      // The address carries its own signature, so it is never printed, and a bare
+      // "+" in it would be read as a space. Without a recent x-ms-version the
+      // signature's own age limits the size of one upload.
+      const response = await request(address.replaceAll("+", "%2B"), {
+        method: "PUT",
+        headers: { "x-ms-blob-type": "BlockBlob", "x-ms-version": "2021-08-06", "content-type": "application/zip" },
+        body: readFileSync(file),
+      });
+      if (!response.ok) refuse(`The Store's file upload answered ${response.status}.`);
     },
-    commit: () => exec(["submission", "publish", productId]),
   };
 }
 
@@ -168,10 +175,11 @@ function openCandidate({ folder, privateKey, out, request, identity, candidate, 
 }
 
 /**
- * Uploads the chosen candidate, sets its notes and publish mode, and commits it.
+ * Makes a submission for the chosen candidate, with its notes and publish mode,
+ * uploads it and commits it.
  * Nothing is committed unless the price and markets come back unchanged.
  */
-export async function submit({ folder, privateKey, exec, log = console.log, ...options }) {
+export async function submit({ folder, privateKey, http = fetch, log = console.log, ...options }) {
   const { api, root, asked, env } = options;
   if (asked.step !== "submit") refuse("Only the submit step sends to the Store.");
   const { request, identity, productId, candidate } = await gate({ ...options, live: true });
@@ -191,29 +199,25 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
   const temporary = mkdtempSync(join(tmpdir(), "talaris-submit-"));
   try {
     const upload = openCandidate({ folder, privateKey, out: join(temporary, "opened"), request, identity, candidate, notes });
-    await signIn(exec, env);
-    const store = storeFor(exec, productId, temporary);
+    const store = await storeFor(env, productId, http);
 
     const app = await store.app();
-    const published = app.LastPublishedApplicationSubmission?.Id;
+    const published = app.lastPublishedApplicationSubmission?.id;
     if (!published) refuse("The product has no published submission. The first release is submitted in Partner Center.");
     const unannounced = followed.find((release) => markOf(release).submission === published);
     if (unannounced) refuse(`${unannounced.tag_name} is published in the Store but not on GitHub. Run Stable certification first.`);
 
-    const pending = app.PendingApplicationSubmission?.Id ?? null;
-    let pricing;
+    const pending = app.pendingApplicationSubmission?.id ?? null;
     if (pending) {
       const holder = followed.find((release) => [markOf(release).submission, markOf(release).replaces].includes(pending));
       if (!holder) refuse(`Partner Center already holds submission ${pending}, which this workflow did not make. Nothing was changed.`);
-      const { Status } = await store.submission();
-      if (!REPLACEABLE.includes(Status)) refuse(`Submission ${pending} is ${Status}. Wait until the Store has finished it.`);
+      const { status } = await store.get(pending);
+      if (!REPLACEABLE.includes(status)) refuse(`Submission ${pending} is ${status}. Wait until the Store has finished it.`);
       await check(holder);
-      pricing = markOf(holder).pricing;
-      // Said before the upload deletes it, so that nothing takes it for lost.
+      // Said before it is deleted, so that nothing takes it for lost.
       if (holder.tag_name !== request.tag) await remark(api, holder, { ...markOf(holder), stopped: "replaced" });
-    } else {
-      pricing = pricingOf(await store.submission());
     }
+    const pricing = pricingOf(await store.get(published));
 
     // Only a release this workflow itself announced ends the first hold.
     const announced = releases.some((release) => {
@@ -222,9 +226,7 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
         release.assets.length === 0;
     });
     const mode = announced ? "Immediate" : "Manual";
-    const mark = {
-      commit: request.commit, version: request.version, run: env.CANDIDATE, submission: null, replaces: pending, pricing,
-    };
+    const mark = { commit: request.commit, version: request.version, run: env.CANDIDATE, submission: null, replaces: pending };
     const text = notesFor(root, productId, request);
     const wanted = {
       tag_name: request.tag,
@@ -238,37 +240,47 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
       ? await api.json("PATCH", `releases/${own[0].id}`, wanted)
       : await api.json("POST", "releases", wanted);
 
-    await store.upload(upload);
-    const id = (await store.app()).PendingApplicationSubmission?.Id;
-    if (!id) refuse("The upload left no submission in Partner Center.");
+    if (pending) await store.remove(pending);
+    const created = await store.create();
+    const { id } = created;
     await remark(api, release, { ...mark, submission: id });
 
-    const unchanged = (submission) => {
-      if (submission.Id !== id) refuse(`Partner Center now shows submission ${submission.Id}, not ${id}.`);
+    const name = basename(upload);
+    const samePricing = (submission) => {
+      if (submission.id !== id) refuse(`Partner Center now shows submission ${submission.id}, not ${id}.`);
       if (pricingOf(submission) !== pricing) {
         refuse(`Submission ${id} would change the price or markets. It is not committed: look at it in Partner Center.`);
       }
-      const packages = (submission.ApplicationPackages ?? []).filter((each) => each.FileStatus !== "PendingDelete");
-      if (packages.length !== 1 || packages[0].FileName !== basename(upload)) {
-        refuse(`Submission ${id} does not hold exactly the chosen package. It is not committed.`);
-      }
     };
-    const draft = await store.submission();
-    unchanged(draft);
-    const listing = draft.Listings?.["en-us"]?.BaseListing;
+    const listing = created.listings?.["en-us"]?.baseListing;
     if (!listing) refuse(`Submission ${id} has no en-us listing. It is not committed.`);
-    listing.ReleaseNotes = notes;
-    draft.TargetPublishMode = mode;
-    await store.update(draft);
+    samePricing(created);
+    listing.releaseNotes = notes;
+    created.targetPublishMode = mode;
+    // The published packages come along in the copy, and go. The two minimums are
+    // required, and only Windows 8 apps have a use for them.
+    created.applicationPackages = [
+      ...(created.applicationPackages ?? [])
+        .filter((each) => each.fileStatus !== "PendingUpload")
+        .map((each) => ({ ...each, fileStatus: "PendingDelete" })),
+      { fileName: name, fileStatus: "PendingUpload", minimumDirectXVersion: "None", minimumSystemRam: "None" },
+    ];
+    await store.update(created);
+    zip(dirname(upload), "upload.zip", [name]);
+    await store.upload(created.fileUploadUrl, join(dirname(upload), "upload.zip"));
 
-    const sent = await store.submission();
-    unchanged(sent);
-    const kept = sent.Listings?.["en-us"]?.BaseListing?.ReleaseNotes?.replace(/\r\n/g, "\n");
-    if (kept !== notes || sent.TargetPublishMode !== mode) {
+    const sent = await store.get(id);
+    samePricing(sent);
+    const packages = (sent.applicationPackages ?? []).filter((each) => each.fileStatus !== "PendingDelete");
+    if (packages.length !== 1 || packages[0].fileName !== name) {
+      refuse(`Submission ${id} does not hold exactly the chosen package. It is not committed.`);
+    }
+    const kept = sent.listings?.["en-us"]?.baseListing?.releaseNotes?.replace(/\r\n/g, "\n");
+    if (kept !== notes || sent.targetPublishMode !== mode) {
       refuse(`Submission ${id} did not keep the release notes and publish mode. It is not committed.`);
     }
     try {
-      await store.commit();
+      await store.commit(id);
     } catch (error) {
       refuse(`The Store did not commit submission ${id}. Look at it in Partner Center before any new run.\n${error.message}`);
     }
@@ -293,41 +305,36 @@ export async function waiting(api) {
 }
 
 /** Publishes on GitHub what the Store now serves. Everything else is left alone. */
-export async function certify({ api, root, env, exec, log = console.log, mainRef, previewBase }) {
+export async function certify({ api, root, env, http = fetch, log = console.log, mainRef, previewBase }) {
   if (!["schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME) || env.GITHUB_REF !== "refs/heads/main") {
     refuse("Certification is checked from main, on its schedule or by hand.");
   }
   await checkEnvironment(api);
   const followed = await waiting(api);
   if (!followed.length) return log("No submission is waiting.");
-  const temporary = mkdtempSync(join(tmpdir(), "talaris-certify-"));
-  try {
-    await signIn(exec, env);
-    const productId = parseProductId(env.STORE_PRODUCT_ID);
-    const store = storeFor(exec, productId, temporary);
-    for (const release of followed) {
-      const mark = markOf(release);
-      const app = await store.app();
-      if (app.LastPublishedApplicationSubmission?.Id === mark.submission) {
-        const held = await releasesAndTags(api);
-        const draft = await verified({
-          api, root, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase,
-        });
-        checkNewest(held, draft.request);
-        await showAsLatest(api, draft, log);
-        continue;
-      }
-      const status = app.PendingApplicationSubmission?.Id === mark.submission ? (await store.submission()).Status : null;
-      if (status && !FAILED.includes(status)) {
-        log(`${release.tag_name}: submission ${mark.submission} is ${status}. GitHub is left as it was.`);
-        continue;
-      }
-      // Said once: the next run no longer follows it.
-      await remark(api, release, { ...mark, stopped: status ?? "gone" });
-      refuse(`${release.tag_name}: submission ${mark.submission} is ${status ?? "no longer in Partner Center"}. Nothing is published on GitHub.`);
+  const productId = parseProductId(env.STORE_PRODUCT_ID);
+  const store = await storeFor(env, productId, http);
+  for (const release of followed) {
+    const mark = markOf(release);
+    const app = await store.app();
+    if (app.lastPublishedApplicationSubmission?.id === mark.submission) {
+      const held = await releasesAndTags(api);
+      const draft = await verified({
+        api, root, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase,
+      });
+      checkNewest(held, draft.request);
+      await showAsLatest(api, draft, log);
+      continue;
     }
-  } finally {
-    rmSync(temporary, { recursive: true, force: true });
+    const pending = app.pendingApplicationSubmission?.id === mark.submission;
+    const status = pending ? (await store.get(mark.submission)).status : null;
+    if (status && !FAILED.includes(status)) {
+      log(`${release.tag_name}: submission ${mark.submission} is ${status}. GitHub is left as it was.`);
+      continue;
+    }
+    // Said once: the next run no longer follows it.
+    await remark(api, release, { ...mark, stopped: status ?? "gone" });
+    refuse(`${release.tag_name}: submission ${mark.submission} is ${status ?? "no longer in Partner Center"}. Nothing is published on GitHub.`);
   }
 }
 
@@ -338,13 +345,13 @@ async function main([command, folder], env) {
     const asked = { step: env.STEP, commit: env.COMMIT, version: env.VERSION };
     const privateKey = env.STORE_CANDIDATE_PRIVATE_KEY;
     if (!privateKey) refuse("The STORE_CANDIDATE_PRIVATE_KEY secret of the stable-release environment is not set.");
-    await submit({ api, root, asked, env, folder: resolve(folder), privateKey, exec: msstoreCli(env) });
+    await submit({ api, root, asked, env, folder: resolve(folder), privateKey });
   } else if (command === "waiting") {
     const text = `waiting=${(await waiting(api)).length > 0}\n`;
     process.stdout.write(text);
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
   } else if (command === "certify") {
-    await certify({ api, root, env, exec: msstoreCli(env) });
+    await certify({ api, root, env });
   } else {
     refuse(`Unknown command: ${command}`);
   }

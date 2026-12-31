@@ -149,8 +149,7 @@ function checkNoIgnoredFailure(label, job, step, errors) {
   }
 }
 
-const SETUP_MSSTORE = "microsoft/setup-msstore-cli@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0";
-const STORE_SIGN_IN = ["STORE_PRODUCT_ID", "STORE_TENANT_ID", "STORE_SELLER_ID", "STORE_CLIENT_ID"];
+const STORE_SIGN_IN = ["STORE_PRODUCT_ID", "STORE_TENANT_ID", "STORE_CLIENT_ID"];
 
 /** Jobs that write a release take turns, and a waiting one is never dropped. */
 function checkDraftQueue(label, job, errors) {
@@ -160,16 +159,15 @@ function checkDraftQueue(label, job, errors) {
   }
 }
 
-/** A job that signs in to the Store: main's code, the protected environment, a pinned CLI. */
+/** A job that signs in to the Store: main's code, the protected environment, GitHub's actions alone. */
 function checkStoreJob(label, workflow, job, { name, run }, errors) {
   checkNoDefaultWorkingDirectory(label, workflow, job, errors);
   checkDraftQueue(label, job, errors);
   if (job?.steps?.find(isCheckout)?.with?.["fetch-depth"] !== 0) errors.push(`${label} must check out main's history`);
   if (job?.environment !== "stable-release") errors.push(`${label} must require environment: stable-release`);
   expectSingleCheckout(label, job, { ref: undefined, persistCredentials: false }, errors);
-  const setup = (job?.steps ?? []).find((s) => s?.uses?.startsWith("microsoft/setup-msstore-cli@"));
-  if (setup?.uses !== SETUP_MSSTORE || setup?.with?.version !== "v0.4.5") {
-    errors.push(`${label} must use the pinned setup-msstore-cli with msstore v0.4.5`);
+  if ((job?.steps ?? []).some((s) => s?.uses && !s.uses.startsWith("actions/"))) {
+    errors.push(`${label} must run no action but GitHub's own`);
   }
   const step = (job?.steps ?? []).find((s) => s?.name === name);
   if (step?.["working-directory"] !== undefined || normalize(step?.run) !== run) {
