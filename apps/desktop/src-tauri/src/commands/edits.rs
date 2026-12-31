@@ -1,8 +1,44 @@
 use super::*;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use tauri::ipc::{Invoke, InvokeBody};
 
 type Work = Box<dyn FnOnce() + Send>;
+
+/// The command a window sent. Review skips the job-changed events of its own
+/// commands, whose replies already carry what changed.
+#[derive(Clone, Serialize)]
+pub(crate) struct Cause {
+    pub(crate) window: String,
+    pub(crate) command: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct JobChanged<'a> {
+    pub(super) job_id: &'a str,
+    pub(super) by: Option<Cause>,
+}
+
+thread_local! {
+    static CAUSE: RefCell<Option<Cause>> = const { RefCell::new(None) };
+}
+
+/// Names `cause` on every job-changed event `work` sends from this thread.
+pub(crate) fn caused_by<T>(cause: Option<Cause>, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Cause>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CAUSE.set(self.0.take());
+        }
+    }
+    let _restore = Restore(CAUSE.replace(cause));
+    work()
+}
+
+pub(super) fn cause() -> Option<Cause> {
+    CAUSE.with_borrow(Clone::clone)
+}
 
 #[derive(Default, Clone)]
 pub(crate) struct Fifo(Arc<Mutex<Option<VecDeque<Work>>>>);
@@ -142,9 +178,13 @@ pub fn dispatch(
             Lane::Edit | Lane::Write => &state.writes,
         };
         let handler = handler.clone();
+        let cause = Cause {
+            window: webview.label().to_owned(),
+            command: invoke.message.command().to_owned(),
+        };
         line.submit(move || {
             let _reservation = guard;
-            handler(invoke);
+            caused_by(Some(cause), || handler(invoke));
         });
         true
     }
@@ -205,14 +245,29 @@ pub(super) fn saved_detail(
     id: &str,
     review: &Review,
 ) -> Result<JobDetailDto, String> {
-    state.notify_job(app, id);
-    state.emit_state(app);
-    review::detail_with_review(
+    let detail = review::detail_with_review(
         &jobs_root(&state.app_root),
         id,
         &current_my_words(state),
         Some(review),
-    )
+    );
+    announce_answer(state, app, id, detail.is_ok());
+    state.emit_state(app);
+    detail
+}
+
+/// Tells the windows about a change whose reply is the interview. Review does not
+/// read it again, so what that read would have started is started here.
+fn announce_answer(state: &AppState, app: &AppHandle, id: &str, answered: bool) {
+    if !answered {
+        // No reply will carry the change, so every window has to read it.
+        caused_by(None, || state.notify_job(app, id));
+        return;
+    }
+    if cause().is_some_and(|by| by.window == crate::REVIEW_LABEL) {
+        state.second_listen.wake(app, id);
+    }
+    state.notify_job(app, id);
 }
 
 pub(super) fn edit_manifest(
@@ -223,10 +278,15 @@ pub(super) fn edit_manifest(
 ) -> Result<JobDetailDto, String> {
     let dir = job_dir(state, id)?;
     Manifest::update(&dir, change).map_err(|e| e.to_string())?;
-    state.emit_job_changed(app, id);
+    state.refresh_row(id, None);
+    let detail = job_detail(state, &jobs_root(&state.app_root), id);
+    announce_answer(state, app, id, detail.is_ok());
     state.emit_state(app);
-    job_detail(state, &jobs_root(&state.app_root), id)
+    detail
 }
 
+#[cfg(test)]
+#[path = "edits/tests/cause.rs"]
+mod cause_tests;
 #[cfg(test)]
 mod tests;

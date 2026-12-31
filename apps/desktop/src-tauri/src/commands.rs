@@ -442,7 +442,13 @@ impl AppState {
     }
     fn notify_job(&self, app: &AppHandle, job_id: &str) {
         // reason: A closed Review window reloads the saved interview on next open.
-        let _ = app.emit("talaris://job-changed", job_id);
+        let _ = app.emit(
+            "talaris://job-changed",
+            edits::JobChanged {
+                job_id,
+                by: edits::cause(),
+            },
+        );
     }
 }
 
@@ -518,13 +524,25 @@ pub fn play_passage(
 }
 
 #[tauri::command]
-pub async fn await_passage(app: AppHandle, id: u64) -> Result<PassageResultDto, String> {
-    tauri::async_runtime::spawn_blocking(move || finish_passage(&app, id))
+pub async fn await_passage(
+    app: AppHandle,
+    webview: tauri::Webview,
+    id: u64,
+) -> Result<PassageResultDto, String> {
+    let cause = edits::Cause {
+        window: webview.label().to_owned(),
+        command: "await_passage".into(),
+    };
+    tauri::async_runtime::spawn_blocking(move || finish_passage(&app, id, cause))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> {
+fn finish_passage(
+    app: &AppHandle,
+    id: u64,
+    cause: edits::Cause,
+) -> Result<PassageResultDto, String> {
     let state = app.state::<AppState>();
     let stopped = PassageResultDto {
         completed: false,
@@ -557,8 +575,9 @@ fn finish_passage(app: &AppHandle, id: u64) -> Result<PassageResultDto, String> 
     let handle = app.clone();
     state.writes.submit(move || {
         let _guard = guard;
+        let credit = || credit_passage(&handle, play, stopped);
         // reason: The window may close before it receives credit for the completed playback.
-        let _ = done.send(credit_passage(&handle, play, stopped));
+        let _ = done.send(edits::caused_by(Some(cause), credit));
     });
     wait.recv().map_err(|e| e.to_string())?
 }
@@ -664,6 +683,7 @@ pub fn check_passage(
 #[tauri::command]
 pub async fn replace_job_audio(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     job_id: String,
     src_path: String,
@@ -689,9 +709,15 @@ pub async fn replace_job_audio(
     .await
     .map_err(|e| format!("failed to replace audio: {e}"))??;
     let length_mismatch = old_duration_ms > 0 && new_duration_ms.abs_diff(old_duration_ms) > 2_000;
-    state.emit_job_changed(&app, &job_id);
+    state.refresh_row(&job_id, None);
+    let detail = job_detail(&state, &j_root, &job_id);
+    let by = detail.is_ok().then(|| edits::Cause {
+        window: webview.label().to_owned(),
+        command: "replace_job_audio".into(),
+    });
+    edits::caused_by(by, || state.notify_job(&app, &job_id));
     state.emit_state(&app);
-    let detail = job_detail(&state, &j_root, &job_id)?;
+    let detail = detail?;
     Ok(ReplaceAudioResultDto {
         detail,
         length_mismatch,

@@ -124,5 +124,6 @@ export function bendGlass(root: ParentNode, options: { overText: boolean }): voi
       el.style.backdropFilter = `url(#${id}) saturate(${style.getPropertyValue("--saturation").trim()})`;
     }
   });
+  if (root instanceof Element && root.matches(".glass")) observer.observe(root, { box: "border-box" });
   for (const el of root.querySelectorAll(".glass")) observer.observe(el, { box: "border-box" });
 }

@@ -180,7 +180,18 @@ export function layoutPins(detail: JobDetailDto): PositionedPin[] {
 /** Returns the word slice for a turn, falling back to splitting `turn.text` if `detail.words` is absent. */
 export function turnWords(detail: JobDetailDto, turn: TurnDto): WordDto[] {
   if (detail.words && detail.words.length > 0) {
-    return detail.words.filter((w) => w.index >= turn.first_word && w.index <= turn.last_word);
+    // Words are stored in index order. A scan of them all for every turn is what made
+    // drawing a long interview slow.
+    const words = detail.words;
+    let low = 0;
+    for (let high = words.length; low < high; ) {
+      const middle = (low + high) >> 1;
+      if (words[middle].index < turn.first_word) low = middle + 1;
+      else high = middle;
+    }
+    let end = low;
+    while (end < words.length && words[end].index <= turn.last_word) end += 1;
+    return words.slice(low, end);
   }
   const tokens = turn.text.trim().split(/\s+/).filter(Boolean);
   const count = Math.max(1, tokens.length);

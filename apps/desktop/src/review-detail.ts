@@ -33,6 +33,7 @@ import {
 } from "./panel-view.ts";
 import { renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view.ts";
 import { TIP_IDS, isTipVisible } from "./practice.ts";
+import type { Part } from "./review-draw.ts";
 import { canOpenThemeTable } from "./theme-table.ts";
 import type {
   AppSnapshotDto,
@@ -621,51 +622,77 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
   </div>`;
 }
 
-export function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): string {
-  if (ui.whoOpen) return renderWhoScreen(d);
+/** A transcript being read is one part for each passage; every other screen of an interview is one part. */
+export function detailPart(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): Part {
+  const key = `page:${d.job_id}`;
+  if (ui.whoOpen) return { key, html: renderWhoScreen(d) };
+  if (ui.study && ui.studyData && (ui.study.mode !== "list" || d.has_raw_transcript)) {
+    return { key, html: renderStudyScreen(ui, ui.study, ui.studyData, d) };
+  }
+  if (!d.has_raw_transcript) return { key, html: renderWaitingScreen(snapshot, ui, d) };
+  return { key, className: "rev-page", parts: transcriptParts(snapshot, ui, d) };
+}
+
+function renderStudyScreen(
+  ui: ReviewUiState,
+  study: NonNullable<ReviewUiState["study"]>,
+  data: NonNullable<ReviewUiState["studyData"]>,
+  d: JobDetailDto,
+): string {
+  if (study.mode !== "list") return renderStudyPreview(study, data, d, studyMasks(ui, d.job_id));
+  const turn = d.turns.find((t) => t.index === ui.selectedTurnIndex) ?? d.turns[0] ?? null;
+  return renderStudyList(study, data, d, turn, turn ? renderTurn(turn, d, ui) : "", {
+    secondListenOpen: Boolean(
+      turn &&
+        !noPassageInHand(d, turn.index, ui) &&
+        openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0,
+    ),
+    fixing: ui.fixTurnIndex != null,
+    hinted: Boolean(ui.hint),
+    selectedWordRange: ui.selectedWordRange,
+  });
+}
+
+// Screen 7: Still transcribing / failed / no transcript yet
+function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): string {
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
-  const study = ui.studyData;
-  if (ui.study && study && ui.study.mode !== "list") {
-    return renderStudyPreview(ui.study, study, d, studyMasks(ui, d.job_id));
+  const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
+  let statusLine = "No transcript yet. Transcribe it on this PC to read and quote it.";
+  if (isFailed) {
+    statusLine = failedTranscription(snapshot).reason;
+  } else if (summary?.transcribing) {
+    const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
+    const mins =
+      snapshot.queue.active_job_id === d.job_id && snapshot.queue.done_chunks > 0
+        ? snapshot.queue.estimated_minutes_left
+        : null;
+    statusLine =
+      mins != null && mins > 0
+        ? `Transcribing, ${pct}%, about ${mins} minute${mins === 1 ? "" : "s"} left. The text appears here when it is ready.`
+        : `Transcribing, ${pct}%. The text appears here when it is ready.`;
+  } else if (summary?.paused) {
+    const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
+    statusLine = `Paused at ${pct}%. Resume transcription to finish the text.`;
+  } else if (summary?.queued) {
+    statusLine = "Waiting to transcribe. The text appears here when it is ready.";
   }
 
-  // Screen 7: Still transcribing / failed / no transcript yet
-  if (!d.has_raw_transcript) {
-    const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
-    let statusLine = "No transcript yet. Transcribe it on this PC to read and quote it.";
-    if (isFailed) {
-      statusLine = failedTranscription(snapshot).reason;
-    } else if (summary?.transcribing) {
-      const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
-      const mins =
-        snapshot.queue.active_job_id === d.job_id && snapshot.queue.done_chunks > 0
-          ? snapshot.queue.estimated_minutes_left
-          : null;
-      statusLine =
-        mins != null && mins > 0
-          ? `Transcribing, ${pct}%, about ${mins} minute${mins === 1 ? "" : "s"} left. The text appears here when it is ready.`
-          : `Transcribing, ${pct}%. The text appears here when it is ready.`;
-    } else if (summary?.paused) {
-      const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
-      statusLine = `Paused at ${pct}%. Resume transcription to finish the text.`;
-    } else if (summary?.queued) {
-      statusLine = "Waiting to transcribe. The text appears here when it is ready.";
-    }
+  const waitAction = d.has_audio
+    ? `<div class="rev-wait-actions">
+        <button class="btn" data-action="play-start">${icon("play")}<span>Listen while you wait</span></button>
+      </div>`
+    : "";
 
-    const waitAction = d.has_audio
-      ? `<div class="rev-wait-actions">
-          <button class="btn" data-action="play-start">${icon("play")}<span>Listen while you wait</span></button>
-        </div>`
-      : "";
+  return `<div class="rev-page">
+    <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
+    <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
+    ${waitAction}
+    ${ui.isPractice ? "" : renderWaitingMarks(ui.studyData ?? null, d)}
+  </div>`;
+}
 
-    return `<div class="rev-page">
-      <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
-      <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
-      ${waitAction}
-      ${ui.isPractice ? "" : renderWaitingMarks(ui.studyData ?? null, d)}
-    </div>`;
-  }
-
+function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): Part[] {
+  const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
   const visibleTurns =
     ui.showMarkedOnly && d.marks.length > 0
       ? d.turns.filter((turn) =>
@@ -681,21 +708,6 @@ export function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState, d:
     ui.showMarkedOnly && d.marks.length > 0
       ? `<div class="rev-filter-note">Showing marked moments only. <button class="btn-link" data-action="toggle-marked-only">Show full transcript</button></div>`
       : "";
-
-  const turnHtml = (turn: TurnDto): string => renderTurn(turn, d, ui);
-  if (ui.study && study) {
-    const turn = d.turns.find((t) => t.index === ui.selectedTurnIndex) ?? d.turns[0] ?? null;
-    return `${renderStudyList(ui.study, study, d, turn, turn ? turnHtml(turn) : "", {
-      secondListenOpen: Boolean(
-        turn &&
-          !noPassageInHand(d, turn.index, ui) &&
-          openPairs(d, passageInHand(d, turn.index, ui.selectedWordRange)!).length > 0,
-      ),
-      fixing: ui.fixTurnIndex != null,
-      hinted: Boolean(ui.hint),
-      selectedWordRange: ui.selectedWordRange,
-    })}`;
-  }
 
   const missingAudioBanner = !d.has_audio
     ? `<div class="rev-state-card" role="alert">
@@ -720,16 +732,14 @@ export function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState, d:
       : spots.length > 0
         ? `<p class="rev-spots">Then ${pluralize(spots.length, "hard-to-hear spot")}, if you have time</p>`
         : "";
-  const turnsHtml =
+  const passages: Part[] =
     visibleTurns.length === 0
-      ? `<div class="empty-state"><b>No passages match</b>${
+      ? [{ key: "empty", html: `<div class="empty-state"><b>No passages match</b>${
           ui.showMarkedOnly
             ? "No passages overlap the marked moments. Show the full transcript to read everything."
             : "This transcript has no words yet."
-        }</div>`
-      : visibleTurns
-          .map(turnHtml)
-          .join("");
+        }</div>` }]
+      : visibleTurns.map((turn) => ({ key: `passage:${turn.index}`, html: renderTurn(turn, d, ui) }));
 
   const practiceBanner = ui.isPractice
     ? `<div class="glass notice practice-notice" role="status">
@@ -742,16 +752,14 @@ export function renderDetailPage(snapshot: AppSnapshotDto, ui: ReviewUiState, d:
       ? `<p class="tip-pill" style="margin-bottom:18px">${icon("quote")}<span>Select a passage to hear it or quote it.</span></p>`
       : "";
 
-  return `<div class="rev-page">
-    ${practiceBanner}
+  const head = `${practiceBanner}
     <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
     ${missingAudioBanner}
     ${queueHtml}
     ${quoteTip}
-    ${filterNote}
-    ${turnsHtml}
-  </div>`;
+    ${filterNote}`;
+  return [{ key: "head", html: head }, ...passages];
 }
 
 function fixLine(fx: FixDto): string {

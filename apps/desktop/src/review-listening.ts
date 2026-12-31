@@ -11,6 +11,7 @@ import {
   turnNeedsSpeaker,
   withPracticeQueue,
 } from "./check-quotes";
+import { refreshJob } from "./review-quotes";
 import { render, showError, showStudyError } from "./review-screen";
 import { PASSAGE_TOP_PX, playPositions, reducedMotionQuery, root, state, ui } from "./review-state";
 import { STUDY_PLAY_FAILED } from "./review-study";
@@ -253,7 +254,11 @@ export async function playPassage(): Promise<void> {
     if (!current()) return;
     started();
     const result = await api.awaitPassage(id);
-    if (!current()) return;
+    if (!current()) {
+      // This reply is dropped, and Review skips the event for its own command.
+      if (result.completed) await refreshJob(detail.job_id);
+      return;
+    }
     const stillOurs = sounding();
     if (stillOurs) stopPlaybackTicker();
     if (result.completed && result.detail) ui.detail = result.detail;

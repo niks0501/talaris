@@ -11,6 +11,7 @@ import type {
   CopyResultDto,
   ExportFormat,
   InputDeviceInfoDto,
+  JobChangedDto,
   JobDetailDto,
   PassageResultDto,
   MicTestResultDto,
@@ -305,8 +306,8 @@ export const api = {
   onPageAsked: (handler: () => void): Promise<UnlistenFn> => listen("talaris://open-page", () => handler()),
   onStateChanged: (handler: (snapshot: AppSnapshotDto) => void): Promise<UnlistenFn> =>
     listen<AppSnapshotDto>("talaris://state", (event) => handler(event.payload)),
-  onJobChanged: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
-    listen<string>("talaris://job-changed", (event) => handler(event.payload)),
+  onJobChanged: (handler: (jobId: string, by: JobChangedDto["by"]) => void): Promise<UnlistenFn> =>
+    listen<JobChangedDto>("talaris://job-changed", (event) => handler(event.payload.jobId, event.payload.by)),
   onSelectJob: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
     listen<string>("talaris://select-job", (event) => handler(event.payload)),
 };

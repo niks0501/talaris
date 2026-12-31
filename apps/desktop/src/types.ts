@@ -343,6 +343,12 @@ export interface StoredCueDto {
   revision: string;
 }
 
+/** `by` is null for work no window asked for, such as the background second listen. */
+export interface JobChangedDto {
+  jobId: string;
+  by: { window: string; command: string } | null;
+}
+
 export interface JobDetailDto {
   second_listen_warning?: string | null;
   job_id: string;

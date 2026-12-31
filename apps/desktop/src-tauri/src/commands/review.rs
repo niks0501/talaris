@@ -457,8 +457,7 @@ pub fn apply_auto_word_matches(
             .map_err(|e| e.to_string())
     })?;
     if changed > 0 {
-        state.notify_job(&app, &job_id);
-        state.emit_state(&app);
+        return saved_detail(&state, &app, &job_id, &review);
     }
     detail_with_review(
         &jobs_root(&state.app_root),
