@@ -249,6 +249,7 @@ fn build_job_detail_with_words(
     }
 
     Ok(JobDetailDto {
+        second_listen_warning: None,
         job_id: job_id.to_string(),
         interview_id: manifest.interview_id,
         display_name: manifest.display_name,
@@ -333,9 +334,31 @@ pub fn choose_second_listen(
     job_detail(&state, &j_root, &job_id)
 }
 
+// A second-listen failure must not turn a saved edit into a rejected command: Review
+// needs the updated quote to offer Undo or continue applying its label.
+fn quote_detail(
+    state: &AppState,
+    root: &Path,
+    job_id: &str,
+    listen: talaris_core::Result<()>,
+) -> Result<JobDetailDto, String> {
+    let mut detail = job_detail(state, root, job_id)?;
+    detail.second_listen_warning = listen.err().map(|error| match error {
+        talaris_core::Error::Locked => error.to_string(),
+        _ => "The quote change was saved, but Talaris could not update the second listen.".into(),
+    });
+    Ok(detail)
+}
+
 /// Gives a new quote its second listen, first in line. Where none is given at
 /// all, nothing is queued.
-fn listen_to_quote(state: &AppState, dir: &Path, review: &Review, first: usize, last: usize) {
+fn listen_to_quote(
+    state: &AppState,
+    dir: &Path,
+    review: &Review,
+    first: usize,
+    last: usize,
+) -> talaris_core::Result<()> {
     use talaris_core::second_listen::{hold, load_second_listen, save_second_listen};
 
     let wanted = state
@@ -344,31 +367,31 @@ fn listen_to_quote(state: &AppState, dir: &Path, review: &Review, first: usize, 
         .unwrap_or_else(|e| e.into_inner())
         .second_listen_enabled
         && !crate::second_listen::heard_by_accurate(dir);
+    if !wanted {
+        return Ok(());
+    }
     let Ok(duration_ms) = wav_len(&audio_path(dir)).map(samples_to_ms) else {
-        return;
+        return Ok(());
     };
     let _held = hold(&state.second_listen.file);
-    let Ok(loaded) = load_second_listen(dir) else {
-        return;
-    };
-    let mut listen = loaded.unwrap_or_default();
-    if wanted && listen.add_quote(review, first, last, duration_ms) {
-        // The quote itself is saved; a listen that cannot be queued costs only
-        // the second reading.
-        let _ = save_second_listen(dir, &listen);
+    let mut listen = load_second_listen(dir)?.unwrap_or_default();
+    if listen.add_quote(review, first, last, duration_ms) {
+        save_second_listen(dir, &listen)?;
     }
+    Ok(())
 }
 
 /// A quote taken back before its listen started leaves the line.
-fn forget_quote_listen(state: &AppState, dir: &Path, review: &Review) {
+fn forget_quote_listen(state: &AppState, dir: &Path, review: &Review) -> talaris_core::Result<()> {
     use talaris_core::second_listen::{hold, load_second_listen, save_second_listen};
 
     let _held = hold(&state.second_listen.file);
-    if let Ok(Some(mut listen)) = load_second_listen(dir)
+    if let Some(mut listen) = load_second_listen(dir)?
         && listen.drop_unquoted(review)
     {
-        let _ = save_second_listen(dir, &listen);
+        save_second_listen(dir, &listen)?;
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -695,11 +718,11 @@ pub fn add_highlight(
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
     quote_passage(&mut review, &dir, first, last, checked)?;
     review.save(&dir).map_err(|e| e.to_string())?;
-    listen_to_quote(&state, &dir, &review, first, last);
+    let listen = listen_to_quote(&state, &dir, &review, first, last);
     state.second_listen.wake(&app, &job_id);
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+    quote_detail(&state, &j_root, &job_id, listen)
 }
 
 #[tauri::command]
@@ -772,11 +795,11 @@ pub fn remove_highlight(
     let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
     let taken = remove_quote(&mut review, &job_id, index)?;
     review.save(&dir).map_err(|e| e.to_string())?;
-    forget_quote_listen(&state, &dir, &review);
+    let listen = forget_quote_listen(&state, &dir, &review);
     *state.removed.lock().unwrap_or_else(|e| e.into_inner()) = Some(taken);
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+    quote_detail(&state, &j_root, &job_id, listen)
 }
 
 #[tauri::command]
@@ -797,11 +820,14 @@ pub fn restore_highlight(
     // Spent only once the quote is back on disk, so a failed save can be tried again.
     *removed = None;
     drop(removed);
-    if let Some(quote) = review.highlights.iter().find(|h| h.id == id) {
-        listen_to_quote(&state, &dir, &review, quote.first, quote.last);
+    let listen = if let Some(quote) = review.highlights.iter().find(|h| h.id == id) {
+        let saved = listen_to_quote(&state, &dir, &review, quote.first, quote.last);
         state.second_listen.wake(&app, &job_id);
-    }
+        saved
+    } else {
+        Ok(())
+    };
     state.emit_job_changed(&app, &job_id);
     state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+    quote_detail(&state, &j_root, &job_id, listen)
 }

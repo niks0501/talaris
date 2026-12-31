@@ -112,11 +112,24 @@ function missingModelAdvice(lower: string): string {
 
 export function describeTranscriptionError(raw: string | null | undefined): string {
   const lower = (raw ?? "").toLowerCase();
+  const code = /os error ([0-9]+)/.exec(lower)?.[1];
+  if (
+    code === "112" || code === "39" ||
+    lower.includes("disk full") ||
+    lower.includes("no space") ||
+    lower.includes("not enough space") ||
+    lower.includes("enospc")
+  ) {
+    return "This PC ran out of disk space. The recording is safe. Free some space, then go on.";
+  }
+  if (code === "32" || code === "33") return "Another app is using the file. The recording is safe. Close the file, then go on.";
+  if (code === "5") return "Windows denied access to the file. The recording is safe. Check the file permissions, then go on.";
+  if (code === "23" || code === "30") return "Windows could not read the file from disk. Check the drive, then try again.";
   if (
     lower.includes("whisper-cli") ||
     lower.includes("engine") ||
-    lower.includes("os error 2") ||
-    lower.includes("os error 3") ||
+    code === "2" ||
+    code === "3" ||
     (lower.includes("executable") && lower.includes("not found"))
   ) {
     return "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on.";
@@ -152,15 +165,6 @@ export function describeTranscriptionError(raw: string | null | undefined): stri
   ) {
     return "This PC ran out of memory. The recording is safe. Close other apps, then go on.";
   }
-  if (
-    lower.includes("disk full") ||
-    lower.includes("no space") ||
-    lower.includes("not enough space") ||
-    lower.includes("enospc") ||
-    lower.includes("os error 112")
-  ) {
-    return "This PC ran out of disk space. The recording is safe. Free some space, then go on.";
-  }
   return "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on.";
 }
 
@@ -189,6 +193,11 @@ export function microphoneBlocked(problem: string): boolean {
 
 export function problemHeading(problem: string): string {
   const lower = problem.toLowerCase();
+  if (problem.startsWith("The recording was saved.")) return "The recording was saved";
+  if (problem.startsWith("The speed changed.")) return "The speed changed";
+  if (lower.startsWith("another app is using")) return "The file is in use";
+  if (lower.startsWith("windows denied access")) return "Windows denied access";
+  if (lower.startsWith("windows could not read")) return "The disk could not be read";
   if (lower.includes("free memory for more accurate")) return "Not enough memory for More accurate";
   const stoppedAt = /^the microphone stopped at ([0-9:]+)/i.exec(problem.trim());
   if (stoppedAt) return `The microphone stopped at ${stoppedAt[1]}`;

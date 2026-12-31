@@ -255,7 +255,7 @@ mod sidecar {
     use super::{
         ClipRun, Control, Mode, Segment, TranscriptionEngine, parse_load_time, parse_whisper_json,
     };
-    use crate::error::{Error, Result};
+    use crate::error::{Error, IoContext, Result};
     use crate::fsutil::{path_from, sha256_file};
     use crate::scratch::Scratch;
     use crate::speech::{Candidate, LocalFile};
@@ -288,9 +288,8 @@ mod sidecar {
                 .read(true)
                 .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
                 .open(model.path())
-                .map_err(|_| Error::Invalid("Could not open the speech model".into()))?;
-            let model_digest = sha256_file(model.path())
-                .map_err(|_| Error::Invalid("Could not read the speech model".into()))?;
+                .at(model.path())?;
+            let model_digest = sha256_file(model.path())?;
             Ok(Self {
                 model_digest,
                 _model_guard: guard,
@@ -416,7 +415,10 @@ mod sidecar {
                 arguments.push(prompt.as_ref());
                 arguments.push("--carry-initial-prompt".as_ref());
             }
-            let failed_io = |e: std::io::Error| Error::Engine(format!("recognition failed: {e}"));
+            let failed_io = |source| Error::Io {
+                path: self.exe.path().to_owned(),
+                source,
+            };
             let (mut errors, errors_end) = std::io::pipe().map_err(failed_io)?;
             let (input_end, mut writer) = std::io::pipe().map_err(failed_io)?;
             let sound = Zeroizing::new(chunk_wav.to_vec());
@@ -484,7 +486,7 @@ mod sidecar {
                     "recognition failed (exit code {status})"
                 )));
             }
-            let output = Zeroizing::new(fs::read(&json).map_err(failed_io)?);
+            let output = Zeroizing::new(fs::read(&json).at(&json)?);
             Ok(Some(Ran {
                 segments: parse_whisper_json(&output)?,
                 errors: String::from_utf8_lossy(&errors).into_owned(),

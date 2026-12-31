@@ -535,24 +535,26 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     }
                 }
             }
-            "quiet" => {
+            mode @ ("quiet" | "fast") => {
                 if let Some(state) = app.try_state::<AppState>() {
-                    state.queue.set_mode(QueueMode::Quiet);
-                    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-                    s.mode = QueueMode::Quiet;
-                    let _ = s.save(&state.app_root);
-                    drop(s);
-                    state.emit_state(app);
-                }
-            }
-            "fast" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.queue.set_mode(QueueMode::Fast);
-                    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-                    s.mode = QueueMode::Fast;
-                    let _ = s.save(&state.app_root);
-                    drop(s);
-                    state.emit_state(app);
+                    let mode = if mode == "quiet" {
+                        QueueMode::Quiet
+                    } else {
+                        QueueMode::Fast
+                    };
+                    state.queue.set_mode(mode);
+                    let saved = {
+                        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                        s.mode = mode;
+                        s.save(&state.app_root)
+                    };
+                    if saved.is_err() {
+                        let message = "The speed changed. Talaris could not save it for next time.";
+                        state.hold_tray_failure(message);
+                        state.record_error(app, message.into());
+                    } else {
+                        state.emit_state(app);
+                    }
                 }
             }
             "pause" => {

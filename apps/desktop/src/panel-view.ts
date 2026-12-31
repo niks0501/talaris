@@ -138,6 +138,7 @@ function formatMinutesLeft(minutes: number | null | undefined): string | null {
 }
 
 function jobStatusText(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
+  if (job.unreadable) return job.unreadable;
   const q = snapshot?.queue;
   if (q && q.status === "failed" && q.paused_job_id === job.job_id) {
     return "Stopped. The recording is safe";
@@ -583,12 +584,13 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     </div>`;
   } else if (problem) {
     const heading = problemHeading(problem);
+    const saved = heading === "The recording was saved" || heading === "The speed changed";
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
       <p class="notice-copy">${escapeHtml(problemAdvice(problem))}</p>
       <div class="actions notice-actions">
         ${
-          microphoneBlocked(problem)
+          saved ? "" : microphoneBlocked(problem)
             ? `<button class="btn btn-sm btn-primary" data-action="open-microphone-settings">Open microphone settings</button>`
             : `<button class="btn btn-sm btn-primary" data-action="start-record">Record again</button>`
         }

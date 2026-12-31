@@ -103,6 +103,7 @@ export interface QueueSnapshotDto {
 }
 
 export interface JobSummaryDto {
+  unreadable?: string | null;
   job_id: string;
   interview_id: string;
   display_name?: string | null;
@@ -343,6 +344,7 @@ export interface StoredCueDto {
 }
 
 export interface JobDetailDto {
+  second_listen_warning?: string | null;
   job_id: string;
   interview_id: string;
   display_name?: string | null;
@@ -423,7 +425,13 @@ export interface LeftOutQuoteDto {
   labels: string[];
 }
 
+export interface UnreadableInterview {
+  name: string;
+  reason: string;
+}
+
 export interface ThemeTableDto {
+  unreadable?: UnreadableInterview[];
   rows: ThemeRowDto[];
   people: string[];
   left_out_count: number;
@@ -435,6 +443,7 @@ export interface ThemeTableDto {
 
 /** Counted by the core over the quotes the theme table saves. */
 export interface ChapterNoteCounts {
+  unreadable?: UnreadableInterview[];
   transcribed: number;
   quotes: number;
   interviews: number;

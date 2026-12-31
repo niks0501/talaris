@@ -9,7 +9,7 @@ const desktop = "apps/desktop/";
 const browser = ["components-page", "first-run-scale", "panel", "panel-scale", "rendered-layouts", "review"];
 const packaging = ["alpha", "stable", "msix", "release-safeguards"];
 const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connection-policy", "design", "engine",
-  "guide", "my-words", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
+  "guide", "honest-failures", "my-words", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
 const specs = ["claims", "docs", "pages", "publish", "site"].map(name => `tests/${name}.spec.ts`);
 const desktopTest = name => `tests/${name}.test.ts`;
 const desktopTests = [...browser, ...packaging, ...units].map(desktopTest);

@@ -30,6 +30,7 @@ pub struct RecoveryItemDto {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct JobSummaryDto {
+    pub unreadable: Option<String>,
     pub job_id: String,
     pub interview_id: String,
     pub display_name: Option<String>,
@@ -464,28 +465,39 @@ pub fn create_job_dir(
     Ok((job_id, dir, manifest))
 }
 
+pub fn unreadable_reason(error: &talaris_core::Error) -> String {
+    match error {
+        talaris_core::Error::Locked => error.to_string(),
+        _ => "Not readable".into(),
+    }
+}
+
+pub fn interview_dirs(root: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let id = entry.file_name().into_string().ok()?;
+            let dir = resolve_job_dir(root, &id).ok()?;
+            (!id.starts_with('.')
+                && dir.is_dir()
+                && (dir.join(MANIFEST_FILE).exists() || dir.join(RAW_FILE).exists()))
+            .then_some((id, dir))
+        })
+}
+
 pub fn list_jobs(
     jobs_root: &Path,
     queued_ids: &[String],
     active_id: Option<&str>,
     paused_id: Option<&str>,
 ) -> Vec<JobSummaryDto> {
-    let Ok(entries) = fs::read_dir(jobs_root) else {
-        return Vec::new();
-    };
     let mut rows: Vec<(u64, JobSummaryDto)> = Vec::new();
-    for entry in entries.filter_map(Result::ok) {
-        let dir = entry.path();
-        if is_link_or_reparse(&dir) || !dir.is_dir() || !dir.join(MANIFEST_FILE).is_file() {
-            continue;
-        }
-        let job_id = entry.file_name().to_string_lossy().to_string();
-        if job_id.starts_with('.') || resolve_job_dir(jobs_root, &job_id).is_err() {
-            continue;
-        }
-        let Ok(manifest) = Manifest::load(&dir) else {
-            continue;
-        };
+    for (job_id, dir) in interview_dirs(jobs_root) {
+        let manifest = Manifest::load(&dir);
+        let mut unreadable = manifest.as_ref().err().map(unreadable_reason);
+        let manifest = manifest.ok();
         let state: Option<RecordingState> = dir
             .join(STATE_FILE)
             .is_file()
@@ -521,47 +533,56 @@ pub fn list_jobs(
             remaining_key_moments,
             resume_word,
             queue,
-        ) = if has_raw_transcript {
-            Review::load(&dir).map_or((0, 0, false, 0, 0, None, Vec::new()), |r| {
-                let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
-                let total = moments.len();
-                let settled = r.settled_ranges();
-                let remaining = moments
-                    .iter()
-                    .filter(|m| !is_covered(&settled, m.first_word, m.last_word))
-                    .count();
-                let resume = resume_point(&r, &moments, r.last_word).map(|t| match t {
-                    ResumeTarget::KeyMoment(m) => m.first_word,
-                    ResumeTarget::LastRead(idx) => idx,
-                });
-                let has_table_quote = r
-                    .highlights
-                    .iter()
-                    .any(|h| h.checked && !h.labels.is_empty());
-                (
-                    r.highlights.len(),
-                    r.highlights.iter().filter(|h| h.checked).count(),
-                    has_table_quote,
-                    total,
-                    remaining,
-                    resume,
-                    {
-                        let mut queue = r.check_queue(&moments);
-                        if let Ok(Some(listen)) = load_second_listen(&dir) {
-                            listen.reopen_quotes(&r, &mut queue);
-                        }
-                        queue
-                    },
-                )
-            })
+        ) = if has_raw_transcript && manifest.is_some() {
+            Review::load(&dir).map_or_else(
+                |error| {
+                    unreadable = Some(unreadable_reason(&error));
+                    (0, 0, false, 0, 0, None, Vec::new())
+                },
+                |r| {
+                    let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
+                    let total = moments.len();
+                    let settled = r.settled_ranges();
+                    let remaining = moments
+                        .iter()
+                        .filter(|m| !is_covered(&settled, m.first_word, m.last_word))
+                        .count();
+                    let resume = resume_point(&r, &moments, r.last_word).map(|t| match t {
+                        ResumeTarget::KeyMoment(m) => m.first_word,
+                        ResumeTarget::LastRead(idx) => idx,
+                    });
+                    let has_table_quote = r
+                        .highlights
+                        .iter()
+                        .any(|h| h.checked && !h.labels.is_empty());
+                    (
+                        r.highlights.len(),
+                        r.highlights.iter().filter(|h| h.checked).count(),
+                        has_table_quote,
+                        total,
+                        remaining,
+                        resume,
+                        {
+                            let mut queue = r.check_queue(&moments);
+                            if let Ok(Some(listen)) = load_second_listen(&dir) {
+                                listen.reopen_quotes(&r, &mut queue);
+                            }
+                            queue
+                        },
+                    )
+                },
+            )
         } else {
             (0, 0, false, 0, 0, None, Vec::new())
         };
         // Hard-to-hear spots are extra, so a row does not count them.
         let needed: Vec<&QueueItem> = queue.iter().filter(|q| q.kind != QueueKind::Spot).collect();
-        let (chunks_done, chunks_total) = manifest.transcription.as_ref().map_or((0, 0), |t| {
-            (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
-        });
+        let (chunks_done, chunks_total) = manifest
+            .as_ref()
+            .and_then(|m| m.transcription.as_ref())
+            .map_or((0, 0), |t| {
+                (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
+            });
         let sort_key = state
             .as_ref()
             .map(|s| s.started_unix_ms)
@@ -581,9 +602,13 @@ pub fn list_jobs(
                 queued: queued_ids.iter().any(|id| id == &job_id),
                 transcribing: active_id == Some(job_id.as_str()),
                 paused: paused_id == Some(job_id.as_str()),
+                unreadable,
+                interview_id: manifest.as_ref().map_or_else(
+                    || neutral_interview_id_for(&job_id),
+                    |m| m.interview_id.clone(),
+                ),
+                display_name: manifest.as_ref().and_then(|m| m.display_name.clone()),
                 job_id,
-                interview_id: manifest.interview_id,
-                display_name: manifest.display_name,
                 size_bytes,
                 recording_status,
                 duration_ms,
@@ -598,7 +623,7 @@ pub fn list_jobs(
                 to_check: needed.len(),
                 to_check_sound_ms: needed.iter().map(|q| q.end_ms - q.start_ms).sum(),
                 resume_word,
-                last_export_format: manifest.last_export_format,
+                last_export_format: manifest.and_then(|m| m.last_export_format),
                 chunks_done,
                 chunks_total,
                 ask: None,
