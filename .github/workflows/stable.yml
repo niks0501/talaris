@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       candidate:
-        description: "For submit: the number of the candidate run whose package to send"
+        description: "For submit: the candidate run's ID, the digits after /actions/runs/ in its address"
         required: false
         type: string
       live:
@@ -173,6 +173,12 @@ jobs:
       && inputs.step == 'submit' && inputs.live && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # One queue for every job that writes a release, so none acts on another's
+    # half-done draft, and none is dropped while it waits.
+    concurrency:
+      group: stable-drafts
+      cancel-in-progress: false
+      queue: max
     # Holds the Store sign-in's values and the candidate key, and allows main only.
     environment: stable-release
     permissions:
@@ -224,6 +230,12 @@ jobs:
       && inputs.step == 'promote' && inputs.live && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # One queue for every job that writes a release, so none acts on another's
+    # half-done draft, and none is dropped while it waits.
+    concurrency:
+      group: stable-drafts
+      cancel-in-progress: false
+      queue: max
     # The gate refuses unless the environment allows main only.
     environment: stable-release
     permissions:

@@ -48,14 +48,22 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.waiting.outputs.waiting == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # One queue for every job that writes a release, so none acts on another's
+    # half-done draft, and none is dropped while it waits.
+    concurrency:
+      group: stable-drafts
+      cancel-in-progress: false
+      queue: max
     environment: stable-release
     permissions:
       contents: write
       actions: read
       id-token: write
     steps:
+      # The draft is checked against what its commit says.
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:

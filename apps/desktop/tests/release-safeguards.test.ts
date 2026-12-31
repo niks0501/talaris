@@ -149,6 +149,24 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["stable.yml submit takes the newest candidate", (w) => {
       delete w["stable.yml"].jobs.submit.steps.find((s: { name?: string }) => s.name === "Fetch the chosen candidate").with["run-id"];
     }, /chosen run's candidate/],
+    ["stable.yml no submit step offered", (w) => { w["stable.yml"].on.workflow_dispatch.inputs.step.options = ["candidate", "promote"]; }, /offer the candidate, submit and promote steps/],
+    ["stable.yml no candidate input", (w) => { delete w["stable.yml"].on.workflow_dispatch.inputs.candidate; }, /take a candidate/],
+    ["stable.yml gate checks no candidate", (w) => {
+      delete w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.CANDIDATE;
+    }, /gate must check the candidate/],
+    ["stable.yml submit sends another candidate", (w) => {
+      delete w["stable.yml"].jobs.submit.steps.find((s: { name?: string }) => s.name === "Submit").env.CANDIDATE;
+    }, /send what the person entered/],
+    ["stable.yml key handed to another step", (w) => {
+      const steps = w["stable.yml"].jobs.submit.steps;
+      steps[0].env = { STORE_CANDIDATE_PRIVATE_KEY: "${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}" };
+    }, /secret reference not allowed/],
+    ["stable.yml submit writes drafts out of turn", (w) => { delete w["stable.yml"].jobs.submit.concurrency; }, /submit must queue in stable-drafts/],
+    ["stable.yml promote writes drafts out of turn", (w) => { delete w["stable.yml"].jobs.publish.concurrency; }, /publish must queue in stable-drafts/],
+    ["stable-certify.yml drops a waiting run", (w) => { delete w["stable-certify.yml"].jobs.certify.concurrency.queue; }, /certify must queue in stable-drafts/],
+    ["stable-certify.yml checks drafts without history", (w) => {
+      delete w["stable-certify.yml"].jobs.certify.steps[0].with["fetch-depth"];
+    }, /main's history/],
     ["stable-certify.yml started by a push", (w) => { w["stable-certify.yml"].on.push = null; }, /only its schedule and a manual run/],
     ["stable-certify.yml signs in with nothing waiting", (w) => { w["stable-certify.yml"].jobs.certify.if = "github.ref == 'refs/heads/main'"; }, /only when a submission is waiting/],
     ["stable-certify.yml waiting job signs in", (w) => { w["stable-certify.yml"].jobs.waiting.environment = "stable-release"; }, /outside every environment/],

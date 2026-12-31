@@ -85,7 +85,7 @@ export function parsePublicKey(pem) {
 
 export const notesAt = (root, commit, version) => releaseNotes(fileAt(root, commit, "scripts/msix/release-notes.md"), version);
 
-export function checkSource({ root, request, mainRef, previewBase }) {
+export function checkSource({ root, request, mainRef = "origin/main", previewBase = PREVIEW_BASE }) {
   const { commit, version } = request;
   checkCommit({ root, commit, mainRef, previewBase });
   const source = packageVersion(root, (path) => fileAt(root, commit, path));
@@ -247,7 +247,7 @@ function assertExpected(release, request, body) {
  * What GitHub already holds of this release. Anything that is not exactly the
  * release being asked for is refused and left as it is.
  */
-function standing({ releases, tags }, request, body) {
+export function standing({ releases, tags }, request, body) {
   const tagged = tags.get(request.tag);
   if (tagged !== undefined && tagged !== request.commit) refuse(`Tag ${request.tag} points at ${tagged}. A tag is never moved.`);
   const held = releases.filter((release) => release.tag_name === request.tag);
@@ -284,8 +284,8 @@ async function checkUnbuilt({ api, root, request, mainRef, now }) {
 }
 
 /** The candidate the person named: a successful live build of this very commit and version. */
-export async function checkCandidate({ api, request, runId, repository }) {
-  if (!/^[1-9]\d*$/.test(runId ?? "")) refuse(`The candidate is the number of a candidate run, not "${runId ?? ""}".`);
+export async function checkCandidate({ api, request, runId, repository, expired = false }) {
+  if (!/^[1-9]\d*$/.test(runId ?? "")) refuse(`The candidate is a candidate run's ID, not "${runId ?? ""}".`);
   const found = await api.call("GET", `actions/runs/${runId}`, { allow: [404] });
   const run = found && (await firstAttempt(api, found));
   const trusted =
@@ -295,7 +295,7 @@ export async function checkCandidate({ api, request, runId, repository }) {
   if (!trusted) refuse(`Run ${runId} is not a successful live candidate run of ${request.version} on main.`);
   const prefix = candidateName(request, "");
   const held = (await listed(api, `actions/runs/${run.id}/artifacts`, "artifacts")).filter(
-    (artifact) => artifact.name.startsWith(prefix) && /^[0-9a-f]{64}$/.test(artifact.name.slice(prefix.length)) && !artifact.expired,
+    (artifact) => artifact.name.startsWith(prefix) && /^[0-9a-f]{64}$/.test(artifact.name.slice(prefix.length)) && (expired || !artifact.expired),
   );
   if (held.length !== 1) refuse(`Run ${runId} holds no available candidate of ${request.commit}.`);
   return { runId: run.id, sha256: held[0].name.slice(prefix.length) };
@@ -345,15 +345,17 @@ export async function gate({ api, root, asked, env, live, mainRef = "origin/main
   return { request, identity, record, body, held: standing(held, request, body) };
 }
 
+export async function publish({ log = console.log, ...options }) {
+  if (options.asked.step !== "promote") refuse("Only the promote step publishes.");
+  // Asked again here: main and the releases may have moved since the gate job ran.
+  return showAsLatest(options.api, await gate({ ...options, live: true }), log);
+}
+
 /**
  * Draft, tag, then show it as Latest, doing only what is not done yet. A failure
  * deletes nothing, and the next run picks up from what is there.
  */
-export async function publish({ log = console.log, ...options }) {
-  const { api } = options;
-  if (options.asked.step !== "promote") refuse("Only the promote step publishes.");
-  // Asked again here: main and the releases may have moved while approval waited.
-  const { request, body, held } = await gate({ ...options, live: true });
+export async function showAsLatest(api, { request, body, held }, log) {
   let { release } = held;
   let left = release ? `Release ${release.id} is as it was.` : "Nothing was made.";
   try {
@@ -508,7 +510,6 @@ export function open({ sealed, privateKey, out }) {
     execFileSync(tar, ["-a", "-cf", `${base}.zip`, candidate.package.file, `${base}.appxsym`], { cwd: out });
     renameSync(join(out, `${base}.zip`), join(out, `${base}.msixupload`));
   } else {
-    // The submit job runs on Linux.
     const base = candidate.package.file.replace(/\.msix$/, "");
     execFileSync("zip", ["-q", "-X", `${base}.msixupload`, candidate.package.file, `${base}.appxsym`], { cwd: out });
   }

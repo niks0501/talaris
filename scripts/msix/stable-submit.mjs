@@ -15,7 +15,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { github, Refused } from "./alpha.mjs";
-import { checkEnvironment, checkNewest, gate, notesAt, open, parseProductId, releasesAndTags, SIZE_LIMIT, stableNotes } from "./stable.mjs";
+import {
+  checkCandidate, checkEnvironment, checkNewest, checkSource, gate, notesAt, open, parseProductId, releasesAndTags,
+  showAsLatest, SIZE_LIMIT, stableNotes, standing,
+} from "./stable.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Partner Center's limit for "What's new in this version".
@@ -46,6 +49,25 @@ const fields = (release, mark) => ({
   prerelease: false,
 });
 const remark = (api, release, mark) => api.json("PATCH", `releases/${release.id}`, { ...fields(release, mark), draft: true });
+
+const notesFor = (root, productId, request) =>
+  stableNotes({ root, request, record: { store: { productId }, installed: { version: request.windows } } });
+
+/**
+ * A draft is used only while it still is what this workflow wrote for the commit
+ * and candidate run its hidden line names: same tag, name, words and target, and
+ * no attached file. Anything else is left as it is.
+ */
+async function verified({ api, root, productId, repository, release, held, mainRef, previewBase }) {
+  const mark = markOf(release);
+  const request = { tag: `v${mark.version}`, version: mark.version, commit: mark.commit, windows: `${mark.version}.0` };
+  checkSource({ root, request, mainRef, previewBase });
+  await checkCandidate({ api, request, runId: mark.run, repository, expired: true });
+  const body = marked(notesFor(root, productId, request), mark);
+  const state = standing(held, request, body);
+  if (state.release?.id !== release.id) refuse(`Release ${release.id} is not the ${request.tag} release its hidden line names.`);
+  return { request, body, held: state };
+}
 
 const sorted = (value) => {
   if (Array.isArray(value)) return value.map(sorted);
@@ -156,10 +178,14 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
   const notes = notesAt(root, request.commit, request.version);
   if (notes.length > NOTES_LIMIT) refuse(`The release notes are ${notes.length} characters. The Store takes ${NOTES_LIMIT}.`);
 
-  const releases = await api.all("releases");
+  const held = await releasesAndTags(api);
+  const { releases } = held;
+  const check = (release) =>
+    verified({ ...options, api, root, productId, repository: env.GITHUB_REPOSITORY, release, held });
   const own = releases.filter((release) => release.tag_name === request.tag);
   if (own.length > 1) refuse(`GitHub holds ${own.length} releases for ${request.tag}.`);
   if (own[0] && !markOf(own[0])) refuse(`Release ${own[0].id} is a draft for ${request.tag} that this workflow did not make.`);
+  if (own[0]) await check(own[0]);
   const followed = releases.filter((release) => release.draft && markOf(release));
 
   const temporary = mkdtempSync(join(tmpdir(), "talaris-submit-"));
@@ -181,6 +207,7 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
       if (!holder) refuse(`Partner Center already holds submission ${pending}, which this workflow did not make. Nothing was changed.`);
       const { Status } = await store.submission();
       if (!REPLACEABLE.includes(Status)) refuse(`Submission ${pending} is ${Status}. Wait until the Store has finished it.`);
+      await check(holder);
       pricing = markOf(holder).pricing;
       // Said before the upload deletes it, so that nothing takes it for lost.
       if (holder.tag_name !== request.tag) await remark(api, holder, { ...markOf(holder), stopped: "replaced" });
@@ -188,9 +215,17 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
       pricing = pricingOf(await store.submission());
     }
 
-    const mode = releases.some((release) => !release.draft && markOf(release)) ? "Immediate" : "Manual";
-    const mark = { commit: request.commit, submission: null, replaces: pending, pricing };
-    const text = stableNotes({ root, request, record: { store: { productId }, installed: { version: request.windows } } });
+    // Only a release this workflow itself announced ends the first hold.
+    const announced = releases.some((release) => {
+      const mark = !release.draft && markOf(release);
+      return Boolean(mark) && release.tag_name === `v${mark.version}` && held.tags.get(release.tag_name) === mark.commit &&
+        release.assets.length === 0;
+    });
+    const mode = announced ? "Immediate" : "Manual";
+    const mark = {
+      commit: request.commit, version: request.version, run: env.CANDIDATE, submission: null, replaces: pending, pricing,
+    };
+    const text = notesFor(root, productId, request);
     const wanted = {
       tag_name: request.tag,
       target_commitish: request.commit,
@@ -213,13 +248,13 @@ export async function submit({ folder, privateKey, exec, log = console.log, ...o
       if (pricingOf(submission) !== pricing) {
         refuse(`Submission ${id} would change the price or markets. It is not committed: look at it in Partner Center.`);
       }
+      const packages = (submission.ApplicationPackages ?? []).filter((each) => each.FileStatus !== "PendingDelete");
+      if (packages.length !== 1 || packages[0].FileName !== basename(upload)) {
+        refuse(`Submission ${id} does not hold exactly the chosen package. It is not committed.`);
+      }
     };
     const draft = await store.submission();
     unchanged(draft);
-    const packages = (draft.ApplicationPackages ?? []).filter((each) => each.FileStatus !== "PendingDelete");
-    if (packages.length !== 1 || packages[0].FileName !== basename(upload)) {
-      refuse(`Submission ${id} does not hold exactly the chosen package. It is not committed.`);
-    }
     const listing = draft.Listings?.["en-us"]?.BaseListing;
     if (!listing) refuse(`Submission ${id} has no en-us listing. It is not committed.`);
     listing.ReleaseNotes = notes;
@@ -257,26 +292,8 @@ export async function waiting(api) {
   });
 }
 
-/** Tags the built commit and shows the draft as Latest, doing only what is not done. */
-async function announce(api, release, log) {
-  const tag = release.tag_name;
-  const { commit } = markOf(release);
-  if (release.target_commitish !== commit) refuse(`Release ${release.id} no longer names the built commit ${commit}.`);
-  const held = await releasesAndTags(api);
-  checkNewest(held, { tag, version: tag.slice(1) });
-  const tagged = held.tags.get(tag);
-  if (tagged !== undefined && tagged !== commit) refuse(`Tag ${tag} points at ${tagged}. A tag is never moved.`);
-  if (tagged === undefined) await api.json("POST", "git/refs", { ref: `refs/tags/${tag}`, sha: commit });
-  await api.json("PATCH", `releases/${release.id}`, { ...fields(release, markOf(release)), draft: false, make_latest: "true" });
-  const shown = await api.call("GET", `releases/${release.id}`);
-  const ref = await api.call("GET", `git/ref/tags/${tag}`);
-  if (shown.draft || ref.object.sha !== commit) refuse(`Release ${release.id} or its tag ${tag} is not as published.`);
-  if ((await api.call("GET", "releases/latest"))?.id !== release.id) refuse(`${tag} is not GitHub's Latest.`);
-  log(`Published ${shown.html_url}`);
-}
-
 /** Publishes on GitHub what the Store now serves. Everything else is left alone. */
-export async function certify({ api, env, exec, log = console.log }) {
+export async function certify({ api, root, env, exec, log = console.log, mainRef, previewBase }) {
   if (!["schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME) || env.GITHUB_REF !== "refs/heads/main") {
     refuse("Certification is checked from main, on its schedule or by hand.");
   }
@@ -286,12 +303,18 @@ export async function certify({ api, env, exec, log = console.log }) {
   const temporary = mkdtempSync(join(tmpdir(), "talaris-certify-"));
   try {
     await signIn(exec, env);
-    const store = storeFor(exec, parseProductId(env.STORE_PRODUCT_ID), temporary);
+    const productId = parseProductId(env.STORE_PRODUCT_ID);
+    const store = storeFor(exec, productId, temporary);
     for (const release of followed) {
       const mark = markOf(release);
       const app = await store.app();
       if (app.LastPublishedApplicationSubmission?.Id === mark.submission) {
-        await announce(api, release, log);
+        const held = await releasesAndTags(api);
+        const draft = await verified({
+          api, root, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase,
+        });
+        checkNewest(held, draft.request);
+        await showAsLatest(api, draft, log);
         continue;
       }
       const status = app.PendingApplicationSubmission?.Id === mark.submission ? (await store.submission()).Status : null;
@@ -321,7 +344,7 @@ async function main([command, folder], env) {
     process.stdout.write(text);
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
   } else if (command === "certify") {
-    await certify({ api, env, exec: msstoreCli(env) });
+    await certify({ api, root, env, exec: msstoreCli(env) });
   } else {
     refuse(`Unknown command: ${command}`);
   }

@@ -25,9 +25,9 @@ The Store goes first.
    ([Choose the version](#1-choose-the-version)). Wait for **CI** and **Release
    build** to pass on `main`, and copy the commit's 40 characters.
 2. Actions, **Stable release**, **Run workflow** on `main`: step **candidate**,
-   the commit, the version, **live** ticked. Note the run's number (the digits at
-   the end of its address).
-3. Run it again: step **submit**, the same commit and version, that number in
+   the commit, the version, **live** ticked. Note the run's ID: the digits after
+   `/actions/runs/` in its address, not its `#` number.
+3. Run it again: step **submit**, the same commit and version, that ID in
    **candidate**, **live** ticked.
 4. For the first update sent this way, select **Publish now** in Partner Center
    once it is certified. Later updates need nothing more.
@@ -89,7 +89,10 @@ nothing, and checks less than the live run:
 
 5. **Store sign-in.** It uses no password or client secret. In Microsoft Entra,
    register an application and give it a federated credential for GitHub Actions:
-   this repository, entity type **Environment**, `stable-release`. In Partner
+   this repository, entity type **Environment**, `stable-release`. The credential's
+   subject must be the one GitHub issues. A repository with immutable subjects adds
+   IDs to it, as in `repo:OWNER@OWNER-ID/REPOSITORY@REPOSITORY-ID:environment:stable-release`;
+   `gh api repos/OWNER/REPOSITORY/actions/oidc/customization/sub` says which. In Partner
    Center, add that application to the account's users with the **Manager** role.
    Its tenant ID and client ID, and the account's Seller ID, are the three
    environment variables above.
@@ -126,7 +129,7 @@ commit. If one was merged, revert it until the release is out.
 ### 3. Submit it
 
 Run **Stable release** from `main`: step **submit**, the same commit and version,
-the candidate run's number, **live** ticked. Do not edit the submission in Partner
+the candidate run's ID, **live** ticked. Do not edit the submission in Partner
 Center, and leave no other submission open there: the workflow changes nothing
 while one it did not make is pending.
 
