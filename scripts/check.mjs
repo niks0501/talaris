@@ -544,6 +544,7 @@ export const verifierTestFiles = [
   "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
   "scripts/desktop-types.test.mjs",
+  "scripts/native-types.test.mjs",
   "scripts/guard.test.mjs",
   "scripts/guard-crlf.test.mjs",
   "scripts/test-patterns.test.mjs",
@@ -708,7 +709,7 @@ function verify(options) {
   if (standalone && preview) throw new Error("Missing verifier modules; restore scripts/affected.mjs and scripts/check-runner.mjs");
   const limits = ci || !routes ? null : routes.limits(process.env);
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
-    RAYON_NUM_THREADS: String(limits.oxlint), GOMAXPROCS: process.env.GOMAXPROCS === "1" ? "1" : "2" });
+    RAYON_NUM_THREADS: String(limits.oxlint) });
   const work = () => {
     const pending = headDelta(root, base);
     const onAdvisory = !hook && !options.json ? (notes) => {
@@ -738,7 +739,7 @@ function verify(options) {
 }
 
 function runPlan(plan, options) {
-  const { full, hook, preview, files, limits, routes } = options;
+  const { ci, full, hook, preview, files, limits, routes } = options;
   const errors = [];
   if (!preview) for (const file of files) {
     if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !plan.changed.includes(file))) continue;
@@ -787,11 +788,25 @@ function runPlan(plan, options) {
       "-D", "clippy::ignore_without_reason", "-D", "clippy::should_panic_without_expect",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
+  let reportedLimits = limits;
   if (plan.desktopTsc) {
-    const tsc = join(root, "apps/desktop/node_modules/typescript/bin/tsc");
-    if (!existsSync(tsc)) throw new Error("TypeScript is missing; run npm ci in apps/desktop");
-    node("apps/desktop", "node_modules/typescript/bin/tsc", "--noEmit");
-    node("apps/desktop", "node_modules/typescript/bin/tsc", "--project", "tsconfig.tests.json", "--noEmit");
+    const native = !ci && !full;
+    const tscRel = native ? "node_modules/typescript-native/bin/tsc" : "node_modules/typescript/bin/tsc";
+    const tsc = join(root, "apps/desktop", tscRel);
+    if (!existsSync(tsc)) {
+      throw new Error(`${native ? "Native TypeScript" : "TypeScript"} is missing; run npm ci in apps/desktop`);
+    }
+    if (native) {
+      const resolver = join(root, "apps/desktop/node_modules/typescript-native/lib/getExePath.js");
+      if (!existsSync(resolver)) throw new Error("Native TypeScript resolver is missing; run npm ci in apps/desktop");
+    }
+    if (!ci) {
+      const gomaxprocs = Number(process.env.GOMAXPROCS) === 1 ? 1 : 2;
+      process.env.GOMAXPROCS = String(gomaxprocs);
+      reportedLimits = limits ? { ...limits, gomaxprocs } : { gomaxprocs };
+    }
+    node("apps/desktop", tscRel, "--noEmit");
+    node("apps/desktop", tscRel, "--project", "tsconfig.tests.json", "--noEmit");
   }
   if (plan.site) {
     const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");
@@ -857,7 +872,7 @@ function runPlan(plan, options) {
   }
   if (routes) {
     const runner = require("./check-runner.mjs");
-    const report = runner.describe(plan, commands, { ...options, label: siteLabelTest, shortcut: siteShortcutTest });
+    const report = runner.describe(plan, commands, { ...options, limits: reportedLimits, label: siteLabelTest, shortcut: siteShortcutTest });
     runner.execute(root, report, options);
   }
 }
