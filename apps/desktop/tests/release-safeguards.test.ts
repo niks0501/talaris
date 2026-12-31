@@ -167,6 +167,9 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["stable-certify.yml checks drafts without history", (w) => {
       delete w["stable-certify.yml"].jobs.certify.steps[0].with["fetch-depth"];
     }, /main's history/],
+    ["stable-certify.yml checks no signature", (w) => {
+      delete w["stable-certify.yml"].jobs.certify.steps.find((s: { name?: string }) => s.name === "Check certification").env.STORE_CANDIDATE_KEY;
+    }, /check signatures/],
     ["stable-certify.yml started by a push", (w) => { w["stable-certify.yml"].on.push = null; }, /only its schedule and a manual run/],
     ["stable-certify.yml signs in with nothing waiting", (w) => { w["stable-certify.yml"].jobs.certify.if = "github.ref == 'refs/heads/main'"; }, /only when a submission is waiting/],
     ["stable-certify.yml waiting job signs in", (w) => { w["stable-certify.yml"].jobs.waiting.environment = "stable-release"; }, /outside every environment/],

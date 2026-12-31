@@ -64,6 +64,11 @@ nothing, and checks less than the live run:
    node scripts/msix/stable.mjs keygen $HOME\talaris-release-key
    ```
 
+   The submit step also signs its record of a submission with the private half,
+   and nothing trusts a record it cannot check. Do not replace the pair while a
+   submission is waiting, and after replacing it the next update waits for
+   **Publish now** once more.
+
 3. **Repository variables** (Settings, Secrets and variables, Actions,
    Variables). None is a secret.
 
@@ -209,7 +214,10 @@ Then point the website at the Store: set `storeUrl` in
 | --- | --- |
 | A check refuses the request | Read the reason, fix that, start a new run. A rerun is refused |
 | Submit stopped partway | Start a new submit run with the same inputs. It replaces only a submission it made and had not sent for certification |
-| Partner Center holds a submission the workflow did not make | Finish or delete it there, then submit again |
+| Partner Center holds a submission the workflow did not make | Never send it for certification unless you know who made it and what it holds. Finish your own, or delete it there, then submit again |
+| The same, after a submit run stopped right after making its submission | The draft GitHub release's hidden line reads `"submission":null`, and the pending submission is an unchanged copy of the published one, without the new package. Do not send it: delete it in Partner Center, then submit again. If it holds anything else, someone else made or changed it |
+| It is unknown whether the Store committed the submission | Open it in Partner Center. If certification has started, **Stable certification** follows it. If not, submit again |
+| The submit step did not sign a release's hidden line | The line was edited, or the key pair replaced. Look at the release and Partner Center by hand, and delete the draft release once you know its submission is finished with |
 | The Store did not commit the submission | Look at it in Partner Center before any new run |
 | The price or markets would change | Delete that submission in Partner Center and check the product's pricing |
 | Certification fails | Fix, raise the version and build a new candidate |

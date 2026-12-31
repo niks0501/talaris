@@ -203,6 +203,10 @@ function checkCertification(certification, errors) {
       normalize(certify?.if) !== "github.ref == 'refs/heads/main' && needs.waiting.outputs.waiting == 'true'") {
     errors.push(`${file}:certify runs on main and only when a submission is waiting`);
   }
+  const checking = (certify?.steps ?? []).find((s) => s?.name === "Check certification");
+  if (checking?.env?.STORE_CANDIDATE_KEY !== "${{ vars.STORE_CANDIDATE_KEY }}") {
+    errors.push(`${file}:certify must check signatures with the repository's candidate key`);
+  }
   checkStoreJob(`${file}:certify`, certification, certify, {
     name: "Check certification",
     run: "node scripts/msix/stable-submit.mjs certify",

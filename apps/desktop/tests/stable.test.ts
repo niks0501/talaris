@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { github } from "../../../scripts/msix/alpha.mjs";
 import { TEST_PUBLISHER } from "../../../scripts/msix/checks.mjs";
 import { candidateName, gate, keygen, open, parsePublicKey, publish, rehearse, sealBuild, writeRecord } from "../../../scripts/msix/stable.mjs";
-import { certify, markOf, submit } from "../../../scripts/msix/stable-submit.mjs";
+import { certify, markOf, signed, submit } from "../../../scripts/msix/stable-submit.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const scratch = mkdtempSync(join(tmpdir(), "talaris-stable-"));
@@ -624,6 +624,8 @@ type Behaviour = {
   created?: (submission: Submission) => void;
   updated?: (stored: Submission) => void;
   commitFails?: boolean;
+  /** What a commit answers instead of starting. */
+  commitAnswers?: () => Response;
 };
 
 /** Stands for Microsoft's sign-in, submission API and upload storage, over HTTP. */
@@ -699,6 +701,7 @@ function partnerCenter(behaviour: Behaviour = {}) {
     }
     if (verb === "commit") {
       if (behaviour.commitFails) return json({ code: "InvalidState" }, 409);
+      if (behaviour.commitAnswers) return behaviour.commitAnswers();
       found.status = "CommitStarted";
       return json({ status: "CommitStarted" }, 202);
     }
@@ -757,14 +760,46 @@ test("submit sends the chosen candidate, holding the first update and not later 
   assert.deepEqual(github.state.tags, {});
   assert.equal(github.state.latest, null);
 
-  // A release this workflow announced names its own version and tagged commit.
-  const announcedBody = `x\n<!-- talaris-store ${JSON.stringify({ commit: previewBase, version: "0.9.0" })} -->\n`;
-  const earlier = { ...draft, id: 90, tag_name: "v0.9.0", name: "Talaris 0.9.0", draft: false, body: announcedBody };
-  const copied = await submitting(partnerCenter(), { releases: [{ ...earlier, body: draft.body }], tags: { "v0.9.0": previewBase } });
-  assert.equal((await copied.send()).mode, "Manual", "a copied line does not end the hold");
-  const later = await submitting(partnerCenter(), { releases: [earlier], tags: { "v0.9.0": previewBase } });
-  assert.equal((await later.send()).mode, "Immediate");
-  assert.equal(later.store.state.pending!.targetPublishMode, "Immediate");
+});
+
+// Intent (the person's choice): the first update sent from CI waits for Publish now.
+test("only an earlier submission this workflow signed for this product ends the first hold", async () => {
+  const facts = { commit: previewBase, version: "0.9.0", run: "6001", submission: "90", replaces: null };
+  const line = (mark: object) => `x\n<!-- talaris-store ${JSON.stringify(mark)} -->\n`;
+  const genuine = signed(privateKey, env.STORE_PRODUCT_ID, facts);
+  const mode = async (body: string) => {
+    const release = { id: 90, tag_name: "v0.9.0", name: "Talaris 0.9.0", draft: false, prerelease: false, assets: [], body };
+    const at = await submitting(partnerCenter(), {
+      releases: [{ ...release, target_commitish: previewBase }], tags: { "v0.9.0": previewBase },
+    });
+    return (await at.send()).mode;
+  };
+  assert.equal(await mode(line(genuine)), "Immediate");
+  const unproven: [string, object][] = [
+    ["a line with no run or submission", { commit: previewBase, version: "0.9.0" }],
+    ["an unsigned line", facts],
+    ["a changed submission ID", { ...genuine, submission: "91" }],
+    ["another product's", signed(privateKey, "9WZDNCRFHVN5", facts)],
+    ["one stopped before it had a submission", signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, submission: null })],
+    ["one that failed certification", { ...genuine, stopped: "CertificationFailed" }],
+    ["another version's", signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, version: "0.8.0" })],
+  ];
+  for (const [what, mark] of unproven) assert.equal(await mode(line(mark)), "Manual", what);
+});
+
+// Intent (the approved automation): success is said only for a commit that started.
+test("a commit is reported started only when the Store says so", async () => {
+  const answers: [() => Response, RegExp][] = [
+    [() => new Response('{"status":"CommitFailed"}'), /did not commit/],
+    [() => new Response("{}"), /unknown whether[^]*no status/],
+    [() => new Response('{"status":"PendingCommit"}'), /unknown whether[^]*PendingCommit/],
+    [() => new Response("busy", { status: 503 }), /unknown whether[^]*503/],
+    [() => { throw new TypeError("fetch failed"); }, /unknown whether[^]*fetch failed/],
+  ];
+  for (const [commitAnswers, reason] of answers) {
+    const { send } = await submitting(partnerCenter({ commitAnswers }));
+    await assert.rejects(send(), reason);
+  }
 });
 
 test("submit changes nothing for a candidate, commit or release it should refuse", async () => {
@@ -895,21 +930,29 @@ test("a failed certification is reported once, and a moved tag is left alone", a
 });
 
 test("a draft that is no longer what the workflow wrote is neither published nor replaced", async () => {
-  const changes: [(draft: Release) => void, RegExp][] = [
+  const changes: [(draft: Release, store: { pending: Submission | null }) => void, RegExp][] = [
     [(draft) => (draft.assets = [{ name: "Talaris.msix" }]), /attached files/],
     [(draft) => (draft.body = draft.body!.replace("<!--", "Edited.\n<!--")), /another notes/],
     [(draft) => (draft.target_commitish = unchecked), /target commit/],
     [(draft) => (draft.body = draft.body!.replace('"version":"1.0.0"', '"version":"1.0.1"')), /1\.0\.1/],
     [(draft) => (draft.body = draft.body!.replace('"run":"7001"', '"run":"0"')), /candidate run's ID/],
+    [(draft) => (draft.body = draft.body!.replace('"submission":"200"', '"submission":"999"')), /did not (sign|make)/],
+    // Retyped to claim a draft somebody opened by hand.
+    [(draft, store) => {
+      draft.body = draft.body!.replace('"replaces":null', '"replaces":"77"');
+      store.pending = theirs();
+    }, /did not sign|no longer in Partner Center/],
   ];
   for (const [change, reason] of changes) {
     const behaviour: Behaviour = { commitFails: true };
     const at = await submitting(partnerCenter(behaviour));
     await assert.rejects(at.send(), /did not commit/);
-    change(at.github.state.releases[0]);
+    change(at.github.state.releases[0], at.store.state);
     at.github.state.writes.length = 0;
+    at.store.state.calls.length = 0;
     behaviour.commitFails = false;
     await assert.rejects(at.send(), reason);
+    assert.ok(!at.store.state.calls.some((call) => /^(delete|create|update|commit)/.test(call)), String(reason));
     goLive(at.store);
     await assert.rejects(certifying(at), reason);
     assert.deepEqual(at.github.state.writes, []);

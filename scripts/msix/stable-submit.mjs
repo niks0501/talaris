@@ -7,16 +7,17 @@
 //   certify                                         in the Stable certification workflow
 //
 // Until then the release is a draft, which only this repository's writers see. A
-// hidden line at its end names the Store submission it waits for.
-import { createHash } from "node:crypto";
+// hidden line at its end names the Store submission it waits for, signed with the
+// candidate key.
+import { createHash, sign, verify } from "node:crypto";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { github, Refused } from "./alpha.mjs";
 import {
-  checkCandidate, checkEnvironment, checkNewest, checkSource, gate, notesAt, open, parseProductId, releasesAndTags,
-  showAsLatest, SIZE_LIMIT, stableNotes, standing, zip,
+  checkCandidate, checkEnvironment, checkNewest, checkSource, gate, notesAt, open, parseProductId, parsePublicKey,
+  releasesAndTags, showAsLatest, SIZE_LIMIT, stableNotes, standing, zip,
 } from "./stable.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -42,6 +43,23 @@ export function markOf(release) {
 }
 const marked = (notes, mark) => `${notes.replace(MARK, "")}\n<!-- talaris-store ${JSON.stringify(mark)} -->\n`;
 
+// Anyone who can edit a release can retype its hidden line, and only the submit
+// job holds the key that signs what the line says of the product and submission.
+// "stopped" is left out: the certification job, which adds it, cannot sign.
+const claim = (productId, { commit, version, run, submission, replaces }) =>
+  Buffer.from(JSON.stringify([productId, commit, version, run, submission, replaces]));
+export const signed = (privateKey, productId, mark) => ({
+  ...mark,
+  signature: sign("sha256", claim(productId, mark), privateKey).toString("base64"),
+});
+const genuine = (key, productId, mark) =>
+  Boolean(mark.signature) && verify("sha256", claim(productId, mark), key, Buffer.from(mark.signature, "base64"));
+function checkSigned(key, productId, release) {
+  if (!genuine(key, productId, markOf(release))) {
+    refuse(`The submit step did not sign the hidden line of release ${release.id} (${release.tag_name}) as it reads now. Nothing was changed.`);
+  }
+}
+
 /** Everything GitHub needs on each change of a draft, or it may rename its tag. */
 const fields = (release, mark) => ({
   tag_name: release.tag_name,
@@ -57,10 +75,10 @@ const notesFor = (root, productId, request) =>
 
 /**
  * A draft is used only while it still is what this workflow wrote for the commit
- * and candidate run its hidden line names: same tag, name, words and target, and
- * no attached file. Anything else is left as it is.
+ * and candidate run its hidden line names: same tag, name, words and target, no
+ * attached file, and the line signed. Anything else is left as it is.
  */
-async function verified({ api, root, productId, repository, release, held, mainRef, previewBase }) {
+async function verified({ api, root, key, productId, repository, release, held, mainRef, previewBase }) {
   const mark = markOf(release);
   const request = { tag: `v${mark.version}`, version: mark.version, commit: mark.commit, windows: `${mark.version}.0` };
   checkSource({ root, request, mainRef, previewBase });
@@ -68,6 +86,7 @@ async function verified({ api, root, productId, repository, release, held, mainR
   const body = marked(notesFor(root, productId, request), mark);
   const state = standing(held, request, body);
   if (state.release?.id !== release.id) refuse(`Release ${release.id} is not the ${request.tag} release its hidden line names.`);
+  checkSigned(key, productId, release);
   return { request, body, held: state };
 }
 
@@ -109,8 +128,9 @@ async function storeFor(env, productId, request) {
     if (!env[name]) refuse(`The ${name} variable of the stable-release environment is not set.`);
   }
   const answered = async (response, what) => {
-    if (!response.ok) refuse(`${what} answered ${response.status}: ${(await response.text()).slice(0, 500)}`);
-    return response.text();
+    if (response.ok) return response.text();
+    const message = `${what} answered ${response.status}: ${(await response.text()).slice(0, 500)}`;
+    throw Object.assign(new Refused(message), { status: response.status });
   };
   const signedIn = await request(`https://login.microsoftonline.com/${env.STORE_TENANT_ID}/oauth2/v2.0/token`, {
     method: "POST",
@@ -189,7 +209,7 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
   const held = await releasesAndTags(api);
   const { releases } = held;
   const check = (release) =>
-    verified({ ...options, api, root, productId, repository: env.GITHUB_REPOSITORY, release, held });
+    verified({ ...options, api, root, key: privateKey, productId, repository: env.GITHUB_REPOSITORY, release, held });
   const own = releases.filter((release) => release.tag_name === request.tag);
   if (own.length > 1) refuse(`GitHub holds ${own.length} releases for ${request.tag}.`);
   if (own[0] && !markOf(own[0])) refuse(`Release ${own[0].id} is a draft for ${request.tag} that this workflow did not make.`);
@@ -219,10 +239,12 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
     }
     const pricing = pricingOf(await store.get(published));
 
-    // Only a release this workflow itself announced ends the first hold.
+    // Only a submission this workflow made for this product, and then announced,
+    // ends the first hold.
     const announced = releases.some((release) => {
       const mark = !release.draft && markOf(release);
-      return Boolean(mark) && release.tag_name === `v${mark.version}` && held.tags.get(release.tag_name) === mark.commit &&
+      return Boolean(mark && mark.submission && !mark.stopped) && genuine(privateKey, productId, mark) &&
+        release.tag_name === `v${mark.version}` && held.tags.get(release.tag_name) === mark.commit &&
         release.assets.length === 0;
     });
     const mode = announced ? "Immediate" : "Manual";
@@ -232,7 +254,7 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
       tag_name: request.tag,
       target_commitish: request.commit,
       name: `Talaris ${request.version}`,
-      body: marked(text, mark),
+      body: marked(text, signed(privateKey, productId, mark)),
       draft: true,
       prerelease: false,
     };
@@ -243,7 +265,7 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
     if (pending) await store.remove(pending);
     const created = await store.create();
     const { id } = created;
-    await remark(api, release, { ...mark, submission: id });
+    await remark(api, release, signed(privateKey, productId, { ...mark, submission: id }));
 
     const name = basename(upload);
     const samePricing = (submission) => {
@@ -279,11 +301,18 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
     if (kept !== notes || sent.targetPublishMode !== mode) {
       refuse(`Submission ${id} did not keep the release notes and publish mode. It is not committed.`);
     }
+    const look = "Look at it in Partner Center before any new run.";
+    const unknown = `It is unknown whether the Store committed submission ${id}. ${look}`;
+    const rejected = `The Store did not commit submission ${id}. ${look}`;
+    let committed;
     try {
-      await store.commit(id);
+      committed = await store.commit(id);
     } catch (error) {
-      refuse(`The Store did not commit submission ${id}. Look at it in Partner Center before any new run.\n${error.message}`);
+      // Only a refusal of the request says nothing happened.
+      refuse(`${error.status >= 400 && error.status < 500 ? rejected : unknown}\n${error.message}`);
     }
+    if (committed?.status === "CommitFailed") refuse(`${rejected}\nIt answered CommitFailed.`);
+    if (committed?.status !== "CommitStarted") refuse(`${unknown}\nIt answered ${committed?.status ?? "no status"}.`);
     log(`Submission ${id} of ${request.tag} is committed for certification.`);
     log(
       mode === "Manual"
@@ -313,6 +342,7 @@ export async function certify({ api, root, env, http = fetch, log = console.log,
   const followed = await waiting(api);
   if (!followed.length) return log("No submission is waiting.");
   const productId = parseProductId(env.STORE_PRODUCT_ID);
+  const key = parsePublicKey(env.STORE_CANDIDATE_KEY);
   const store = await storeFor(env, productId, http);
   for (const release of followed) {
     const mark = markOf(release);
@@ -320,7 +350,7 @@ export async function certify({ api, root, env, http = fetch, log = console.log,
     if (app.lastPublishedApplicationSubmission?.id === mark.submission) {
       const held = await releasesAndTags(api);
       const draft = await verified({
-        api, root, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase,
+        api, root, key, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase,
       });
       checkNewest(held, draft.request);
       await showAsLatest(api, draft, log);
@@ -332,6 +362,7 @@ export async function certify({ api, root, env, http = fetch, log = console.log,
       log(`${release.tag_name}: submission ${mark.submission} is ${status}. GitHub is left as it was.`);
       continue;
     }
+    checkSigned(key, productId, release);
     // Said once: the next run no longer follows it.
     await remark(api, release, { ...mark, stopped: status ?? "gone" });
     refuse(`${release.tag_name}: submission ${mark.submission} is ${status ?? "no longer in Partner Center"}. Nothing is published on GitHub.`);
