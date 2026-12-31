@@ -504,3 +504,24 @@ fn hiding_more_after_share_snapshot_protects_outputs_and_rejects_stale_hiding() 
         share.text
     );
 }
+
+/// Intent: approved comment hygiene plan, work a person made is not lost, so
+/// undoing a deletion leaves a locked quote on the word after it as it was.
+#[test]
+fn undoing_a_deletion_does_not_widen_the_locked_quote_after_it() {
+    let mut review = Review {
+        words: jfk_words(8),
+        next_highlight_id: 1,
+        ..Review::default()
+    };
+    let quote = review.add_highlight(2, 2).expect("quote");
+    review.mark_heard(2, 2).expect("heard");
+    review.set_checked(quote, true).expect("lock");
+
+    let cut = review.replace_words(0, 3, "my fellow").expect("delete");
+    review.undo_fix(cut[0]).expect("undo");
+
+    let quote = &review.highlights[quote];
+    assert_eq!((quote.first, quote.last), (2, 2));
+    assert!(quote.checked);
+}
