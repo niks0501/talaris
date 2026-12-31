@@ -470,11 +470,6 @@ function shortcuts(file, text) {
 
 // Match each pre-existing release declaration or intentional no-op once, never its whole file.
 const legacy = new Map([
-  ["apps/desktop/src/panel.ts", ["{ // Ignore transient poll errors while closing }"]],
-  ["apps/desktop/src/review.ts", [
-    "{ // Non-fatal: tip will simply reappear later. }",
-    "{ // Sample playback failure is non-blocking; the student can still label speakers. }",
-  ]],
   ["apps/site/src/lib/play.ts", ["{ // Without sound the words still light in time. }", "{ // It had not started. }"]],
   ["apps/desktop/tests/alpha.test.ts", [
     "function built(change: (report: any) => void = () => {}) {",

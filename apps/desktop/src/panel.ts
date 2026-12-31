@@ -56,18 +56,19 @@ async function init(): Promise<void> {
   });
 
   // Level meter steps at most ten times a second (100ms interval) using transform only.
-  state.recordTick = window.setInterval(async () => {
+  state.recordTick = window.setInterval(() => {
     if (!state.snapshot?.recording.active) return;
-    try {
-      const rec = await api.getRecordingStatus();
-      // The clock and level move in place; a warning or an end needs the page redrawn.
-      const redraw = rec.problem !== state.snapshot.recording.problem || rec.active !== state.snapshot.recording.active;
-      state.snapshot.recording = rec;
-      if (redraw) render();
-      applyRecordingTelemetry(rec);
-    } catch {
-      // Ignore transient poll errors while closing
-    }
+    void bestEffort(
+      api.getRecordingStatus().then((rec) => {
+        if (!state.snapshot) return;
+        // The clock and level move in place; a warning or an end needs the page redrawn.
+        const redraw = rec.problem !== state.snapshot.recording.problem || rec.active !== state.snapshot.recording.active;
+        state.snapshot.recording = rec;
+        if (redraw) render();
+        applyRecordingTelemetry(rec);
+      }),
+      "The next poll replaces a missed sample unless the panel is closing.",
+    );
   }, 100);
 
   window.addEventListener("beforeunload", () => {

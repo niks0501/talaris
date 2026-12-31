@@ -99,11 +99,12 @@ export function updateDragHighlightDom(): void {
 async function markTipSeen(tipId: string): Promise<void> {
   if (!state.snapshot) return;
   if ((state.snapshot.settings.tips_seen ?? []).includes(tipId)) return;
-  try {
-    state.snapshot = await api.saveSettings(withTipSeen(state.snapshot.settings, tipId));
-  } catch {
-    // Non-fatal: tip will simply reappear later.
-  }
+  await bestEffort(
+    api.saveSettings(withTipSeen(state.snapshot.settings, tipId)).then((next) => {
+      state.snapshot = next;
+    }),
+    "A missed hint preference only repeats the hint.",
+  );
 }
 
 export async function openThemeTableView(): Promise<void> {

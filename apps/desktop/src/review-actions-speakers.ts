@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { passageInHand } from "./check-quotes";
 import { clearToast, render, showError, showToast } from "./review-screen";
@@ -32,12 +33,12 @@ export async function onPlayVoiceSample(state: ReviewState, el: HTMLElement): Pr
   if (!ui.detail) return;
   const speaker = el.dataset.speaker ?? "";
   if (!speaker) return;
-  try {
-    await api.playVoiceSample(ui.detail.job_id, speaker);
-    showToast({ message: "Playing voice sample.", iconName: "circle-check" });
-  } catch {
-    // Sample playback failure is non-blocking; the student can still label speakers.
-  }
+  await bestEffort(
+    api.playVoiceSample(ui.detail.job_id, speaker).then(() => {
+      showToast({ message: "Playing voice sample.", iconName: "circle-check" });
+    }),
+    "A missing voice sample does not prevent speaker labeling.",
+  );
 }
 
 export async function onSaveWho(state: ReviewState): Promise<void> {
