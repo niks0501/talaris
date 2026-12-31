@@ -1,3 +1,4 @@
+mod patterns;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
@@ -429,6 +430,11 @@ fn run() -> Result<(), String> {
             .get("source")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{key}: request entry must include a string 'source'"))?;
+        if entry.get("patterns") == Some(&Value::Bool(true)) {
+            let entries = patterns::scan(key, source)?;
+            out_items.push(json!({"key": key, "entries": entries}));
+            continue;
+        }
         let extracted = parse_source(key, source)?;
         let json_entries: Vec<Value> = extracted
             .into_iter()
