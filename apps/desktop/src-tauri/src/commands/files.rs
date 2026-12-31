@@ -174,6 +174,7 @@ pub async fn export_portable_job(
 #[tauri::command(async)]
 pub fn delete_job(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<AppSnapshotDto, String> {
@@ -192,7 +193,11 @@ pub fn delete_job(
         .queue
         .detach_deleted(&job_id, j_root, notify_cb(app.clone()));
     state.rescan();
-    state.notify_job(&app, &job_id);
+    let by = edits::Cause {
+        window: webview.label().to_owned(),
+        command: "delete_job".into(),
+    };
+    edits::caused_by(Some(by), || state.notify_job(&app, &job_id));
     let snap = state.snapshot();
     state.emit_snapshot(&app, &snap);
     Ok(snap)

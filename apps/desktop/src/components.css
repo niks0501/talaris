@@ -2187,6 +2187,8 @@ mark {
 }
 
 .rev-scroll {
+  /* render() holds the reader's place itself; the browser's anchoring would move it twice. */
+  overflow-anchor: none;
   position: absolute;
   inset: 0;
   z-index: 0;

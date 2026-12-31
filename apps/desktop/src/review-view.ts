@@ -23,6 +23,7 @@ import { guideFor } from "./guide.ts";
 import { createProtectionUi, renderGate, type ProtectionUi } from "./protection-view.ts";
 import { type StudyUiState } from "./study-view.ts";
 import { HELP_KEYS, renderHelpPrivacy } from "./practice.ts";
+import { partsHtml, type Part } from "./review-draw.ts";
 import { canOpenThemeTable, eligibleTargetThemes, shouldFillThemeTableButton } from "./theme-table.ts";
 import { type ThemeTableUiState, createInitialThemeTableUiState, renderThemeTablePage } from "./theme-table-view.ts";
 import type {
@@ -35,7 +36,7 @@ import type {
   JobSummaryDto,
   StudyDto,
 } from "./types.ts";
-import { durationWord, renderDetailPage, renderPlayer, studyMasks } from "./review-detail.ts";
+import { detailPart, durationWord, renderPlayer, studyMasks } from "./review-detail.ts";
 export { speakerDisplayCode, speakerRoleIndex, studyMasks } from "./review-detail.ts";
 
 export interface ReviewLogos {
@@ -849,44 +850,52 @@ function renderChapterNoteSheet(ui: ReviewUiState): string {
   </aside>`;
 }
 
-export function renderReviewHtml(
-  snapshot: AppSnapshotDto,
-  ui: ReviewUiState,
-  logos: ReviewLogos = DEFAULT_LOGOS,
-): string {
+/** The page as the pieces that are redrawn apart from each other. */
+export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: ReviewLogos = DEFAULT_LOGOS): Part[] {
+  const banner = { key: "error", html: renderErrorBanner(ui) };
+  const toast = { key: "toast", html: renderToast(ui) };
   const gate = renderGate(snapshot.protection, ui.protection ?? createProtectionUi());
   if (gate !== null) {
-    return `<div class="rev-scroll">
-      ${renderErrorBanner(ui)}
-      <div class="rev-gate">${gate}</div>
-    </div>
-    ${renderToast(ui)}`;
+    const parts = [banner, { key: "gate", html: `<div class="rev-gate">${gate}</div>` }];
+    return [{ key: "scroll", className: "rev-scroll", parts }, toast];
   }
 
   const scrollClasses = ["rev-scroll"];
   if (ui.isListening) scrollClasses.push("is-listening");
   if (ui.guideHint) scrollClasses.push("has-guide-hint");
 
-  const pageBody =
-    ui.view === "list"
-      ? renderListPage(snapshot)
-      : ui.view === "themes"
-        ? renderThemeTablePage(snapshot, ui.themeTable ?? createInitialThemeTableUiState())
-        : ui.detail ? renderDetailPage(snapshot, ui, ui.detail) : renderListPage(snapshot);
+  const page: Part =
+    ui.view === "detail" && ui.detail
+      ? detailPart(snapshot, ui, ui.detail)
+      : {
+          key: ui.view,
+          html:
+            ui.view === "themes"
+              ? renderThemeTablePage(snapshot, ui.themeTable ?? createInitialThemeTableUiState())
+              : renderListPage(snapshot),
+        };
+  const askOpen = ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id;
 
-  return `<div class="${scrollClasses.join(" ")}">
-      ${renderErrorBanner(ui)}
-      ${pageBody}
-    </div>
-    ${renderTopBar(snapshot, ui, logos)}
-    ${renderPlayer(ui)}
-    ${renderToast(ui)}
-    ${renderMatchAside(snapshot, ui)}
-    ${renderProofPackSheet(ui)}
-    ${renderChapterNoteSheet(ui)}
-    ${renderCopySheet(ui)}
-    ${ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id ? renderAskSheet(ui.ask, ui.detail) : ""}
-    ${renderHelpSheet(snapshot, ui)}
-    ${renderMenu(snapshot, ui)}
-    ${renderDeleteDialog(ui)}`;
+  return [
+    { key: "scroll", className: scrollClasses.join(" "), parts: [banner, page] },
+    { key: "top", html: renderTopBar(snapshot, ui, logos) },
+    { key: "player", html: renderPlayer(ui) },
+    toast,
+    { key: "match", html: renderMatchAside(snapshot, ui) },
+    { key: "proof", html: renderProofPackSheet(ui) },
+    { key: "chapter", html: renderChapterNoteSheet(ui) },
+    { key: "copy", html: renderCopySheet(ui) },
+    { key: "ask", html: askOpen && ui.detail ? renderAskSheet(ui.ask, ui.detail) : "" },
+    { key: "help", html: renderHelpSheet(snapshot, ui) },
+    { key: "menu", html: renderMenu(snapshot, ui) },
+    { key: "delete", html: renderDeleteDialog(ui) },
+  ];
+}
+
+export function renderReviewHtml(
+  snapshot: AppSnapshotDto,
+  ui: ReviewUiState,
+  logos: ReviewLogos = DEFAULT_LOGOS,
+): string {
+  return partsHtml(reviewParts(snapshot, ui, logos));
 }

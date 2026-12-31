@@ -10,7 +10,8 @@ import { TIP_IDS, withTipSeen } from "./practice";
 import { goToTurn } from "./review-listening";
 import { root, state, ui } from "./review-state";
 import { heedMasks, showTranscript } from "./review-study";
-import { renderReviewHtml, type ReviewMenuKind, type ReviewToast } from "./review-view";
+import { draw } from "./review-draw";
+import { reviewParts, type ReviewMenuKind, type ReviewToast } from "./review-view";
 import { type AppSnapshotDto } from "./types";
 
 export function clearToast(): void {
@@ -201,7 +202,7 @@ export function render(): void {
   const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
   root.classList.toggle("has-side", Boolean(noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.classList.toggle("has-guide", Boolean(ui.helpOpen && ui.guide && !ui.guide.all));
-  root.innerHTML = renderReviewHtml(state.snapshot, ui, { light: logoLight, dark: logoDark });
+  const { added } = draw(root, reviewParts(state.snapshot, ui, { light: logoLight, dark: logoDark }));
 
   const nextScroll = root.querySelector<HTMLElement>(".rev-scroll");
   if (nextScroll && prevScroll > 0) nextScroll.scrollTop = prevScroll;
@@ -224,9 +225,13 @@ export function render(): void {
   }
 
   if (!document.documentElement.classList.contains("solid")) {
-    bendGlass(root, { overText: true });
+    for (const el of added) {
+      if (el.matches(".glass") || el.querySelector(".glass")) bendGlass(el, { overText: true });
+    }
   }
 
+  // A part that was kept still has the focus, with its caret and typed text.
+  if (active && document.activeElement === active) return;
   if (focusId) {
     const el = document.getElementById(focusId);
     if (typed !== null && el instanceof HTMLInputElement) el.value = typed;

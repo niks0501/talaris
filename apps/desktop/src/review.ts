@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
@@ -283,6 +284,7 @@ root.addEventListener("change", (ev) => {
       .setHighlightNote(ui.detail.job_id, hlIdx, target.value.trim())
       .then((next) => {
         ui.detail = next;
+        render();
       })
       .catch((e) => showError(String(e)));
     return;
@@ -706,8 +708,10 @@ async function init(): Promise<void> {
     }
     render();
   });
-  await api.onJobChanged((jobId) => {
-    refreshJob(jobId).catch((e) => showError(String(e)));
+  const own = getCurrentWebview().label;
+  await api.onJobChanged((jobId, by) => {
+    // The reply to this window's own command already carries the change.
+    if (by?.window !== own) refreshJob(jobId).catch((e) => showError(String(e)));
     if (jobId !== ui.detail?.job_id) return;
     if (ui.detail.has_raw_transcript && !ui.study) return;
     refreshStudy()
