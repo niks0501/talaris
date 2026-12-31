@@ -17,12 +17,11 @@ use talaris_core::fsutil::{copy_dir_no_links, read_json, write_json};
 use talaris_core::job::{Outcome, transcribe_job};
 use talaris_core::manifest::Manifest;
 use talaris_core::marks::{append_mark, load_marks};
-use talaris_core::migrate::{migrate, migrate_with, sweep};
+use talaris_core::migrate::{Report, migrate_with, sweep};
 use talaris_core::recording::{
     RecordingSession, audio_path, new_audio_path, recover_job, recover_unfinished,
 };
 use talaris_core::study_cues::{self, CueKind};
-use talaris_core::themes::import_interview_folder;
 use talaris_core::transcript::{RAW_FILE, Review, Transcript, Word};
 use talaris_core::{Error, vault};
 
@@ -32,6 +31,10 @@ const FRAME: u64 = 4 + 32_000 + 16;
 const HEADER: u64 = 64;
 
 /// Sound no two seconds of which are alike.
+fn migrate(root: &Path) -> Report {
+    migrate_with(root, &mut |_| {})
+}
+
 fn sound(seconds_times_ten: usize) -> Vec<i16> {
     (0..seconds_times_ten * 1_600)
         .map(|i| (i % 30_011) as i16 - 15_000)
@@ -482,9 +485,6 @@ fn after_a_windows_reset_nothing_is_overwritten_until_the_recovery_key_opens_it(
 
     let outside = tempfile::tempdir().unwrap();
     write_wav(&outside.path().join("in.wav"), &samples).unwrap();
-    let theirs = outside.path().join("INT-SRC");
-    fs::create_dir_all(&theirs).unwrap();
-    Manifest::create(&theirs, "INT-SRC").unwrap();
     let plain = root.join("jobs").join("INT-PLAIN");
     fs::create_dir_all(&plain).unwrap();
 
@@ -492,10 +492,6 @@ fn after_a_windows_reset_nothing_is_overwritten_until_the_recovery_key_opens_it(
     assert_eq!(vault::open(&root).unwrap(), vault::Status::Locked);
     let folders = || fs::read_dir(root.join("jobs")).unwrap().count();
     let before = folders();
-    assert!(matches!(
-        import_interview_folder(&theirs, &root.join("jobs"), &[], &[]),
-        Err(Error::Locked)
-    ));
     assert!(matches!(
         import_audio(&outside.path().join("in.wav"), &plain.join("audio.wav")),
         Err(Error::Locked)

@@ -42,7 +42,7 @@ fn refusal_precedes_the_first_probe() {
         assert!(bundled_directory([denied.to_owned()]).is_none());
         assert!(resolve_engine_path(name, Some(denied)).is_none());
         assert!(models::installed_path(denied, &SMALL).is_none());
-        assert!(models::verify(denied, &SMALL).is_err());
+        assert!(models::verified_file(denied, &SMALL).is_err());
         for (src, dest) in [(denied, tmp.path()), (local.as_path(), denied)] {
             let error = models::import_model(src, dest).unwrap_err();
             assert!(!error.to_string().contains("private"));

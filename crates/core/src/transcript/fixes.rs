@@ -60,8 +60,6 @@ impl Review {
                 };
                 let mut carried_saved = Vec::new();
                 let mut carried_removed = Vec::new();
-                let mut carried_pending = Vec::new();
-                let mut carried_saved_pending = Vec::new();
                 let mut composed_span_end = abs_old_end;
                 let mut components: Vec<(usize, usize, usize)> = Vec::new();
                 let (combined_was, mode, fix_last_pos) = if !overlapping.is_empty() {
@@ -72,8 +70,6 @@ impl Review {
                         &mut added,
                         &mut carried_saved,
                         &mut carried_removed,
-                        &mut carried_pending,
-                        &mut carried_saved_pending,
                     );
                     composed_span_end = composed.max_end;
                     components = composed.components;
@@ -186,40 +182,6 @@ impl Review {
                 }
                 self.highlights = kept_highlights;
 
-                // Move wholly-deleted pending unclear moments out, and snapshot
-                // partially-shrunk ones mapped through each component splice.
-                let mut kept_pending = Vec::with_capacity(self.pending_moments.len());
-                for pm in self.pending_moments.drain(..) {
-                    if !overlapping.is_empty() && pm.first < composed_span_end && pm.last >= fix_pos
-                    {
-                        if let Some((mf, ml, _)) =
-                            map_span_through_components(pm.first, pm.last, &[], &components)
-                        {
-                            let mapped = PendingMoment {
-                                first: mf,
-                                last: ml,
-                                time_ms: pm.time_ms,
-                                source: pm.source,
-                                score: pm.score,
-                            };
-                            if pm.first >= abs_old_start && pm.last < abs_old_end {
-                                carried_pending.push(mapped);
-                            } else {
-                                carried_saved_pending.push(mapped);
-                                kept_pending.push(pm);
-                            }
-                        }
-                    } else if pm.first >= abs_old_start && pm.last < abs_old_end {
-                        carried_pending.push(pm);
-                    } else {
-                        if pm.first < abs_old_end && pm.last >= abs_old_start {
-                            carried_saved_pending.push(pm.clone());
-                        }
-                        kept_pending.push(pm);
-                    }
-                }
-                self.pending_moments = kept_pending;
-
                 let deletions_after = self
                     .fixes
                     .iter()
@@ -230,12 +192,8 @@ impl Review {
                 line_last = line_last.saturating_sub(old_len);
 
                 // A canceled insertion leaves zero original words: drop the fix
-                // and any quote/moment that belonged solely to the inserted words,
-                // while keeping any displaced same-turn pending moment it saved.
+                // and any quote that belonged solely to the inserted words.
                 if mode == FixMode::DeleteAt && combined_was.is_empty() {
-                    for saved in &carried_saved_pending {
-                        merge_pending_fragment(&mut self.pending_moments, saved, &self.words);
-                    }
                     continue;
                 }
 
@@ -258,8 +216,6 @@ impl Review {
                     mode,
                     saved_highlights: carried_saved,
                     removed_highlights: carried_removed,
-                    removed_pending: carried_pending,
-                    saved_pending: carried_saved_pending,
                     picked: false,
                 };
                 // Deletions that stood after these words stay after this one.
@@ -296,8 +252,6 @@ impl Review {
 
                 let mut carried_saved = Vec::new();
                 let mut carried_removed = Vec::new();
-                let mut carried_pending = Vec::new();
-                let mut carried_saved_pending = Vec::new();
                 let (fix_first, fix_last, was) = if !overlapping.is_empty() {
                     let composed = self.compose_overlapping_fixes(
                         &overlapping,
@@ -306,8 +260,6 @@ impl Review {
                         &mut added,
                         &mut carried_saved,
                         &mut carried_removed,
-                        &mut carried_pending,
-                        &mut carried_saved_pending,
                     );
                     let delta = new_len as isize - old_len as isize;
                     let shifted_end = (composed.max_end as isize + delta).max(0) as usize;
@@ -325,51 +277,6 @@ impl Review {
                     (abs_old_start, abs_old_start + new_len - 1, was)
                 };
 
-                // Snapshot genuine overlapping or displaced same-turn pending
-                // moments in pre-edit coordinates so Undo restores exact bounds
-                // and original confidence without keeping temporary markers.
-                let introduces_marker =
-                    new_slice.iter().any(|w| crate::marks::is_inaudible_word(w));
-                if introduces_marker || old_len > 0 {
-                    let anchor = introduces_marker
-                        .then(|| insertion_anchor(&self.words, abs_old_start, first, line_last))
-                        .flatten();
-                    for pm in &self.pending_moments {
-                        let overlaps_edit = pm.first < abs_old_end && pm.last >= abs_old_start;
-                        let same_turn_marker = anchor.is_some_and(|a| {
-                            same_turn(&self.words, a, pm.first)
-                                || same_turn(&self.words, a, pm.last)
-                        });
-                        if !(overlaps_edit || same_turn_marker) || pm.source != MomentKind::Unclear
-                        {
-                            continue;
-                        }
-                        let is_current_temp = !overlapping.is_empty()
-                            && is_temp_marker_span(
-                                pm,
-                                abs_old_start,
-                                abs_old_end.saturating_sub(1),
-                                &was,
-                                &self.words,
-                            );
-                        let is_sibling_temp = self
-                            .fixes
-                            .iter()
-                            .any(|fx| is_temp_marker_moment(pm, fx, &self.words));
-                        let composed_end = fix_first + was.len();
-                        let already_saved = carried_saved_pending.iter().any(|e| {
-                            e.source == pm.source
-                                && ((e.first == pm.first && e.last == pm.last)
-                                    || (!overlapping.is_empty()
-                                        && e.first < composed_end
-                                        && e.last >= fix_first))
-                        });
-                        if !is_current_temp && !is_sibling_temp && !already_saved {
-                            carried_saved_pending.push(pm.clone());
-                        }
-                    }
-                }
-
                 self.words.splice(abs_old_start..abs_old_end, replacement);
                 self.shift_after_splice(abs_old_start, old_len, new_len, first, line_last, None);
                 line_last =
@@ -381,8 +288,6 @@ impl Review {
                     mode: FixMode::Replace,
                     saved_highlights: carried_saved,
                     removed_highlights: carried_removed,
-                    removed_pending: carried_pending,
-                    saved_pending: carried_saved_pending,
                     picked: false,
                 };
                 self.fixes.push(fix);
@@ -399,10 +304,6 @@ impl Review {
     /// once (tagged by fix index for identity), reconstructs original words and
     /// bounds from those exact splices, removes the old fixes, and rebases any
     /// carried snapshots through sibling splices only.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "A splice must carry quote and pending-moment snapshots together"
-    )]
     fn compose_overlapping_fixes(
         &mut self,
         overlapping: &[usize],
@@ -411,8 +312,6 @@ impl Review {
         added: &mut Vec<usize>,
         carried_saved: &mut Vec<SavedHighlightSpan>,
         carried_removed: &mut Vec<(usize, Highlight)>,
-        carried_pending: &mut Vec<PendingMoment>,
-        carried_saved_pending: &mut Vec<PendingMoment>,
     ) -> ComposedFixes {
         // Order descending by start, then non-empty ranges before zero-width
         // insertions at a tied start, then descending by fix index so equal-slot
@@ -446,10 +345,8 @@ impl Review {
         remove_indices.sort_by(|a, b| b.cmp(a));
         for idx in remove_indices {
             let old_fx = self.fixes.remove(idx);
-            let has_snapshots = !old_fx.saved_highlights.is_empty()
-                || !old_fx.removed_highlights.is_empty()
-                || !old_fx.removed_pending.is_empty()
-                || !old_fx.saved_pending.is_empty();
+            let has_snapshots =
+                !old_fx.saved_highlights.is_empty() || !old_fx.removed_highlights.is_empty();
             if has_snapshots {
                 let own_meta = tagged_meta.iter().find(|(i, _, _, _)| *i == idx).copied();
                 let others: Vec<(usize, usize, usize)> = tagged_meta
@@ -469,14 +366,7 @@ impl Review {
                         None => (*s, *e, *l),
                     })
                     .collect();
-                carry_rebased_snapshots(
-                    old_fx,
-                    &others,
-                    carried_saved,
-                    carried_removed,
-                    carried_pending,
-                    carried_saved_pending,
-                );
+                carry_rebased_snapshots(old_fx, &others, carried_saved, carried_removed);
             }
             remove_added_index(added, idx);
         }
@@ -557,17 +447,6 @@ impl Review {
                     // words rather than clamping it onto an unrelated neighbor.
                     self.drop_quotes_within(fix.first, fix.last);
                 }
-                let restored_end = fix.first + new_len;
-                let has_saved_in_restored = fix
-                    .saved_pending
-                    .iter()
-                    .any(|sp| sp.first < restored_end && sp.last >= fix.first);
-                self.pending_moments.retain(|pm| {
-                    if has_saved_in_restored && pm.first <= fix.last && pm.last >= fix.first {
-                        return false;
-                    }
-                    !is_temp_marker_moment(pm, &fix, &self.words)
-                });
                 self.words.splice(fix.first..=fix.last, fix.was.clone());
                 self.shift_after_splice(
                     fix.first,
@@ -624,12 +503,6 @@ impl Review {
                     self.highlights.insert(pos, active);
                 }
             }
-        }
-        for pm in &fix.removed_pending {
-            merge_pending_fragment(&mut self.pending_moments, pm, &self.words);
-        }
-        for saved in &fix.saved_pending {
-            merge_pending_fragment(&mut self.pending_moments, saved, &self.words);
         }
         self.restore_quoted();
         self.drop_spread_hidden();

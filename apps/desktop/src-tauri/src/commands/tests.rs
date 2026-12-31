@@ -419,24 +419,10 @@ fn starting_without_a_microphone_is_refused_and_leaves_no_job() {
     assert_eq!(jobs.count(), 0);
 }
 
-/// Intent: TALA-28 part 2 suggests More accurate only when 1 hour takes <= 1 hour,
-/// and falls back to Fast when accurate is damaged or memory is short.
+/// Intent: the listening choice falls back to Fast when More accurate is damaged or
+/// memory is short.
 #[test]
-fn listening_choice_suggestion_and_memory_fallback() {
-    assert_eq!(suggested_listening_choice(None), ListeningChoice::Fast);
-    assert_eq!(
-        suggested_listening_choice(Some(3600)),
-        ListeningChoice::Accurate
-    );
-    assert_eq!(
-        suggested_listening_choice(Some(3601)),
-        ListeningChoice::Fast
-    );
-    assert_eq!(
-        suggested_listening_choice(Some(5640)),
-        ListeningChoice::Fast
-    );
-
+fn listening_choice_falls_back_when_damaged_or_short_on_memory() {
     let mut settings = Settings {
         listening_choice: ListeningChoice::Accurate,
         ..Settings::default()

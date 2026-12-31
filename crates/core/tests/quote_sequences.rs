@@ -20,7 +20,7 @@ use talaris_core::theme_export::{
 };
 use talaris_core::themes::InterviewData;
 use talaris_core::transcript::{
-    MASKED_NAME, MomentKind, PendingMoment, RAW_FILE, Review, Transcript, Word, join, merge_chunks,
+    MASKED_NAME, RAW_FILE, Review, Transcript, Word, join, merge_chunks,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,15 +224,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         .set_note(q2_idx, "Adjacent to speaker change")
         .expect("note q2");
 
-    // Record a pending moment on word 3 with original confidence score 0.35.
-    review.pending_moments.push(PendingMoment {
-        first: 3,
-        last: 4,
-        time_ms: words[3].start_ms,
-        source: MomentKind::Unclear,
-        score: Some(0.35),
-    });
-
     let expected_q1 = ExpectedQuote {
         id: q1_id.clone(),
         labels: vec!["Opening".to_string()],
@@ -276,7 +267,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         review.highlight_by_id(&q1_id).expect("q1").1.hidden,
         vec![4]
     );
-    assert_eq!(review.pending_moments[0].score, Some(0.35));
 
     // Step 2: tied deletion (delete word 2 and word 5 around the shared area) and insert a name.
     let mut line2: Vec<String> = review.masked_words().into_iter().map(|w| w.text).collect();
@@ -358,7 +348,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
     assert_eq!((q2_after.first, q2_after.last), (3, 7));
     assert_eq!(q2_after.labels, expected_q2.labels);
     assert_eq!(q2_after.note, expected_q2.note);
-    assert_eq!(review.pending_moments[0].score, Some(0.35));
 
     // Step 5: partial replay does not authorize lock; full replay does.
     review.mark_heard(1, 2).expect("mark first half");

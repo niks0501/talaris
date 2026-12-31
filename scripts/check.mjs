@@ -553,6 +553,7 @@ export const verifierTestFiles = [
   "scripts/test-patterns.test.mjs",
   "scripts/dead-code.test.mjs",
   "scripts/generated-styles.test.mjs",
+  "scripts/rust-dead-code.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -562,7 +563,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -809,6 +810,8 @@ function runPlan(plan, options) {
     if (!hook) cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
       "-D", "clippy::ignore_without_reason", "-D", "clippy::should_panic_without_expect",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
+    // After Clippy, whose compiled dependencies it reuses.
+    if (routes && !hook && windows) node(".", "scripts/rust-dead-code.mjs");
   }
   let reportedLimits = limits;
   if (plan.desktopTsc) {

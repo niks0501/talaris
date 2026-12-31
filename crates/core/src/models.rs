@@ -63,10 +63,6 @@ pub fn installed_path(models_dir: &Path, model: &ModelSpec) -> Option<PathBuf> {
 }
 
 /// Reads the whole file, so a damaged model is caught before it is used.
-pub fn verify(path: &Path, model: &ModelSpec) -> Result<()> {
-    verified_file(path, model).map(drop)
-}
-
 pub fn verified_file(path: &Path, model: &ModelSpec) -> Result<LocalFile> {
     let file = LocalFile::new(path)?;
     if file.bytes == model.size

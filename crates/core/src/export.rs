@@ -376,13 +376,8 @@ pub(crate) const REDACTED: &str = "[redacted]";
 
 /// Removes each listed name or phrase (whole words, any case), email addresses
 /// and runs of seven or more digits such as telephone numbers.
-pub fn redact(text: &str, terms: &[String]) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    write_redacted(&chars, &hidden_mask(&chars, terms))
-}
-
-/// `redact` for a passage with words already masked: `shown` is `spoken` with
-/// those masks. A term matches the words as spoken or as shown: a mask inside a
+///
+/// `shown` is `spoken` with the masks already on the passage. A term matches the words as spoken or as shown: a mask inside a
 /// longer phrase never leaves the rest readable, and a phrase typed as it reads
 /// on screen is hidden too.
 pub(crate) fn redact_words(spoken: &[Word], shown: &[Word], terms: &[String]) -> String {
@@ -422,7 +417,7 @@ pub(crate) fn redact_words(spoken: &[Word], shown: &[Word], terms: &[String]) ->
     out
 }
 
-/// Which of `chars` `redact` hides.
+/// Which of `chars` are a listed term, an email address or a long number.
 pub(crate) fn hidden_mask(chars: &[char], terms: &[String]) -> Vec<bool> {
     let mut hidden = vec![false; chars.len()];
     let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -518,11 +513,22 @@ mod tests {
     #[test]
     fn names_emails_and_phone_numbers_are_removed() {
         let terms = ["maria santos".to_string(), "Cebu".to_string()];
+        let spoken: Vec<Word> =
+            "Si Maria Santos ng Cebu, maria.s@example.com, +63 917 555 0142. Cebuano noong 2019."
+                .split_whitespace()
+                .map(|text| Word {
+                    text: text.into(),
+                    start_ms: 0,
+                    end_ms: 0,
+                    segment: 0,
+                    speaker: None,
+                    p: None,
+                    speaker_source: None,
+                    speaker_unsure: false,
+                })
+                .collect();
         assert_eq!(
-            redact(
-                "Si Maria Santos ng Cebu, maria.s@example.com, +63 917 555 0142. Cebuano noong 2019.",
-                &terms
-            ),
+            redact_words(&spoken, &spoken, &terms),
             "Si [redacted] ng [redacted], [redacted], [redacted]. Cebuano noong 2019."
         );
     }

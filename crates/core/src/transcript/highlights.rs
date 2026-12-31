@@ -278,16 +278,6 @@ impl Review {
         Ok(())
     }
 
-    /// Records a finished replay of one quote's words.
-    pub fn set_heard(&mut self, highlight: usize) -> Result<()> {
-        let (first, last) = self
-            .highlights
-            .get(highlight)
-            .map(|h| (h.first, h.last))
-            .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
-        self.mark_heard(first, last)
-    }
-
     pub fn set_note(&mut self, highlight: usize, note: &str) -> Result<()> {
         self.highlights
             .get_mut(highlight)

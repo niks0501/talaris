@@ -120,15 +120,6 @@ pub fn select_model_for_settings(
     }
 }
 
-/// Suggests More accurate only when its measured time for one hour is one hour or less.
-#[cfg(test)]
-pub fn suggested_listening_choice(accurate_seconds_per_hour: Option<u32>) -> ListeningChoice {
-    match accurate_seconds_per_hour {
-        Some(secs) if secs <= 3600 => ListeningChoice::Accurate,
-        _ => ListeningChoice::Fast,
-    }
-}
-
 /// Verifies bundled speech model checksums on a background thread during startup,
 /// emits updated state, and then times this computer if it has not been.
 pub fn spawn_bundled_verification(app: AppHandle) {

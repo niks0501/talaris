@@ -12,7 +12,6 @@ fn jfk() -> Review {
         fixes: Vec::new(),
         next_highlight_id: 1,
         last_word: None,
-        pending_moments: Vec::new(),
         ..Review::default()
     }
 }
@@ -327,13 +326,22 @@ fn editing_twice_keeps_engine_origin_and_prepends_inherit_line_speaker() {
     review.assign_speaker(2, 5, Some("2")).unwrap();
     let orig_my = review.words[2].clone();
     let hl = review.add_highlight(2, 4).unwrap();
-    review.set_heard(hl).unwrap();
+    review
+        .mark_heard(review.highlights[hl].first, review.highlights[hl].last)
+        .unwrap();
     review.set_checked(hl, true).unwrap();
-    review.set_heard(hl).unwrap();
+    review
+        .mark_heard(review.highlights[hl].first, review.highlights[hl].last)
+        .unwrap();
 
     // Prepend to speaker 2's line (starting at index 2); adjacent speaker-1 quote stays locked.
     let s1_hl = review.add_highlight(0, 1).unwrap();
-    review.set_heard(s1_hl).unwrap();
+    review
+        .mark_heard(
+            review.highlights[s1_hl].first,
+            review.highlights[s1_hl].last,
+        )
+        .unwrap();
     review.set_checked(s1_hl, true).unwrap();
     let ins = review
         .replace_words(2, 5, "Well my fellow Americans, ask")
@@ -381,7 +389,12 @@ fn editing_twice_keeps_engine_origin_and_prepends_inherit_line_speaker() {
 fn deletion_and_undo_preserve_anchor_and_quote_state() {
     let mut review = jfk();
     let anchor_hl = review.add_highlight(0, 0).unwrap();
-    review.set_heard(anchor_hl).unwrap();
+    review
+        .mark_heard(
+            review.highlights[anchor_hl].first,
+            review.highlights[anchor_hl].last,
+        )
+        .unwrap();
     review.set_checked(anchor_hl, true).unwrap();
     let victim_hl = review.add_highlight(1, 1).unwrap();
     review.highlights[victim_hl].labels.push("Cost".into());
@@ -488,8 +501,6 @@ fn composed_delete_at_end_and_partial_multiword_restore_original() {
         mode: FixMode::Replace,
         saved_highlights: Vec::new(),
         removed_highlights: Vec::new(),
-        removed_pending: Vec::new(),
-        saved_pending: Vec::new(),
         picked: false,
     });
     assert!(bad.replace_words(0, 1, "And now").is_err());
@@ -913,37 +924,6 @@ fn partial_quote_fragments_reconcile_in_every_undo_order() {
     assert_eq!(comb.masked_words()[1].text, "[name]");
     assert_eq!(comb.masked_words()[2].text, "my");
 
-    // r26: sync shifts a surviving fragment's playback time to C's start,
-    // so reconciliation matches adjacent fragments within the same turn.
-    let mut pend = jfk();
-    pend.words.truncate(4);
-    pend.pending_moments.push(PendingMoment {
-        first: 1,
-        last: 2,
-        time_ms: pend.words[1].start_ms,
-        source: MomentKind::Unclear,
-        score: Some(0.2),
-    });
-    let pdel_b = pend.replace_words(0, 3, "And my fellow").unwrap();
-    crate::marks::sync_pending_moments(&mut pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
-    let _pdel_c = pend.replace_words(0, 2, "And fellow").unwrap();
-    pend.undo_fix(pdel_b[0]).unwrap();
-    pend.undo_fix(0).unwrap();
-    crate::marks::sync_pending_moments(&mut pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
-    assert_eq!(pend.pending_moments.len(), 1);
-    assert_eq!(
-        (pend.pending_moments[0].first, pend.pending_moments[0].last),
-        (1, 2)
-    );
-    let qb = pend.add_highlight(1, 1).unwrap();
-    pend.set_heard(qb).unwrap();
-    pend.set_checked(qb, true).unwrap();
-    let pmoments = crate::marks::key_moments(&pend, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
-    assert!(matches!(
-        crate::marks::resume_point(&pend, &pmoments, None),
-        Some(crate::marks::ResumeTarget::KeyMoment(m)) if m.first_word == 1 && m.last_word == 2
-    ));
-
     // r27: older snapshots must translate a surviving mask past a later
     // tied deletion so D stays hidden instead of spilling onto C.
     let mut r27 = jfk();
@@ -960,30 +940,6 @@ fn partial_quote_fragments_reconcile_in_every_undo_order() {
     assert_eq!(r27.masked_words()[1].text, "so,");
     assert_eq!(r27.masked_words()[2].text, "my");
     assert_eq!(r27.masked_words()[3].text, "[name]");
-}
-
-/// Intent: undoing an inserted `[inaudible]` marker discards its pending
-/// moment instead of clamping it onto a clear neighbor word.
-#[test]
-fn cancelled_insertion_discards_pending_moment_and_falls_back() {
-    let mut review = jfk();
-    review.words.truncate(2);
-    review.last_word = Some(1);
-    for w in &mut review.words {
-        w.p = Some(0.95);
-    }
-    let ins = review.replace_words(0, 1, "And [inaudible] so,").unwrap();
-    assert_eq!(ins.len(), 1);
-    crate::marks::sync_pending_moments(&mut review, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
-    assert_eq!(review.pending_moments.len(), 1);
-    review.undo_fix(ins[0]).unwrap();
-    crate::marks::sync_pending_moments(&mut review, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
-    assert!(review.pending_moments.is_empty());
-    let moments = crate::marks::key_moments(&review, &[], crate::marks::DEFAULT_UNCLEAR_THRESHOLD);
-    assert_eq!(
-        crate::marks::resume_point(&review, &moments, None),
-        Some(crate::marks::ResumeTarget::LastRead(1))
-    );
 }
 
 fn review_assert_text(review: &Review, expected: &[&str]) {
@@ -1171,7 +1127,12 @@ fn edit_timing_and_full_quote_metadata_round_trip() {
     let hl_idx = review.add_highlight(0, 3).unwrap();
     review.highlights[hl_idx].labels = vec!["Theme".into()];
     review.highlights[hl_idx].note = "keep this note".into();
-    review.set_heard(hl_idx).unwrap();
+    review
+        .mark_heard(
+            review.highlights[hl_idx].first,
+            review.highlights[hl_idx].last,
+        )
+        .unwrap();
     review.set_checked(hl_idx, true).unwrap();
     review.set_hidden(hl_idx, vec![1, 2]).unwrap();
     let saved = review.highlights[hl_idx].clone();
