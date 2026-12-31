@@ -29,6 +29,12 @@ $resourcesDir = Join-Path $tauriDir "resources"
 $speechDir = Join-Path $resourcesDir "speech"
 $speakerDir = Join-Path $resourcesDir "speaker"
 $licensesDir = Join-Path $resourcesDir "licenses"
+if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "apps\desktop\node_modules"))) {
+  throw "The app's npm packages are missing. Run npm ci in apps\desktop, then run this script again."
+}
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+  throw "The Rust toolchain is missing. Install it with Rustup, then run this script again."
+}
 $inputs = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "release-inputs.json") | ConvertFrom-Json
 
 $keep = [bool]$DownloadDir
@@ -112,7 +118,6 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $
 Copy-Item -LiteralPath (Join-Path $repoRoot "apps\desktop\public\lucide-license.txt") -Destination (Join-Path $licensesDir "LUCIDE-LICENSE.txt") -Force
 Copy-Item -LiteralPath (Join-Path $tauriDir "licenses\VC-RUNTIME-NOTICE.txt") -Destination $licensesDir -Force
 
-# Needs the app's npm packages (npm ci) and the Rust toolchain.
 & node (Join-Path $PSScriptRoot "msix\notices.mjs") (Join-Path $licensesDir "THIRD-PARTY-NOTICES.txt")
 if ($LASTEXITCODE -ne 0) { throw "Could not write the third-party notices." }
 

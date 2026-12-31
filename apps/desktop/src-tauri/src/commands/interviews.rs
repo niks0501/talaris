@@ -27,8 +27,15 @@ pub(super) fn load_all_jobs_with_data(j_root: &Path, my_words: &[MyWordEntry]) -
         match Review::load_hiding(&dir, my_words) {
             Ok(review) => {
                 let has_audio = audio_path(&dir).is_file();
-                out.readable
-                    .push((job_id, dir, has_audio, InterviewData { manifest, review }));
+                out.readable.push((
+                    job_id,
+                    dir,
+                    has_audio,
+                    InterviewData {
+                        manifest,
+                        review: review.into_review(),
+                    },
+                ));
             }
             Err(error) => out.unreadable.push(UnreadableInterview {
                 name: manifest.name().into(),

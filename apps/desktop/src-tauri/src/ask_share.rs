@@ -258,6 +258,16 @@ impl ShareHub {
         active.get(job_id).cloned()
     }
 
+    pub fn current_then<T>(
+        &self,
+        job_id: &str,
+        record: impl FnOnce() -> T,
+    ) -> (Option<Active>, Option<Unanswered>, T) {
+        let active = self.current(job_id);
+        let unanswered = self.unanswered(job_id);
+        (active, unanswered, record())
+    }
+
     /// Tray trimming cannot wait for either a share or sign-in to release its lock.
     pub fn try_is_idle(&self) -> bool {
         self.active.try_lock().is_ok_and(|a| a.is_empty()) && self.sign_in.try_is_idle()
@@ -312,7 +322,7 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::{Value, json};
-    use talaris_core::ask::{AskRecord, Scope};
+    use talaris_core::ask::{Answer, AskRecord, Scope};
     use talaris_core::my_words::MyWordEntry;
     use talaris_core::transcript::{Review, Word};
 
@@ -569,5 +579,36 @@ mod tests {
 
         assert!(hub.finish("job", "one", |_| Ok(1)));
         assert!(hub.try_is_idle());
+    }
+
+    /// Intent: approved comment hygiene plan, a share found ended already has
+    /// its answer in the record read with it.
+    #[test]
+    fn a_share_ending_while_the_record_is_read_still_counts_as_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = ShareHub::default();
+        assert!(hub.start(active(dir.path(), Hiding::default())));
+
+        let (on, _, record) = hub.current_then("job", || {
+            let read = AskRecord::load(dir.path()).unwrap();
+            assert!(hub.finish("job", "one", |_| {
+                AskRecord::update(dir.path(), |r| {
+                    r.take_answer(Answer {
+                        app: "Claude".into(),
+                        at_unix_ms: 2,
+                        findings: Vec::new(),
+                        hidden: Vec::new(),
+                        share_id: Some("one".into()),
+                        question: String::new(),
+                    })
+                })
+                .unwrap();
+                Ok(0)
+            }));
+            read
+        });
+
+        assert!(record.answer.is_none());
+        assert!(on.is_some(), "an ended share was read without its answer");
     }
 }

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { claims } from "../src/claims.ts";
+import { APP_DEFAULT_KEYS } from "../src/lib/keys.ts";
 import { capabilities, policyFacts, privacyPolicy } from "../src/policy.ts";
 import {
   listDocsSlugs,
@@ -146,4 +147,12 @@ test("docs claim status markers share claims.ts and reject stale second-listen s
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// Intent: approved comment hygiene plan, the first two shortcuts the docs list are the app's defaults.
+test("the key table starts with the app's default shortcuts", () => {
+  const settings = readFileSync(join(repoRoot, "apps/desktop/src-tauri/src/settings.rs"), "utf8");
+  const shortcut = (name: string) =>
+    new RegExp(`const DEFAULT_${name}_SHORTCUT: &str = "([^"]+)";`).exec(settings)?.[1];
+  assert.deepEqual(APP_DEFAULT_KEYS.map(({ key }) => key), [shortcut("WAKE"), shortcut("MARK")]);
 });

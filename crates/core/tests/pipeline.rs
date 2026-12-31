@@ -180,7 +180,8 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         picked: Vec::new(),
         hidden: vec!["CALL1".to_string()],
     };
-    let share = ask::build_share(&review, &manifest, &request).unwrap();
+    let shared = Review::load_hiding(dir.path(), &[]).unwrap();
+    let share = ask::build_share(&shared, &manifest, &request).unwrap();
     assert!(
         share.text.ends_with("\n\nP03 0:05  [redacted]"),
         "{}",

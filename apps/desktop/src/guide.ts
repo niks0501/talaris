@@ -1,6 +1,6 @@
-// What Review's ? says about the screen in view. Every step names only controls that screen
-// draws, so the conditions here mirror review-view.ts, study-view.ts and theme-table-view.ts.
+// What Review's ? says about the screen in view.
 import type { icon } from "./icons.ts";
+import { transcribeOffer } from "./review-detail.ts";
 import type { ReviewUiState } from "./review-view.ts";
 import type { AppSnapshotDto, JobDetailDto } from "./types.ts";
 
@@ -111,16 +111,9 @@ function whoGuide(detail: JobDetailDto): Guide {
 }
 
 function waitingGuide(snapshot: AppSnapshotDto, detail: JobDetailDto): Guide {
-  const summary = snapshot.jobs.find((j) => j.job_id === detail.job_id);
-  const failed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === detail.job_id;
-  // The toolbar's rule for offering Go on or Transcribe.
-  const canStart =
-    detail.has_audio &&
-    !summary?.has_raw_transcript &&
-    (failed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording"));
-  const resume = failed || Boolean(summary?.paused);
-  const status = canStart
-    ? resume
+  const offer = transcribeOffer(snapshot, detail);
+  const status = offer
+    ? offer === "Go on"
       ? step("rotate-ccw", "Go on", "The text stopped part way", "The recording is safe. Choose Go on to finish turning it into text.")
       : step("audio-lines", "Transcribe", "Turn the sound into text", "Choose Transcribe. It is done on this PC.")
     : step("circle-dashed", "Transcribing", "The text is not ready yet", "The line under the interview's name says where it stands.");

@@ -206,13 +206,24 @@ test("a pull request's trial is numbered above the last alpha", async () => {
   assert.deepEqual([trial.windows, trial.previous?.tag], ["1.0.0.9", "v1.0.0-alpha.8"]);
 });
 
+interface Report {
+  commit: string;
+  uncommittedChanges: boolean;
+  version: string;
+  identity: { name: string; publisher: string };
+  signed: boolean;
+  package: { file: string; bytes: number; sha256: string };
+  releaseNotes: string;
+  files: { path: string }[];
+}
+
 /** A built package and its report, as package.mjs leaves them. */
-function built(change: (report: any) => void = () => {}) {
+function built(change: (report: Report) => void = () => {}) {
   const folder = mkdtempSync(join(scratch, "built-"));
   const bytes = Buffer.from("the tested package");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const name = "Talaris_1.0.0.3_x64.msix";
-  const report = {
+  const report: Report = {
     commit: good,
     uncommittedChanges: false,
     version: "1.0.0.3",
@@ -257,7 +268,7 @@ test("the tested bytes become a pre-release that is never Latest, with its notes
 });
 
 test("a package that is not the tested one, or not an alpha's shape, is never drafted", async () => {
-  const wrong: [string, (report: any) => void][] = [
+  const wrong: [string, (report: Report) => void][] = [
     ["was built from", (r) => (r.commit = unchecked)],
     ["uncommitted", (r) => (r.uncommittedChanges = true)],
     ["is version", (r) => (r.version = "1.0.0.0")],

@@ -89,7 +89,10 @@ fn clipped_locked_passages_hide_the_union_of_overlapping_names() {
                     picked: vec![],
                     hidden,
                 };
-                let share = build_locked_share(&review, &manifest, &request)?;
+                let job = tempfile::tempdir()?;
+                review.save(job.path())?;
+                let shared = Review::load_hiding(job.path(), &[])?;
+                let share = build_locked_share(&shared, &manifest, &request)?;
                 // Both phrases overlap, so their intersection with the excerpt is one run.
                 let mut expected = Vec::new();
                 for (i, &word) in tokens.iter().enumerate().take(last + 1).skip(first) {

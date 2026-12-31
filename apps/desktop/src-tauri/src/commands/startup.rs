@@ -8,8 +8,6 @@ fn recover_recordings(safe_root: &Path) -> Vec<RecoveryItemDto> {
     for entry in entries.filter_map(Result::ok) {
         let dir = entry.path();
         let job_id = entry.file_name().to_string_lossy().to_string();
-        // Filter symlinks/reparse points BEFORE calling recover_job so
-        // external files can never be repaired through a junction.
         if job_id.starts_with('.')
             || storage::is_link_or_reparse(&dir)
             || !dir.is_dir()
@@ -113,4 +111,34 @@ pub fn reopen(app: &AppHandle, state: &AppState) {
     protection::watch_preparing(app.clone());
     state.rescan();
     state.emit_state(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use talaris_core::recording::RecordingSession;
+
+    use super::*;
+
+    /// Intent: approved comment hygiene plan, startup never repairs files that
+    /// lie behind a linked folder.
+    #[test]
+    fn a_linked_folder_is_not_recovered() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let theirs = outside.path().join("job-1");
+        let mut session = RecordingSession::create(&theirs, 16_000).unwrap();
+        session.feed(&[0.1; 16_000]).unwrap();
+        drop(session);
+        let before = fs::read(theirs.join(STATE_FILE)).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.path().join("linked"))
+            .arg(&theirs)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+
+        assert!(recover_recordings(root.path()).is_empty());
+        assert_eq!(fs::read(theirs.join(STATE_FILE)).unwrap(), before);
+    }
 }

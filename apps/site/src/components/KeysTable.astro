@@ -1,12 +1,8 @@
 ---
 import { HELP_KEYS } from "../../../desktop/src/practice";
+import { APP_DEFAULT_KEYS } from "../lib/keys";
 
-// The first two are the app's defaults in settings.rs; the rest are its own Help list.
-const rows = [
-  { key: "Ctrl+Shift+Space", label: "Show or hide Talaris" },
-  { key: "Ctrl+Shift+M", label: "Mark a moment" },
-  ...HELP_KEYS,
-];
+const rows = [...APP_DEFAULT_KEYS, ...HELP_KEYS];
 ---
 
 <ul class="keys">

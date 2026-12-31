@@ -47,6 +47,22 @@ import type { ReviewUiState } from "./review-view.ts";
 
 const MARK_WINDOW_MS = 10_000;
 
+/** What the button that turns this interview's sound into text says, when it can. */
+export function transcribeOffer(
+  snapshot: AppSnapshotDto,
+  detail: JobDetailDto,
+): "Go on" | "Transcribe" | null {
+  const summary = snapshot.jobs.find((j) => j.job_id === detail.job_id);
+  const failed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === detail.job_id;
+  const offered =
+    detail.has_audio &&
+    !detail.has_raw_transcript &&
+    !summary?.has_raw_transcript &&
+    (failed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording"));
+  if (!offered) return null;
+  return failed || summary?.paused ? "Go on" : "Transcribe";
+}
+
 export function speakerRoleIndex(turn: TurnDto, speakers: string[]): 0 | 1 | 2 {
   const label = (turn.speaker ?? "").toLowerCase();
   const code = (turn.participant_code ?? "").toLowerCase();

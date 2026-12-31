@@ -11,7 +11,7 @@ use talaris_core::ask::{
 };
 use talaris_core::manifest::Manifest;
 use talaris_core::my_words::MyWordEntry;
-use talaris_core::transcript::Review;
+use talaris_core::transcript::{HidingReview, Review};
 use tauri::{AppHandle, Manager, State};
 
 use crate::ask_share::{Active, Stage, Unanswered, next_id, unix_ms};
@@ -128,7 +128,7 @@ fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, String> {
     resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, job_id)
 }
 
-fn load_review(state: &AppState, dir: &Path) -> Result<Review, String> {
+fn load_review(state: &AppState, dir: &Path) -> Result<HidingReview, String> {
     Review::load_hiding(dir, &current_my_words(state)).map_err(|e| e.to_string())
 }
 
@@ -154,11 +154,8 @@ fn checked(
 
 fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskStatusDto, String> {
     let dir = job_dir(state, job_id)?;
-    // The share is read before the record, so that one found ended already has
-    // its answer in the record read after it.
-    let active = state.asks.current(job_id);
-    let unanswered = state.asks.unanswered(job_id);
-    let mut record = AskRecord::load(&dir).map_err(|e| e.to_string())?;
+    let (active, unanswered, record) = state.asks.current_then(job_id, || AskRecord::load(&dir));
+    let mut record = record.map_err(|e| e.to_string())?;
     let draft = match record.draft.take() {
         Some(draft) => Some(DraftDto {
             // Its words alone: one too old to send is told apart by `outdated`.

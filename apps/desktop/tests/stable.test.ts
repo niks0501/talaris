@@ -485,12 +485,24 @@ test("a pull request's trial writes nothing and says what promotion still lacks"
   assert.deepEqual(state.writes, []);
 });
 
+interface Report {
+  commit: string;
+  uncommittedChanges: boolean;
+  version: string;
+  identity: { name: string; publisher: string };
+  signed: boolean;
+  package: { file: string; bytes: number; sha256: string };
+  symbols: { file: string; sha256: string };
+  releaseNotes: string;
+  files: { path: string }[];
+}
+
 /** A built package, its symbols and report, as package.mjs leaves them. */
-function built(change: (report: any) => void = () => {}, bytes = Buffer.from("the package the Store was given")) {
+function built(change: (report: Report) => void = () => {}, bytes = Buffer.from("the package the Store was given")) {
   const folder = mkdtempSync(join(scratch, "built-"));
   const name = "Talaris_1.0.0.0_x64";
   const symbols = Buffer.from("line tables");
-  const report = {
+  const report: Report = {
     commit: good,
     uncommittedChanges: false,
     version: "1.0.0.0",
@@ -564,7 +576,7 @@ test("a rerun seals nothing, and a record needs every fact of the launch", () =>
 });
 
 test("a package that is not this stable release is never sealed", () => {
-  const wrong: [RegExp, (r: any) => void][] = [
+  const wrong: [RegExp, (r: Report) => void][] = [
     [/was built from/, (r) => (r.commit = unchecked)],
     [/uncommitted/, (r) => (r.uncommittedChanges = true)],
     [/is version 1\.0\.0\.1/, (r) => (r.version = "1.0.0.1")],

@@ -29,7 +29,7 @@ impl Entry {
             }
             // Cache only the outward-facing quote projection, never all transcripts.
             let hidden = if words.iter().any(|w| w.hidden) {
-                Review::load_hiding(&dir, words)
+                Review::load_hiding(&dir, words).map(|review| review.into_review())
             } else {
                 Ok(review.clone())
             };
@@ -67,7 +67,13 @@ impl AppState {
     }
 
     pub(crate) fn rescan(&self) {
-        // Serialize scans with row replacement: an older scan must never overwrite a newer save.
+        self.rescan_with(Entry::read);
+    }
+
+    fn rescan_with(
+        &self,
+        mut read: impl FnMut(String, PathBuf, &[MyWordEntry], Option<&Review>) -> Entry,
+    ) {
         let mut library = self.library();
         library.entries.clear();
         if let Ok(root) = ensure_safe_jobs_root(&self.app_root) {
@@ -75,7 +81,7 @@ impl AppState {
             for (id, dir) in storage::interview_dirs(&root) {
                 library
                     .entries
-                    .insert(id.clone(), Entry::read(id, dir, &words, None));
+                    .insert(id.clone(), read(id, dir, &words, None));
             }
         }
         library.protection = protection::snapshot(&self.app_root, &self.migration);
@@ -181,5 +187,34 @@ impl AppState {
         table.first_left_out = table.left_out.first().cloned();
         table.unreadable.sort_by(|a, b| a.name.cmp(&b.name));
         table
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::TryLockError;
+
+    use super::*;
+
+    /// Intent: approved comment hygiene plan, an older scan never overwrites a
+    /// newer save.
+    #[test]
+    fn a_scan_holds_the_rows_while_it_reads() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = ensure_safe_jobs_root(home.path()).unwrap().join("job-1");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(RAW_FILE), "{}").unwrap();
+        let state = AppState::new(home.path().to_path_buf());
+
+        let mut held = Vec::new();
+        state.rescan_with(|id, dir, words, saved| {
+            held.push(matches!(
+                state.rows.try_lock(),
+                Err(TryLockError::WouldBlock)
+            ));
+            Entry::read(id, dir, words, saved)
+        });
+
+        assert_eq!(held, [true], "a save could replace a row mid-scan");
     }
 }

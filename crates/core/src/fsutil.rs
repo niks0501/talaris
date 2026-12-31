@@ -123,9 +123,9 @@ pub(crate) fn unix_ms() -> u64 {
 }
 
 /// An exclusive lock that the operating system drops if the process dies.
-pub(crate) struct FileLock(
-    #[expect(dead_code, reason = "Dropping the file releases the OS lock")] File,
-);
+pub(crate) struct FileLock {
+    _file: File,
+}
 
 impl FileLock {
     /// `None` when another handle, in this process or another, holds the lock.
@@ -137,7 +137,7 @@ impl FileLock {
             .open(path)
             .at(path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(Self(file))),
+            Ok(()) => Ok(Some(Self { _file: file })),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(e)) => Err(e).at(path),
         }

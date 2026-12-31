@@ -1,4 +1,5 @@
 use super::*;
+use crate::transcript::HidingReview;
 
 /// The words of the made-up sample interview in the approved prototype.
 const TURNS: [(&str, &str); 4] = [
@@ -48,6 +49,12 @@ fn review() -> Review {
     review
 }
 
+fn shared(review: &Review) -> HidingReview {
+    let job = tempfile::tempdir().unwrap();
+    review.save(job.path()).unwrap();
+    Review::load_hiding(job.path(), &[]).unwrap()
+}
+
 fn manifest() -> Manifest {
     let mut manifest: Manifest =
         serde_json::from_str(r#"{"interview_id":"INT-Library-01"}"#).unwrap();
@@ -73,7 +80,7 @@ fn request(question: Question, scope: Scope, hidden: &[&str]) -> ShareRequest {
 #[test]
 fn the_shared_text_is_the_question_labels_codes_times_and_words() {
     let share = build_share(
-        &review(),
+        &shared(&review()),
         &manifest(),
         &request(Question::Missed, Scope::Whole, &["Ate Liza"]),
     )
@@ -101,7 +108,7 @@ fn the_shared_text_is_the_question_labels_codes_times_and_words() {
 #[test]
 fn locked_and_picked_share_only_their_passages() {
     let locked = build_share(
-        &review(),
+        &shared(&review()),
         &manifest(),
         &request(Question::Test, Scope::Locked, &[]),
     )
@@ -116,7 +123,7 @@ fn locked_and_picked_share_only_their_passages() {
          P02 0:04  It is quiet, and nobody asks me to help with the dishes."
     ));
     let picked = build_share(
-        &review(),
+        &shared(&review()),
         &manifest(),
         &request(Question::Own, Scope::Picked, &["Ate Liza"]),
     )
@@ -142,7 +149,7 @@ fn a_locked_only_share_leaves_unlocked_labels_and_wider_scopes_behind() {
         ..Default::default()
     });
     let request_locked = request(Question::Test, Scope::Locked, &[]);
-    let share = build_locked_share(&review, &manifest(), &request_locked).unwrap();
+    let share = build_locked_share(&shared(&review), &manifest(), &request_locked).unwrap();
     assert!(share.text.ends_with(
         "Labels you used: Quiet\n\nP02 0:04  It is quiet, and nobody asks me to help with the dishes."
     ));
@@ -152,7 +159,7 @@ fn a_locked_only_share_leaves_unlocked_labels_and_wider_scopes_behind() {
     ));
     for scope in [Scope::Whole, Scope::Picked] {
         let wider = request(Question::Missed, scope, &[]);
-        assert!(build_locked_share(&review, &manifest(), &wider).is_err());
+        assert!(build_locked_share(&shared(&review), &manifest(), &wider).is_err());
     }
 }
 
@@ -264,7 +271,7 @@ fn a_passage_ending_inside_a_hidden_phrase_hides_its_part() {
     review.highlights[0].first = 29;
     review.highlights[0].last = 34;
     let share = build_share(
-        &review,
+        &shared(&review),
         &manifest(),
         &request(Question::Test, Scope::Locked, &["Ate Liza"]),
     )
@@ -488,7 +495,7 @@ fn a_speaker_without_a_code_leaves_as_a_number() {
         }
     }
     let share = build_share(
-        &said,
+        &shared(&said),
         &manifest(),
         &request(Question::Missed, Scope::Whole, &[]),
     )

@@ -825,6 +825,14 @@ pub fn set_aside_jobs(root: &Path) -> Vec<PathBuf> {
 /// opens a new, empty vault. Nothing is deleted. `label` tells the folders
 /// apart, such as today's date.
 pub fn set_aside(root: &Path, label: &str) -> Result<PathBuf> {
+    set_aside_with(root, label, |from, to| fs::rename(from, to))
+}
+
+fn set_aside_with(
+    root: &Path,
+    label: &str,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<PathBuf> {
     if open_vault(root).is_ok() {
         return Err(Error::Invalid("these interviews are not locked".into()));
     }
@@ -836,19 +844,19 @@ pub fn set_aside(root: &Path, label: &str) -> Result<PathBuf> {
         .find(|dir| !dir.exists())
         .unwrap_or_else(|| root.join(SET_ASIDE));
     fs::create_dir(&aside).at(&aside)?;
-    // `vault.key` goes last: while it is here an interrupted move stays locked
-    // instead of passing for a new install.
-    let mut moved = Vec::new();
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     for name in [JOBS_DIR, SETTINGS_FILE, VAULT_FILE] {
         let from = root.join(name);
         if !from.exists() {
             continue;
         }
         let to = aside.join(name);
-        if let Err(e) = fs::rename(&from, &to) {
+        if let Err(e) = rename(&from, &to) {
             for (from, to) in moved {
-                let _ = fs::rename(to, from);
+                // reason: the move's own error is the one returned.
+                let _ = rename(&to, &from);
             }
+            // reason: a folder that still holds something is rightly left.
             let _ = fs::remove_dir(&aside);
             return Err(e).at(&from);
         }
@@ -887,4 +895,37 @@ pub fn bring_back(root: &Path, code: &str) -> Result<usize> {
         moved += 1;
     }
     Ok(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intent: approved comment hygiene plan, a move cut off at any point
+    /// leaves the interviews locked, never taken for a new install.
+    #[test]
+    fn a_move_cut_off_part_way_stays_locked() {
+        for survived in 0..3 {
+            let root = tempfile::tempdir().unwrap();
+            fs::create_dir(root.path().join(JOBS_DIR)).unwrap();
+            fs::write(root.path().join(SETTINGS_FILE), "{}").unwrap();
+            fs::write(root.path().join(VAULT_FILE), "locked elsewhere").unwrap();
+
+            let mut renames = 0;
+            let cut = set_aside_with(root.path(), "today", |from, to| {
+                if renames == survived {
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                renames += 1;
+                fs::rename(from, to)
+            });
+
+            assert!(cut.is_err());
+            assert_eq!(
+                open(root.path()).unwrap(),
+                Status::Locked,
+                "after {survived} moves"
+            );
+        }
+    }
 }

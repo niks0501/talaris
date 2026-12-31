@@ -21,6 +21,7 @@ mod tray;
 #[cfg(test)]
 mod tray_tests;
 
+use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 
 use commands::AppState;
@@ -737,18 +738,14 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
     ])
 }
 
-fn main() {
+fn main() -> ExitCode {
     let app_state = AppState::new(default_app_root());
     let (initial_wake, initial_mark) = {
         let s = app_state.settings.lock().unwrap_or_else(|e| e.into_inner());
         (s.wake_shortcut.clone(), s.mark_shortcut.clone())
     };
 
-    #[expect(
-        clippy::expect_used,
-        reason = "Startup cannot recover without the Tauri application"
-    )]
-    let app = tauri::Builder::default()
+    let built = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             let _ = show_panel_window(app);
         }))
@@ -802,8 +799,14 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("error while building Talaris desktop application");
+        .build(tauri::generate_context!());
+    let app = match built {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("Talaris could not start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { code, api, .. } = event {
@@ -829,4 +832,5 @@ fn main() {
             }
         }
     });
+    ExitCode::SUCCESS
 }

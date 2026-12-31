@@ -117,7 +117,8 @@ pub fn save(
     }
     check_outside_jobs(dest)?;
     let manifest = Manifest::load(job_dir)?;
-    let bytes = render(format, &Review::load_hiding(job_dir, my_words)?, &manifest)?;
+    let review = Review::load_hiding(job_dir, my_words)?;
+    let bytes = render(format, &review, &manifest)?;
     write_atomic(dest, &bytes)?;
     Manifest::update(job_dir, |m| m.last_export_format = Some(format))?;
     Ok(())
@@ -127,10 +128,8 @@ pub fn save(
 pub fn save_highlights(job_dir: &Path, dest: &Path, my_words: &[MyWordEntry]) -> Result<()> {
     check_notes_folder(dest)?;
     check_outside_jobs(dest)?;
-    let text = highlights_markdown(
-        &Review::load_hiding(job_dir, my_words)?,
-        &Manifest::load(job_dir)?,
-    )?;
+    let review = Review::load_hiding(job_dir, my_words)?;
+    let text = highlights_markdown(&review, &Manifest::load(job_dir)?)?;
     write_atomic(dest, text.as_bytes())
 }
 

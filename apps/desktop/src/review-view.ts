@@ -36,7 +36,7 @@ import type {
   JobSummaryDto,
   StudyDto,
 } from "./types.ts";
-import { detailPart, durationWord, renderPlayer, studyMasks } from "./review-detail.ts";
+import { detailPart, durationWord, renderPlayer, studyMasks, transcribeOffer } from "./review-detail.ts";
 export { studyMasks } from "./review-detail.ts";
 
 export interface ReviewLogos {
@@ -229,17 +229,9 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   }
 
   const d = ui.detail;
-  const summary = d ? snapshot.jobs.find((j) => j.job_id === d.job_id) : undefined;
   const ready = Boolean(d?.has_raw_transcript);
   const lastFmt: ExportFormat = d?.last_export_format ?? snapshot.settings.last_export_format;
-  const isFailed = Boolean(d && snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id);
-  const showTranscribe = Boolean(
-    d &&
-      d.has_audio &&
-      !d.has_raw_transcript &&
-      !summary?.has_raw_transcript &&
-      (isFailed || (!summary?.transcribing && !summary?.queued && summary?.recording_status !== "recording")),
-  );
+  const offer = d ? transcribeOffer(snapshot, d) : null;
 
   const matches = d?.word_matches ?? [];
   const applied = (d?.applied_word_matches ?? []).filter((a) => !a.undone);
@@ -292,8 +284,8 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
           ${helpButton}
           <button class="round rev-cap-icon" data-action="menu-more" aria-label="More" title="More" aria-expanded="${ui.menu?.type === "more"}">${icon("ellipsis")}</button>
         </div>
-        ${showTranscribe && repair ? `<button class="${retry} rev-single-primary" data-action="open-speech-page" data-page="${repair.page}">${repair.label}</button>` : ""}
-        ${showTranscribe && !repair ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${summary?.paused || (snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id) ? "Go on" : "Transcribe"}</button>` : ""}`
+        ${offer && repair ? `<button class="${retry} rev-single-primary" data-action="open-speech-page" data-page="${repair.page}">${repair.label}</button>` : ""}
+        ${offer && !repair ? `<button class="${retry} rev-single-primary" data-action="transcribe-job">${offer}</button>` : ""}`
       : "";
 
   return `<div class="rev-bar${ready ? " is-reading" : ""}">
