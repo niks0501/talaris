@@ -25,7 +25,7 @@ function scratch(t: TestContext): string {
   return dir;
 }
 
-const workflowNames = ["alpha.yml", "stable.yml", "release.yml", "ci.yml", "site.yml"] as const;
+const workflowNames = ["alpha.yml", "stable.yml", "stable-certify.yml", "release.yml", "ci.yml", "site.yml"] as const;
 const realWorkflows = () =>
   Object.fromEntries(workflowNames.map((name) => [name, read(`.github/workflows/${name}`)])) as Record<string, string>;
 const parsedWorkflows = () =>
@@ -134,6 +134,45 @@ test("each broken workflow boundary is rejected individually on parsed workflow 
     ["stable.yml bracketed secret reference", (w) => {
       w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.STORE_PRODUCT_ID = "${{ secrets['STORE_PRODUCT_ID'] }}";
     }, /secret reference not allowed/],
+    // Intent: only a person starts a candidate or a submission, and the Store
+    // sign-in stays with main's code in its environment.
+    ["stable.yml built on push", (w) => { w["stable.yml"].on.push = { branches: ["main"] }; }, /only a person's manual run/],
+    ["stable.yml submitted on a schedule", (w) => { w["stable.yml"].on.schedule = [{ cron: "0 0 * * *" }]; }, /only a person's manual run/],
+    ["stable.yml submit bypassed with || always()", (w) => { w["stable.yml"].jobs.submit.if += " || always()"; }, /exact manual live guard/],
+    ["stable.yml submit without environment", (w) => { delete w["stable.yml"].jobs.submit.environment; }, /submit must require environment/],
+    ["stable.yml submit runs another's action", (w) => {
+      w["stable.yml"].jobs.submit.steps.push({ uses: "another/action@v1" });
+    }, /no action but GitHub's own/],
+    ["stable.yml submit takes a client secret", (w) => {
+      w["stable.yml"].jobs.submit.steps.find((s: { name?: string }) => s.name === "Submit").env.STORE_CLIENT_SECRET = "${{ secrets.STORE_CLIENT_SECRET }}";
+    }, /secret reference not allowed/],
+    ["stable.yml submit takes the newest candidate", (w) => {
+      delete w["stable.yml"].jobs.submit.steps.find((s: { name?: string }) => s.name === "Fetch the chosen candidate").with["run-id"];
+    }, /chosen run's candidate/],
+    ["stable.yml no submit step offered", (w) => { w["stable.yml"].on.workflow_dispatch.inputs.step.options = ["candidate", "promote"]; }, /offer the candidate, submit and promote steps/],
+    ["stable.yml no candidate input", (w) => { delete w["stable.yml"].on.workflow_dispatch.inputs.candidate; }, /take a candidate/],
+    ["stable.yml gate checks no candidate", (w) => {
+      delete w["stable.yml"].jobs.gate.steps.find((s: { id?: string }) => s.id === "gate").env.CANDIDATE;
+    }, /gate must check the candidate/],
+    ["stable.yml submit sends another candidate", (w) => {
+      delete w["stable.yml"].jobs.submit.steps.find((s: { name?: string }) => s.name === "Submit").env.CANDIDATE;
+    }, /send what the person entered/],
+    ["stable.yml key handed to another step", (w) => {
+      const steps = w["stable.yml"].jobs.submit.steps;
+      steps[0].env = { STORE_CANDIDATE_PRIVATE_KEY: "${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}" };
+    }, /secret reference not allowed/],
+    ["stable.yml submit writes drafts out of turn", (w) => { delete w["stable.yml"].jobs.submit.concurrency; }, /submit must queue in stable-drafts/],
+    ["stable.yml promote writes drafts out of turn", (w) => { delete w["stable.yml"].jobs.publish.concurrency; }, /publish must queue in stable-drafts/],
+    ["stable-certify.yml drops a waiting run", (w) => { delete w["stable-certify.yml"].jobs.certify.concurrency.queue; }, /certify must queue in stable-drafts/],
+    ["stable-certify.yml checks drafts without history", (w) => {
+      delete w["stable-certify.yml"].jobs.certify.steps[0].with["fetch-depth"];
+    }, /main's history/],
+    ["stable-certify.yml checks no signature", (w) => {
+      delete w["stable-certify.yml"].jobs.certify.steps.find((s: { name?: string }) => s.name === "Check certification").env.STORE_CANDIDATE_KEY;
+    }, /check signatures/],
+    ["stable-certify.yml started by a push", (w) => { w["stable-certify.yml"].on.push = null; }, /only its schedule and a manual run/],
+    ["stable-certify.yml signs in with nothing waiting", (w) => { w["stable-certify.yml"].jobs.certify.if = "github.ref == 'refs/heads/main'"; }, /only when a submission is waiting/],
+    ["stable-certify.yml waiting job signs in", (w) => { w["stable-certify.yml"].jobs.waiting.environment = "stable-release"; }, /outside every environment/],
     ["release.yml missing install step", (w) => {
       w["release.yml"].jobs.msix.steps = w["release.yml"].jobs.msix.steps.filter((s: { name?: string }) => s.name !== "Install, upgrade and uninstall");
     }, /must run scripts\/msix\/verify-install\.ps1/],

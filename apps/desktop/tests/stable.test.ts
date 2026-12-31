@@ -1,7 +1,8 @@
 // Intent (the approved release plan): only a person starts a stable release, from
 // main; the Store package has the Partner Center identity and is never readable
 // by the public; GitHub announces it only after a free public Store launch of that
-// very package in the Philippines is on record, under a protected approval; and a
+// very package in the Philippines is on record, from an environment only main can
+// use; and a
 // retry never moves a tag, replaces a release or builds again.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -16,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import { github } from "../../../scripts/msix/alpha.mjs";
 import { TEST_PUBLISHER } from "../../../scripts/msix/checks.mjs";
 import { candidateName, gate, keygen, open, parsePublicKey, publish, rehearse, sealBuild, writeRecord } from "../../../scripts/msix/stable.mjs";
+import { certify, markOf, signed, submit } from "../../../scripts/msix/stable-submit.mjs";
+import { type Behaviour, onStore, partnerCenter, productId, storeSignIn, type Submission, theirs } from "./stable-store.ts";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const scratch = mkdtempSync(join(tmpdir(), "talaris-stable-"));
@@ -71,7 +74,7 @@ const publicKey = readFileSync(join(keys, "candidate-public.pem"), "utf8");
 const privateKey = readFileSync(join(keys, "candidate-private.pem"), "utf8");
 const env = {
   GITHUB_SHA: "d".repeat(40),
-  STORE_PRODUCT_ID: "9NBLGGH4R315",
+  STORE_PRODUCT_ID: productId,
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_RUN_ATTEMPT: "1",
@@ -127,7 +130,7 @@ const recorded = mainWith();
 type Release = { id: number; tag_name: string; name?: string; body?: string; draft: boolean; prerelease: boolean; target_commitish?: string; assets: unknown[] };
 const protectedEnvironment = {
   can_admins_bypass: false,
-  protection_rules: [{ type: "required_reviewers", reviewers: [{ type: "User" }] }, { type: "branch_policy" }],
+  protection_rules: [{ type: "branch_policy" }],
   deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
 };
 type World = {
@@ -146,6 +149,8 @@ type World = {
   checkRun?: object;
   main?: string;
   draftDrift?: object;
+  /** Runs before a listing of the releases is answered. */
+  listing?: () => void;
   shownDrift?: object;
 };
 
@@ -187,7 +192,10 @@ async function standIn(world: World = {}) {
       state.writes.push(write);
     }
     let found: RegExpExecArray | null;
-    if (path === "releases" && request.method === "GET") return send(200, state.releases);
+    if (path === "releases" && request.method === "GET") {
+      world.listing?.();
+      return send(200, state.releases);
+    }
     if (path === "releases") {
       const release = { ...body, id: next++, assets: [] };
       state.releases.push(release);
@@ -199,7 +207,8 @@ async function standIn(world: World = {}) {
       if (request.method === "PATCH") {
         Object.assign(release, body);
         if (body.make_latest === "true") state.latest = release.id;
-        state.tags[release.tag_name] ??= release.target_commitish!;
+        // GitHub makes a release's tag only when the release stops being a draft.
+        if (body.draft === false) state.tags[release.tag_name] ??= release.target_commitish!;
       }
       return send(200, request.method === "GET" ? { ...release, ...world.shownDrift } : release);
     }
@@ -341,10 +350,9 @@ test("a promotion rehearsal runs every check, shows the Store link and writes no
   await assert.rejects(ask({ live: false, mainRef: unchecked }), /missing or is not JSON/);
 });
 
-test("promotion needs an approval that cannot be skipped", async () => {
+test("promotion needs an environment only main can use", async () => {
   const wrong: [World, RegExp][] = [
     [{ environment: null }, /does not exist/],
-    [{ environment: { ...protectedEnvironment, protection_rules: [] } }, /asks for no reviewer/],
     [{ environment: { ...protectedEnvironment, can_admins_bypass: true } }, /can bypass/],
     [{ environment: { ...protectedEnvironment, deployment_branch_policy: null } }, /from main only/],
     [{ branches: ["main", "release/*"] }, /from main only/],
@@ -587,4 +595,319 @@ test("a package that is not this stable release is never sealed", () => {
   ];
   for (const [reason, change] of wrong) assert.throws(() => sealIn(built(change)), reason);
   assert.throws(() => sealIn(built(() => {}, Buffer.alloc(100_000_000))), /over the 100000000 limit/);
+});
+
+// Intent (the approved automation): only a person starts a submission, of the
+// candidate they chose; the first update waits for Publish now and later ones do
+// not; the price and markets go back unchanged; GitHub follows the Store.
+const sealedCandidate = () => dirname(sealIn(built()).file);
+const chosen: World = { run: { display_title: "Stable candidate 1.0.0 live" } };
+
+async function submitting(store = partnerCenter(), world: World = {}, run: Record<string, string> = {}, folder = sealedCandidate()) {
+  const github = await standIn({ ...chosen, ...world });
+  const send = () =>
+    submit({
+      api: github.api, root, asked: { ...asked, step: "submit" }, env: { ...env, ...storeSignIn, ...run },
+      folder, privateKey, http: store.http, log: () => {}, mainRef: "main", previewBase,
+    });
+  return { github, store, send };
+}
+
+const certifying = (at: Awaited<ReturnType<typeof submitting>>, event = "schedule") =>
+  certify({
+    api: at.github.api, root, env: { ...env, ...storeSignIn, GITHUB_EVENT_NAME: event }, http: at.store.http,
+    log: () => {}, mainRef: "main", previewBase,
+  });
+
+const goLive = (store: ReturnType<typeof partnerCenter>) => {
+  store.state.published = { ...store.state.pending!, status: "Published" };
+  store.state.pending = null;
+};
+
+test("submit sends the chosen candidate, holding the first update and not later ones", async () => {
+  const { github, store, send } = await submitting();
+  const sent = await send();
+  assert.equal(sent.mode, "Manual");
+  assert.deepEqual(store.state.calls, ["token", "app", "get 100", "create", "update 200", "upload", "get 200", "commit 200"]);
+  assert.deepEqual(store.state.signIn, {
+    grant_type: "client_credentials",
+    client_id: storeSignIn.STORE_CLIENT_ID,
+    client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+    client_assertion: "github-token",
+    scope: "https://manage.devcenter.microsoft.com/.default",
+  });
+  const pending = store.state.pending!;
+  assert.equal(pending.status, "CommitStarted");
+  assert.equal(pending.targetPublishMode, "Manual");
+  assert.equal(pending.listings["en-us"].baseListing.releaseNotes, notes);
+  assert.deepEqual(pending.pricing, onStore().pricing);
+  assert.deepEqual(pending.applicationPackages.map((each) => [each.fileName, each.fileStatus]), [
+    ["Talaris_0.9.0.0_x64.msixupload", "PendingDelete"],
+    ["Talaris_1.0.0.0_x64.msixupload", "PendingUpload"],
+  ]);
+  // GitHub holds a draft only its writers see: no tag, nothing Latest.
+  const [draft] = github.state.releases;
+  assert.equal(draft.draft, true);
+  assert.equal(draft.target_commitish, good);
+  assert.equal(markOf(draft).submission, pending.id);
+  assert.deepEqual(github.state.tags, {});
+  assert.equal(github.state.latest, null);
+
+});
+
+// Intent (the person's choice): the first update sent from CI waits for Publish now.
+test("only an earlier submission this workflow signed for this product ends the first hold", async () => {
+  const facts = { commit: previewBase, version: "0.9.0", run: "6001", submission: "100", replaces: null };
+  const line = (mark: object) => `x\n<!-- talaris-store ${JSON.stringify(mark)} -->\n`;
+  const genuine = signed(privateKey, env.STORE_PRODUCT_ID, facts);
+  const mode = async (body: string, older: Submission[] = []) => {
+    const release = { id: 90, tag_name: "v0.9.0", name: "Talaris 0.9.0", draft: false, prerelease: false, assets: [], body };
+    const at = await submitting(partnerCenter({ older }), {
+      releases: [{ ...release, target_commitish: previewBase }], tags: { "v0.9.0": previewBase },
+    });
+    return (await at.send()).mode;
+  };
+  assert.equal(await mode(line(genuine)), "Immediate");
+  // The Store serves submission 100. An earlier one counts only if the Store
+  // still shows it published: a failed attempt made public by hand does not.
+  const earlier = line(signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, submission: "90" }));
+  assert.equal(await mode(earlier, [{ ...onStore(), id: "90" }]), "Immediate");
+  assert.equal(await mode(earlier, [{ ...onStore(), id: "90", status: "CertificationFailed" }]), "Manual");
+  assert.equal(await mode(earlier), "Manual", "a submission the Store no longer holds");
+  const unproven: [string, object][] = [
+    ["a line with no run or submission", { commit: previewBase, version: "0.9.0" }],
+    ["an unsigned line", facts],
+    ["a changed submission ID", { ...genuine, submission: "91" }],
+    ["another product's", signed(privateKey, "9WZDNCRFHVN5", facts)],
+    ["one stopped before it had a submission", signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, submission: null })],
+    ["one that failed certification", { ...genuine, stopped: "CertificationFailed" }],
+    ["another version's", signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, version: "0.8.0" })],
+  ];
+  for (const [what, mark] of unproven) assert.equal(await mode(line(mark)), "Manual", what);
+});
+
+// Intent (the approved automation): success is said only for a commit that started.
+test("a commit is reported started only when the Store says so", async () => {
+  const answers: [() => Response, RegExp][] = [
+    [() => new Response('{"status":"CommitFailed"}'), /did not commit/],
+    [() => new Response("{}"), /unknown whether[^]*no status/],
+    [() => new Response('{"status":"PendingCommit"}'), /unknown whether[^]*PendingCommit/],
+    [() => new Response("busy", { status: 503 }), /unknown whether[^]*503/],
+    [() => { throw new TypeError("fetch failed"); }, /unknown whether[^]*fetch failed/],
+  ];
+  for (const [commitAnswers, reason] of answers) {
+    const { send } = await submitting(partnerCenter({ commitAnswers }));
+    await assert.rejects(send(), reason);
+  }
+});
+
+test("submit changes nothing for a candidate, commit or release it should refuse", async () => {
+  const untouched: [World, Record<string, string>, RegExp][] = [
+    [{ run: { display_title: "Stable candidate 1.0.0" } }, {}, /not a successful live candidate/],
+    [{}, { CANDIDATE: "" }, /candidate run's ID/],
+    [{ artifacts: [candidateName(asked, "0".repeat(64))] }, {}, /not the package its run named/],
+    [{ checks: { [`ci.yml ${good}`]: "failure" } }, {}, /ci\.yml has not passed/],
+    [{ environment: { ...protectedEnvironment, can_admins_bypass: true } }, {}, /can bypass/],
+    [{ tags: { "v1.0.0": good } }, {}, /already released or tagged/],
+  ];
+  for (const [world, run, reason] of untouched) {
+    const { github, store, send } = await submitting(partnerCenter(), world, run);
+    await assert.rejects(send(), reason);
+    assert.deepEqual(github.state.writes, []);
+    assert.ok(!store.state.calls.includes("create"), String(reason));
+  }
+  const otherBuilds: [string, RegExp][] = [
+    [dirname(sealIn(built((report) => (report.releaseNotes = "Other words."))).file), /other release notes/],
+    [
+      dirname(sealBuild({
+        folder: built(), out: mkdtempSync(join(scratch, "sealed-")), checks, identity, inputs,
+        request: { commit: good, version: "1.0.1", windows: "1.0.0.0" }, publicKey: parsePublicKey(publicKey),
+      }).file),
+      /another version/,
+    ],
+  ];
+  for (const [folder, reason] of otherBuilds) {
+    const { github, store, send } = await submitting(partnerCenter(), {}, {}, folder);
+    await assert.rejects(send(), reason);
+    assert.deepEqual(github.state.writes, []);
+    assert.deepEqual(store.state.calls, []);
+  }
+});
+
+test("submit leaves a submission it did not make and commits nothing that differs", async () => {
+  const foreign = partnerCenter({ pending: theirs() });
+  await assert.rejects((await submitting(foreign)).send(), /did not make/);
+  assert.deepEqual(foreign.state.calls, ["token", "app"]);
+
+  const extra = { fileName: "x.msix", fileStatus: "PendingUpload" };
+  const wrong: [Behaviour, RegExp][] = [
+    [{ created: (s) => (s.pricing.marketSpecificPricings.PH = "Free") }, /change the price or markets/],
+    [{ updated: (s) => (s.pricing.priceId = "Tier2") }, /not Free/],
+    [{ updated: (s) => (s.applicationPackages = s.applicationPackages.slice(0, 1)) }, /exactly the chosen package/],
+    [{ updated: (s) => s.applicationPackages.push(extra) }, /exactly the chosen package/],
+    [{ updated: (s) => (s.listings["en-us"].baseListing.releaseNotes = "Other.") }, /did not keep the release notes/],
+    [{ commitFails: true }, /did not commit/],
+  ];
+  for (const [behaviour, reason] of wrong) {
+    const store = partnerCenter(behaviour);
+    await assert.rejects((await submitting(store)).send(), reason);
+    assert.notEqual(store.state.pending!.status, "CommitStarted");
+    assert.equal(store.state.calls.includes("commit 200"), Boolean(behaviour.commitFails));
+    if (behaviour.created) assert.ok(!store.state.calls.includes("upload"), "a changed price stops before the upload");
+  }
+});
+
+// Intent (the approved plan): no overlapping submissions, and only the chosen
+// candidate is sent. Somebody may open their own draft between any two calls.
+test("a draft somebody else opens during a run is never deleted, written or committed", async () => {
+  // Theirs appears after this call of a first run, and after the last of a retry's
+  // reads, before it deletes its own.
+  for (const boundary of ["app", "create", "upload", "get 200", "get 100"]) {
+    const retry = boundary === "get 100";
+    let armed = !retry;
+    const other = theirs();
+    const behaviour: Behaviour = {
+      commitFails: retry,
+      before: (_call, state) => {
+        if (armed && state.calls.at(-1) === boundary) [armed, state.pending] = [false, other];
+      },
+    };
+    const at = await submitting(partnerCenter(behaviour));
+    if (retry) {
+      await assert.rejects(at.send(), /did not commit/);
+      behaviour.commitFails = false;
+      at.store.state.calls.length = 0;
+      armed = true;
+    }
+    await assert.rejects(at.send(), /answered (404|409)|did not commit/, boundary);
+    assert.equal(at.store.state.pending, other, boundary);
+    assert.deepEqual(other, theirs(), boundary);
+  }
+});
+
+test("GitHub publishes only the submission the Store reports published, at the built commit", async () => {
+  const at = await submitting();
+  const { id } = await at.send();
+  const [draft] = at.github.state.releases;
+  at.github.state.writes.length = 0;
+  for (const status of ["CommitStarted", "Certification", "PendingPublication"]) {
+    at.store.state.pending!.status = status;
+    await certifying(at);
+  }
+  // Another submission being the published one says nothing about this one.
+  at.store.state.published = { ...onStore(), id: "999" };
+  await certifying(at);
+  assert.notEqual(id, "999");
+  assert.deepEqual(at.github.state.writes, []);
+
+  goLive(at.store);
+  await certifying(at);
+  assert.deepEqual(at.github.state.tags, { "v1.0.0": good });
+  assert.equal(draft.draft, false);
+  assert.equal(at.github.state.latest, draft.id);
+  at.github.state.writes.length = 0;
+  await certifying(at);
+  assert.deepEqual(at.github.state.writes, [], "a published release is never written again");
+});
+
+test("a failed certification is reported once, and a moved tag is left alone", async () => {
+  const failed = await submitting();
+  await failed.send();
+  failed.store.state.pending!.status = "CertificationFailed";
+  await assert.rejects(certifying(failed, "workflow_dispatch"), /CertificationFailed/);
+  await certifying(failed);
+  assert.equal(failed.github.state.releases[0].draft, true);
+  assert.deepEqual(failed.github.state.tags, {});
+
+  const moved = await submitting();
+  await moved.send();
+  goLive(moved.store);
+  moved.github.state.tags["v1.0.0"] = unchecked;
+  await assert.rejects(certifying(moved), /never moved/);
+  assert.equal(moved.github.state.releases[0].draft, true);
+  await assert.rejects(certifying(moved, "push"), /on its schedule or by hand/);
+});
+
+test("a draft that is no longer what the workflow wrote is neither published nor replaced", async () => {
+  const changes: [(draft: Release, store: { pending: Submission | null }) => void, RegExp][] = [
+    [(draft) => (draft.assets = [{ name: "Talaris.msix" }]), /attached files/],
+    [(draft) => (draft.body = draft.body!.replace("<!--", "Edited.\n<!--")), /another notes/],
+    [(draft) => (draft.target_commitish = unchecked), /target commit/],
+    [(draft) => (draft.name = "Mine"), /another name/],
+    [(draft) => (draft.prerelease = true), /pre-?release/],
+    [(draft) => (draft.body = draft.body!.replace('"version":"1.0.0"', '"version":"1.0.1"')), /1\.0\.1/],
+    [(draft) => (draft.body = draft.body!.replace('"run":"7001"', '"run":"0"')), /candidate run's ID/],
+    [(draft) => (draft.body = draft.body!.replace('"submission":"200"', '"submission":"999"')), /did not (sign|make)/],
+    // Retyped to claim a draft somebody opened by hand.
+    [(draft, store) => {
+      draft.body = draft.body!.replace('"replaces":null', '"replaces":"77"');
+      store.pending = theirs();
+    }, /did not sign|no longer in Partner Center/],
+  ];
+  for (const [change, reason] of changes) {
+    const behaviour: Behaviour = { commitFails: true };
+    const at = await submitting(partnerCenter(behaviour));
+    await assert.rejects(at.send(), /did not commit/);
+    change(at.github.state.releases[0], at.store.state);
+    at.github.state.writes.length = 0;
+    at.store.state.calls.length = 0;
+    behaviour.commitFails = false;
+    await assert.rejects(at.send(), reason);
+    assert.ok(!at.store.state.calls.some((call) => /^(delete|create|update|commit)/.test(call)), String(reason));
+    // Neither a failed nor a vanished submission marks a draft that was changed.
+    const ours = at.store.state.pending!;
+    for (const pending of [{ ...ours, status: "CertificationFailed" }, null]) {
+      at.store.state.pending = pending;
+      await assert.rejects(certifying(at), reason);
+    }
+    at.store.state.pending = ours;
+    goLive(at.store);
+    await assert.rejects(certifying(at), reason);
+    assert.deepEqual(at.github.state.writes, []);
+    assert.deepEqual(at.github.state.tags, {});
+  }
+});
+
+// Intent (the approved plan): a public release is never overwritten. Somebody may
+// publish the draft by hand between the read that found it and the one that checks it.
+test("a draft that became public between two reads is not written", async () => {
+  for (const status of ["Published", "CertificationFailed", "retry"]) {
+    let listing = () => {};
+    const behaviour: Behaviour = { commitFails: status === "retry" };
+    const at = await submitting(partnerCenter(behaviour), { listing: () => listing() });
+    if (status === "retry") await assert.rejects(at.send(), /did not commit/);
+    else await at.send();
+    if (status === "Published") goLive(at.store);
+    else if (status === "retry") at.store.state.pending = null; // Deleted by hand before the retry.
+    else at.store.state.pending!.status = status;
+    behaviour.commitFails = false;
+    at.github.state.writes.length = 0;
+    at.store.state.calls.length = 0;
+    // Both a retry and certification list the releases, then list them again.
+    let listings = 0;
+    listing = () => {
+      if (++listings !== 2) return;
+      at.github.state.releases[0].draft = false;
+      at.github.state.tags["v1.0.0"] = good;
+    };
+    await assert.rejects(status === "retry" ? at.send() : certifying(at), /is public/, status);
+    assert.deepEqual(at.github.state.writes, [], status);
+    assert.ok(!at.store.state.calls.some((call) => /^(delete|create|update|commit)/.test(call)), status);
+  }
+});
+
+test("a run after a failed commit replaces the submission it made itself", async () => {
+  const behaviour: Behaviour = { commitFails: true };
+  const at = await submitting(partnerCenter(behaviour));
+  await assert.rejects(at.send(), /did not commit/);
+  const first = at.store.state.pending!.id;
+  behaviour.commitFails = false;
+  at.store.state.calls.length = 0;
+  const { id, mode } = await at.send();
+  assert.notEqual(id, first);
+  assert.equal(mode, "Manual", "nothing is released yet");
+  assert.ok(at.store.state.calls.includes(`delete ${first}`));
+  assert.equal(at.store.state.pending!.status, "CommitStarted");
+  assert.equal(at.github.state.releases.length, 1);
+  assert.equal(markOf(at.github.state.releases[0]).replaces, first);
 });

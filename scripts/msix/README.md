@@ -69,9 +69,9 @@ file's licence.
 
 ## Publishing a stable release
 
-The **Stable release** workflow builds the Store package and, after a Store
-install of it is on record, publishes the matching GitHub release.
-[STABLE.md](STABLE.md) walks through it.
+The **Stable release** workflow builds the Store package and sends the one you
+choose to the Store. **Stable certification** publishes the matching GitHub
+release once the Store serves it. [STABLE.md](STABLE.md) walks through it.
 
 ## Capabilities the Store asks about
 

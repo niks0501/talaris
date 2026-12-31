@@ -31,17 +31,27 @@ function hasOnlyPermissions(perms, allowed) {
   return keys.length === allowedKeys.length && allowedKeys.every((scope) => perms[scope] === allowed[scope]);
 }
 
-function findSecretsReferences(value, trail, errors) {
+// The one secret a stable workflow may read: it opens the sealed candidate.
+// Only the step that runs the submitting command may.
+const CANDIDATE_KEY = "${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}";
+
+const candidateKeyTrail = (stable) => {
+  const step = (stable.jobs?.submit?.steps ?? []).findIndex((each) => each?.name === "Submit");
+  return `stable.yml.jobs.submit.steps[${step}].env.STORE_CANDIDATE_PRIVATE_KEY`;
+};
+
+function findSecretsReferences(value, trail, errors, keyTrail) {
   if (typeof value === "string") {
-    if (/\bsecrets\s*(?:\.|\[)/i.test(value)) errors.push(`stable.yml: secret reference not allowed at ${trail}`);
+    const allowed = trail === keyTrail && value === CANDIDATE_KEY;
+    if (!allowed && /\bsecrets\s*(?:\.|\[)/i.test(value)) errors.push(`secret reference not allowed at ${trail}`);
     return;
   }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => findSecretsReferences(item, `${trail}[${index}]`, errors));
+    value.forEach((item, index) => findSecretsReferences(item, `${trail}[${index}]`, errors, keyTrail));
     return;
   }
   if (value && typeof value === "object") {
-    for (const [key, entry] of Object.entries(value)) findSecretsReferences(entry, `${trail}.${key}`, errors);
+    for (const [key, entry] of Object.entries(value)) findSecretsReferences(entry, `${trail}.${key}`, errors, keyTrail);
   }
 }
 
@@ -137,6 +147,70 @@ function checkNoIgnoredFailure(label, job, step, errors) {
   if (/\|\|\s*(?:true|exit\s+0)\b|\|\|\s*:|;\s*exit\s+0\b/i.test(runText)) {
     errors.push(`${label}: step "${step.name}" must not swallow failures`);
   }
+}
+
+const STORE_SIGN_IN = ["STORE_PRODUCT_ID", "STORE_TENANT_ID", "STORE_CLIENT_ID"];
+
+/** Jobs that write a release take turns, and a waiting one is never dropped. */
+function checkDraftQueue(label, job, errors) {
+  const queue = job?.concurrency;
+  if (queue?.group !== "stable-drafts" || queue["cancel-in-progress"] !== false || queue.queue !== "max") {
+    errors.push(`${label} must queue in stable-drafts without cancelling or dropping a run`);
+  }
+}
+
+/** A job that signs in to the Store: main's code, the protected environment, GitHub's actions alone. */
+function checkStoreJob(label, workflow, job, { name, run }, errors) {
+  checkNoDefaultWorkingDirectory(label, workflow, job, errors);
+  checkDraftQueue(label, job, errors);
+  if (job?.steps?.find(isCheckout)?.with?.["fetch-depth"] !== 0) errors.push(`${label} must check out main's history`);
+  if (job?.environment !== "stable-release") errors.push(`${label} must require environment: stable-release`);
+  expectSingleCheckout(label, job, { ref: undefined, persistCredentials: false }, errors);
+  if ((job?.steps ?? []).some((s) => s?.uses && !s.uses.startsWith("actions/"))) {
+    errors.push(`${label} must run no action but GitHub's own`);
+  }
+  const step = (job?.steps ?? []).find((s) => s?.name === name);
+  if (step?.["working-directory"] !== undefined || normalize(step?.run) !== run) {
+    errors.push(`${label} must execute ${run} from main`);
+  }
+  for (const key of STORE_SIGN_IN) {
+    if (step?.env?.[key] !== `\${{ vars.${key} }}`) errors.push(`${label} must bind ${key} from the environment's variables`);
+  }
+  expectUploads(label, job, [], errors);
+}
+
+function checkCertification(certification, errors) {
+  const file = "stable-certify.yml";
+  if (!sameSet(Object.keys(certification.on ?? {}), ["schedule", "workflow_dispatch"])) {
+    errors.push(`${file}: only its schedule and a manual run may start it`);
+  }
+  if (certification.concurrency?.group !== "stable-certification" || certification.concurrency?.["cancel-in-progress"] !== false) {
+    errors.push(`${file}: runs must be serialized without cancelling in progress`);
+  }
+  checkPermissions(file, certification, {
+    waiting: { required: true, scopes: { contents: "write" } },
+    certify: { required: true, scopes: { contents: "write", actions: "read", "id-token": "write" } },
+  }, errors);
+  findSecretsReferences(certification, file, errors);
+  if (!sameSet(Object.keys(certification.jobs ?? {}), ["waiting", "certify"])) {
+    errors.push(`${file}: holds exactly the waiting and certify jobs`);
+  }
+  const { waiting, certify } = certification.jobs ?? {};
+  if (normalize(waiting?.if) !== "github.ref == 'refs/heads/main'" || waiting?.environment !== undefined) {
+    errors.push(`${file}:waiting runs on main only, outside every environment`);
+  }
+  if (!sameSet(needsList(certify), ["waiting"]) ||
+      normalize(certify?.if) !== "github.ref == 'refs/heads/main' && needs.waiting.outputs.waiting == 'true'") {
+    errors.push(`${file}:certify runs on main and only when a submission is waiting`);
+  }
+  const checking = (certify?.steps ?? []).find((s) => s?.name === "Check certification");
+  if (checking?.env?.STORE_CANDIDATE_KEY !== "${{ vars.STORE_CANDIDATE_KEY }}") {
+    errors.push(`${file}:certify must check signatures with the repository's candidate key`);
+  }
+  checkStoreJob(`${file}:certify`, certification, certify, {
+    name: "Check certification",
+    run: "node scripts/msix/stable-submit.mjs certify",
+  }, errors);
 }
 
 function checkWorkflowMap(parsed) {
@@ -258,9 +332,41 @@ function checkWorkflowMap(parsed) {
     checkPermissions("stable.yml", stable, {
       gate: { required: true, scopes: { contents: "read", actions: "read", "pull-requests": "read" } },
       candidate: { required: true, scopes: { contents: "read" } },
+      submit: { required: true, scopes: { contents: "write", actions: "read", "id-token": "write" } },
       publish: { required: true, scopes: { contents: "write", actions: "read", "pull-requests": "read" } },
     }, errors);
-    findSecretsReferences(stable, "stable.yml", errors);
+    findSecretsReferences(stable, "stable.yml", errors, candidateKeyTrail(stable));
+    if (!sameSet(Object.keys(stable.on ?? {}), ["workflow_dispatch", "pull_request"])) {
+      errors.push("stable.yml: only a person's manual run and a pull request's trial may start it");
+    }
+    if (!sameSet(Object.keys(stable.jobs ?? {}), ["gate", "candidate", "submit", "publish"])) {
+      errors.push("stable.yml: holds exactly the gate, candidate, submit and publish jobs");
+    }
+
+    const submit = stable.jobs?.submit;
+    if (!sameSet(needsList(submit), ["gate"])) errors.push("stable.yml:submit must depend on gate");
+    const expectedSubmitIf = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.step == 'submit' && inputs.live && github.run_attempt == 1";
+    if (normalize(submit?.if) !== expectedSubmitIf) {
+      errors.push(`stable.yml:submit condition must match exact manual live guard, got "${normalize(submit?.if)}"`);
+    }
+    const inputs = stable.on?.workflow_dispatch?.inputs;
+    if (!sameSet(inputs?.step?.options ?? [], ["candidate", "submit", "promote"]) || inputs?.candidate?.type !== "string") {
+      errors.push("stable.yml: a run must offer the candidate, submit and promote steps and take a candidate");
+    }
+    const bound = { STEP: "step", COMMIT: "commit", VERSION: "version", CANDIDATE: "candidate" };
+    const sending = (submit?.steps ?? []).find((s) => s?.name === "Submit");
+    if (Object.entries(bound).some(([key, input]) => sending?.env?.[key] !== `\${{ inputs.${input} }}`)) {
+      errors.push("stable.yml:submit must send what the person entered");
+    }
+    checkStoreJob("stable.yml:submit", stable, submit, {
+      name: "Submit",
+      run: "node scripts/msix/stable-submit.mjs submit target/candidate",
+    }, errors);
+    const chosen = (submit?.steps ?? []).find((s) => s?.name === "Fetch the chosen candidate");
+    if (chosen?.with?.["run-id"] !== "${{ inputs.candidate }}" ||
+        chosen?.with?.pattern !== "stable-candidate-${{ needs.gate.outputs.version }}-${{ needs.gate.outputs.commit }}-*") {
+      errors.push("stable.yml:submit must fetch the chosen run's candidate of this version and commit");
+    }
 
     const expectedRunName = "Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}";
     if (stable["run-name"] !== expectedRunName) {
@@ -291,6 +397,9 @@ function checkWorkflowMap(parsed) {
     }
     if (gateStep?.env?.COMMIT !== "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}") {
       errors.push("stable.yml:gate must pass PR head SHA on pull_request and inputs.commit on dispatch");
+    }
+    if (gateStep?.env?.CANDIDATE !== "${{ inputs.candidate }}") {
+      errors.push("stable.yml:gate must check the candidate the person entered");
     }
     if (gateStep?.env?.LIVE !== "${{ inputs.live }}" ||
         gateStep?.env?.STEP !== "${{ inputs.step }}" ||
@@ -347,6 +456,7 @@ function checkWorkflowMap(parsed) {
 
     const pub = stable.jobs?.publish;
     checkNoDefaultWorkingDirectory("stable.yml:publish", stable, pub, errors);
+    checkDraftQueue("stable.yml:publish", pub, errors);
     if (!sameSet(needsList(pub), ["gate"])) errors.push("stable.yml:publish must depend on gate");
     if (pub?.environment !== "stable-release") errors.push("stable.yml:publish must require environment: stable-release");
     const expectedStablePubIf = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.step == 'promote' && inputs.live && github.run_attempt == 1";
@@ -363,6 +473,9 @@ function checkWorkflowMap(parsed) {
     }
     expectUploads("stable.yml:publish", pub, [], errors);
   }
+
+  const certification = parsed["stable-certify.yml"];
+  if (certification) checkCertification(certification, errors);
 
   const release = parsed["release.yml"];
   if (release) {

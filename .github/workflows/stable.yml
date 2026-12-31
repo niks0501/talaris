@@ -1,11 +1,11 @@
 name: Stable release
 
-# Builds the package the Microsoft Store takes, and later publishes the matching
-# GitHub release. Only a person starts either, from main, and both are rehearsals
-# unless "live" is ticked. No Store sign-in or secret is used here: submissions
-# are made by hand in Partner Center. A pull request that changes this runs the
-# build as a trial that keeps and publishes nothing. Of a promotion's checks it
-# only looks at the environment's protection. See scripts/msix/STABLE.md.
+# Builds the package the Microsoft Store takes, sends the chosen one to the Store,
+# and publishes a release recorded by hand. Only a person starts any of these,
+# from main, and each is a rehearsal unless "live" is ticked. No push, tag or
+# schedule starts one. Only the submit job signs in to the Store, through GitHub's
+# token and with no client secret. A pull request that changes this runs the build
+# as a trial that keeps and publishes nothing. See scripts/msix/STABLE.md.
 
 # The guard against building a version twice reads this title.
 run-name: Stable ${{ inputs.step || 'trial' }} ${{ inputs.version }}${{ inputs.live && ' live' || '' }}
@@ -14,10 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       step:
-        description: "candidate builds the Store package; promote publishes the GitHub release"
+        description: "candidate builds the Store package; submit sends it to the Store; promote publishes a hand-made release"
         required: true
         type: choice
-        options: [candidate, promote]
+        options: [candidate, submit, promote]
         default: candidate
       commit:
         description: "Commit on main (all 40 characters). CI and Release build must have passed on it."
@@ -26,6 +26,10 @@ on:
       version:
         description: "Stable version in that commit, such as 1.0.1"
         required: true
+        type: string
+      candidate:
+        description: "For submit: the candidate run's ID, the digits after /actions/runs/ in its address"
+        required: false
         type: string
       live:
         description: "Do it for real. Leave unticked to rehearse."
@@ -37,6 +41,7 @@ on:
       - ".github/workflows/stable.yml"
       - "scripts/msix/stable*"
       - "scripts/msix/alpha.mjs"
+      - ".github/workflows/stable-certify.yml"
 
 permissions:
   contents: read
@@ -75,6 +80,7 @@ jobs:
           STEP: ${{ inputs.step }}
           COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.commit }}
           VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate }}
           LIVE: ${{ inputs.live }}
           STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
@@ -159,6 +165,59 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+  submit:
+    name: Submit to the Microsoft Store
+    needs: gate
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && inputs.step == 'submit' && inputs.live && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One queue for every job that writes a release, so none acts on another's
+    # half-done draft, and none is dropped while it waits.
+    concurrency:
+      group: stable-drafts
+      cancel-in-progress: false
+      queue: max
+    # Holds the Store sign-in's values and the candidate key, and allows main only.
+    environment: stable-release
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    steps:
+      # The submitting code is main's, and nothing of the chosen commit runs.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Fetch the chosen candidate
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.candidate }}
+          github-token: ${{ github.token }}
+          pattern: stable-candidate-${{ needs.gate.outputs.version }}-${{ needs.gate.outputs.commit }}-*
+          path: target/candidate
+          merge-multiple: true
+      - name: Submit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEP: ${{ inputs.step }}
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate }}
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
+          STORE_TENANT_ID: ${{ vars.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ vars.STORE_CLIENT_ID }}
+          STORE_CANDIDATE_PRIVATE_KEY: ${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}
+        run: node scripts/msix/stable-submit.mjs submit target/candidate
+
   publish:
     name: Publish the GitHub release
     needs: gate
@@ -167,7 +226,13 @@ jobs:
       && inputs.step == 'promote' && inputs.live && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Waits for a person's approval. The gate refuses unless the environment asks for it.
+    # One queue for every job that writes a release, so none acts on another's
+    # half-done draft, and none is dropped while it waits.
+    concurrency:
+      group: stable-drafts
+      cancel-in-progress: false
+      queue: max
+    # The gate refuses unless the environment allows main only.
     environment: stable-release
     permissions:
       contents: write

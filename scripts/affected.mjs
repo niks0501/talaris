@@ -99,7 +99,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
 
   const native = changed.includes("apps/desktop/src/types.ts") || hits(/^apps\/desktop\/src-tauri\//);
   const core = hits(/^(?:crates\/core\/|Cargo\.|clippy\.toml)/);
-  const release = hits(/^(?:scripts\/(?:msix\/|release-inputs\.json)|\.github\/workflows\/(?:release|alpha|stable)\.yml)/);
+  const release = hits(/^(?:scripts\/(?:msix\/|release-inputs\.json)|\.github\/workflows\/(?:release|alpha|stable|stable-certify)\.yml)/);
   const ui = hits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/);
   const web = hits(/^(?:apps\/site\/|DESIGN\.md$|assets\/|apps\/desktop\/src\/(?:tokens\.css|glass|icons|practice))/);
   result.all = broad;
