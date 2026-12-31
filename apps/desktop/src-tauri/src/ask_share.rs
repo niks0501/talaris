@@ -260,6 +260,15 @@ impl ShareHub {
     }
 
     /// Ends the shares that now hold a word since hidden.
+    pub fn prune_job(&self, job_id: &str) {
+        let mut active = self.lock();
+        if active.get(job_id).is_some_and(|a| self.hides_more(a)) {
+            active.remove(job_id);
+            drop(active);
+            self.notify(job_id);
+        }
+    }
+
     pub fn prune(&self) {
         let ended: Vec<String> = self
             .lock()

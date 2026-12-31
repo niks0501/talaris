@@ -75,7 +75,7 @@ impl SignInSlot {
 }
 
 /// Starts the company's own sign-in and returns; the status says how it goes.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_sign_in(
     handle: AppHandle,
     state: State<'_, AppState>,
@@ -126,7 +126,7 @@ pub async fn ask_cancel_sign_in(
 }
 
 /// The student chose this app for this PC.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
     if app.company().is_none() {
         return Err("That app needs no setting up".into());
@@ -136,7 +136,7 @@ pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
 }
 
 /// The company's own page for its program, in the student's browser.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_get_program(app: AiApp) -> Result<(), String> {
     let page = match app.company() {
         Some(Company::Anthropic) => "https://code.claude.com/docs/en/setup",

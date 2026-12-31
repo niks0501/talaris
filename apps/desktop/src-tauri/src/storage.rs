@@ -355,6 +355,8 @@ pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, String
         _ => return Err("invalid job id".into()),
     }
     let candidate = jobs_root.join(job_id);
+    #[cfg(test)]
+    JOB_READS.with(|reads| reads.borrow_mut().push(job_id.to_owned()));
     if is_link_or_reparse(&candidate) {
         return Err("refused to access a linked job folder".into());
     }
@@ -487,151 +489,187 @@ pub fn interview_dirs(root: &Path) -> impl Iterator<Item = (String, PathBuf)> {
         })
 }
 
+#[cfg(test)]
 pub fn list_jobs(
-    jobs_root: &Path,
+    root: &Path,
     queued_ids: &[String],
     active_id: Option<&str>,
     paused_id: Option<&str>,
 ) -> Vec<JobSummaryDto> {
-    let mut rows: Vec<(u64, JobSummaryDto)> = Vec::new();
-    for (job_id, dir) in interview_dirs(jobs_root) {
-        let manifest = Manifest::load(&dir);
-        let mut unreadable = manifest.as_ref().err().map(unreadable_reason);
-        let manifest = manifest.ok();
-        let state: Option<RecordingState> = dir
-            .join(STATE_FILE)
-            .is_file()
-            .then(|| read_json(&dir.join(STATE_FILE)).ok())
-            .flatten();
-        let recording_status = match state.as_ref().map(|s| s.status) {
-            Some(RecordingStatus::Recording) => "recording",
-            Some(RecordingStatus::Finished) => "finished",
-            Some(RecordingStatus::Recovered) => "recovered",
-            None => "none",
-        }
-        .to_string();
-        let audio_path = audio_path(&dir);
-        let has_audio = audio_path.is_file();
-        let duration_ms = state
-            .as_ref()
-            .map(|s| s.duration_ms)
-            .filter(|&ms| ms > 0)
-            .or_else(|| {
-                has_audio
-                    .then(|| wav_len(&audio_path).ok().map(samples_to_ms))
-                    .flatten()
-            })
-            .unwrap_or(0);
-        let has_raw_transcript = dir.join(RAW_FILE).is_file();
-        let marks = load_marks(&dir).unwrap_or_default();
-        let mark_count = marks.len();
-        let (
+    let mut rows: Vec<_> = interview_dirs(root)
+        .map(|(id, dir)| {
+            let (key, mut row) = read_row(id, dir, None, |_, _| {});
+            row.queued = queued_ids.contains(&row.job_id);
+            row.transcribing = active_id == Some(&row.job_id);
+            row.paused = paused_id == Some(&row.job_id);
+            (key, row)
+        })
+        .collect();
+    rows.sort_by_key(|a| std::cmp::Reverse(a.0));
+    rows.into_iter().map(|(_, dto)| dto).collect()
+}
+
+pub fn read_row(
+    job_id: String,
+    dir: PathBuf,
+    saved: Option<&Review>,
+    project: impl FnOnce(&Manifest, &Review),
+) -> (u64, JobSummaryDto) {
+    #[cfg(test)]
+    ROW_READS.with(|reads| reads.borrow_mut().push(job_id.clone()));
+    let manifest = Manifest::load(&dir);
+    let mut unreadable = manifest.as_ref().err().map(unreadable_reason);
+    let manifest = manifest.ok();
+    let state: Option<RecordingState> = dir
+        .join(STATE_FILE)
+        .is_file()
+        .then(|| read_json(&dir.join(STATE_FILE)).ok())
+        .flatten();
+    let recording_status = match state.as_ref().map(|s| s.status) {
+        Some(RecordingStatus::Recording) => "recording",
+        Some(RecordingStatus::Finished) => "finished",
+        Some(RecordingStatus::Recovered) => "recovered",
+        None => "none",
+    }
+    .to_string();
+    let audio_path = audio_path(&dir);
+    let has_audio = audio_path.is_file();
+    let duration_ms = state
+        .as_ref()
+        .map(|s| s.duration_ms)
+        .filter(|&ms| ms > 0)
+        .or_else(|| {
+            has_audio
+                .then(|| wav_len(&audio_path).ok().map(samples_to_ms))
+                .flatten()
+        })
+        .unwrap_or(0);
+    let has_raw_transcript = dir.join(RAW_FILE).is_file();
+    let marks = load_marks(&dir).unwrap_or_default();
+    let mark_count = marks.len();
+    let (
+        highlight_count,
+        checked_highlight_count,
+        has_locked_labelled_quote,
+        total_key_moments,
+        remaining_key_moments,
+        resume_word,
+        queue,
+    ) = if has_raw_transcript && manifest.is_some() {
+        let loaded;
+        let source = if let Some(saved) = saved {
+            Ok(saved)
+        } else {
+            loaded = Review::load(&dir);
+            loaded.as_ref()
+        };
+        source.map_or_else(
+            |error| {
+                unreadable = Some(unreadable_reason(error));
+                (0, 0, false, 0, 0, None, Vec::new())
+            },
+            |r| {
+                if let Some(m) = &manifest {
+                    project(m, r);
+                }
+                let moments = key_moments(r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
+                let total = moments.len();
+                let settled = r.settled_ranges();
+                let remaining = moments
+                    .iter()
+                    .filter(|m| !is_covered(&settled, m.first_word, m.last_word))
+                    .count();
+                let resume = resume_point(r, &moments, r.last_word).map(|t| match t {
+                    ResumeTarget::KeyMoment(m) => m.first_word,
+                    ResumeTarget::LastRead(idx) => idx,
+                });
+                let has_table_quote = r
+                    .highlights
+                    .iter()
+                    .any(|h| h.checked && !h.labels.is_empty());
+                (
+                    r.highlights.len(),
+                    r.highlights.iter().filter(|h| h.checked).count(),
+                    has_table_quote,
+                    total,
+                    remaining,
+                    resume,
+                    {
+                        let mut queue = r.check_queue(&moments);
+                        if let Ok(Some(listen)) = load_second_listen(&dir) {
+                            listen.reopen_quotes(r, &mut queue);
+                        }
+                        queue
+                    },
+                )
+            },
+        )
+    } else {
+        (0, 0, false, 0, 0, None, Vec::new())
+    };
+    // Hard-to-hear spots are extra, so a row does not count them.
+    let needed: Vec<&QueueItem> = queue.iter().filter(|q| q.kind != QueueKind::Spot).collect();
+    let (chunks_done, chunks_total) = manifest
+        .as_ref()
+        .and_then(|m| m.transcription.as_ref())
+        .map_or((0, 0), |t| {
+            (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
+        });
+    let sort_key = row_order(&dir, state);
+    let size_bytes = dir_size_bytes(&dir);
+    (
+        sort_key,
+        JobSummaryDto {
+            queued: false,
+            transcribing: false,
+            paused: false,
+            unreadable,
+            interview_id: manifest.as_ref().map_or_else(
+                || neutral_interview_id_for(&job_id),
+                |m| m.interview_id.clone(),
+            ),
+            display_name: manifest.as_ref().and_then(|m| m.display_name.clone()),
+            job_id,
+            size_bytes,
+            recording_status,
+            duration_ms,
+            has_audio,
+            has_raw_transcript,
+            mark_count,
             highlight_count,
             checked_highlight_count,
             has_locked_labelled_quote,
             total_key_moments,
             remaining_key_moments,
+            to_check: needed.len(),
+            to_check_sound_ms: needed.iter().map(|q| q.end_ms - q.start_ms).sum(),
             resume_word,
-            queue,
-        ) = if has_raw_transcript && manifest.is_some() {
-            Review::load(&dir).map_or_else(
-                |error| {
-                    unreadable = Some(unreadable_reason(&error));
-                    (0, 0, false, 0, 0, None, Vec::new())
-                },
-                |r| {
-                    let moments = key_moments(&r, &marks, DEFAULT_UNCLEAR_THRESHOLD);
-                    let total = moments.len();
-                    let settled = r.settled_ranges();
-                    let remaining = moments
-                        .iter()
-                        .filter(|m| !is_covered(&settled, m.first_word, m.last_word))
-                        .count();
-                    let resume = resume_point(&r, &moments, r.last_word).map(|t| match t {
-                        ResumeTarget::KeyMoment(m) => m.first_word,
-                        ResumeTarget::LastRead(idx) => idx,
-                    });
-                    let has_table_quote = r
-                        .highlights
-                        .iter()
-                        .any(|h| h.checked && !h.labels.is_empty());
-                    (
-                        r.highlights.len(),
-                        r.highlights.iter().filter(|h| h.checked).count(),
-                        has_table_quote,
-                        total,
-                        remaining,
-                        resume,
-                        {
-                            let mut queue = r.check_queue(&moments);
-                            if let Ok(Some(listen)) = load_second_listen(&dir) {
-                                listen.reopen_quotes(&r, &mut queue);
-                            }
-                            queue
-                        },
-                    )
-                },
-            )
-        } else {
-            (0, 0, false, 0, 0, None, Vec::new())
-        };
-        // Hard-to-hear spots are extra, so a row does not count them.
-        let needed: Vec<&QueueItem> = queue.iter().filter(|q| q.kind != QueueKind::Spot).collect();
-        let (chunks_done, chunks_total) = manifest
-            .as_ref()
-            .and_then(|m| m.transcription.as_ref())
-            .map_or((0, 0), |t| {
-                (t.chunks.iter().filter(|c| c.done).count(), t.chunks.len())
-            });
-        let sort_key = state
-            .as_ref()
-            .map(|s| s.started_unix_ms)
-            .or_else(|| {
-                fs::metadata(&dir)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64)
-            })
-            .unwrap_or(0);
+            last_export_format: manifest.and_then(|m| m.last_export_format),
+            chunks_done,
+            chunks_total,
+            ask: None,
+        },
+    )
+}
 
-        let size_bytes = dir_size_bytes(&dir);
-        rows.push((
-            sort_key,
-            JobSummaryDto {
-                queued: queued_ids.iter().any(|id| id == &job_id),
-                transcribing: active_id == Some(job_id.as_str()),
-                paused: paused_id == Some(job_id.as_str()),
-                unreadable,
-                interview_id: manifest.as_ref().map_or_else(
-                    || neutral_interview_id_for(&job_id),
-                    |m| m.interview_id.clone(),
-                ),
-                display_name: manifest.as_ref().and_then(|m| m.display_name.clone()),
-                job_id,
-                size_bytes,
-                recording_status,
-                duration_ms,
-                has_audio,
-                has_raw_transcript,
-                mark_count,
-                highlight_count,
-                checked_highlight_count,
-                has_locked_labelled_quote,
-                total_key_moments,
-                remaining_key_moments,
-                to_check: needed.len(),
-                to_check_sound_ms: needed.iter().map(|q| q.end_ms - q.start_ms).sum(),
-                resume_word,
-                last_export_format: manifest.and_then(|m| m.last_export_format),
-                chunks_done,
-                chunks_total,
-                ask: None,
-            },
-        ));
-    }
-    rows.sort_by_key(|a| std::cmp::Reverse(a.0));
-    rows.into_iter().map(|(_, dto)| dto).collect()
+fn row_order(dir: &Path, state: Option<RecordingState>) -> u64 {
+    state
+        .as_ref()
+        .map(|s| s.started_unix_ms)
+        .or_else(|| {
+            fs::metadata(dir)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+        })
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static JOB_READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub static ROW_READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Copies a full job folder into `dest_parent/<job_id>`, skipping locks and

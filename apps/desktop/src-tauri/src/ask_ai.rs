@@ -278,7 +278,7 @@ pub struct Agreed {
     read_to_end: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_start(
     handle: AppHandle,
     state: State<'_, AppState>,
@@ -305,7 +305,7 @@ pub fn ask_start(
 }
 
 /// Sends a question saved without internet, exactly as it was saved.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_send_draft(
     handle: AppHandle,
     state: State<'_, AppState>,
@@ -331,6 +331,7 @@ pub async fn ask_discard_draft(
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
     AskRecord::update(&dir, |record| record.draft = None).map_err(|e| e.to_string())?;
+    state.refresh_row(&job_id, None);
     status(&state, &job_id, None)
 }
 
@@ -535,7 +536,7 @@ pub async fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskS
 }
 
 /// The student has looked at what came for this interview.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_seen(state: State<'_, AppState>, job_id: String) {
     // The sheet calls this again on the change it announces, so only a mark
     // that was there is announced.
@@ -546,7 +547,7 @@ pub fn ask_seen(state: State<'_, AppState>, job_id: String) {
 
 /// A new public issue for the student to finish and send. It takes only which
 /// app answered, so nothing from an interview can reach the address.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ask_report(app: AiApp) -> Result<(), String> {
     open(&report_page(app)).map_err(|_| "The page did not open".into())
 }
@@ -587,6 +588,8 @@ pub async fn ask_keep(
     if keep {
         state.asks.stop_job(&job_id);
         state.asks.notify(&job_id);
+    } else {
+        state.refresh_row(&job_id, None);
     }
     status(&state, &job_id, None)
 }
@@ -639,6 +642,7 @@ pub async fn ask_paste(
         });
     })
     .map_err(|e| e.to_string())?;
+    state.refresh_row(&job_id, None);
     status(&state, &job_id, None)
 }
 
@@ -708,6 +712,7 @@ pub async fn ask_found(
 ) -> Result<AskStatusDto, String> {
     let dir = job_dir(&state, &job_id)?;
     remember_found(&dir, &current_my_words(&state), &pressed)?;
+    state.refresh_row(&job_id, None);
     status(&state, &job_id, Some(pressed.answered_at_unix_ms))
 }
 

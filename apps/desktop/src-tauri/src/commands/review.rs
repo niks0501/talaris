@@ -23,6 +23,15 @@ fn build_job_detail_with_words(
     job_id: &str,
     my_words: &[MyWordEntry],
 ) -> Result<JobDetailDto, String> {
+    detail_with_review(jobs_root, job_id, my_words, None)
+}
+
+pub(super) fn detail_with_review(
+    jobs_root: &Path,
+    job_id: &str,
+    my_words: &[MyWordEntry],
+    saved: Option<&Review>,
+) -> Result<JobDetailDto, String> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
     let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
     let audio_path = audio_path(&dir);
@@ -33,36 +42,51 @@ fn build_job_detail_with_words(
         .unwrap_or(0);
     let has_raw_transcript = dir.join(RAW_FILE).is_file();
     let marks = load_marks(&dir).map_err(|e| e.to_string())?;
-    let mut turns_dto = Vec::new();
-    let mut highlights = Vec::new();
-    let mut words_dto = Vec::new();
-    let mut key_moments_dto = Vec::new();
-    let mut queue_dto = Vec::new();
-    let mut checks_dto = Vec::new();
-    let mut heard_dto = Vec::new();
-    let mut fixes_dto = Vec::new();
-    let mut last_word = None;
-    let mut resume_word = None;
-    let mut has_locked_labelled_quote = false;
-    let mut speakers: Vec<String> = Vec::new();
-    let mut word_matches = Vec::new();
-    let mut applied_word_matches = Vec::new();
-    let mut speakers_guessed = false;
-    let mut samples_dto = BTreeMap::new();
-    let mut second_listen = talaris_core::second_listen::load_second_listen(&dir)
-        .ok()
-        .flatten();
-
+    let mut detail = JobDetailDto {
+        job_id: job_id.into(),
+        interview_id: manifest.interview_id,
+        display_name: manifest.display_name,
+        duration_ms,
+        has_audio,
+        has_raw_transcript,
+        marks,
+        participant_codes: manifest.participant_codes,
+        last_export_format: manifest.last_export_format,
+        second_listen: talaris_core::second_listen::load_second_listen(&dir)
+            .ok()
+            .flatten(),
+        ..Default::default()
+    };
     if has_raw_transcript {
-        let review = Review::load(&dir).map_err(|e| e.to_string())?;
-        last_word = review.last_word;
-        word_matches = review.word_matches(my_words);
-        applied_word_matches = review.applied_word_matches.clone();
+        let loaded;
+        let review = if let Some(saved) = saved {
+            saved
+        } else {
+            loaded = Review::load(&dir).map_err(|e| e.to_string())?;
+            &loaded
+        };
+        let masked = review.masked_words();
+        detail.fill_words(review, my_words, &masked);
+        detail.fill_checks(review);
+        detail.fill_passages(review, &masked)?;
+    }
+    Ok(detail)
+}
+impl JobDetailDto {
+    fn fill_words(
+        &mut self,
+        review: &Review,
+        my_words: &[MyWordEntry],
+        masked_words: &[talaris_core::transcript::Word],
+    ) {
+        self.last_word = review.last_word;
+        self.word_matches = review.word_matches(my_words);
+        self.applied_word_matches = review.applied_word_matches.clone();
         for w in &review.words {
             if let Some(s) = &w.speaker
-                && !speakers.contains(s)
+                && !self.speakers.contains(s)
             {
-                speakers.push(s.clone());
+                self.speakers.push(s.clone());
             }
         }
         let mut hidden_set = HashSet::new();
@@ -79,12 +103,12 @@ fn build_job_detail_with_words(
                 }
             }
         }
-        let masked_words = review.masked_words();
-        let swapped = talaris_core::chapter_note::replaced_by_talaris(&review);
+
+        let swapped = talaris_core::chapter_note::replaced_by_talaris(review);
         for (idx, w) in review.words.iter().enumerate() {
             let unclear = is_inaudible_word(&w.text)
                 || w.p.is_some_and(|prob| prob < DEFAULT_UNCLEAR_THRESHOLD);
-            words_dto.push(WordDto {
+            self.words.push(WordDto {
                 index: idx,
                 text: masked_words
                     .get(idx)
@@ -99,22 +123,38 @@ fn build_job_detail_with_words(
                 swapped_by_talaris: swapped.contains(&idx),
             });
         }
-        let moments = key_moments(&review, &marks, DEFAULT_UNCLEAR_THRESHOLD);
-        resume_word = resume_point(&review, &moments, review.last_word).map(|t| match t {
+        for (index, fx) in review.fixes.iter().enumerate() {
+            let was_text = review.first_words(fx);
+            let now_slice = masked_words.get(fx.first..=fx.last).unwrap_or(&[]);
+            let now_text = talaris_core::transcript::join(now_slice);
+            self.fixes.push(FixDto {
+                index,
+                first: fx.first,
+                last: fx.last,
+                was_text,
+                now_text,
+                by_talaris: talaris_core::chapter_note::fix_is_talaris_swap(review, &swapped, fx),
+                picked: fx.picked,
+            });
+        }
+    }
+    fn fill_checks(&mut self, review: &Review) {
+        let moments = key_moments(review, &self.marks, DEFAULT_UNCLEAR_THRESHOLD);
+        self.resume_word = resume_point(review, &moments, review.last_word).map(|t| match t {
             ResumeTarget::KeyMoment(m) => m.first_word,
             ResumeTarget::LastRead(idx) => idx,
         });
         let turn_spans = talaris_core::transcript::turns(&review.words);
         let mut queue = review.check_queue(&moments);
-        if let Some(listen) = &second_listen {
-            listen.reopen_quotes(&review, &mut queue);
+        if let Some(listen) = &self.second_listen {
+            listen.reopen_quotes(review, &mut queue);
         }
         for q in queue {
             let turn_index = turn_spans
                 .iter()
                 .position(|t| q.first < t.first + t.words.len())
                 .unwrap_or(0);
-            queue_dto.push(QueueDto {
+            self.queue.push(QueueDto {
                 turn_index,
                 first: q.first,
                 last: q.last,
@@ -124,13 +164,14 @@ fn build_job_detail_with_words(
             });
         }
         let range = |(first, last)| RangeDto { first, last };
-        checks_dto = review.checked_ranges().into_iter().map(range).collect();
+        self.checks = review.checked_ranges().into_iter().map(range).collect();
         // A passage whose second listen arrived after it was heard is heard again.
-        let unheard = second_listen
+        let unheard = self
+            .second_listen
             .as_ref()
-            .map(|s| s.unheard_words(&review))
+            .map(|s| s.unheard_words(review))
             .unwrap_or_default();
-        heard_dto = review
+        self.heard = review
             .heard_ranges()
             .into_iter()
             .filter(|&(a, b)| !unheard.iter().any(|i| (a..=b).contains(i)))
@@ -139,7 +180,7 @@ fn build_job_detail_with_words(
         let settled = review.settled_ranges();
         for m in moments {
             let locked = is_covered(&settled, m.first_word, m.last_word);
-            key_moments_dto.push(KeyMomentDto {
+            self.key_moments.push(KeyMomentDto {
                 turn_index: m.turn_index,
                 first_word: m.first_word,
                 last_word: m.last_word,
@@ -151,28 +192,20 @@ fn build_job_detail_with_words(
                 locked,
             });
         }
-        for (index, fx) in review.fixes.iter().enumerate() {
-            let was_text = review.first_words(fx);
-            let now_slice = masked_words.get(fx.first..=fx.last).unwrap_or(&[]);
-            let now_text = talaris_core::transcript::join(now_slice);
-            fixes_dto.push(FixDto {
-                index,
-                first: fx.first,
-                last: fx.last,
-                was_text,
-                now_text,
-                by_talaris: talaris_core::chapter_note::fix_is_talaris_swap(&review, &swapped, fx),
-                picked: fx.picked,
-            });
-        }
-        speakers_guessed = has_guessed_speakers(&review);
-        for window in second_listen.iter_mut().flat_map(|s| &mut s.windows) {
+    }
+    fn fill_passages(
+        &mut self,
+        review: &Review,
+        masked_words: &[talaris_core::transcript::Word],
+    ) -> Result<(), String> {
+        self.speakers_guessed = has_guessed_speakers(review);
+        for window in self.second_listen.iter_mut().flat_map(|s| &mut s.windows) {
             if window.status == SecondListenWindowStatus::Done {
-                *window = window.shown(&review, &masked_words);
+                *window = window.shown(review, masked_words);
             }
         }
-        for (k, v) in speaker_samples(&review) {
-            samples_dto.insert(
+        for (k, v) in speaker_samples(review) {
+            self.speaker_samples.insert(
                 k,
                 SpeakerSampleDto {
                     start_ms: v.start_ms,
@@ -181,11 +214,11 @@ fn build_job_detail_with_words(
                 },
             );
         }
-        let turns = talaris_core::transcript::turns(&masked_words);
+        let turns = talaris_core::transcript::turns(masked_words);
         for (index, turn) in turns.iter().enumerate() {
             let code = turn
                 .speaker
-                .and_then(|lbl| manifest.participant_codes.get(lbl).cloned());
+                .and_then(|lbl| self.participant_codes.get(lbl).cloned());
             let boundary_ms_after = turns.get(index + 1).and_then(|next| {
                 if turn.speaker.is_some() && next.speaker.is_some() {
                     let end_ms = turn.words.last()?.end_ms;
@@ -195,7 +228,7 @@ fn build_job_detail_with_words(
                     None
                 }
             });
-            turns_dto.push(TurnDto {
+            self.turns.push(TurnDto {
                 index,
                 first_word: turn.first,
                 last_word: turn.first + turn.words.len().saturating_sub(1),
@@ -223,10 +256,10 @@ fn build_job_detail_with_words(
             let speaker = slice.first().and_then(|w| w.speaker.clone());
             let code = speaker
                 .as_ref()
-                .and_then(|lbl| manifest.participant_codes.get(lbl).cloned());
+                .and_then(|lbl| self.participant_codes.get(lbl).cloned());
             let start = slice.first().map_or(0, |w| w.start_ms);
             let end = slice.last().map_or(0, |w| w.end_ms);
-            highlights.push(HighlightDto {
+            self.highlights.push(HighlightDto {
                 index,
                 id: hl.id.clone(),
                 first: hl.first,
@@ -242,41 +275,12 @@ fn build_job_detail_with_words(
                 time_range: format!("{}–{}", export::clock(start), export::clock(end)),
             });
         }
-        has_locked_labelled_quote = review
+        self.has_locked_labelled_quote = review
             .highlights
             .iter()
             .any(|hl| hl.checked && !hl.labels.is_empty());
+        Ok(())
     }
-
-    Ok(JobDetailDto {
-        second_listen_warning: None,
-        job_id: job_id.to_string(),
-        interview_id: manifest.interview_id,
-        display_name: manifest.display_name,
-        duration_ms,
-        has_audio,
-        has_raw_transcript,
-        marks,
-        words: words_dto,
-        key_moments: key_moments_dto,
-        queue: queue_dto,
-        checks: checks_dto,
-        heard: heard_dto,
-        fixes: fixes_dto,
-        last_word,
-        resume_word,
-        has_locked_labelled_quote,
-        turns: turns_dto,
-        highlights,
-        participant_codes: manifest.participant_codes,
-        speakers,
-        speakers_guessed,
-        speaker_samples: samples_dto,
-        last_export_format: manifest.last_export_format,
-        word_matches,
-        applied_word_matches,
-        second_listen,
-    })
 }
 
 pub(crate) fn current_my_words(state: &AppState) -> Vec<MyWordEntry> {
@@ -314,35 +318,35 @@ pub fn choose_second_listen(
         "second" => SecondListenDecision::Second,
         _ => return Err("choice must be 'first' or 'second'".into()),
     };
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    {
-        let _held = hold(&state.second_listen.file);
-        let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-        let mut listen = load_second_listen(&dir)
+    let dir = job_dir(&state, &job_id)?;
+    let held = hold(&state.second_listen.file);
+    let (review, listen) = save_review(&state, &job_id, |review, dir| {
+        let mut listen = load_second_listen(dir)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Second listen data was not found for this interview.".to_string())?;
         listen
-            .choose(&mut review, window_id, &diffs, decision, (first, last))
+            .choose(review, window_id, &diffs, decision, (first, last))
             .map_err(|e| e.to_string())?;
-        review.save(&dir).map_err(|e| e.to_string())?;
-        save_second_listen(&dir, &listen).map_err(|e| e.to_string())?;
-    }
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+        Ok(listen)
+    })?;
+    let result = save_second_listen(&dir, &listen);
+    drop(held);
+    state.refresh_row(&job_id, Some(&review));
+    result.map_err(|e| e.to_string())?;
+    saved_detail(&state, &app, &job_id, &review)
 }
 
 // A second-listen failure must not turn a saved edit into a rejected command: Review
 // needs the updated quote to offer Undo or continue applying its label.
 fn quote_detail(
     state: &AppState,
-    root: &Path,
+    app: &AppHandle,
     job_id: &str,
+    review: &Review,
     listen: talaris_core::Result<()>,
 ) -> Result<JobDetailDto, String> {
-    let mut detail = job_detail(state, root, job_id)?;
+    state.refresh_row(job_id, Some(review));
+    let mut detail = saved_detail(state, app, job_id, review)?;
     detail.second_listen_warning = listen.err().map(|error| match error {
         talaris_core::Error::Locked => error.to_string(),
         _ => "The quote change was saved, but Talaris could not update the second listen.".into(),
@@ -394,7 +398,7 @@ fn forget_quote_listen(state: &AppState, dir: &Path, review: &Review) -> talaris
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_job_detail(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -415,17 +419,12 @@ pub fn apply_word_match(
     last: usize,
     entry: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .apply_word_match(first, last, &entry)
-        .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    let _ = app.emit("talaris://job-changed", &job_id);
-    let my_words = current_my_words(&state);
-    build_job_detail_with_words(&j_root, &job_id, &my_words)
+    edit_detail(&state, &app, &job_id, |review, _| {
+        review
+            .apply_word_match(first, last, &entry)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -437,17 +436,12 @@ pub fn refuse_word_match(
     last: usize,
     entry: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .refuse_word_match(first, last, &entry)
-        .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    let _ = app.emit("talaris://job-changed", &job_id);
-    let my_words = current_my_words(&state);
-    build_job_detail_with_words(&j_root, &job_id, &my_words)
+    edit_detail(&state, &app, &job_id, |review, _| {
+        review
+            .refuse_word_match(first, last, &entry)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -456,21 +450,22 @@ pub fn apply_auto_word_matches(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
     let my_words = current_my_words(&state);
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let changed = review
-        .apply_auto_word_matches(&my_words)
-        .map_err(|e| e.to_string())?;
-    if changed > 0 || review.auto_word_matches_ran {
-        review.save(&dir).map_err(|e| e.to_string())?;
-        if changed > 0 {
-            let _ = app.emit("talaris://job-changed", &job_id);
-        }
+    let (review, changed) = edit(&state, &job_id, |review, _| {
+        review
+            .apply_auto_word_matches(&my_words)
+            .map_err(|e| e.to_string())
+    })?;
+    if changed > 0 {
+        state.notify_job(&app, &job_id);
+        state.emit_state(&app);
     }
-    build_job_detail_with_words(&j_root, &job_id, &my_words)
+    detail_with_review(
+        &jobs_root(&state.app_root),
+        &job_id,
+        &my_words,
+        Some(&review),
+    )
 }
 
 #[tauri::command]
@@ -480,17 +475,12 @@ pub fn undo_applied_word_match(
     job_id: String,
     match_id: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .undo_applied_word_match(&match_id)
-        .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    let _ = app.emit("talaris://job-changed", &job_id);
-    let my_words = current_my_words(&state);
-    build_job_detail_with_words(&j_root, &job_id, &my_words)
+    edit_detail(&state, &app, &job_id, |review, _| {
+        review
+            .undo_applied_word_match(&match_id)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -529,16 +519,12 @@ pub fn assign_speaker(
     last: usize,
     label: Option<String>,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    review
-        .assign_speaker(first, last, label.as_deref())
-        .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    job_detail(&state, &j_root, &job_id)
+    edit_detail(&state, &app, &job_id, |review, _| {
+        review
+            .assign_speaker(first, last, label.as_deref())
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -549,19 +535,13 @@ pub fn set_participant_code(
     label: String,
     code: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    Manifest::update(&dir, |m| {
+    edit_manifest(&state, &app, &job_id, |m| {
         if code.trim().is_empty() {
             m.participant_codes.remove(&label);
         } else {
             m.participant_codes.insert(label, code.trim().to_string());
         }
     })
-    .map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -573,19 +553,15 @@ pub fn move_words(
     direction: String,
     count: usize,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    match direction.as_str() {
-        "next" => review.move_to_next(turn, count),
-        "previous" => review.move_to_previous(turn, count),
-        _ => return Err("direction must be next or previous".into()),
-    }
-    .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    job_detail(&state, &j_root, &job_id)
+    edit_detail(&state, &app, &job_id, |review, _| {
+        match direction.as_str() {
+            "next" => review.move_to_next(turn, count),
+            "previous" => review.move_to_previous(turn, count),
+            _ => return Err("direction must be next or previous".into()),
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 /// A new lock or check says the words match the sound, so the file there now
@@ -712,17 +688,13 @@ pub fn add_highlight(
     last: usize,
     checked: bool,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    quote_passage(&mut review, &dir, first, last, checked)?;
-    review.save(&dir).map_err(|e| e.to_string())?;
+    let dir = job_dir(&state, &job_id)?;
+    let (review, ()) = save_review(&state, &job_id, |r, dir| {
+        quote_passage(r, dir, first, last, checked)
+    })?;
     let listen = listen_to_quote(&state, &dir, &review, first, last);
     state.second_listen.wake(&app, &job_id);
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    quote_detail(&state, &j_root, &job_id, listen)
+    quote_detail(&state, &app, &job_id, &review, listen)
 }
 
 #[tauri::command]
@@ -733,18 +705,13 @@ pub fn set_highlight_checked(
     index: usize,
     checked: bool,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    lock_quote(&mut review, &dir, index, checked)?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
+    edit_detail(&state, &app, &job_id, |review, dir| {
+        lock_quote(review, dir, index, checked)?;
+        Ok(())
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_input_devices() -> Vec<InputDeviceInfo> {
     core_list_input_devices()
 }
@@ -769,17 +736,10 @@ pub fn rename_job(
     job_id: String,
     name: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
     let trimmed = name.trim().to_string();
-    Manifest::update(&dir, |m| {
+    edit_manifest(&state, &app, &job_id, |m| {
         m.display_name = Some(trimmed);
     })
-    .map_err(|e| e.to_string())?;
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    job_detail(&state, &j_root, &job_id)
 }
 
 #[tauri::command]
@@ -789,17 +749,11 @@ pub fn remove_highlight(
     job_id: String,
     index: usize,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
-    let taken = remove_quote(&mut review, &job_id, index)?;
-    review.save(&dir).map_err(|e| e.to_string())?;
+    let dir = job_dir(&state, &job_id)?;
+    let (review, taken) = save_review(&state, &job_id, |r, _| remove_quote(r, &job_id, index))?;
     let listen = forget_quote_listen(&state, &dir, &review);
     *state.removed.lock().unwrap_or_else(|e| e.into_inner()) = Some(taken);
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    quote_detail(&state, &j_root, &job_id, listen)
+    quote_detail(&state, &app, &job_id, &review, listen)
 }
 
 #[tauri::command]
@@ -810,14 +764,11 @@ pub fn restore_highlight(
     index: usize,
     id: String,
 ) -> Result<JobDetailDto, String> {
-    let _guard = state.try_reserve_job_op(&job_id, false)?;
-    let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let dir = resolve_job_dir(&j_root, &job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let dir = job_dir(&state, &job_id)?;
     let mut removed = state.removed.lock().unwrap_or_else(|e| e.into_inner());
-    restore_quote(removed.as_ref(), &mut review, &job_id, index, &id)?;
-    review.save(&dir).map_err(|e| e.to_string())?;
-    // Spent only once the quote is back on disk, so a failed save can be tried again.
+    let (review, ()) = save_review(&state, &job_id, |r, _| {
+        restore_quote(removed.as_ref(), r, &job_id, index, &id)
+    })?; // Spent only once the quote is back on disk, so a failed save can be tried again.
     *removed = None;
     drop(removed);
     let listen = if let Some(quote) = review.highlights.iter().find(|h| h.id == id) {
@@ -827,7 +778,5 @@ pub fn restore_highlight(
     } else {
         Ok(())
     };
-    state.emit_job_changed(&app, &job_id);
-    state.emit_state(&app);
-    quote_detail(&state, &j_root, &job_id, listen)
+    quote_detail(&state, &app, &job_id, &review, listen)
 }

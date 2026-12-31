@@ -134,6 +134,7 @@ pub fn watch_preparing(app: AppHandle) {
             state.emit_state(&app);
             thread::sleep(Duration::from_millis(500));
         }
+        state.rescan();
         match state.migration.failure() {
             Some(message) => state.record_error(&app, message),
             None => state.emit_state(&app),
@@ -141,14 +142,15 @@ pub fn watch_preparing(app: AppHandle) {
     });
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recovery_key_create(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let code = vault::create_recovery_key(&state.app_root).map_err(|e| e.to_string())?;
+    state.rescan();
     state.emit_state(&app);
     Ok(code.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recovery_key_show(state: State<'_, AppState>) -> Result<Option<String>, String> {
     let code = vault::recovery_code(&state.app_root).map_err(|e| e.to_string())?;
     Ok(code.map(|code| code.to_string()))
@@ -175,7 +177,7 @@ pub fn save_recovery_key(app_root: &Path, path: &Path) -> Result<(), String> {
     fs::write(path, text).map_err(|_| "Talaris could not save the file there.".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recovery_key_save(state: State<'_, AppState>, path: String) -> Result<(), String> {
     save_recovery_key(&state.app_root, &PathBuf::from(path))
 }
@@ -189,7 +191,7 @@ pub fn unlock_with_key(app_root: &Path, code: &str) -> Result<(), String> {
     vault::unlock_with_recovery(app_root, code).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unlock_with_recovery_key(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -200,12 +202,13 @@ pub fn unlock_with_recovery_key(
     if was_locked {
         commands::reopen(&app, &state);
     } else {
+        state.rescan();
         state.emit_state(&app);
     }
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn start_fresh(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
