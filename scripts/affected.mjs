@@ -10,7 +10,7 @@ const browser = ["page-actions", "review-redraw", "components-page", "first-run-
 const packaging = ["alpha", "stable", "msix", "release-safeguards"];
 const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connection-policy", "design", "engine",
   "guide", "honest-failures", "my-words", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
-const specs = ["claims", "docs", "pages", "publish", "site"].map(name => `tests/${name}.spec.ts`);
+const specs = ["claims", "docs", "pages", "publish", "site", "store"].map(name => `tests/${name}.spec.ts`);
 const desktopTest = name => `tests/${name}.test.ts`;
 const desktopTests = [...browser, ...packaging, ...units].map(desktopTest);
 export const browsers = new Set(browser.map(desktopTest));

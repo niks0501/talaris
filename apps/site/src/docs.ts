@@ -1,6 +1,7 @@
 import { getCollection } from "astro:content";
 import { icon, type IconName } from "../../desktop/src/icons";
 import { claimById } from "./claims";
+import { settings } from "./settings";
 
 export const docsInOrder = async () => (await getCollection("docs")).sort((a, b) => a.data.order - b.data.order);
 
@@ -26,5 +27,7 @@ export const docParts = (html: string): string[] =>
     .replace(/<blockquote>\s*<p>(\[!warn\]\s*)?([\s\S]*?)<\/p>\s*<\/blockquote>/g, (_, warn, words) =>
       `${note(warn ? "triangle-alert" : "circle-help", Boolean(warn))}<p>${words}</p></div>`)
     .replace(/<!--claim-status:([a-z0-9-]+)-->/g, (_, id: string) => renderClaimStatus(id))
-    .replace(/<!--soon-->/g, soonBadge)
+    .replace("<!--store-->", () => settings.storeUrl
+      ? `<p>In the Philippines, install Talaris for free from the <a href="${settings.storeUrl}">Microsoft Store</a>. Look for Selwyn Digital as the publisher.</p>`
+      : soonBadge())
     .split(/<!--live:(\w+)-->/);
