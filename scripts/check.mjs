@@ -541,6 +541,7 @@ export const verifierTestFiles = [
   "scripts/rust-platform.test.mjs",
   "scripts/ci.test.mjs",
   "scripts/check.test.mjs",
+  "scripts/branch-guard.test.mjs",
   "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
   "scripts/desktop-types.test.mjs",
@@ -675,6 +676,15 @@ export function selectionBase(cwd, explicit = process.env.CHECK_BASE) {
   return { base: "HEAD", uncertain: true };
 }
 
+// CI compares with origin/main, so it comes first: a stale local main would blame this branch for merged work.
+function branchBase(cwd) {
+  for (const ref of ["refs/remotes/origin/main", "refs/heads/main"]) {
+    const result = spawnSync("git", ["merge-base", "HEAD", ref], { cwd, encoding: "utf8" });
+    if (result.status === 0) return result.stdout.trim();
+  }
+  return null;
+}
+
 function headDelta(cwd, base) {
   if (base === "HEAD" || !gitObjectExists(cwd, "HEAD") || git(cwd, "rev-parse", "HEAD").trim() === base) return null;
   return changes(cwd);
@@ -712,17 +722,24 @@ function verify(options) {
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
     RAYON_NUM_THREADS: String(limits.oxlint) });
   const work = () => {
-    const pending = headDelta(root, base);
+    const since = hook || explicitBase ? base : branchBase(root) ?? base;
+    const branch = since === base ? delta : changes(root, since);
+    const pending = headDelta(root, since);
+    const shown = new Set();
     const onAdvisory = !hook && !options.json ? (notes) => {
-      for (const note of notes) console.error(`Advisory: ${note}`);
+      for (const note of notes) {
+        if (!shown.has(note)) console.error(`Advisory: ${note}`);
+        shown.add(note);
+      }
     } : undefined;
     if (!preview) {
-      // An inferred merge base selects suites, not edits that need authorization again.
-      if (explicitBase || !pending) guard(root, delta, process.env.ALLOW_TEST_EDITS, base, onAdvisory);
+      if (since === "HEAD") onAdvisory?.(["No history shared with main, so only uncommitted changes are guarded. Fetch main or set CHECK_BASE."]);
+      // Hooks run on every edit, so a commit with an authorized test edit must not block the ones after it.
+      if (!hook || explicitBase || !pending) guard(root, branch, process.env.ALLOW_TEST_EDITS, since, onAdvisory);
       if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS, "HEAD", onAdvisory);
     }
     if (!preview && routes) {
-      guardApp(root, base, delta);
+      guardApp(root, since, branch);
       if (pending) guardApp(root, "HEAD", pending);
     }
     const changed = selectionChanges(root, base, delta, pending);
