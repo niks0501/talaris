@@ -37,7 +37,7 @@ Use `--plan` to inspect the commands, reasons and skips without running them. Ad
 
 Local checks run phases in sequence with at most two Cargo jobs, Rust test threads, Node file workers and Oxlint threads, and one browser worker. Set `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CHECK_WORKERS` or `RAYON_NUM_THREADS` to `1` to lower the respective limit. A second check in the same worktree fails rather than running alongside the first. If a process is interrupted, verify that the PID recorded in the reported lock file is no longer running before removing the lock.
 
-[CI](.github/workflows/ci.yml) builds the desktop app with MSVC on Windows and runs the portable checks on Ubuntu with `libasound2-dev` and `pkg-config`. The desktop crate and CLI example require Windows. Only run the ignored recording test on a machine without a microphone.
+[CI](.github/workflows/ci.yml) builds the desktop app with MSVC on Windows and runs the portable checks on Ubuntu with `libasound2-dev` and `pkg-config`. The desktop crate and CLI example require Windows. Elsewhere, a Rust integration test file marked `#![cfg(windows)]` is reported as a platform skip instead of being run. Only run the ignored recording test on a machine without a microphone.
 
 Run `target/release/talaris-desktop.exe`, not plain `cargo run`, which expects Vite on port 1420. For the engine alone, see the [CLI example](crates/core/examples/talaris-cli.rs).
 

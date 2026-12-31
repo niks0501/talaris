@@ -542,6 +542,7 @@ export function siteLabelsChanged(changed) {
 export const verifierTestFiles = [
   "scripts/selection.test.mjs",
   "scripts/affected.test.mjs",
+  "scripts/rust-platform.test.mjs",
   "scripts/ci.test.mjs",
   "scripts/check.test.mjs",
   "scripts/check-routes.test.mjs",
@@ -799,8 +800,8 @@ function runPlan(plan, options) {
     // Core-only builds leave the desktop graph uncached for the offline dependency audit.
     cargo("tree", "--locked", "-p", "talaris-desktop", "--edges", "normal,build", "--depth", "1");
   }
-  if (full) {
-    cargo("test", "--locked", ...(windows ? ["--workspace"] : ["-p", "talaris-core", "--lib", "--tests"]));
+  if (full && windows) {
+    cargo("test", "--locked", "--workspace");
   } else {
     if (plan.rustCoreLib) cargo("test", "--locked", "-p", "talaris-core", "--lib");
     if (plan.rustIntegrationTargets.length) {
