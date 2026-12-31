@@ -51,7 +51,9 @@ test("existing tests are protected across the index and working tree; only 1 per
 
 test("the hard cap applies on touch, even to smaller revisions and staged files", t => {
   const { git, write, check } = checkout(t);
-  const lines = read(large).split(/\r?\n/);
+  // The sample must exceed the cap even when Review itself fits under it.
+  const source = read(large).trimEnd().split(/\r?\n/);
+  const lines = Array.from({ length: 1200 }, (_, index) => source[index % source.length]);
   const path = "apps/desktop/src/reading view.ts";
   write(path, lines.slice(0, 1000).join("\r\n") + "\r\n");
   check();

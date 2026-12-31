@@ -1,4 +1,4 @@
 {
   "categories": { "correctness": "off" },
-  "rules": { "typescript/no-floating-promises": "error" }
+  "rules": { "typescript/no-floating-promises": "error", "typescript/no-misused-promises": "error" }
 }

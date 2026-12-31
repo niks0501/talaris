@@ -470,11 +470,6 @@ function shortcuts(file, text) {
 
 // Match each pre-existing release declaration or intentional no-op once, never its whole file.
 const legacy = new Map([
-  ["apps/desktop/src/panel.ts", ["{ // Ignore transient poll errors while closing }"]],
-  ["apps/desktop/src/review.ts", [
-    "{ // Non-fatal: tip will simply reappear later. }",
-    "{ // Sample playback failure is non-blocking; the student can still label speakers. }",
-  ]],
   ["apps/site/src/lib/play.ts", ["{ // Without sound the words still light in time. }", "{ // It had not started. }"]],
   ["apps/desktop/tests/alpha.test.ts", [
     "function built(change: (report: any) => void = () => {}) {",
@@ -609,7 +604,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
       .map(file => file.slice("apps/desktop/".length));
     for (const file of unitFiles) {
-      if ((file === "tests/panel-scale.test.ts" || file === "tests/first-run-scale.test.ts") && !windows) {
+      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts")) {
         skippedPlatforms.push(`Skipping ${file} browser test on non-Windows; Windows CI runs it in Edge.`);
         continue;
       }
@@ -779,6 +774,7 @@ function runPlan(plan, options) {
     node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", ...(limits ? [`--threads=${limits.oxlint}`] : []), "--", ...plan.lintFiles);
   }
   if (routes && plan.desktopTsc) {
+    node(".", "scripts/check-actions.mjs");
     node("apps/desktop", "node_modules/oxlint/bin/oxlint", "--config", "oxlint-promises.json", "--type-aware",
       ...(limits ? [`--threads=${limits.oxlint}`] : []), "src");
   }
