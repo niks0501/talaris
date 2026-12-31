@@ -86,6 +86,8 @@ function literals(ts, file, text) {
   const found = [];
   for (const { name, code } of programs(file, text)) {
     walk(ts, name, code, node => {
+      // A quoted property signature in a generated payload is not a runtime string.
+      if (ts.isStringLiteral(node) && ts.isPropertySignature(node.parent)) return;
       // Astro's class:list names a class in an object key.
       if (ts.isJsxAttribute(node) && node.name.getText() === "class:list") {
         const keys = inner => {

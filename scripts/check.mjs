@@ -552,6 +552,7 @@ export const verifierTestFiles = [
   "scripts/guard-crlf.test.mjs",
   "scripts/test-patterns.test.mjs",
   "scripts/dead-code.test.mjs",
+  "scripts/generated-styles.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
