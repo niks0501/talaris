@@ -18,6 +18,7 @@ import { github } from "../../../scripts/msix/alpha.mjs";
 import { TEST_PUBLISHER } from "../../../scripts/msix/checks.mjs";
 import { candidateName, gate, keygen, open, parsePublicKey, publish, rehearse, sealBuild, writeRecord } from "../../../scripts/msix/stable.mjs";
 import { certify, markOf, signed, submit } from "../../../scripts/msix/stable-submit.mjs";
+import { type Behaviour, onStore, partnerCenter, productId, storeSignIn, type Submission, theirs } from "./stable-store.ts";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const scratch = mkdtempSync(join(tmpdir(), "talaris-stable-"));
@@ -73,7 +74,7 @@ const publicKey = readFileSync(join(keys, "candidate-public.pem"), "utf8");
 const privateKey = readFileSync(join(keys, "candidate-private.pem"), "utf8");
 const env = {
   GITHUB_SHA: "d".repeat(40),
-  STORE_PRODUCT_ID: "9NBLGGH4R315",
+  STORE_PRODUCT_ID: productId,
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_RUN_ATTEMPT: "1",
@@ -148,6 +149,8 @@ type World = {
   checkRun?: object;
   main?: string;
   draftDrift?: object;
+  /** Runs before a listing of the releases is answered. */
+  listing?: () => void;
   shownDrift?: object;
 };
 
@@ -189,7 +192,10 @@ async function standIn(world: World = {}) {
       state.writes.push(write);
     }
     let found: RegExpExecArray | null;
-    if (path === "releases" && request.method === "GET") return send(200, state.releases);
+    if (path === "releases" && request.method === "GET") {
+      world.listing?.();
+      return send(200, state.releases);
+    }
     if (path === "releases") {
       const release = { ...body, id: next++, assets: [] };
       state.releases.push(release);
@@ -583,134 +589,7 @@ test("a package that is not this stable release is never sealed", () => {
 // candidate they chose; the first update waits for Publish now and later ones do
 // not; the price and markets go back unchanged; GitHub follows the Store.
 const sealedCandidate = () => dirname(sealIn(built()).file);
-/** What a zip holds under one name. */
-const fromZip = (file: string, name: string) =>
-  process.platform === "win32"
-    ? execFileSync(join(process.env.SystemRoot!, "System32", "tar.exe"), ["-xOf", file, name])
-    : execFileSync("unzip", ["-p", file, name]);
-const storeSignIn = {
-  CANDIDATE: "7001",
-  STORE_TENANT_ID: "11111111-2222-3333-4444-555555555555",
-  STORE_CLIENT_ID: "66666666-7777-8888-9999-000000000000",
-  ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.example.invalid/id?v=1",
-  ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request",
-};
 const chosen: World = { run: { display_title: "Stable candidate 1.0.0 live" } };
-
-type Submission = {
-  id: string;
-  status: string;
-  targetPublishMode: string;
-  pricing: { priceId: string; marketSpecificPricings: Record<string, string> };
-  listings: Record<string, { baseListing: { releaseNotes: string } }>;
-  applicationPackages: { fileName: string; fileStatus: string }[];
-  fileUploadUrl?: string;
-};
-const onStore = (): Submission => ({
-  id: "100",
-  status: "Published",
-  targetPublishMode: "Manual",
-  pricing: { priceId: "Free", marketSpecificPricings: { PH: "NotAvailable", US: "NotAvailable" } },
-  listings: { "en-us": { baseListing: { releaseNotes: "Earlier." } } },
-  applicationPackages: [{ fileName: "Talaris_0.9.0.0_x64.msixupload", fileStatus: "Uploaded" }],
-});
-/** A draft somebody else opened in Partner Center. */
-const theirs = (): Submission => ({ ...onStore(), id: "77", status: "PendingCommit" });
-
-type Behaviour = {
-  pending?: Submission;
-  /** Submissions published or dropped before the one the Store serves. */
-  older?: Submission[];
-  /** Runs before a Store call, named as in `calls`. */
-  before?: (call: string, state: { pending: Submission | null; calls: string[] }) => void;
-  created?: (submission: Submission) => void;
-  updated?: (stored: Submission) => void;
-  commitFails?: boolean;
-  /** What a commit answers instead of starting. */
-  commitAnswers?: () => Response;
-};
-
-/** Stands for Microsoft's sign-in, submission API and upload storage, over HTTP. */
-function partnerCenter(behaviour: Behaviour = {}) {
-  const state = {
-    published: onStore(), pending: behaviour.pending ?? null, calls: [] as string[],
-    signIn: {} as Record<string, string>,
-  };
-  let next = 200;
-  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
-  const http = async (address: string | URL, init: RequestInit = {}) => {
-    const url = new URL(address);
-    const headers = (init.headers ?? {}) as Record<string, string>;
-    if (url.host === "token.example.invalid") {
-      assert.equal(url.searchParams.get("audience"), "api://AzureADTokenExchange");
-      return json({ value: "github-token" });
-    }
-    if (url.host === "login.microsoftonline.com") {
-      state.calls.push("token");
-      assert.equal(url.pathname, `/${storeSignIn.STORE_TENANT_ID}/oauth2/v2.0/token`);
-      state.signIn = Object.fromEntries(init.body as URLSearchParams);
-      return json({ access_token: "store-token" });
-    }
-    if (url.host === "upload.example.invalid") {
-      state.calls.push("upload");
-      assert.equal(url.search, "?sig=a%2Bb", "a bare + would be read as a space");
-      assert.equal(headers.authorization, undefined);
-      assert.equal(headers["x-ms-blob-type"], "BlockBlob");
-      const folder = mkdtempSync(join(scratch, "uploaded-"));
-      const outer = join(folder, "upload.zip");
-      writeFileSync(outer, init.body as Buffer);
-      const inner = join(folder, "Talaris_1.0.0.0_x64.msixupload");
-      writeFileSync(inner, fromZip(outer, "Talaris_1.0.0.0_x64.msixupload"));
-      assert.equal(String(fromZip(inner, "Talaris_1.0.0.0_x64.msix")), "the package the Store was given");
-      assert.equal(String(fromZip(inner, "Talaris_1.0.0.0_x64.appxsym")), "line tables");
-      return new Response(null, { status: 201 });
-    }
-    assert.equal(url.host, "manage.devcenter.microsoft.com");
-    assert.equal(headers.authorization, "Bearer store-token");
-    const application = `/v1.0/my/applications/${env.STORE_PRODUCT_ID}`;
-    assert.ok(url.pathname.startsWith(application), url.pathname);
-    const [, id, action] = url.pathname.slice(application.length).split("/").filter(Boolean);
-    const verb = init.method === "GET" ? "get" : init.method === "PUT" ? "update" : init.method === "DELETE" ? "delete"
-      : action ?? "create";
-    const call = url.pathname === application ? "app" : [verb, id].filter(Boolean).join(" ");
-    behaviour.before?.(call, state);
-    state.calls.push(call);
-    if (call === "app") {
-      return json({
-        id: env.STORE_PRODUCT_ID,
-        lastPublishedApplicationSubmission: { id: state.published.id },
-        ...(state.pending && { pendingApplicationSubmission: { id: state.pending.id } }),
-      });
-    }
-    if (verb === "create") {
-      if (state.pending) return json({ code: "InvalidState" }, 409);
-      state.pending = {
-        ...structuredClone(state.published), id: String(next++), status: "PendingCommit",
-        fileUploadUrl: "https://upload.example.invalid/blob?sig=a+b",
-      };
-      behaviour.created?.(state.pending);
-      return json(state.pending, 201);
-    }
-    const found = [state.pending, state.published, ...(behaviour.older ?? [])].find((each) => each?.id === id);
-    if (!found) return json({ code: "ResourceNotFound" }, 404);
-    if (verb === "get") return json(found);
-    assert.equal(found, state.pending, "a published submission is never written");
-    if (verb === "delete") state.pending = null;
-    if (verb === "update") {
-      state.pending = JSON.parse(String(init.body));
-      behaviour.updated?.(state.pending!);
-      return json(state.pending);
-    }
-    if (verb === "commit") {
-      if (behaviour.commitFails) return json({ code: "InvalidState" }, 409);
-      if (behaviour.commitAnswers) return behaviour.commitAnswers();
-      found.status = "CommitStarted";
-      return json({ status: "CommitStarted" }, 202);
-    }
-    return new Response(null, { status: 204 });
-  };
-  return { state, http: http as typeof fetch };
-}
 
 async function submitting(store = partnerCenter(), world: World = {}, run: Record<string, string> = {}, folder = sealedCandidate()) {
   const github = await standIn({ ...chosen, ...world });
@@ -974,6 +853,34 @@ test("a draft that is no longer what the workflow wrote is neither published nor
     await assert.rejects(certifying(at), reason);
     assert.deepEqual(at.github.state.writes, []);
     assert.deepEqual(at.github.state.tags, {});
+  }
+});
+
+// Intent (the approved plan): a public release is never overwritten. Somebody may
+// publish the draft by hand between the read that found it and the one that checks it.
+test("a draft that became public between two reads is not written", async () => {
+  for (const status of ["Published", "CertificationFailed", "retry"]) {
+    let listing = () => {};
+    const behaviour: Behaviour = { commitFails: status === "retry" };
+    const at = await submitting(partnerCenter(behaviour), { listing: () => listing() });
+    if (status === "retry") await assert.rejects(at.send(), /did not commit/);
+    else await at.send();
+    if (status === "Published") goLive(at.store);
+    else if (status === "retry") at.store.state.pending = null; // Deleted by hand before the retry.
+    else at.store.state.pending!.status = status;
+    behaviour.commitFails = false;
+    at.github.state.writes.length = 0;
+    at.store.state.calls.length = 0;
+    // Both a retry and certification list the releases, then list them again.
+    let listings = 0;
+    listing = () => {
+      if (++listings !== 2) return;
+      at.github.state.releases[0].draft = false;
+      at.github.state.tags["v1.0.0"] = good;
+    };
+    await assert.rejects(status === "retry" ? at.send() : certifying(at), /is public/, status);
+    assert.deepEqual(at.github.state.writes, [], status);
+    assert.ok(!at.store.state.calls.some((call) => /^(delete|create|update|commit)/.test(call)), status);
   }
 });
 

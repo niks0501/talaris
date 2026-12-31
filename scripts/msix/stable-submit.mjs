@@ -76,7 +76,7 @@ const notesFor = (root, productId, request) =>
 /**
  * A draft is used only while it still is what this workflow wrote for the commit
  * and candidate run its hidden line names: same tag, name, words and target, no
- * attached file, and the line signed. Anything else is left as it is.
+ * attached file, the line signed, and still a draft. Anything else is left as it is.
  */
 async function verified({ api, root, key, productId, repository, release, held, mainRef, previewBase }) {
   const mark = markOf(release);
@@ -86,6 +86,8 @@ async function verified({ api, root, key, productId, repository, release, held, 
   const body = marked(notesFor(root, productId, request), mark);
   const state = standing(held, request, body);
   if (state.release?.id !== release.id) refuse(`Release ${release.id} is not the ${request.tag} release its hidden line names.`);
+  // Read again here: a draft somebody has since published must not be written.
+  if (!state.release.draft) refuse(`Release ${release.id} (${request.tag}) is public. Nothing was written to it.`);
   checkSigned(key, productId, release);
   return { request, body, held: state };
 }
