@@ -17,6 +17,9 @@ const interview = (over: Partial<JobDetailDto> = {}): JobDetailDto => ({
 });
 
 const job = (over: Partial<JobSummaryDto> = {}): JobSummaryDto => ({
+  unreadable: null, display_name: null, size_bytes: 0, has_locked_labelled_quote: false,
+  total_key_moments: 0, remaining_key_moments: 0, to_check: 0, to_check_sound_ms: 0, resume_word: null,
+  ask: null,
   job_id: "int-library",
   interview_id: "P00",
   recording_status: "finished",
@@ -137,6 +140,7 @@ test("practice says nothing is saved and Study cues explains its own list", () =
   const studying = reading(interview(), {
     study: { mode: "list" } as ReviewUiState["study"],
     studyData: {
+      stamp: "cues-1", times_stamp: "times-1",
       contexts: [],
       times_text: "",
       cues: [],

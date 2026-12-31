@@ -32,7 +32,7 @@ export class PanelState {
     stoppedPart: null,
     dropping: false,
     menu: null,
-    solid: window.__TALARIS_SOLID__,
+    solid: Boolean(window.__TALARIS_SOLID__),
     toast: null,
     problemMessage: null,
     savedDismissed: false,

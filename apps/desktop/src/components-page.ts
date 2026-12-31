@@ -22,7 +22,7 @@ import type { AppSnapshotDto, JobDetailDto, StudyDto } from "./types.ts";
 
 const states = ["rest", "hover", "pressed", "focus", "disabled"] as const;
 
-const SAMPLE_NOTE = { transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1, ai_interviews: 1, ai_claude: true, ai_chatgpt: false, ai_antigravity: false, ai_other: false };
+const SAMPLE_NOTE = { unreadable: [], transcribed: 5, quotes: 24, interviews: 4, corrected: 6, unclear: 2, unlocked: 2, outside_table: 1, ai_interviews: 1, ai_claude: true, ai_chatgpt: false, ai_antigravity: false, ai_other: false };
 
 /** `make` gets the class that holds a state still and the attribute that disables. */
 function everyState(make: (cls: string, off: string) => string): string {
@@ -41,7 +41,7 @@ function onPage(body: string): string {
 
 /** The Study cues renderers with a sample lecture: list, changed cue, preview and waiting marks. */
 function studyStates(): string {
-  const turn = {
+  const turn = { speaker_unsure: false, speaker_guessed: false,
     index: 0, first_word: 0, last_word: 3, speaker: "Participant 1", participant_code: "P01",
     start_ms: 18_000, end_ms: 24_000, text: "Cold water holds oxygen", boundary_ms_after: null,
   };
@@ -52,7 +52,8 @@ function studyStates(): string {
       speaker: "Participant 1", participant_code: "P01", time_range: "0:18-0:24" }],
   } as unknown as JobDetailDto;
   const study: StudyDto = {
-    contexts: [{ mark_ms: 1_122_000, start_ms: 1_112_000, end_ms: 1_127_000 }],
+    times_stamp: "", stamp: "",
+    contexts: [{ past_sound: false, mark_ms: 1_122_000, start_ms: 1_112_000, end_ms: 1_127_000 }],
     times_text: "\u2022 18:32 \u2014 Marked at 18:42",
     cues: [
       { highlight: "q-1", kind: "exam_hint", current: true, first: 0, start_ms: 18_000 },
@@ -109,12 +110,13 @@ function askSheets(theme: string): string {
     forInterview(ask, "sample");
     ask.status = {
       record: {
+        draft: null,
         keep_on_pc: false,
         shares: [
-          { id: "one", app: "Claude", at_unix_ms: 0, scope: "whole", passages: 4, hidden: 1, text: SAMPLE_PASSAGE, read: true },
+          { terms: [], question: "What did I miss?", id: "one", app: "Claude", at_unix_ms: 0, scope: "whole", passages: 4, hidden: 1, text: SAMPLE_PASSAGE, read: true },
         ],
-        answer: { app: "Claude", at_unix_ms: 0, question: "What did I miss?", findings: [{}, {}, {}] },
-        earlier: [{ app: "ChatGPT", at_unix_ms: -1, question: "Do my quotes hold up?", findings: [{}] }],
+        answer: { hidden: [], share_id: null, app: "Claude", at_unix_ms: 0, question: "What did I miss?", findings: [{ finding: "Home is too loud to study in.", quotes: [SAMPLE_PASSAGE] }, { finding: "The library is quiet.", quotes: [] }, { finding: "Few interruptions.", quotes: [] }] },
+        earlier: [{ hidden: [], share_id: null, app: "ChatGPT", at_unix_ms: -1, question: "Do my quotes hold up?", findings: [{ finding: "The library is quiet.", quotes: [SAMPLE_PASSAGE] }] }],
         found: [],
       },
       findings: [
@@ -265,7 +267,7 @@ function guides(): string {
   return [
     sheet(0, { view: "detail", detail: { ...sampleDetail, has_raw_transcript: true, has_audio: true } }),
     sheet(1, { view: "list" }),
-    sheet(2, { view: "themes", themeTable: { table } as ReviewUiState["themeTable"] }),
+    sheet(2, { view: "themes", themeTable: { table } as NonNullable<ReviewUiState["themeTable"]> }),
     sheet(0, { view: "detail", detail: { ...sampleDetail, has_audio: false } }),
   ].join("");
 }
@@ -783,7 +785,7 @@ document.getElementById("wall")!.onchange = (e) => {
   body.classList.remove("wall-art", "wall-plain", "wall-worst");
   body.classList.add(`wall-${(e.target as HTMLSelectElement).value}`);
 };
-for (const [id, cls] of [["clearest", "clearest"], ["solid", "solid"], ["reduced", "reduced-motion"]]) {
+for (const [id, cls] of [["clearest", "clearest"], ["solid", "solid"], ["reduced", "reduced-motion"]] as const) {
   document.getElementById(id)!.onchange = (e) => {
     for (const column of document.querySelectorAll(".column")) column.classList.toggle(cls, (e.target as HTMLInputElement).checked);
   };

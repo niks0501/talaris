@@ -16,6 +16,7 @@ import type { JobDetailDto, SecondListenWindowDto, StudyDto, TurnDto } from "../
 import { makeSnapshot } from "./panel-fixtures.ts";
 
 const turn: TurnDto = {
+  speaker_unsure: false, speaker_guessed: false,
   index: 0,
   first_word: 0,
   last_word: 3,
@@ -29,6 +30,10 @@ const turn: TurnDto = {
 
 function detail(checked: boolean): JobDetailDto {
   return {
+    second_listen_warning: null, display_name: null, words: [], key_moments: [], queue: [], checks: [],
+    heard: [], fixes: [], last_word: null, resume_word: null, has_locked_labelled_quote: false,
+    speakers_guessed: false, speaker_samples: {}, word_matches: [], applied_word_matches: [],
+    second_listen: null,
     job_id: "int-river",
     interview_id: "INT-River",
     duration_ms: 3_000_000,
@@ -39,6 +44,7 @@ function detail(checked: boolean): JobDetailDto {
     participant_codes: { "Participant 1": "P01" },
     highlights: [
       {
+        labels: [], note: "", heard: false, hidden: [],
         index: 0,
         id: "q-1",
         first: 0,
@@ -56,7 +62,8 @@ function detail(checked: boolean): JobDetailDto {
 }
 
 const study: StudyDto = {
-  contexts: [{ mark_ms: 1_122_000, start_ms: 1_112_000, end_ms: 1_127_000 }],
+  times_stamp: "", stamp: "",
+  contexts: [{ past_sound: false, mark_ms: 1_122_000, start_ms: 1_112_000, end_ms: 1_127_000 }],
   times_text: "\u2022 18:32 \u2014 Marked at 18:42",
   cues: [],
   text: "",

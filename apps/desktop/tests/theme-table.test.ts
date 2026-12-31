@@ -24,7 +24,18 @@ import type { AppSnapshotDto, ThemeQuoteDto, ThemeRowDto, ThemeTableDto } from "
 
 function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
   return {
+    passage_extra_ms: 5000, jobs_bytes: 0, tray_failure: null,
+    protection: {locked: false, can_unlock: false, recovery_key: false, preparing: null, unsealed: 0, locked_interviews: 0, set_aside_interviews: 0},
+    bundled_speech_ready: false, bundled_both_ready: false, engine_ready: true, listening_notice: null,
+    damaged_model_files: [], fast_file_added: true, accurate_file_added: false,
+    speech_files_checking: false, selected_model: "Small", selected_speech_ready: true,
+    timing_in_progress: false, timing_failed: false,
     settings: {
+      input_device: null, mic_setup_done: false, listening_choice: "fast", listening_setup_done: false,
+      first_open_listening: "minutes", measured_fast_seconds_per_hour: null,
+      measured_accurate_seconds_per_hour: null, my_words: [], my_words_setup_done: false,
+      speech_files_setup_done: false, word_match_mode: "auto", second_listen_enabled: true,
+      recovery_reminder_dismissed: false,
       wake_shortcut: "Ctrl+Shift+Space",
       mark_shortcut: "Ctrl+Shift+M",
       mode: "quiet",
@@ -47,6 +58,7 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
       problem: null,
     },
     queue: {
+      estimated_minutes_left: null, last_error_message: null,
       active_job_id: null,
       active_interview_id: null,
       paused_job_id: null,
@@ -119,6 +131,7 @@ function makeTable(): ThemeTableDto {
     { key: "timelost", name: "Time lost", people_count: 1, quote_count: 1, quotes: [q3] },
   ];
   return {
+    unreadable: [], clip_count: 0, total_clip_ms: 0,
     rows,
     people: ["P01", "P03"],
     left_out_count: 2,
@@ -159,6 +172,8 @@ test("Theme table entry visibility and filled button state", () => {
   const emptySnap = makeSnapshot({
     jobs: [
       {
+        unreadable: null, display_name: null, size_bytes: 0, to_check: 0, to_check_sound_ms: 0,
+        resume_word: null, ask: null,
         job_id: "j1",
         interview_id: "INT-01",
         recording_status: "finished",
@@ -258,6 +273,8 @@ test("renderThemeTablePage renders Overview/Detailed, As spoken/Trimmed, tips, l
   const snap = makeSnapshot({
     jobs: [
       {
+        unreadable: null, display_name: null, size_bytes: 0, to_check: 0, to_check_sound_ms: 0,
+        resume_word: null, ask: null,
         job_id: "job-1",
         interview_id: "INT-01",
         recording_status: "finished",
@@ -368,7 +385,7 @@ test("12 interviews with 60 quotes render under 1 second", () => {
     };
   });
   const ts = createInitialThemeTableUiState(1280);
-  ts.table = { rows, people, left_out_count: 0, first_left_out: null, left_out: [] };
+  ts.table = { unreadable: [], clip_count: 0, total_clip_ms: 0, rows, people, left_out_count: 0, first_left_out: null, left_out: [] };
   ts.viewMode = "detailed";
   const snap = makeSnapshot();
 

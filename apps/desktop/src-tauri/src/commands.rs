@@ -64,6 +64,8 @@ mod edits;
 mod rows;
 pub use edits::dispatch;
 use edits::*;
+#[cfg(test)]
+mod bindings;
 mod capture;
 mod dto;
 mod factory;
@@ -127,7 +129,7 @@ pub struct AppState {
     pub tray_failure: Mutex<Option<String>>,
     pub bundled_check: Arc<Mutex<Option<storage::BundledModelCheck>>>,
     pub listening_notice: Mutex<Option<String>>,
-    pub asked_page: Mutex<Option<String>>,
+    pub asked_page: Mutex<Option<SpeechPage>>,
     pub timing: crate::first_timing::Timing,
     pub second_listen: crate::second_listen::Runner,
     pub speaker_guess: crate::speaker_guess::Guesser,

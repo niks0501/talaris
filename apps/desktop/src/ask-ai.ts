@@ -8,7 +8,7 @@ import type {
   AskAnswerDto,
   AskMark,
   AskAppKind,
-  AskFailure,
+  Failed,
   AskQuestion,
   AskScope,
   AskShareDto,
@@ -49,7 +49,7 @@ export interface AskState {
   /** The warning shown before a report of the answer in view opens. */
   reporting: boolean;
   status: AskStatusDto | null;
-  problem: "no_app" | "offline" | "busy" | AskFailure | null;
+  problem: "no_app" | "offline" | "busy" | Failed["kind"] | null;
   /** The earlier answer looked at; the newest one when unset. */
   viewing: number | null;
   /** The apps a sign-in from here has succeeded for since Talaris started. */
@@ -647,13 +647,13 @@ function pasteScreen(ask: AskState): string {
 function quoteCard(quote: CheckedQuoteDto, finding: number, index: number, detail: JobDetailDto): string {
   const said = `“${escapeHtml(quote.text)}”`;
   if (quote.kind === "differs") {
-    return `<div class="ask-quote is-warn"><p>${said}</p><p class="ask-verdict">${icon("triangle-alert")}<span>Words differ. They said “${escapeHtml(quote.said ?? "")}”</span></p></div>`;
+    return `<div class="ask-quote is-warn"><p>${said}</p><p class="ask-verdict">${icon("triangle-alert")}<span>Words differ. They said “${escapeHtml(quote.said)}”</span></p></div>`;
   }
   if (quote.kind === "missing") {
     return `<div class="ask-quote is-warn"><p>${said}</p><p class="ask-verdict">${icon("triangle-alert")}<span>Not in this interview. You cannot quote it.</span></p></div>`;
   }
-  const first = quote.first ?? 0;
-  const last = quote.last ?? first;
+  const first = quote.first;
+  const last = quote.last;
   const turn = detail.turns.find((t) => first >= t.first_word && first <= t.last_word);
   const code = turn?.participant_code || turn?.speaker || "Speaker";
   const time = formatClock(detail.words?.[first]?.start_ms ?? turn?.start_ms ?? 0);

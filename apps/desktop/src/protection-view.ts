@@ -40,7 +40,7 @@ function escapeHtml(text: string): string {
 export function sentence(message: string): string {
   const text = message.trim();
   if (!text) return "";
-  return `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 }
 
 function warning(title: string, body: string): string {

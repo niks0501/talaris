@@ -5,6 +5,10 @@ import type { AskShareDto, AskStatusDto, JobDetailDto } from "../src/types.ts";
 export const TEXT = "Question: What did I miss?\n\nP02 0:04  It is quiet, and Ate Liza lets me use her wifi.";
 export const share: AskShareDto = { text: TEXT, question: "What did I miss?", passages: 1, hidden: 0 };
 export const detail: JobDetailDto = {
+  second_listen_warning: null, display_name: null, key_moments: [], queue: [], checks: [], heard: [],
+  fixes: [], last_word: null, resume_word: null, has_locked_labelled_quote: false,
+  speakers_guessed: false, speaker_samples: {}, word_matches: [], applied_word_matches: [],
+  second_listen: null,
   job_id: "library", interview_id: "Library", duration_ms: 12_000,
   has_audio: true, has_raw_transcript: true, marks: [], turns: [], words: [], highlights: [],
   participant_codes: {}, speakers: [], last_export_format: null,
@@ -16,7 +20,7 @@ export function activeShare(app: string, record_id: string, job_id = "library"):
 
 export function status(over: Partial<AskStatusDto> = {}): AskStatusDto {
   return {
-    record: { keep_on_pc: false, shares: [], answer: null, found: [] },
+    record: { earlier: [], draft: null, keep_on_pc: false, shares: [], answer: null, found: [] },
     findings: [],
     active: null,
     viewing: null,

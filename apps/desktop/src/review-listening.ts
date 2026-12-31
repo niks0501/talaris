@@ -33,7 +33,7 @@ function findTurnAtMs(ms: number): number | null {
   const hit = ui.detail.turns.find((t) => ms >= t.start_ms && ms <= t.end_ms);
   if (hit) return hit.index;
   const prior = [...ui.detail.turns].reverse().find((t) => t.start_ms <= ms);
-  return prior ? prior.index : ui.detail.turns[0].index;
+  return prior ? prior.index : ui.detail.turns[0]?.index ?? null;
 }
 
 function scrollActiveTurnIntoView(): void {
@@ -225,7 +225,7 @@ export async function playPassage(): Promise<void> {
     return;
   }
   state.landed = false;
-  ui.hint = undefined;
+  delete ui.hint;
   const run = ++state.passageRun;
   const startMs = Math.max(0, p.start_ms - 500);
   const started = () => {
@@ -292,7 +292,7 @@ export async function goToTurn(turnIndex: number, range: { first: number; last: 
   ui.selectedTurnIndex = turnIndex;
   ui.selectedWordRange = range;
   ui.fixingBoundary = false;
-  ui.hint = undefined;
+  delete ui.hint;
   state.landed = false;
   state.tabReleased = false;
   await refreshSuggestionsForTurn(turnIndex);

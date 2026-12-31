@@ -35,12 +35,7 @@ export function parseMyWordsText(
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const hidden =
-      key in overrides
-        ? overrides[key]
-        : existingMap.has(key)
-          ? (existingMap.get(key) as boolean)
-          : startsWithTitle(capped);
+    const hidden = overrides[key] ?? existingMap.get(key) ?? startsWithTitle(capped);
 
     out.push({ text: capped, hidden });
     if (out.length >= MAX_MY_WORDS) break;

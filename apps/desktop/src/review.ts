@@ -95,7 +95,7 @@ root.addEventListener("mouseup", (ev) => {
     if (ui.study) {
       ui.study.highlightId = null;
       // A hint about the words picked before would describe the wrong ones.
-      ui.hint = undefined;
+      delete ui.hint;
     }
     const hitTurn = ui.detail.turns.find(
       (t) => clamped.first >= t.first_word && clamped.first <= t.last_word,
@@ -356,7 +356,7 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
     if (ev.key === "Escape") {
       ev.preventDefault();
       ui.fixTurnIndex = null;
-      ui.fixDraftText = undefined;
+      delete ui.fixDraftText;
       render();
       return true;
     }
@@ -381,7 +381,9 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     !ev.altKey
   ) {
     const k = ev.key.toLowerCase();
-    const cur = ui.detail!.word_matches![Math.min(Math.max(0, ui.matchIndex ?? 0), ui.detail!.word_matches!.length - 1)];
+    const matches = ui.detail?.word_matches ?? [];
+    const cur = matches[Math.min(Math.max(0, ui.matchIndex ?? 0), matches.length - 1)];
+    if (!cur) return false;
     const heard = Boolean(ui.matchHeard?.[`${cur.entry.toLowerCase()}:${cur.first}-${cur.last}`]);
     if (k === " ") {
       ev.preventDefault();
@@ -523,7 +525,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
       }
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
-      ui.hint = undefined;
+      delete ui.hint;
       state.tabReleased = true;
       render();
       (document.activeElement as HTMLElement | null)?.blur();

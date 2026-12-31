@@ -17,6 +17,7 @@ use crate::my_words::MyWordEntry;
 use crate::recording::STATE_FILE;
 use crate::transcript::{Highlight, RAW_FILE, Review, Word, join};
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {

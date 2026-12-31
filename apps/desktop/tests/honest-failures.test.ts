@@ -36,7 +36,7 @@ test("the empty table and Chapter 3 sheet each name the omitted interview", () =
     view: "themes",
     themeTable: {
       ...createInitialThemeTableUiState(),
-      table: { unreadable, rows: [], people: [], left_out_count: 0, left_out: [], first_left_out: null },
+      table: { clip_count: 0, total_clip_ms: 0, unreadable, rows: [], people: [], left_out_count: 0, left_out: [], first_left_out: null },
     },
     chapterNote: { copyFailed: false, counts: {
       unreadable, transcribed: 0, interviews: 0, quotes: 0, corrected: 0, unclear: 0, unlocked: 0,

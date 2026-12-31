@@ -18,6 +18,7 @@ import type {
 
 function makeDetail(jobId: string): JobDetailDto {
   return {
+    second_listen_warning: null,
     job_id: jobId,
     interview_id: jobId,
     display_name: null,
@@ -49,7 +50,7 @@ function makeDetail(jobId: string): JobDetailDto {
 
 function makeStatus(over: Partial<AskStatusDto> = {}): AskStatusDto {
   return {
-    record: { keep_on_pc: false, shares: [], answer: null, found: [] },
+    record: { earlier: [], draft: null, keep_on_pc: false, shares: [], answer: null, found: [] },
     findings: [],
     active: null,
     viewing: null,

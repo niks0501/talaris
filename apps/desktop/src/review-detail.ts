@@ -346,8 +346,9 @@ function renderTurnTextContent(
         .map((p, at) => (p.words.length === 0 && p.anchor === w.index ? ` ${renderPair(turn, p, at)}` : ""))
         .join("");
       const at = asking.pairs.findIndex((p) => p.words.includes(w.index));
-      if (at >= 0) {
-        return asking.pairs[at].words[0] === w.index ? renderPair(turn, asking.pairs[at], at) + added : added;
+      const pair = asking.pairs[at];
+      if (pair) {
+        return pair.words[0] === w.index ? renderPair(turn, pair, at) + added : added;
       }
       const classes = ["rev-word"];
       if (w.unclear) classes.push("is-unclear");
@@ -365,7 +366,7 @@ function renderTurnTextContent(
         return `<span class="${covered} rev-cover" ${where} style="width:${width}ch"><span class="sr-only">covered until heard</span></span>${added}`;
       }
       const quote = turnHighlights.find((h) => w.index >= h.first && w.index <= h.last) ?? turnHighlights[0];
-      if (isHidingNames(ui, turn, turnHighlights) && (inQuote || w.hidden)) {
+      if (quote && isHidingNames(ui, turn, turnHighlights) && (inQuote || w.hidden)) {
         return `<button type="button" class="${classes.join(" ")}" data-action="toggle-hidden-word" ${where} data-highlight-index="${quote.index}" aria-pressed="${w.hidden}">${escapeHtml(w.text)}</button>${added}`;
       }
       return `<span class="${classes.join(" ")}" ${where}>${escapeHtml(w.text)}</span>${added}`;
@@ -649,7 +650,7 @@ function renderStudyScreen(
     ),
     fixing: ui.fixTurnIndex != null,
     hinted: Boolean(ui.hint),
-    selectedWordRange: ui.selectedWordRange,
+    selectedWordRange: ui.selectedWordRange ?? null,
   });
 }
 

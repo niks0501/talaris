@@ -21,7 +21,8 @@ test("Review checks, quotes, fixes, undoes, changes speaker and opens themes; pa
   detail.interview_id = snapshot.jobs[0].interview_id;
   detail.heard = [{ first: 9, last: 20 }, { first: 27, last: 39 }];
   const answer = detail.turns[1];
-  detail.highlights = [{ index: 0, first: 9, last: 20, checked: false, text: answer.text,
+  detail.highlights = [{
+    id: "q-1", note: "", heard: false, hidden: [], index: 0, first: 9, last: 20, checked: false, text: answer.text,
     speaker: answer.speaker, participant_code: answer.participant_code, labels: ["Quiet"], time_range: "0:12–0:22" }];
   detail.queue = [{ kind: "quote", turn_index: 1, first: 9, last: 20, start_ms: 12000, end_ms: 22000 }];
   const calls: unknown[] = [];
@@ -57,12 +58,13 @@ test("Review checks, quotes, fixes, undoes, changes speaker and opens themes; pa
             detail.queue = [];
             break;
           case "add_highlight":
-            detail.highlights.push({ index: 1, first: args.first, last: args.last, checked: false, text: line.text,
+            detail.highlights.push({
+              id: "q-2", labels: [], note: "", heard: false, hidden: [], index: 1, first: args.first, last: args.last, checked: false, text: line.text,
               speaker: line.speaker, participant_code: line.participant_code, time_range: "0:47–0:58" });
             break;
           case "replace_words":
             line.text = args.text;
-            detail.fixes = [{ index: 0, first: 30, last: 30, was_text: "fine", now_text: "nine", by_talaris: false }];
+            detail.fixes = [{ picked: false, index: 0, first: 30, last: 30, was_text: "fine", now_text: "nine", by_talaris: false }];
             break;
           case "undo_fix": line.text = original; detail.fixes = []; break;
           case "assign_speaker": line.speaker = args.label; line.participant_code = detail.participant_codes[args.label]; break;

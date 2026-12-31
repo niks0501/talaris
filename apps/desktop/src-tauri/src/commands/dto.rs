@@ -7,6 +7,7 @@ pub struct ActiveRecording {
     pub recorder: MicRecorder,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct RecordingStatusDto {
     pub active: bool,
@@ -18,6 +19,7 @@ pub struct RecordingStatusDto {
     pub problem: Option<RecordingProblem>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSnapshotDto {
     pub settings: Settings,
@@ -50,6 +52,7 @@ pub struct AppSnapshotDto {
     pub timing_failed: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct TurnDto {
     pub index: usize,
@@ -65,6 +68,7 @@ pub struct TurnDto {
     pub speaker_guessed: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct SpeakerSampleDto {
     pub start_ms: u64,
@@ -72,6 +76,7 @@ pub struct SpeakerSampleDto {
     pub text: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct HighlightDto {
     pub index: usize,
@@ -89,6 +94,7 @@ pub struct HighlightDto {
     pub time_range: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct WordDto {
     pub index: usize,
@@ -104,22 +110,25 @@ pub struct WordDto {
     pub swapped_by_talaris: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct KeyMomentDto {
     pub turn_index: usize,
     pub first_word: usize,
     pub last_word: usize,
     pub time_ms: u64,
-    pub source: &'static str,
+    pub source: KeyMomentSource,
     pub locked: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct RangeDto {
     pub first: usize,
     pub last: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "QueueItemDto"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct QueueDto {
     pub turn_index: usize,
@@ -130,6 +139,7 @@ pub struct QueueDto {
     pub kind: QueueKind,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct PassageResultDto {
     /// False when the clip was stopped or replaced before its end.
@@ -139,6 +149,7 @@ pub struct PassageResultDto {
     pub study_unsaved: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct FixDto {
     pub index: usize,
@@ -151,6 +162,7 @@ pub struct FixDto {
     pub picked: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ReplaceAudioResultDto {
     pub detail: JobDetailDto,
@@ -159,12 +171,14 @@ pub struct ReplaceAudioResultDto {
     pub new_duration_ms: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct SpeakerCodeEntryDto {
     pub label: String,
     pub code: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeQuoteDto {
     pub job_id: String,
@@ -184,6 +198,7 @@ pub struct ThemeQuoteDto {
     pub labels: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeRowDto {
     pub key: String,
@@ -193,6 +208,7 @@ pub struct ThemeRowDto {
     pub quotes: Vec<ThemeQuoteDto>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct LeftOutQuoteDto {
     pub job_id: String,
@@ -206,11 +222,13 @@ pub struct LeftOutQuoteDto {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UnreadableInterview {
     pub name: String,
     pub reason: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChapterNoteCounts"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ChapterNoteDto {
     #[serde(flatten)]
@@ -218,6 +236,7 @@ pub struct ChapterNoteDto {
     pub unreadable: Vec<UnreadableInterview>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeTableDto {
     pub unreadable: Vec<UnreadableInterview>,
@@ -230,6 +249,7 @@ pub struct ThemeTableDto {
     pub total_clip_ms: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeSaveResultDto {
     pub ok: bool,
@@ -244,6 +264,7 @@ pub struct ThemeSaveResultDto {
     pub error_message: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct ThemeUndoEntryDto {
     pub job_id: String,
@@ -252,6 +273,7 @@ pub struct ThemeUndoEntryDto {
     pub old_labels: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeMutationResultDto {
     pub table: ThemeTableDto,
@@ -260,6 +282,7 @@ pub struct ThemeMutationResultDto {
     pub canonical_name: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct JobDetailDto {
     pub second_listen_warning: Option<String>,
@@ -291,6 +314,7 @@ pub struct JobDetailDto {
     pub second_listen: Option<talaris_core::second_listen::SecondListenState>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelInfoDto {
     pub name: String,
@@ -299,4 +323,28 @@ pub struct ModelInfoDto {
     pub sha256: String,
     pub installed: bool,
     pub installed_path: Option<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpeechPage {
+    SpeechFiles,
+    Models,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordDirection {
+    Next,
+    Previous,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListenChoice {
+    First,
+    Second,
 }

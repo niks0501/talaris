@@ -156,7 +156,7 @@ export function describeTranscriptionError(raw: string | null | undefined): stri
 /** Reads the words a failed stop answers with; null for any other error. */
 export function parseStoppedPart(message: string): StoppedPartState | null {
   const match = /^(The microphone|Saving) stopped at ([0-9:]+)\.[\s\S]*?becomes (.+?)\.?$/i.exec(message.trim());
-  if (!match) return null;
+  if (!match?.[1] || !match[2] || !match[3]) return null;
   return {
     cause: match[1].toLowerCase() === "saving" ? "saving" : "microphone",
     interviewName: match[3],
@@ -267,7 +267,7 @@ export function formatExportButtonLabel(format: ExportFormat): string {
 }
 
 export function currentPanelView(ui: PanelUiState): PanelTab | PanelSubpage {
-  return ui.sub.length > 0 ? ui.sub[ui.sub.length - 1] : ui.tab;
+  return ui.sub.at(-1) ?? ui.tab;
 }
 
 export function formatMeasuredDuration(secondsPerHour: number | null | undefined): string | null {

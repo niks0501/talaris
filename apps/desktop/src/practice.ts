@@ -1,3 +1,4 @@
+import { momentsFromMarks } from "./check-quotes.ts";
 import type { JobDetailDto, SettingsDto } from "./types.ts";
 
 export const PRACTICE_JOB_ID = "__talaris_practice__";
@@ -81,7 +82,10 @@ export function withTipSeen(settings: SettingsDto, tipId: string): SettingsDto {
 
 /** Two-minute practice interview from TALA-19's approved prototype. Never stored on disk or exported. */
 export function createPracticeDetail(): JobDetailDto {
-  return {
+  const detail: JobDetailDto = {
+    second_listen_warning: null, words: [], key_moments: [], queue: [], checks: [], heard: [], fixes: [],
+    last_word: null, resume_word: null, has_locked_labelled_quote: false, speakers_guessed: false,
+    speaker_samples: {}, word_matches: [], applied_word_matches: [], second_listen: null,
     job_id: PRACTICE_JOB_ID,
     interview_id: "P00",
     display_name: "Practice interview",
@@ -94,6 +98,7 @@ export function createPracticeDetail(): JobDetailDto {
     ],
     turns: [
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 0,
         first_word: 0,
         last_word: 8,
@@ -105,6 +110,7 @@ export function createPracticeDetail(): JobDetailDto {
         boundary_ms_after: 11_500,
       },
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 1,
         first_word: 9,
         last_word: 20,
@@ -116,6 +122,7 @@ export function createPracticeDetail(): JobDetailDto {
         boundary_ms_after: 40_000,
       },
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 2,
         first_word: 21,
         last_word: 26,
@@ -127,6 +134,7 @@ export function createPracticeDetail(): JobDetailDto {
         boundary_ms_after: 46_500,
       },
       {
+        speaker_unsure: false, speaker_guessed: false,
         index: 3,
         first_word: 27,
         last_word: 39,
@@ -146,4 +154,6 @@ export function createPracticeDetail(): JobDetailDto {
     speakers: ["Interviewer", "Participant 1"],
     last_export_format: null,
   };
+  detail.key_moments = momentsFromMarks(detail);
+  return detail;
 }

@@ -541,7 +541,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
         <button class="btn btn-sm btn-primary" data-action="stop-record">Stop and save</button>
       </div>
     </div>`;
-  } else if (noteFailures.length > 0) {
+  } else if (noteFailures[0]) {
     const first = noteFailures[0];
     const remaining = ui.voiceNotes?.length ?? 0;
     const heading = `${pluralize(noteFailures.length, "voice note")} did not open`;
@@ -582,7 +582,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
         <button class="btn btn-sm" data-action="dismiss-problem">Dismiss</button>
       </div>
     </div>`;
-  } else if (snapshot.recovery.length > 0) {
+  } else if (snapshot.recovery[0]) {
     const item = snapshot.recovery[0];
     const detail = item.error
       ? `${item.interview_id} could not be recovered completely.`

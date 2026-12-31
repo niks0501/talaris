@@ -557,6 +557,7 @@ test("failed queue notice shows reason, says recording is safe, and offers Go on
   const html = renderPanelHtml(
     makeSnapshot({
       queue: {
+        estimated_minutes_left: null,
         active_job_id: null,
         active_interview_id: "Interview 02",
         paused_job_id: "job-1",

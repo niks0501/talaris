@@ -24,6 +24,31 @@ fn call(expr: &Expr) -> bool {
     }
 }
 
+fn command_keys(sig: &syn::Signature) -> Vec<String> {
+    sig.inputs
+        .iter()
+        .filter_map(|arg| {
+            let syn::FnArg::Typed(arg) = arg else {
+                return None;
+            };
+            if let syn::Type::Path(path) = arg.ty.as_ref()
+                && path.path.segments.last().is_some_and(|segment| {
+                    matches!(
+                        segment.ident.to_string().as_str(),
+                        "AppHandle" | "State" | "WebviewWindow" | "Window" | "Webview" | "Request"
+                    )
+                })
+            {
+                return None;
+            }
+            let Pat::Ident(param) = arg.pat.as_ref() else {
+                return Some("<unsupported pattern>".into());
+            };
+            Some(param.ident.to_string().trim_start_matches("r#").to_owned())
+        })
+        .collect()
+}
+
 impl Scan<'_> {
     fn function(&mut self, sig: &syn::Signature, block: &syn::Block, attrs: &[Attribute]) {
         self.scope.push(sig.ident.to_string());
@@ -33,8 +58,16 @@ impl Scan<'_> {
         self.entries
             .push(json!({"kind":"function", "id":id, "line":line, "lines":lines}));
         for attr in attrs {
-            if attr.path().to_token_stream().to_string() == "tauri :: command"
-                && sig.asyncness.is_none()
+            if attr.path().to_token_stream().to_string() != "tauri :: command" {
+                continue;
+            }
+            let snake = attr
+                .meta
+                .to_token_stream()
+                .to_string()
+                .contains("\"snake_case\"");
+            self.entries.push(json!({"kind":"signature", "id":sig.ident.to_string(), "keys":command_keys(sig), "snake":snake}));
+            if sig.asyncness.is_none()
                 && !matches!(&attr.meta, syn::Meta::List(list) if list.tokens.clone().into_iter().any(|token| matches!(token, proc_macro2::TokenTree::Ident(i) if i == "async")))
             {
                 self.entries

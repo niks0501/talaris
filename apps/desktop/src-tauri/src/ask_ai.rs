@@ -34,7 +34,8 @@ const DRAFT_VERSION: u8 = 1;
 /// for the status again costs no matching.
 static CHECKED: Mutex<Option<(u64, Vec<CheckedFinding>)>> = Mutex::new(None);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AskAppKind"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiApp {
     Claude,
@@ -79,6 +80,7 @@ impl AiApp {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ActiveDto {
     app: String,
@@ -87,9 +89,10 @@ pub struct ActiveDto {
     stage: Stage,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct DraftDto {
-    app: String,
+    app: AiApp,
     at_unix_ms: u64,
     /// Every word that would be read.
     text: String,
@@ -101,6 +104,7 @@ pub struct DraftDto {
     outdated: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct AskStatusDto {
     record: AskRecord,
@@ -110,13 +114,13 @@ pub struct AskStatusDto {
     /// This interview's share.
     active: Option<ActiveDto>,
     /// The apps set up to answer inside Talaris.
-    set_up: Vec<&'static str>,
+    set_up: Vec<AiApp>,
     /// The apps whose program is on this PC.
-    installed: Vec<&'static str>,
+    installed: Vec<AiApp>,
     unanswered: Option<Unanswered>,
     draft: Option<DraftDto>,
     sign_in: Option<SignInDto>,
-    last_app: Option<&'static str>,
+    last_app: Option<AiApp>,
     online: bool,
 }
 
@@ -168,7 +172,7 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
             )
             .is_err(),
             outdated: outdated(&draft),
-            app: draft.app,
+            app: AiApp::from_slug(&draft.app).ok_or("Unknown AI app in saved draft")?,
             at_unix_ms: draft.at_unix_ms,
             text: draft.text,
             hidden: draft.request.hidden,
@@ -198,20 +202,17 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
         set_up: INSIDE
             .into_iter()
             .filter(|app| state.app_root.join(set_up_marker(*app)).is_file())
-            .map(AiApp::slug)
             .collect(),
         installed: INSIDE
             .into_iter()
             .filter(|app| app.company().and_then(inside::find).is_some())
-            .map(AiApp::slug)
             .collect(),
         unanswered,
         draft,
         sign_in: state.asks.sign_in.status(),
         last_app: std::fs::read_to_string(state.app_root.join(LAST_APP))
             .ok()
-            .and_then(|slug| AiApp::from_slug(&slug))
-            .map(AiApp::slug),
+            .and_then(|slug| AiApp::from_slug(&slug)),
         online: online(),
         record,
     })
@@ -271,6 +272,7 @@ pub async fn ask_preview(
 }
 
 /// What the student ticked before the button came on.
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Agreed {
     consent: bool,
@@ -647,6 +649,7 @@ pub async fn ask_paste(
 }
 
 /// The quote the student pressed, as the sheet showed it.
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AskPressedQuote"))]
 #[derive(Debug, Deserialize)]
 pub struct Pressed {
     finding: usize,

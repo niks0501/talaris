@@ -185,10 +185,7 @@ impl JobDetailDto {
                 first_word: m.first_word,
                 last_word: m.last_word,
                 time_ms: m.time_ms,
-                source: match m.source {
-                    KeyMomentSource::Marked => "marked",
-                    KeyMomentSource::Unclear => "unclear",
-                },
+                source: m.source,
                 locked,
             });
         }
@@ -305,7 +302,7 @@ pub fn choose_second_listen(
     job_id: String,
     window_id: usize,
     diffs: Vec<usize>,
-    choice: String,
+    choice: ListenChoice,
     first: usize,
     last: usize,
 ) -> Result<JobDetailDto, String> {
@@ -313,10 +310,9 @@ pub fn choose_second_listen(
         SecondListenDecision, hold, load_second_listen, save_second_listen,
     };
 
-    let decision = match choice.as_str() {
-        "first" => SecondListenDecision::First,
-        "second" => SecondListenDecision::Second,
-        _ => return Err("choice must be 'first' or 'second'".into()),
+    let decision = match choice {
+        ListenChoice::First => SecondListenDecision::First,
+        ListenChoice::Second => SecondListenDecision::Second,
     };
     let dir = job_dir(&state, &job_id)?;
     let held = hold(&state.second_listen.file);
@@ -549,14 +545,13 @@ pub fn move_words(
     state: State<'_, AppState>,
     job_id: String,
     turn: usize,
-    direction: String,
+    direction: WordDirection,
     count: usize,
 ) -> Result<JobDetailDto, String> {
     edit_detail(&state, &app, &job_id, |review, _| {
-        match direction.as_str() {
-            "next" => review.move_to_next(turn, count),
-            "previous" => review.move_to_previous(turn, count),
-            _ => return Err("direction must be next or previous".into()),
+        match direction {
+            WordDirection::Next => review.move_to_next(turn, count),
+            WordDirection::Previous => review.move_to_previous(turn, count),
         }
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -756,13 +751,26 @@ pub fn remove_highlight(
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri binds the existing flat quote payload by name"
+)]
 pub fn restore_highlight(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
     index: usize,
     id: String,
+    first: usize,
+    last: usize,
+    checked: bool,
+    labels: Vec<String>,
+    note: String,
+    heard: bool,
+    hidden: Vec<usize>,
 ) -> Result<JobDetailDto, String> {
+    // Undo receives the displayed quote but only the saved copy can authorize a lock or redaction.
+    let _displayed = (first, last, checked, labels, note, heard, hidden);
     let dir = job_dir(&state, &job_id)?;
     let mut removed = state.removed.lock().unwrap_or_else(|e| e.into_inner());
     let (review, ()) = save_review(&state, &job_id, |r, _| {

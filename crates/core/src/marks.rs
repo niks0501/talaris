@@ -23,6 +23,7 @@ pub const UNCLEAR_MIN_RUN: usize = 3;
 pub const MAX_UNCLEAR_SPOTS: usize = 12;
 pub const MARK_LOOKBACK_MS: u64 = 2_000;
 
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MarkDto"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
     /// Position in the recording.

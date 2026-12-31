@@ -20,6 +20,7 @@ use talaris_core::transcript::{RAW_FILE, Review};
 
 static NEUTRAL_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct RecoveryItemDto {
     pub job_id: String,
@@ -28,6 +29,17 @@ pub struct RecoveryItemDto {
     pub error: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RowRecordingStatus {
+    None,
+    Recording,
+    Finished,
+    Recovered,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct JobSummaryDto {
     pub unreadable: Option<String>,
@@ -35,7 +47,7 @@ pub struct JobSummaryDto {
     pub interview_id: String,
     pub display_name: Option<String>,
     pub size_bytes: u64,
-    pub recording_status: String,
+    pub recording_status: RowRecordingStatus,
     pub duration_ms: u64,
     pub has_audio: bool,
     pub has_raw_transcript: bool,
@@ -526,12 +538,11 @@ pub fn read_row(
         .then(|| read_json(&dir.join(STATE_FILE)).ok())
         .flatten();
     let recording_status = match state.as_ref().map(|s| s.status) {
-        Some(RecordingStatus::Recording) => "recording",
-        Some(RecordingStatus::Finished) => "finished",
-        Some(RecordingStatus::Recovered) => "recovered",
-        None => "none",
-    }
-    .to_string();
+        Some(RecordingStatus::Recording) => RowRecordingStatus::Recording,
+        Some(RecordingStatus::Finished) => RowRecordingStatus::Finished,
+        Some(RecordingStatus::Recovered) => RowRecordingStatus::Recovered,
+        None => RowRecordingStatus::None,
+    };
     let audio_path = audio_path(&dir);
     let has_audio = audio_path.is_file();
     let duration_ms = state

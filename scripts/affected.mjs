@@ -97,7 +97,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   if (full) Object.assign(result, { rustCoreLib: true, rustIntegrationTargets: unique(integrations) });
   if (!local && !hook) return windows ? result : skipWindowsOnly(result);
 
-  const native = hits(/^apps\/desktop\/src-tauri\//);
+  const native = changed.includes("apps/desktop/src/types.ts") || hits(/^apps\/desktop\/src-tauri\//);
   const core = hits(/^(?:crates\/core\/|Cargo\.|clippy\.toml)/);
   const release = hits(/^(?:scripts\/(?:msix\/|release-inputs\.json)|\.github\/workflows\/(?:release|alpha|stable)\.yml)/);
   const ui = hits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/);

@@ -48,12 +48,22 @@ pub fn new_audio_path(job_dir: &Path) -> PathBuf {
     })
 }
 
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "InputDeviceInfoDto")
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputDeviceInfo {
     pub name: String,
     pub is_default: bool,
 }
 
+#[cfg_attr(
+    feature = "typescript",
+    derive(ts_rs::TS),
+    ts(rename = "MicTestResultDto")
+)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MicTestResult {
     pub heard: bool,
@@ -322,6 +332,7 @@ pub struct RecordingState {
 }
 
 /// Why a running recording is no longer keeping sound.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordingProblem {

@@ -1,3 +1,4 @@
+import type { GlassPiece } from "./types.ts";
 import { bestEffort } from "./best-effort.ts";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -15,14 +16,8 @@ export type GlassPieceKind =
   | "drop"
   | "menu";
 
-export interface GlassPieceRect {
-  id: string;
+export interface GlassPieceRect extends GlassPiece {
   kind: GlassPieceKind;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  radius: number;
 }
 
 declare global {

@@ -432,6 +432,7 @@ fn open_windows_settings(page: &str) -> Result<(), String> {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
 pub enum WebPage {

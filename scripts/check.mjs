@@ -536,6 +536,7 @@ export function siteLabelsChanged(changed) {
 
 export const verifierTestFiles = [
   "scripts/app-patterns.test.mjs",
+  "scripts/invoke-arguments.test.mjs",
   "scripts/selection.test.mjs",
   "scripts/affected.test.mjs",
   "scripts/rust-platform.test.mjs",
@@ -581,7 +582,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
   const verifierTests = shouldRunVerifierTests(hook, changed);
   const rustGuardChanged = affected(/^scripts\/rust-test-guard\//);
   const rust = all || affected(/\.rs$|(?:^|\/)(?:Cargo\.(?:toml|lock)|clippy\.toml)$|^apps\/desktop\/src-tauri\//);
-  const coreContract = affected(/^(?:crates\/core\/(?:src\/|Cargo\.toml)|Cargo\.(?:toml|lock))/);
+  const coreContract = changed.includes("apps/desktop/src/types.ts") || affected(/^(?:crates\/core\/(?:src\/|Cargo\.toml)|Cargo\.(?:toml|lock))/);
   const releaseConfig = affected(/^(?:scripts\/msix\/|scripts\/release-inputs\.json|\.github\/workflows\/(?:alpha|stable|release)\.yml$)/);
   const desktop = all || releaseConfig || affected(/^apps\/desktop\/|^DESIGN\.md$/);
   const site = full || affected(/^apps\/site\/|^DESIGN\.md$|^apps\/desktop\/src\/(?:tokens\.css|glass\.ts|icons\.ts|practice\.ts)$/);
@@ -846,6 +847,7 @@ function runPlan(plan, options) {
     // Core-only builds leave the desktop graph uncached for the offline dependency audit.
     cargo("tree", "--locked", "-p", "talaris-desktop", "--edges", "normal,build", "--depth", "1");
   }
+  process.env.TS_RS_LARGE_INT = "number";
   if (full && windows) {
     cargo("test", "--locked", "--workspace");
   } else {

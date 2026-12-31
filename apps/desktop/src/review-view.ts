@@ -550,6 +550,7 @@ export function renderGuideSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): s
   const guide = guideFor(snapshot, ui);
   const at = Math.min(Math.max(0, ui.guide?.step ?? 0), guide.steps.length - 1);
   const shown = guide.steps[at];
+  if (!shown) return "";
   const sound = shown.sound ? voiceRibbonSvg("guide", 14, "ribbon guide-sound") : "";
   const dots = guide.steps.map((_, i) => `<i${i === at ? ' class="is-now"' : ""}></i>`).join("");
 
@@ -723,6 +724,7 @@ export function renderMatchAside(snapshot: AppSnapshotDto, ui: ReviewUiState): s
     } else {
       const idx = Math.min(Math.max(0, ui.matchIndex ?? 0), total - 1);
       const cur = matches[idx];
+      if (!cur) return "";
       const heard = Boolean(ui.matchHeard?.[matchKey(cur.entry, cur.first, cur.last)]);
       const pct = Math.round((idx / total) * 100);
       const speakerLabel = cur.speaker ?? "Speaker";

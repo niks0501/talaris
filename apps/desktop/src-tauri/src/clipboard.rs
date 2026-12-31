@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct CopyResultDto {
     pub ok: bool,
