@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { clampSelectionToSameSpeaker, passageInHand, resolveCheckQuoteKey } from "./check-quotes";
@@ -16,7 +17,7 @@ import {
 } from "./review-quotes";
 import { announceAnswers, asking, closeHelp, render, reviewGated, showError } from "./review-screen";
 import { root, state, themeUndoStack, ui } from "./review-state";
-import { STUDY_HIDE_FAILED, hideStudyWord, leaveStudy, refreshStudy } from "./review-study";
+import { STUDY_HIDE_FAILED, hideStudyWord, leaveStudy, refreshStudy, STUDY_READ_FAILED } from "./review-study";
 import {
   applyCombineThemes,
   applyMoveThemeQuote,
@@ -516,7 +517,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
     if (ui.selectedTurnIndex !== null) {
       if (ui.playingTurn != null) {
         dropPassage();
-        if (!ui.isPractice) api.stopPlayback().catch(() => {});
+        if (!ui.isPractice) void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
       }
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
@@ -528,7 +529,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
     }
     if (ui.isListening) {
       stopPlaybackTicker();
-      api.stopPlayback().catch(() => {});
+      void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
       render();
       return true;
     }
@@ -699,7 +700,7 @@ async function init(): Promise<void> {
           render();
           return;
         }
-        selectJob(updated.job_id).catch(() => {});
+        selectJob(updated.job_id).catch((e) => showError(String(e)));
         return;
       }
     }
@@ -711,10 +712,10 @@ async function init(): Promise<void> {
     if (ui.detail.has_raw_transcript && !ui.study) return;
     refreshStudy()
       .then(render)
-      .catch(() => {});
+      .catch(() => showError(STUDY_READ_FAILED));
   });
   await api.onSelectJob((jobId) => {
-    selectJob(jobId).catch(() => {});
+    selectJob(jobId).catch((e) => showError(String(e)));
   });
   await api.onAskChanged((jobId) => {
     asking.changed(jobId).catch((e) => showError(String(e)));

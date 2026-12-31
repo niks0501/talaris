@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { TIP_IDS, withTipSeen } from "./practice";
 import { stopPlaybackTicker } from "./review-listening";
@@ -22,7 +23,7 @@ export function stopThemeQuotePlayback(): void {
   const ts = getThemeState();
   if (ts.playingKey !== null) {
     ts.playingKey = null;
-    api.stopPlayback().catch(() => {});
+    void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
   }
 }
 

@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { importedMessage } from "./panel-view";
 import { PRACTICE_JOB_ID } from "./practice";
@@ -65,7 +66,7 @@ export async function onGoList(state: ReviewState): Promise<void> {
     playPositions.set(ui.detail.job_id, ui.activePlayMs);
   }
   stopPlaybackTicker();
-  if (!ui.isPractice) api.stopPlayback().catch(() => {});
+  if (!ui.isPractice) void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
   ui.view = "list";
   ui.isPractice = false;
   ui.menu = null;

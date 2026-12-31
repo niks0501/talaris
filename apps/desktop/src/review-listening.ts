@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import {
   activeQueue,
@@ -66,7 +67,7 @@ export function startPlaybackTicker(startMs: number, stopAfterMs?: number, passa
     if (!passage && ((stopAfterMs !== undefined && elapsed >= stopAfterMs) || (maxDuration > 0 && nextMs >= maxDuration))) {
       ui.activePlayMs = Math.min(nextMs, maxDuration || nextMs);
       stopPlaybackTicker();
-      api.stopPlayback().catch(() => {});
+      void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
       render();
       return;
     }
@@ -218,7 +219,7 @@ export async function playPassage(): Promise<void> {
   if (ui.playingTurn == null && studyRefuses(p.turnIndex)) return;
   if (ui.playingTurn != null) {
     dropPassage();
-    if (!ui.isPractice) await api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) await bestEffort(api.stopPlayback(), "Playback may already have stopped.");
     showHint("Stopped early, so it does not count as heard.");
     return;
   }
@@ -281,7 +282,7 @@ export function showTurn(turnIndex: number): void {
 export async function goToTurn(turnIndex: number, range: { first: number; last: number } | null = null): Promise<void> {
   if (ui.playingTurn != null) {
     dropPassage();
-    if (!ui.isPractice) await api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) await bestEffort(api.stopPlayback(), "Playback may already have stopped.");
   }
   ui.selectedTurnIndex = turnIndex;
   ui.selectedWordRange = range;

@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { TIP_IDS, withTipSeen } from "./practice";
 import {
@@ -58,12 +59,12 @@ export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise
   state.tabReleased = false;
   if (ui.playingTurn != null && ui.playingTurn !== idx) {
     dropPassage();
-    if (!ui.isPractice) void api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
   }
   if (!(state.snapshot.settings.tips_seen ?? []).includes(TIP_IDS.reviewQuote)) {
     const next = withTipSeen(state.snapshot.settings, TIP_IDS.reviewQuote);
     state.snapshot.settings = next;
-    void api.saveSettings(next).catch(() => {});
+    void bestEffort(api.saveSettings(next), "A missed hint preference only repeats the hint.");
   }
   // Study cues always shows one passage, so a second click must not swap it.
   if (ui.study && ui.selectedTurnIndex === idx) return;
@@ -77,7 +78,7 @@ export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise
     await refreshSuggestionsForTurn(idx);
     const turn = ui.detail?.turns.find((t) => t.index === idx);
     if (turn && ui.detail && !ui.isPractice) {
-      void api.setLastWord(ui.detail.job_id, turn.first_word).catch(() => {});
+      void api.setLastWord(ui.detail.job_id, turn.first_word).catch((e) => showError(String(e)));
     }
   }
   render();
@@ -125,7 +126,7 @@ export async function onPlayerToggle(state: ReviewState): Promise<void> {
   if (ui.isListening) {
     if (!ui.isPractice) playPositions.set(ui.detail.job_id, ui.activePlayMs);
     stopPlaybackTicker();
-    if (!ui.isPractice) await api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) await bestEffort(api.stopPlayback(), "Playback may already have stopped.");
     render();
   } else {
     const startMs = ui.activePlayMs >= ui.detail.duration_ms ? 0 : ui.activePlayMs;

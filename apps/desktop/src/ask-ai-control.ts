@@ -1,6 +1,7 @@
 // What the Ask AI sheet's controls do. The page gives it its way to draw, to
 // speak and to open a passage.
 
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api.ts";
 import {
   appNamed,
@@ -112,7 +113,7 @@ export function askController(host: AskHost) {
   const read = (job: string) => api.askStatus(job, ask.viewing);
 
   /** What came for this interview is on screen, so its row and button stop saying so. */
-  const seen = (job: string) => void api.askSeen(job).catch(() => {});
+  const seen = (job: string) => void bestEffort(api.askSeen(job), "An unread answer can be marked seen again.");
 
   const ready = (app: AskAppKind, status: AskStatusDto): boolean =>
     app === "other" || (status.set_up.includes(app) && status.installed.includes(app));

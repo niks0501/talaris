@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { handleAction } from "./panel-actions";
@@ -76,7 +77,7 @@ async function init(): Promise<void> {
   });
 
   const webview = getCurrentWebviewWindow();
-  await webview.onDragDropEvent(async (event) => {
+  await webview.onDragDropEvent((event) => {
     if (event.payload.type === "over" || event.payload.type === "enter") {
       if (!ui.dropping) {
         ui.dropping = true;
@@ -90,7 +91,10 @@ async function init(): Promise<void> {
     } else if (event.payload.type === "drop") {
       ui.dropping = false;
       render();
-      await handleIncomingAudioPaths(event.payload.paths);
+      handleIncomingAudioPaths(event.payload.paths).catch((error) => {
+        ui.problemMessage = String(error);
+        render();
+      });
     }
   });
   bindVoiceNoteDrag();
@@ -251,7 +255,7 @@ function bindControls(): void {
         ui.sub.pop();
         render();
       } else {
-        api.hidePanel().catch(() => {});
+        void bestEffort(api.hidePanel(), "The panel may already be closing.");
       }
     }
   });

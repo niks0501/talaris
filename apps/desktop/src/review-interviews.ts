@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { resumeTurnIndex, withPracticeQueue } from "./check-quotes";
 import { PRACTICE_JOB_ID, createPracticeDetail } from "./practice";
@@ -5,7 +6,7 @@ import { handleAction } from "./review-actions";
 import { refreshSuggestionsForTurn, showTurn, stopPlaybackTicker } from "./review-listening";
 import { askMark, asking, render, showError, showToast } from "./review-screen";
 import { playPositions, root, state, ui } from "./review-state";
-import { refreshStudy } from "./review-study";
+import { refreshStudy, STUDY_READ_FAILED } from "./review-study";
 import { type ExportFormat } from "./types";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
@@ -16,7 +17,7 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
       playPositions.set(ui.detail.job_id, ui.activePlayMs);
     }
     stopPlaybackTicker();
-    if (!ui.isPractice) api.stopPlayback().catch(() => {});
+    if (!ui.isPractice) void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
     ui.study = null;
     if (ui.selectedJobId !== jobId || jobId === PRACTICE_JOB_ID) ui.studyData = null;
     if (jobId === PRACTICE_JOB_ID) {
@@ -79,7 +80,7 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
     // Study cues failing to load must not keep the interview from opening. With
     // text there, the list is read only once Study cues opens.
     if (detail.has_raw_transcript) ui.studyData = null;
-    else await refreshStudy().catch(() => {});
+    else await refreshStudy().catch(() => showError(STUDY_READ_FAILED));
     if (jumpToResume) {
       const targetTurn = resumeTurnIndex(detail);
       if (targetTurn !== null) {

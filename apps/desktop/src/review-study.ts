@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { hiddenFor } from "./ask-ai";
 import { resolveKeyMoments } from "./check-quotes";
@@ -84,7 +85,7 @@ function focusStudyTurn(turnIndex: number, highlightId: string | null = null): v
   if (!ui.study) return;
   if (ui.playingTurn != null) {
     dropPassage();
-    api.stopPlayback().catch(() => {});
+    void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
   }
   ui.study.highlightId = highlightId;
   ui.study.highlightTurn = turnIndex;
@@ -126,7 +127,7 @@ export async function leaveStudy(): Promise<void> {
     return;
   }
   dropPassage();
-  api.stopPlayback().catch(() => {});
+  void bestEffort(api.stopPlayback(), "Playback may already have stopped.");
   ui.hint = undefined;
   ui.selectedTurnIndex = study.back.selectedTurnIndex;
   ui.selectedWordRange = study.back.selectedWordRange;
@@ -163,7 +164,7 @@ const STUDY_FAILED: Record<string, string> = {
   "study-copy": "Copy did not work.",
 };
 export const STUDY_HIDE_FAILED = "The preview could not be updated. Refresh it before you copy.";
-const STUDY_READ_FAILED = "Study cues could not be opened. Your recording and transcript are safe. Try again.";
+export const STUDY_READ_FAILED = "Study cues could not be opened. Your recording and transcript are safe. Try again.";
 
 export async function runStudyAction(action: string, el: HTMLElement): Promise<void> {
   try {

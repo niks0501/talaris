@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { invoke } from "@tauri-apps/api/core";
 
 // Windows clips both solid and desktop-glass panels to these pieces. The frosted
@@ -77,7 +78,7 @@ export function observeGlassPieces(root: HTMLElement): () => void {
     window.__TALARIS_GLASS_PIECES__ = pieces;
     window.dispatchEvent(new CustomEvent<GlassPieceRect[]>("talaris:glass-pieces", { detail: pieces }));
     if (window.__TALARIS_DESKTOP_GLASS__ || window.__TALARIS_SOLID__) {
-      invoke("set_glass_pieces", { pieces, pixelScale }).catch(() => {});
+      void bestEffort(invoke("set_glass_pieces", { pieces, pixelScale }), "The panel can close before Windows applies its shape.");
     }
   };
 

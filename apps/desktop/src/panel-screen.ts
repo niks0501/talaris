@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import { api, formatClock } from "./api";
@@ -179,7 +180,7 @@ export function setSnapshot(next: AppSnapshotDto): void {
   if (next.recording.saved_banner && wasRecording && !next.recording.active) {
     ui.savedDismissed = false;
   }
-  if (noticesAfter(ui, next, wasRecording)) void api.trayFailureTaken().catch(() => {});
+  if (noticesAfter(ui, next, wasRecording)) void bestEffort(api.trayFailureTaken(), "The panel has already displayed the tray warning.");
   if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {
     ui.selectedJobId = null;
     ui.selectedDetail = null;
@@ -212,7 +213,7 @@ export async function runMicrophoneTest(): Promise<void> {
   if (!(state.snapshot.settings.tips_seen ?? []).includes(TIP_IDS.setupMic)) {
     const next = withTipSeen(state.snapshot.settings, TIP_IDS.setupMic);
     state.snapshot.settings = next;
-    void api.saveSettings(next).catch(() => {});
+    void bestEffort(api.saveSettings(next), "A missed hint preference only repeats the hint.");
   }
   ui.micTestState = "listening";
   ui.micTestPeak = 0;

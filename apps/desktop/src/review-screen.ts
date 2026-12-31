@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import { api } from "./api";
@@ -81,7 +82,7 @@ function heedGuideHint(): void {
 function spendGuideHint(): void {
   if (!state.snapshot || (state.snapshot.settings.tips_seen ?? []).includes(TIP_IDS.reviewGuide)) return;
   state.snapshot.settings = withTipSeen(state.snapshot.settings, TIP_IDS.reviewGuide);
-  void api.saveSettings(state.snapshot.settings).catch(() => {});
+  void bestEffort(api.saveSettings(state.snapshot.settings), "A missed hint preference only repeats the hint.");
 }
 
 /** A sheet opening or closing draws the page again; words not yet saved stay typed. */
