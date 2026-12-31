@@ -239,14 +239,29 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
     }
     const pricing = pricingOf(await store.get(published));
 
-    // Only a submission this workflow made for this product, and then announced,
-    // ends the first hold.
-    const announced = releases.some((release) => {
+    // Only a submission this workflow made for this product, that the Store then
+    // published and GitHub announced, ends the first hold. The line is signed as
+    // soon as the submission exists, so it says nothing of publication.
+    const wentOut = async (submission) => {
+      if (submission === published) return true;
+      try {
+        return (await store.get(submission)).status === "Published";
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        return false;
+      }
+    };
+    let announced = false;
+    for (const release of releases) {
       const mark = !release.draft && markOf(release);
-      return Boolean(mark && mark.submission && !mark.stopped) && genuine(privateKey, productId, mark) &&
+      const ours = Boolean(mark && mark.submission && !mark.stopped) && genuine(privateKey, productId, mark) &&
         release.tag_name === `v${mark.version}` && held.tags.get(release.tag_name) === mark.commit &&
         release.assets.length === 0;
-    });
+      if (ours && (await wentOut(mark.submission))) {
+        announced = true;
+        break;
+      }
+    }
     const mode = announced ? "Immediate" : "Manual";
     const mark = { commit: request.commit, version: request.version, run: env.CANDIDATE, submission: null, replaces: pending };
     const text = notesFor(root, productId, request);
@@ -344,14 +359,14 @@ export async function certify({ api, root, env, http = fetch, log = console.log,
   const productId = parseProductId(env.STORE_PRODUCT_ID);
   const key = parsePublicKey(env.STORE_CANDIDATE_KEY);
   const store = await storeFor(env, productId, http);
+  const check = (release, held) =>
+    verified({ api, root, key, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase });
   for (const release of followed) {
     const mark = markOf(release);
     const app = await store.app();
     if (app.lastPublishedApplicationSubmission?.id === mark.submission) {
       const held = await releasesAndTags(api);
-      const draft = await verified({
-        api, root, key, productId, repository: env.GITHUB_REPOSITORY, release, held, mainRef, previewBase,
-      });
+      const draft = await check(release, held);
       checkNewest(held, draft.request);
       await showAsLatest(api, draft, log);
       continue;
@@ -362,7 +377,7 @@ export async function certify({ api, root, env, http = fetch, log = console.log,
       log(`${release.tag_name}: submission ${mark.submission} is ${status}. GitHub is left as it was.`);
       continue;
     }
-    checkSigned(key, productId, release);
+    await check(release, await releasesAndTags(api));
     // Said once: the next run no longer follows it.
     await remark(api, release, { ...mark, stopped: status ?? "gone" });
     refuse(`${release.tag_name}: submission ${mark.submission} is ${status ?? "no longer in Partner Center"}. Nothing is published on GitHub.`);

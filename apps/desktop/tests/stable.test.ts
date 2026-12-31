@@ -619,6 +619,8 @@ const theirs = (): Submission => ({ ...onStore(), id: "77", status: "PendingComm
 
 type Behaviour = {
   pending?: Submission;
+  /** Submissions published or dropped before the one the Store serves. */
+  older?: Submission[];
   /** Runs before a Store call, named as in `calls`. */
   before?: (call: string, state: { pending: Submission | null; calls: string[] }) => void;
   created?: (submission: Submission) => void;
@@ -689,7 +691,7 @@ function partnerCenter(behaviour: Behaviour = {}) {
       behaviour.created?.(state.pending);
       return json(state.pending, 201);
     }
-    const found = [state.pending, state.published].find((each) => each?.id === id);
+    const found = [state.pending, state.published, ...(behaviour.older ?? [])].find((each) => each?.id === id);
     if (!found) return json({ code: "ResourceNotFound" }, 404);
     if (verb === "get") return json(found);
     assert.equal(found, state.pending, "a published submission is never written");
@@ -764,17 +766,23 @@ test("submit sends the chosen candidate, holding the first update and not later 
 
 // Intent (the person's choice): the first update sent from CI waits for Publish now.
 test("only an earlier submission this workflow signed for this product ends the first hold", async () => {
-  const facts = { commit: previewBase, version: "0.9.0", run: "6001", submission: "90", replaces: null };
+  const facts = { commit: previewBase, version: "0.9.0", run: "6001", submission: "100", replaces: null };
   const line = (mark: object) => `x\n<!-- talaris-store ${JSON.stringify(mark)} -->\n`;
   const genuine = signed(privateKey, env.STORE_PRODUCT_ID, facts);
-  const mode = async (body: string) => {
+  const mode = async (body: string, older: Submission[] = []) => {
     const release = { id: 90, tag_name: "v0.9.0", name: "Talaris 0.9.0", draft: false, prerelease: false, assets: [], body };
-    const at = await submitting(partnerCenter(), {
+    const at = await submitting(partnerCenter({ older }), {
       releases: [{ ...release, target_commitish: previewBase }], tags: { "v0.9.0": previewBase },
     });
     return (await at.send()).mode;
   };
   assert.equal(await mode(line(genuine)), "Immediate");
+  // The Store serves submission 100. An earlier one counts only if the Store
+  // still shows it published: a failed attempt made public by hand does not.
+  const earlier = line(signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, submission: "90" }));
+  assert.equal(await mode(earlier, [{ ...onStore(), id: "90" }]), "Immediate");
+  assert.equal(await mode(earlier, [{ ...onStore(), id: "90", status: "CertificationFailed" }]), "Manual");
+  assert.equal(await mode(earlier), "Manual", "a submission the Store no longer holds");
   const unproven: [string, object][] = [
     ["a line with no run or submission", { commit: previewBase, version: "0.9.0" }],
     ["an unsigned line", facts],
@@ -934,6 +942,8 @@ test("a draft that is no longer what the workflow wrote is neither published nor
     [(draft) => (draft.assets = [{ name: "Talaris.msix" }]), /attached files/],
     [(draft) => (draft.body = draft.body!.replace("<!--", "Edited.\n<!--")), /another notes/],
     [(draft) => (draft.target_commitish = unchecked), /target commit/],
+    [(draft) => (draft.name = "Mine"), /another name/],
+    [(draft) => (draft.prerelease = true), /pre-?release/],
     [(draft) => (draft.body = draft.body!.replace('"version":"1.0.0"', '"version":"1.0.1"')), /1\.0\.1/],
     [(draft) => (draft.body = draft.body!.replace('"run":"7001"', '"run":"0"')), /candidate run's ID/],
     [(draft) => (draft.body = draft.body!.replace('"submission":"200"', '"submission":"999"')), /did not (sign|make)/],
@@ -953,6 +963,13 @@ test("a draft that is no longer what the workflow wrote is neither published nor
     behaviour.commitFails = false;
     await assert.rejects(at.send(), reason);
     assert.ok(!at.store.state.calls.some((call) => /^(delete|create|update|commit)/.test(call)), String(reason));
+    // Neither a failed nor a vanished submission marks a draft that was changed.
+    const ours = at.store.state.pending!;
+    for (const pending of [{ ...ours, status: "CertificationFailed" }, null]) {
+      at.store.state.pending = pending;
+      await assert.rejects(certifying(at), reason);
+    }
+    at.store.state.pending = ours;
     goLive(at.store);
     await assert.rejects(certifying(at), reason);
     assert.deepEqual(at.github.state.writes, []);
