@@ -72,9 +72,9 @@ export const claims: readonly Claim[] = [
     text: "Asks you to hear a quote before you lock it",
     state: "checked",
     docs: "check",
-    evidence: "soundsRight in apps/desktop/src/review.ts",
+    evidence: "soundsRight in apps/desktop/src/review-quotes.ts",
     targets: [
-      { path: "apps/desktop/src/review.ts", symbol: "async function soundsRight" },
+      { path: "apps/desktop/src/review-quotes.ts", symbol: "async function soundsRight" },
     ],
   },
   {
