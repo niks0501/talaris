@@ -360,7 +360,7 @@ function checkInlineRustTests(cwd, base, { touched, staged }, allow) {
   return errors;
 }
 
-export function guard(cwd, delta, allow, base = "HEAD") {
+export function guard(cwd, delta, allow, base = "HEAD", onAdvisory) {
   const { touched, staged, edited } = delta;
   const errors = [];
   if (allow !== "1") {
@@ -378,6 +378,13 @@ export function guard(cwd, delta, allow, base = "HEAD") {
   // A smaller working copy must not hide an oversized version about to be committed.
   for (const file of staged.filter(capped)) size(`${file} (staged)`, git(cwd, "show", `:${file}`));
   errors.push(...checkInlineRustTests(cwd, base, delta, allow));
+  const testPatternsPath = join(import.meta.dirname, "test-patterns.mjs");
+  if (existsSync(testPatternsPath)) {
+    const { checkTestPatterns } = require("./test-patterns.mjs");
+    const { errors: patternErrors, advisories } = checkTestPatterns(cwd, resolveBase(base), delta);
+    errors.push(...patternErrors);
+    if (advisories.length && onAdvisory) onAdvisory(advisories);
+  }
   errors.push(...checkMetadataHygiene(cwd, base));
   if (errors.length) throw new Error(errors.join("\n"));
 }
@@ -542,6 +549,7 @@ export const verifierTestFiles = [
   "scripts/desktop-types.test.mjs",
   "scripts/guard.test.mjs",
   "scripts/guard-crlf.test.mjs",
+  "scripts/test-patterns.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -551,7 +559,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/test-patterns.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -699,10 +707,13 @@ function verify(options) {
     RAYON_NUM_THREADS: String(limits.oxlint), GOMAXPROCS: process.env.GOMAXPROCS === "1" ? "1" : "2" });
   const work = () => {
     const pending = headDelta(root, base);
+    const onAdvisory = !hook && !options.json ? (notes) => {
+      for (const note of notes) console.error(`Advisory: ${note}`);
+    } : undefined;
     if (!preview) {
       // An inferred merge base selects suites, not edits that need authorization again.
-      if (explicitBase || !pending) guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
-      if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS);
+      if (explicitBase || !pending) guard(root, delta, process.env.ALLOW_TEST_EDITS, base, onAdvisory);
+      if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS, "HEAD", onAdvisory);
     }
     const changed = selectionChanges(root, base, delta, pending);
     if (standalone && hook && !changed.length) return;
@@ -760,6 +771,7 @@ function runPlan(plan, options) {
     if (!hook) cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
     // Integration helpers outside #[cfg(test)] do not inherit Clippy's test exceptions.
     if (!hook) cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
+      "-D", "clippy::ignore_without_reason", "-D", "clippy::should_panic_without_expect",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
   if (plan.desktopTsc) {
