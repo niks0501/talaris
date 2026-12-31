@@ -199,7 +199,10 @@ test("Review redraws only the checked passage, reads its own edit once and nothi
 
   const redrawn = await page.evaluate(async (snapshot) => {
     let changes = 0;
-    const observer = new MutationObserver(records => { changes += records.length; });
+    const observer = new MutationObserver(records => {
+      // Glass gets its filter a frame after it is drawn; that is not a redraw.
+      changes += records.filter(r => !(r.attributeName === "style" && (r.target as Element).matches(".glass"))).length;
+    });
     observer.observe(document.querySelector(".rev-shell")!, { subtree: true, childList: true, attributes: true, characterData: true });
     (window as unknown as { emit(event: string, payload: unknown): void }).emit("talaris://state", snapshot);
     await new Promise(done => setTimeout(done, 100));
