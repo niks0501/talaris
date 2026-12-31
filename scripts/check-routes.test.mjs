@@ -70,16 +70,16 @@ function tempRepo(t) {
 
 test("all seven Cargo integration targets route from direct, nested, config and shared inputs", () => {
   assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/checking.rs"]), ["checking"]);
-  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/my_words.rs"]), ["my_words_names"]);
+  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/my_words.rs"]), ["my_words_names", "quote_sequences"]);
   assert.deepEqual(selectCoreIntegrationTargets(["apps/desktop/src-tauri/Cargo.toml"]), ["offline"]);
   assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/job.rs"]), ["pipeline", "vault"]);
-  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/ask.rs"]), ["my_words_names", "pipeline", "properties"]);
+  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/ask.rs"]), ["my_words_names", "pipeline", "properties", "quote_sequences"]);
   assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/framed.rs"]), ["sidecar"]);
-  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/study_cues/nested.rs"]), ["vault"]);
-  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/theme_export/docx.rs"]), ["my_words_names"]);
+  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/study_cues/nested.rs"]), ["quote_sequences", "vault"]);
+  assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/theme_export/docx.rs"]), ["my_words_names", "quote_sequences"]);
   assert.deepEqual(
     selectCoreIntegrationTargets(["crates/core/src/transcript/splice.rs"]),
-    ["checking", "my_words_names", "pipeline", "properties", "vault"],
+    ["checking", "my_words_names", "pipeline", "properties", "quote_sequences", "vault"],
   );
   assert.deepEqual(selectCoreIntegrationTargets(["crates/core/src/lib.rs"]), [...allCoreIntegrationTargets].sort());
   assert.deepEqual(selectCoreIntegrationTargets(["Cargo.lock"]), [...allCoreIntegrationTargets].sort());

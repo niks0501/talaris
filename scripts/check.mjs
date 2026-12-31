@@ -519,6 +519,7 @@ export const coreIntegrationMap = [
   ["offline", /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|apps\/desktop\/src-tauri\/Cargo\.toml|crates\/core\/tests\/offline\.rs)$/],
   ["pipeline", /^crates\/core\/(?:tests\/pipeline\.rs|src\/(?:ask|audio|engine|export|fsutil|job|manifest|marks|recording|scratch|soundpipe|transcript)\.rs|src\/transcript\/)/],
   ["properties", /^crates\/core\/(?:tests\/properties\.rs|src\/(?:ask|manifest|transcript)\.rs|src\/transcript\/)/],
+  ["quote_sequences", /^crates\/core\/(?:tests\/quote_sequences\.rs|src\/(?:ask|audio|engine|export|manifest|my_words|recording|study_cues|theme_export|themes|transcript)(?:\.rs|\/))/],
   ["sidecar", /^crates\/core\/(?:tests\/sidecar\.rs|src\/(?:engine|framed|scratch|soundpipe|winjob)\.rs)$/],
   ["vault", /^crates\/core\/(?:tests\/vault\.rs|src\/(?:audio|engine|error|fsutil|job|manifest|marks|migrate|recording|scratch|soundpipe|study_cues|themes|transcript|vault)\.rs|src\/(?:study_cues|transcript)\/)/],
 ];
@@ -531,7 +532,9 @@ export function siteLabelsChanged(changed) {
     /^apps\/site\/tests\/(?:app-source|pages\.spec)\.ts$/i.test(file));
 }
 
-const verifierTestFiles = [
+export const verifierTestFiles = [
+  "scripts/selection.test.mjs",
+  "scripts/affected.test.mjs",
   "scripts/ci.test.mjs",
   "scripts/check.test.mjs",
   "scripts/check-routes.test.mjs",
@@ -648,18 +651,78 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
   };
 }
 
-function verify({ full, hook }) {
-  const base = resolveBase(process.env.CHECK_BASE);
+export function selectionBase(cwd, explicit = process.env.CHECK_BASE) {
+  explicit = explicit?.trim();
+  if (explicit && !/^0{40}$/.test(explicit)) {
+    if (explicit.startsWith("-") || !["tree", "commit"].includes(gitObjectType(cwd, explicit))) {
+      throw new Error("Invalid CHECK_BASE: expected a local Git commit or tree");
+    }
+    return { base: git(cwd, "rev-parse", "--verify", "--end-of-options", explicit).trim(), explicitBase: true };
+  }
+  const refs = ["refs/heads/main", "refs/remotes/origin/main"].filter(ref => gitObjectExists(cwd, ref));
+  const commits = new Set(refs.flatMap(ref => {
+    const result = spawnSync("git", ["merge-base", "--all", "HEAD", ref], { cwd, encoding: "utf8" });
+    return result.status === 0 ? result.stdout.trim().split(/\r?\n/) : [null];
+  }));
+  if (!explicit && commits.size === 1 && !commits.has(null)) return { base: [...commits][0] };
+  return { base: "HEAD", uncertain: true };
+}
+
+function headDelta(cwd, base) {
+  if (base === "HEAD" || !gitObjectExists(cwd, "HEAD") || git(cwd, "rev-parse", "HEAD").trim() === base) return null;
+  return changes(cwd);
+}
+
+export function selectionChanges(cwd, base, delta = changes(cwd, base), pending = headDelta(cwd, base)) {
+  const touched = new Set(delta.touched);
+  if (pending) {
+    for (const path of pending.touched) touched.add(path);
+    for (const path of git(cwd, "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--").split("\0")) {
+      if (path) touched.add(path);
+    }
+  }
+  return [...touched].sort();
+}
+
+function verify(options) {
+  const { full, hook, preview } = options;
+  const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
+  const { base, uncertain, explicitBase } = selectionBase(root);
   const delta = changes(root, base);
-  const changed = [...delta.touched];
-  if (hook && !changed.length) return;
-  guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
-  const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
-    .filter(file => file && existsSync(join(root, file)) && lstatSync(join(root, file)).isFile());
-  const plan = planChecks(changed, { full, hook, windows, files });
+  // Some consumers copy just this file into a minimal Git repository for scoped diagnostics.
+  const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
+    && !gitObjectExists(root, "HEAD:scripts/affected.mjs") && !gitObjectExists(root, `${base}:scripts/affected.mjs`);
+  const routes = standalone ? null : require("./affected.mjs");
+  if (standalone && preview) throw new Error("Missing verifier modules; restore scripts/affected.mjs and scripts/check-runner.mjs");
+  const limits = ci || !routes ? null : routes.limits(process.env);
+  if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
+    RAYON_NUM_THREADS: String(limits.oxlint), GOMAXPROCS: process.env.GOMAXPROCS === "1" ? "1" : "2" });
+  const work = () => {
+    const pending = headDelta(root, base);
+    if (!preview) {
+      // An inferred merge base selects suites, not edits that need authorization again.
+      if (explicitBase || !pending) guard(root, delta, process.env.ALLOW_TEST_EDITS, base);
+      if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS);
+    }
+    const changed = selectionChanges(root, base, delta, pending);
+    if (standalone && hook && !changed.length) return;
+    const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
+      .filter(file => file && existsSync(join(root, file)) && lstatSync(join(root, file)).isFile()).sort();
+    const owners = routes?.inventory(files, allCoreIntegrationTargets, verifierTestFiles);
+    const baseline = planChecks(changed, { full, hook, windows, files });
+    const plan = routes ? routes.select(baseline, { files, changed, windows, hook, full, ci, uncertain,
+      integrations: allCoreIntegrationTargets }) : baseline;
+    runPlan({ ...plan, changed }, { ...options, ci, files, base, owners, limits, routes });
+  };
+  if (!routes || preview || ci) return work();
+  return routes.exclusive(git(root, "rev-parse", "--absolute-git-dir").trim(), work);
+}
+
+function runPlan(plan, options) {
+  const { full, hook, preview, files, limits, routes } = options;
   const errors = [];
-  for (const file of files) {
-    if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !delta.touched.has(file))) continue;
+  if (!preview) for (const file of files) {
+    if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !plan.changed.includes(file))) continue;
     errors.push(...lint(file, read(join(root, file))));
   }
   if (plan.all) {
@@ -669,36 +732,36 @@ function verify({ full, hook }) {
   }
   if (errors.length) throw new Error(errors.join("\n"));
 
+  const commands = [];
   function run(command, args, dir = ".") {
-    const label = `${command === process.execPath ? "node" : command} ${args.join(" ")}`;
-    if (!hook) console.log(`> ${label}`);
+    if (routes) {
+      commands.push({ command: command === process.execPath ? "node" : command, args, dir });
+      return;
+    }
     try {
-      const output = execFileSync(command, args, {
-        cwd: join(root, dir), stdio: "pipe", encoding: "utf8", maxBuffer: 32 << 20,
-        env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
-      });
-      if (!hook && output) process.stdout.write(output);
+      execFileSync(command, args, { cwd: join(root, dir), stdio: "pipe", encoding: "utf8" });
     } catch (error) {
-      const detail = [error.stdout, error.stderr].filter(Boolean).join("\n") || error.message;
-      throw new Error(`${label} failed\n${hook ? detail.slice(-6000) : detail}`);
+      throw new Error([error.stdout, error.stderr].filter(Boolean).join("\n") || error.message);
     }
   }
   const cargo = (...args) => run("cargo", args);
   const node = (dir, ...args) => run(process.execPath, args, dir);
+  const test = (dir, paths, workers = limits?.node) => {
+    if (paths.length) node(dir, "--test", "--test-reporter=tap", ...(workers ? [`--test-concurrency=${workers}`] : []), ...paths);
+  };
   if (plan.lintFiles.length) {
     const oxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
     if (!existsSync(oxlint)) throw new Error("Oxlint is missing; run npm ci in apps/desktop");
-    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", "--", ...plan.lintFiles);
+    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", ...(limits ? [`--threads=${limits.oxlint}`] : []), "--", ...plan.lintFiles);
   }
   if (plan.rust) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
-    cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
+    if (!hook) cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
     // Integration helpers outside #[cfg(test)] do not inherit Clippy's test exceptions.
-    cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
+    if (!hook) cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
   }
-  for (const skipNote of plan.skippedPlatforms) console.log(skipNote);
   if (plan.desktopTsc) {
     const tsc = join(root, "apps/desktop/node_modules/typescript/bin/tsc");
     if (!existsSync(tsc)) throw new Error("TypeScript is missing; run npm ci in apps/desktop");
@@ -714,7 +777,7 @@ function verify({ full, hook }) {
   if (plan.verifierTests) {
     const present = verifierTestFiles.filter(file => files.includes(file));
     if (!present.length) throw new Error("No verifier tests found");
-    node(".", "--test", ...present);
+    test(".", present);
   }
   if (plan.all || plan.rustGuardChanged) {
     cargo("fmt", "--manifest-path", rustGuardManifest, "--", "--check");
@@ -739,11 +802,15 @@ function verify({ full, hook }) {
     if (!plan.desktopTests.length) throw new Error("No desktop unit tests found");
     const missingDesktop = plan.desktopTests.filter(file => !files.includes(`apps/desktop/${file}`));
     if (missingDesktop.length) throw new Error(`Missing routed desktop test(s): ${missingDesktop.join(", ")}`);
-    node("apps/desktop", "--test", ...plan.desktopTests);
+    if (limits) {
+      test("apps/desktop", plan.desktopTests.filter(path => !routes.browsers.has(path)));
+      test("apps/desktop", plan.desktopTests.filter(path => routes.browsers.has(path)), limits.browser);
+    } else test("apps/desktop", plan.desktopTests);
   }
+  if (plan.claims) test("apps/site", ["tests/claims.test.ts"]);
   if (plan.siteAppSourceTest) {
     if (!files.includes("apps/site/tests/app-source.test.ts")) throw new Error("Missing apps/site/tests/app-source.test.ts");
-    node("apps/site", "--test", "tests/app-source.test.ts");
+    test("apps/site", ["tests/app-source.test.ts"]);
   }
   if (plan.siteLabelBrowser || plan.siteShortcutBrowser) {
     const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");
@@ -755,7 +822,18 @@ function verify({ full, hook }) {
     if (plan.siteLabelBrowser) patterns.push(siteLabelTest);
     if (plan.siteShortcutBrowser) patterns.push(siteShortcutTest);
     node("apps/site", "node_modules/astro/bin/astro.mjs", "build");
-    node("apps/site", "node_modules/@playwright/test/cli.js", "test", "tests/pages.spec.ts", "--grep", patterns.join("|"));
+    if (plan.siteSpecs?.length) {
+      const pagefind = "node_modules/pagefind/lib/runner/bin.cjs";
+      if (!existsSync(join(root, "apps/site", pagefind))) throw new Error("Pagefind is missing; run npm ci in apps/site");
+      node("apps/site", pagefind, "--site", "dist");
+    }
+    const tests = plan.siteSpecs?.length ? plan.siteSpecs : ["tests/pages.spec.ts", "--grep", patterns.join("|")];
+    node("apps/site", "node_modules/@playwright/test/cli.js", "test", "--reporter=json", ...tests, ...(limits ? ["--workers=1"] : []));
+  }
+  if (routes) {
+    const runner = require("./check-runner.mjs");
+    const report = runner.describe(plan, commands, { ...options, label: siteLabelTest, shortcut: siteShortcutTest });
+    runner.execute(root, report, options);
   }
 }
 
@@ -776,6 +854,9 @@ export function samePath(a, b) {
 }
 
 export function main(args) {
+  const preview = args.includes("--plan");
+  const json = args.includes("--json");
+  args = args.filter(arg => arg !== "--plan" && arg !== "--json");
   const hook = args[0] === "--hook" ? args[1] : undefined;
   const full = args[0] === "--full";
   let event = {};
@@ -783,19 +864,25 @@ export function main(args) {
   try {
     if (args.length && !(args.length === 1 && full) &&
         !(args.length === 2 && ["claude", "codex", "antigravity"].includes(hook))) {
-      throw new Error("Usage: node scripts/check.mjs [--full | --hook claude|codex|antigravity]");
+      throw new Error("Usage: node scripts/check.mjs [--full | --hook claude|codex|antigravity] [--plan] [--json]");
     }
-    if (hook) {
+    if (hook && json && !preview) throw new Error("Hook JSON is reserved for host responses");
+    if (hook && !preview) {
       event = JSON.parse(readFileSync(0, "utf8")) ?? {};
       // Never let a tool payload redirect the verifier into an unrelated checkout.
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }
-    if (!hook || !skip(event)) verify({ full, hook });
+    if (!hook || !skip(event)) verify({ full, hook, preview, json });
   } catch (error) {
     failure = `Talaris verification failed: ${error.message}`;
+    if (json && (!hook || preview)) {
+      console.log(JSON.stringify({ plan: error.report, result: { ...error.result, status: "failed", failure } }));
+      process.exitCode = 2;
+      return;
+    }
   }
-  if (hook === "antigravity") {
+  if (!preview && hook === "antigravity") {
     const response = {};
     if (failure && event.hookEventName === "Stop" && !skip(event)) {
       response.decision = "continue";

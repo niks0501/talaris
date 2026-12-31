@@ -1,0 +1,219 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, posix, relative, resolve } from "node:path";
+
+const require = createRequire(import.meta.url);
+const root = resolve(import.meta.dirname, "..");
+const desktop = "apps/desktop/";
+const browser = ["components-page", "first-run-scale", "panel", "panel-scale", "rendered-layouts", "review"];
+const packaging = ["alpha", "stable", "msix", "release-safeguards"];
+const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connection-policy", "design", "engine",
+  "guide", "my-words", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
+const specs = ["claims", "docs", "pages", "publish", "site"].map(name => `tests/${name}.spec.ts`);
+const desktopTest = name => `tests/${name}.test.ts`;
+const desktopTests = [...browser, ...packaging, ...units].map(desktopTest);
+export const browsers = new Set(browser.map(desktopTest));
+const unique = paths => [...new Set(paths)].sort();
+
+function compare(actual, expected) {
+  const errors = [];
+  for (const path of actual) if (!expected.includes(path)) errors.push(`Unowned test: ${path}`);
+  for (const path of expected) if (!actual.includes(path)) errors.push(`Missing test: ${path}`);
+  if (errors.length) throw new Error(`${errors.sort().join("\n")}\nRestore missing files or update test ownership and routing.`);
+}
+
+export function inventory(files, integrations, verifier, cwd = root) {
+  const rust = integrations.map(name => `crates/core/tests/${name}.rs`);
+  const owned = [...verifier, ...rust, ...desktopTests.map(path => desktop + path),
+    ...[...specs, "tests/app-source.test.ts", "tests/claims.test.ts"].map(path => `apps/site/${path}`)];
+  compare(files.filter(path => /(?:^|[./-])(?:test|spec)\.[cm]?[jt]sx?$|^crates\/core\/tests\/[^/]+\.rs$/i.test(path)
+    && path !== "apps/site/tests/test.ts"), owned);
+  const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--locked", "--format-version", "1"],
+    { cwd, encoding: "utf8" }));
+  const targets = metadata.packages.flatMap(pkg => pkg.targets.filter(target => target.test)
+    .map(target => `${pkg.name}:${target.kind.join()}:${target.name}:${relative(metadata.workspace_root, target.src_path).replaceAll("\\", "/")}`));
+  compare(targets, ["talaris-core:lib:talaris_core:crates/core/src/lib.rs", "talaris-desktop:bin:talaris-desktop:apps/desktop/src-tauri/src/main.rs",
+    ...integrations.map(name => `talaris-core:test:${name}:crates/core/tests/${name}.rs`)]);
+  return owned.sort();
+}
+
+// Entry points loaded by Vite and reads through fs do not appear as test imports.
+function dependents(files, changed, fallbacks) {
+  const ts = require("../apps/desktop/node_modules/typescript");
+  const reverse = new Map();
+  for (const file of files.filter(path => /^apps\/desktop\/(src|tests)\/.*\.ts$/.test(path))) {
+    const text = readFileSync(join(root, file), "utf8");
+    const imports = ts.preProcessFile(text, true, true).importedFiles;
+    if (/\b(?:import|require)\s*\(\s*[^\s"']/.test(text)) fallbacks.push(`Computed import: ${file}`);
+    for (const { fileName } of imports) {
+      if (/^(?:node:|@tauri-apps\/|playwright-core$|postcss$|typescript$|vite$)/.test(fileName)) continue;
+      const raw = posix.join(posix.dirname(file), fileName);
+      const target = files.includes(raw) ? raw : `${raw}.ts`;
+      if (!fileName.startsWith(".") || !files.includes(target)) {
+        fallbacks.push(`Unresolved dependency: ${file} → ${fileName}`);
+        continue;
+      }
+      if (!reverse.has(target)) reverse.set(target, new Set());
+      reverse.get(target).add(file);
+    }
+  }
+  const entries = new Set(["panel", "review", "components-page"].map(name => `${desktop}src/${name}.ts`));
+  const closure = new Map();
+  for (const input of changed.filter(path => path.startsWith(desktop))) {
+    const reached = new Set([input]);
+    for (const path of reached) {
+      if (!closure.has(path)) closure.set(path, input);
+      for (const dependent of reverse.get(path) ?? []) reached.add(dependent);
+    }
+    if (!files.includes(input) || ![...reached].some(path => entries.has(path) || path.endsWith(".test.ts"))) {
+      fallbacks.push(`Deleted or unclassified desktop input: ${input}`);
+    }
+  }
+  return closure;
+}
+
+export function select(plan, { files, changed, windows, hook, full, ci, uncertain, integrations }) {
+  const hits = pattern => changed.some(path => pattern.test(path));
+  const fallback = uncertain ? ["No unique local merge base with main"] : [];
+  const tools = hits(/^(?:scripts\/(?!msix\/|release-inputs\.json)|\.github\/|\.(?:oxlint|claude|agents|codex)|apps\/(?:desktop|site)\/(?:package|tsconfig|vite\.config|astro\.config|playwright\.config))/);
+  const unknown = changed.filter(path => !/^(?:README\.md$|DESIGN\.md$|Cargo\.(toml|lock)$|clippy\.toml$|crates\/core\/|apps\/(desktop|site)\/|assets\/|scripts\/|\.github\/)/.test(path));
+  if (unknown.length) fallback.push(`Unknown inputs: ${unknown.join(", ")}`);
+  if (tools) fallback.push("Verification, workflow or tooling inputs changed");
+  const broad = fallback.length > 0;
+  const local = !ci && !full;
+  const mode = hook ? `hook:${hook}` : full ? "full" : ci ? "ci" : "affected";
+  const result = { ...plan, mode, changed, reasons: {}, fallback: local ? fallback : [], siteSpecs: [], claims: false };
+  if (!local && !hook) return result;
+
+  const native = hits(/^apps\/desktop\/src-tauri\//);
+  const core = hits(/^(?:crates\/core\/|Cargo\.|clippy\.toml)/);
+  const release = hits(/^(?:scripts\/(?:msix\/|release-inputs\.json)|\.github\/workflows\/(?:release|alpha|stable)\.yml)/);
+  const ui = hits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/);
+  const web = hits(/^(?:apps\/site\/|DESIGN\.md$|assets\/|apps\/desktop\/src\/(?:tokens\.css|glass|icons|practice))/);
+  result.all = broad;
+  result.verifierTests = broad;
+  result.rust = broad || core || native;
+  result.desktopTsc = broad || ui || release;
+  result.site = broad || web;
+  result.lintFiles = files.filter(path => /\.(?:[cm]?[jt]sx?|astro)$/i.test(path) && (broad || changed.includes(path)));
+  result.mjsSyntaxFiles = files.filter(path => /^scripts\/.*\.mjs$/.test(path) && (broad || changed.includes(path)));
+  result.skippedPlatforms = [];
+  if (hook) return { ...result, desktop: false, desktopTests: [], rustCoreLib: false, rustIntegrationTargets: [],
+    rustDesktopBins: false, siteAppSourceTest: false, siteLabelBrowser: false, siteShortcutBrowser: false };
+
+  result.rustCoreLib = broad || core;
+  result.rustDesktopBins = windows && (broad || native || core);
+  // Rust modules share private helpers and reexports. Only direct integration edits are isolated.
+  if (broad || hits(/^(?:clippy\.toml|crates\/core\/(?!tests\/[^/]+\.rs$))/)) {
+    result.rustIntegrationTargets = unique(integrations);
+    if (!broad) fallback.push("Shared core implementation or fixture");
+  } else if (native) result.rustIntegrationTargets = unique([...plan.rustIntegrationTargets, "offline"]);
+  if (result.rust && !windows) result.skippedPlatforms.push("Skipping Windows-only talaris-desktop and talaris-cli example.");
+
+  const selected = new Set();
+  const add = (...names) => names.forEach(name => selected.add(desktopTest(name)));
+  const site = broad || web || native || hits(/^apps\/desktop\/public\//);
+  result.claims = site || core || ui || release;
+  result.siteAppSourceTest = site || plan.siteAppSourceTest;
+  result.siteSpecs = windows && site ? specs : [];
+  result.siteLabelBrowser = windows && (site || plan.siteLabelBrowser);
+  result.siteShortcutBrowser = windows && (site || plan.siteShortcutBrowser);
+  if (!windows && (site || plan.siteAppSourceTest)) result.skippedPlatforms.push("Skipping website browser tests on non-Windows; Website CI runs them in Edge.");
+  if (web) add("voice", "design");
+  if (release || native || hits(/^apps\/desktop\/(?:tests\/(?:alpha|stable|msix|release-safeguards)\.test|package)/)) add(...packaging);
+  if (broad) add(...units, ...browser, ...packaging);
+  else if (ui) {
+    add("voice", "design", "connection-policy");
+    const before = fallback.length;
+    const closure = dependents(files, changed, fallback);
+    for (const [path, input] of closure) {
+      const file = path.slice(desktop.length);
+      if (desktopTests.includes(file)) {
+        selected.add(file);
+        result.reasons[file] = input === path ? "Changed test" : `Imports ${input} directly or transitively`;
+      }
+      if (/^apps\/desktop\/src\/(?:panel|protection-|review|components-page)/.test(path)) {
+        if (path.includes("/panel") || path.includes("/protection-")) add("panel", "first-run-scale", "panel-scale");
+        if (path.includes("/review") || path.includes("/protection-")) add("review");
+        if (path.includes("/components-page")) add("components-page");
+        add("rendered-layouts");
+      }
+    }
+    for (const file of plan.desktopTests) if (browsers.has(file) && !file.includes("scale")) selected.add(file);
+    if (native || hits(/^(?:assets\/|DESIGN\.md|apps\/desktop\/(?!src\/[^/]+\.ts$|tests\/[^/]+\.ts$)|apps\/desktop\/src\/(?:types|vite-env\.d|api)\.ts)/)) {
+      fallback.push("Shared desktop styles, schema, native code or configuration");
+    }
+    if (fallback.length > before) add(...units, ...browser);
+  }
+  if (selected.has(desktopTest("panel"))) add("first-run-scale", "panel-scale");
+  if ([...selected].some(path => browsers.has(path))) {
+    add("rendered-layouts");
+    if (!windows) {
+      for (const path of browsers) selected.delete(path);
+      result.skippedPlatforms.push("Skipping rendered desktop browser tests on non-Windows; Windows CI runs them in Edge.");
+    }
+  }
+  result.desktopTests = unique(selected);
+  result.desktop = selected.size > 0;
+  return result;
+}
+
+export function limits(env) {
+  const cap = value => Number(value) === 1 ? 1 : 2;
+  return { cargo: cap(env.CARGO_BUILD_JOBS), rust: cap(env.RUST_TEST_THREADS), node: cap(env.CHECK_WORKERS),
+    oxlint: cap(env.RAYON_NUM_THREADS), browser: 1 };
+}
+
+export function exclusive(gitDir, work) {
+  const lock = join(gitDir, "talaris-check.lock");
+  try {
+    writeFileSync(lock, String(process.pid), { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(`Verification already running. Retry after it exits; remove ${lock} only if its recorded process has stopped.`);
+  }
+  try {
+    return work();
+  } finally {
+    unlinkSync(lock);
+  }
+}
+
+export function testCount(args, output, integrationCount) {
+  if (args[0] === "--test") {
+    const count = Number(/^# pass (\d+)/m.exec(output)?.[1]);
+    // Node counts a test file with no registrations as one passing test named after its path.
+    const empty = output.split(/\r?\n/).find(line => /^ok \d+ - .*\.test\.[mt]?[js]+$/.test(line));
+    if (!count || empty) throw new Error(`No active Node tests: ${empty ?? args.join(" ")}`);
+    return count;
+  }
+  if (args[0] === "test") {
+    const counts = [...output.matchAll(/^test result: ok\. (\d+) passed/gm)].map(match => Number(match[1]));
+    const required = args.includes("--workspace") ? integrationCount + 2 : args.includes("--tests") ? integrationCount + 1 : Math.max(1, args.filter(arg => arg === "--test").length);
+    if (counts.slice(0, required).filter(Boolean).length !== required) throw new Error(`No active Rust tests: ${args.join(" ")}`);
+    return counts.reduce((sum, n) => sum + n, 0);
+  }
+  if (args[0].endsWith("playwright/test/cli.js")) {
+    const tests = [];
+    function collect(suite) {
+      for (const spec of suite.specs ?? []) {
+        if (spec.tests.some(test => test.results.some(run => run.status === "passed"))) tests.push(spec);
+      }
+      for (const child of suite.suites ?? []) collect(child);
+    }
+    collect(JSON.parse(output));
+    for (const file of args.filter(arg => arg.endsWith(".spec.ts"))) {
+      if (!tests.some(test => test.file.replaceAll("\\", "/").endsWith(posix.basename(file)))) {
+        throw new Error(`No active Playwright tests: ${file}`);
+      }
+    }
+    if (args.includes("--grep")) {
+      for (const title of args[args.indexOf("--grep") + 1].split("|")) {
+        if (!tests.some(test => test.title === title)) throw new Error(`Missing Playwright test: ${title}`);
+      }
+    }
+    return tests.length;
+  }
+  return 0;
+}
