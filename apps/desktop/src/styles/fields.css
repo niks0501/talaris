@@ -1,0 +1,429 @@
+/* ---------- Fields, checks, tags ---------- */
+
+input[type="text"],
+select,
+textarea,
+.input {
+  border: 0;
+  border-radius: var(--radius-field);
+  background: var(--control, var(--fill));
+  box-shadow: var(--shadow-hairline);
+  font: var(--type-detail);
+  padding: 0 12px;
+  height: 34px;
+  min-width: 0;
+}
+
+select option {
+  background: var(--canvas);
+}
+
+textarea {
+  height: auto;
+  width: 100%;
+  padding: 8px 12px;
+  resize: vertical;
+}
+
+:is(input, select, textarea):disabled {
+  opacity: 0.42;
+}
+
+::placeholder {
+  color: var(--text-secondary);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  font: var(--type-detail);
+}
+
+input[type="checkbox"] {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-check);
+  box-shadow: var(--shadow-unchecked);
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked {
+  background: var(--selected);
+  box-shadow: none;
+}
+
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: var(--on-selected);
+  mask: var(--mask-check) center / contain no-repeat;
+}
+
+input[type="checkbox"]:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: var(--space-gap);
+}
+
+.tags input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.tag {
+  appearance: none;
+  border: 0;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  background: var(--control, var(--fill));
+  font: var(--type-detail-strong);
+  cursor: pointer;
+}
+
+.tag:hover:not(:disabled),
+.tag.is-hover {
+  box-shadow: var(--shadow-hairline);
+}
+
+.tag:active:not(:disabled),
+.tag.is-pressed {
+  transform: scale(0.95);
+}
+
+.tag:disabled {
+  opacity: 0.42;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  background: var(--control, var(--fill));
+  font: var(--type-detail);
+  white-space: nowrap;
+}
+
+.badge-ok::before,
+.badge-danger::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--ok);
+}
+
+.badge-danger::before {
+  background: var(--record);
+}
+
+kbd {
+  font: var(--type-detail);
+  padding: 0 6px;
+  border-radius: var(--space-xs);
+  background: var(--control, var(--fill));
+  box-shadow: var(--shadow-hairline);
+}
+
+.warning {
+  display: flex;
+  gap: var(--space-gap);
+  padding: 12px 14px;
+}
+
+.warning > .icon {
+  color: var(--warn);
+}
+
+.memory {
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.memory i {
+  display: block;
+  height: 100%;
+  background: var(--selected);
+}
+
+.preview {
+  max-height: 128px;
+  overflow: auto;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  font: var(--type-detail);
+}
+
+.empty-state {
+  padding: 12px 8px;
+  text-align: center;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.empty-state b {
+  display: block;
+  font: var(--type-question-strong);
+  color: var(--text);
+}
+
+.drop-target {
+  border-radius: var(--radius-plate);
+  outline: 2px dashed var(--line);
+  outline-offset: -6px;
+}
+
+.drop-target {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-sm);
+  min-height: 140px;
+  outline-color: var(--selected);
+  font: var(--type-heading);
+}
+
+/* The orange needs a plate under it; the drawing stays 40px inside the disc. */
+.drop-target > .icon {
+  width: 56px;
+  height: 56px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-full);
+  background: var(--plate);
+  color: var(--selected);
+}
+
+/* ---------- Progress, ribbon, player, transcript ---------- */
+
+.ring {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.ring circle {
+  fill: none;
+  stroke: var(--fill);
+  stroke-width: 3;
+}
+
+.ring circle + circle {
+  stroke: var(--selected);
+  stroke-linecap: round;
+}
+
+.ribbon {
+  display: block;
+  width: 100%;
+  height: 44px;
+  overflow: visible;
+}
+
+.ribbon path {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.ribbon .voice-0 {
+  stroke: var(--speaker-0);
+}
+
+.ribbon .voice-1 {
+  stroke: var(--speaker-1);
+}
+
+.ribbon .voice-2 {
+  stroke: var(--speaker-2);
+}
+
+.player {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 76px;
+  padding: 8px 26px 8px 8px;
+  border-radius: var(--radius-full);
+}
+
+.play {
+  appearance: none;
+  border: 0;
+  width: 60px;
+  height: 60px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--action);
+  color: var(--on-action);
+  cursor: pointer;
+  transition: transform var(--move) var(--ease-arrive);
+}
+
+.play .icon {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.play:hover:not(:disabled),
+.play.is-hover {
+  filter: brightness(1.15);
+}
+
+.play:active:not(:disabled),
+.play.is-pressed {
+  transform: scale(0.92);
+}
+
+.play:disabled {
+  opacity: 0.42;
+}
+
+.track {
+  position: relative;
+  flex: 1;
+  height: 52px;
+  display: grid;
+  align-items: center;
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--selected);
+}
+
+.pin {
+  appearance: none;
+  border: 0;
+  position: absolute;
+  top: -5px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50% 50% 50% var(--space-xs);
+  transform: rotate(-45deg);
+  background: var(--record);
+  color: var(--on-record);
+  cursor: pointer;
+}
+
+.pin:hover:not(:disabled),
+.pin.is-hover {
+  filter: brightness(1.15);
+}
+
+.pin:active:not(:disabled),
+.pin.is-pressed {
+  transform: rotate(-45deg) scale(0.92);
+}
+
+.pin:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.pin .icon {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+  transform: rotate(45deg);
+}
+
+.player time {
+  min-width: 84px;
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bubble {
+  --surface: var(--glass-notice);
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: var(--space-xs);
+  border-radius: var(--radius-menu);
+}
+
+.who {
+  appearance: none;
+  border: 0;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 3px 8px;
+  border-radius: var(--radius-field);
+  font: var(--type-detail-strong);
+  cursor: pointer;
+}
+
+/* A solid backing: the grey wash would drop the teal code below 4.5 to 1. */
+.who:hover:not(:disabled),
+.who.is-hover {
+  background: var(--glass);
+  box-shadow: var(--shadow-hairline);
+}
+
+.who:active:not(:disabled),
+.who.is-pressed {
+  transform: scale(0.95);
+}
+
+.who:disabled {
+  opacity: 0.42;
+}
+
+.who-0 {
+  color: var(--text-secondary);
+}
+
+.who-1 {
+  color: var(--speaker-1);
+}
+
+.who-2 {
+  color: var(--speaker-2);
+}
+
+.answer {
+  font: var(--type-answer);
+}
+
+.question {
+  font: var(--type-question);
+  color: var(--text-secondary);
+}
+
+mark {
+  color: inherit;
+  background: linear-gradient(transparent 58%, var(--highlight) 58% 94%, transparent 94%);
+}

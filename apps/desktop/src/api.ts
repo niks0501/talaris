@@ -42,22 +42,10 @@ export const api = {
   openWebPage: (page: WebPage) => invoke<void>("open_web_page", { page }),
   dismissRecovery: () => invoke<void>("dismiss_recovery"),
   hidePanel: () => invoke<void>("hide_panel"),
-  setGlassPieces: (pieces: unknown[], pixelScale?: number) =>
-    invoke<void>("set_glass_pieces", { pieces, pixelScale: pixelScale ?? null }),
-  getGlassStatus: () =>
-    invoke<{
-      active: boolean;
-      mode: string;
-      reason: string | null;
-      renders: number;
-      skipped_frames: number;
-      dpi_scale: number;
-    }>("get_glass_status"),
   openSpeechPage: (page: "speech-files" | "models") => invoke<void>("open_speech_page", { page }),
   takeAskedPage: () => invoke<"speech-files" | "models" | null>("take_asked_page"),
   openReviewWindow: (jobId?: string, ask = false) =>
     invoke<void>("open_review_window", { jobId: jobId ?? null, ask }),
-  closeReviewWindow: () => invoke<void>("close_review_window"),
 
   startRecording: (interviewId?: string) =>
     invoke<AppSnapshotDto>("start_recording", { interviewId: interviewId ?? null }),
@@ -245,8 +233,6 @@ export const api = {
 
   exportJob: (jobId: string, format: ExportFormat, destPath: string) =>
     invoke<string>("export_job", { jobId, format, destPath }),
-  exportHighlights: (jobId: string, destPath: string) =>
-    invoke<string>("export_highlights", { jobId, destPath }),
   getJobTextPreview: (jobId: string, format: ExportFormat) =>
     invoke<string>("get_job_text_preview", { jobId, format }),
   getCodedQuote: (jobId: string, highlightIndex: number) =>

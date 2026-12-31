@@ -16,6 +16,7 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0",
     "@types/node": "24.19.5",
+    "knip": "6.56.2",
     "oxlint": "1.100.0",
     "oxlint-tsgolint": "7.0.2009",
     "playwright-core": "^1.66.1",

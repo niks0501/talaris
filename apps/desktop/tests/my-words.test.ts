@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MAX_MY_WORDS,
-  MAX_PROMPT_TOKENS,
-  estimatePromptTokens,
   myWordsSummaryText,
   parseMyWordsText,
   startsWithTitle,
 } from "../src/my-words.ts";
-import { isFirstRun, renderPanelHtml, type PanelUiState } from "../src/panel-view.ts";
+import { isFirstRun } from "../src/panel-settings.ts";
+import { renderPanelHtml, type PanelUiState } from "../src/panel-view.ts";
 import { createAskState } from "../src/ask-ai.ts";
 import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto, SettingsDto } from "../src/types.ts";
@@ -114,7 +113,6 @@ test("parseMyWordsText handles limits, deduplication, and title hiding", () => {
 
   const many = Array.from({ length: 80 }, (_, i) => `Word${i + 1}`).join(", ");
   assert.equal(parseMyWordsText(many).length, MAX_MY_WORDS);
-  assert.ok(estimatePromptTokens("GCash, Brgy. San Roque") <= MAX_PROMPT_TOKENS);
 });
 
 // Intent: First open shows My words after the listening choice (when both speech

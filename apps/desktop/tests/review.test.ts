@@ -8,8 +8,8 @@ import {
   highlightRestoreMeta,
   renderReviewHtml,
   studyRedactions,
-  speakerRoleIndex,
 } from "../src/review-view.ts";
+import { speakerRoleIndex } from "../src/review-detail.ts";
 import type { AppSnapshotDto, AskMark, JobDetailDto } from "../src/types.ts";
 
 function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {

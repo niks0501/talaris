@@ -31,25 +31,6 @@ pub async fn export_job(
     Ok(msg)
 }
 
-#[tauri::command]
-pub async fn export_highlights(
-    state: State<'_, AppState>,
-    job_id: String,
-    dest_path: String,
-) -> Result<String, String> {
-    let guard = state.try_reserve_job_op(&job_id, false)?;
-    let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let dest = PathBuf::from(&dest_path);
-    let my_words = current_my_words(&state);
-    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let _keep = guard;
-        export::save_highlights(&dir, &dest, &my_words).map_err(|e| e.to_string())?;
-        Ok(format!("Saved highlights to {}", dest.display()))
-    })
-    .await
-    .map_err(|e| format!("export failed: {e}"))?
-}
-
 #[tauri::command(async)]
 pub fn get_job_text_preview(
     state: State<'_, AppState>,

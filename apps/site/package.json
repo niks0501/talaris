@@ -21,6 +21,7 @@
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@types/node": "^24.19.5",
+    "knip": "6.56.2",
     "pagefind": "1.6.0",
     "typescript": "5.9.3"
   }

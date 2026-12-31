@@ -465,31 +465,6 @@ pub fn set_glass_pieces(
     }
 }
 
-#[tauri::command(async)]
-pub fn get_glass_status(state: State<'_, AppState>) -> GlassLayerStatus {
-    if let Some(controller) = state
-        .desktop_glass
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-    {
-        controller.status()
-    } else {
-        GlassLayerStatus {
-            active: false,
-            mode: if cfg!(windows) {
-                "frosted".into()
-            } else {
-                "solid".into()
-            },
-            reason: None,
-            renders: 0,
-            skipped_frames: 0,
-            dpi_scale: 1.0,
-        }
-    }
-}
-
 #[tauri::command]
 pub async fn open_review_window(
     app: AppHandle,
@@ -520,11 +495,6 @@ pub fn take_asked_page(state: State<'_, AppState>) -> Option<String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()
-}
-
-#[tauri::command(async)]
-pub fn close_review_window(app: AppHandle) {
-    crate::destroy_review_window(&app);
 }
 
 #[tauri::command]

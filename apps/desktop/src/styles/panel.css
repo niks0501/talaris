@@ -1,0 +1,611 @@
+/* ---------- The panel window ---------- */
+
+.panel-body {
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.panel-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--space-gap);
+  width: 100%;
+  min-height: 100vh;
+  max-height: 100vh;
+  padding: var(--space-md);
+}
+
+.panel-shell.is-recording {
+  justify-content: flex-end;
+}
+
+.panel-shell.is-dropping {
+  justify-content: flex-end;
+}
+
+/* Windows frosts what is behind; the page adds only the tint and turns its pieces into plates. */
+.desktop-glass body,
+.desktop-glass .panel-body,
+.desktop-glass .panel-shell {
+  background: transparent;
+}
+
+.desktop-glass .panel-shell > .glass {
+  backdrop-filter: none;
+}
+
+.desktop-glass.solid .panel-shell,
+.desktop-glass.solid .panel-shell > .glass {
+  background: var(--canvas);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .desktop-glass .panel-shell > .glass {
+    background: var(--canvas);
+  }
+}
+
+.frosted body,
+.frosted .panel-body {
+  background: transparent;
+}
+
+.frosted .panel-shell {
+  --card: var(--plate);
+  --control: var(--plate);
+  background: var(--glass-sheet);
+}
+
+/* A plate here is set into glass, where the grey wash drops words below 4.5 to 1. */
+.frosted .sheet,
+.frosted .notice,
+.frosted .chip,
+.frosted .island,
+.frosted .toast,
+.frosted .dock > .glass {
+  --control: var(--plate);
+}
+
+.frosted .panel-shell > .glass {
+  background: var(--plate);
+  backdrop-filter: none;
+  box-shadow: var(--shadow-hairline);
+}
+
+.frosted .panel-shell > .glass::before,
+.frosted .panel-shell > .glass::after {
+  display: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .frosted .panel-shell {
+    --card: var(--fill);
+    background: var(--canvas);
+  }
+}
+
+.frosted.solid .panel-shell {
+  --card: var(--fill);
+  background: var(--canvas);
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: var(--radius-sheet);
+  overflow: hidden;
+  transition: height var(--arrive) var(--ease-move);
+}
+
+.sheet-inner {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-md);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.sheet-inner::-webkit-scrollbar {
+  display: none;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 40px;
+  margin-bottom: var(--space-md);
+}
+
+.sheet-head h1 {
+  font: var(--type-title);
+  letter-spacing: -0.01em;
+  padding-left: var(--space-sm);
+  flex: 1;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.sheet-head h1.is-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-head .round + h1 {
+  font: var(--type-heading);
+  padding-left: 2px;
+}
+
+.sheet-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap);
+  padding: var(--space-sm) var(--space-md) var(--space-md) var(--space-lg);
+  border-top: 1px solid var(--line);
+}
+
+.sheet-footer > span {
+  flex: 1;
+  min-width: 0;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.sheet-actions .btn {
+  flex: 1;
+}
+
+.chip .row-sub,
+.empty-state .btn {
+  color: var(--text);
+}
+
+.sheet-ribbon {
+  padding: 6px var(--space-sm) 18px;
+}
+
+.sheet-split {
+  margin-bottom: var(--space-gap);
+}
+
+.sheet-tiles {
+  margin-bottom: var(--space-gap);
+}
+
+.record-hero {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: 18px var(--space-gap) 10px;
+}
+
+.record-hero h1 {
+  font: var(--type-title);
+  letter-spacing: -0.01em;
+  margin-top: var(--space-md);
+}
+
+.record-hero p {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  margin: var(--space-xs) 0 var(--space-md);
+}
+
+.welcome-hero {
+  text-align: center;
+  padding: 22px 16px 20px;
+}
+
+.welcome-logo {
+  display: block;
+  width: 112px;
+  height: auto;
+  margin: 0 auto var(--space-lg);
+}
+
+.welcome-logo-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .welcome-logo-light {
+    display: none;
+  }
+
+  .welcome-logo-dark {
+    display: block;
+  }
+}
+
+[data-theme="dark"] .welcome-logo-light {
+  display: none;
+}
+
+[data-theme="dark"] .welcome-logo-dark {
+  display: block;
+}
+
+[data-theme="light"] .welcome-logo-light {
+  display: block;
+}
+
+[data-theme="light"] .welcome-logo-dark {
+  display: none;
+}
+
+.welcome-hero h1 {
+  text-wrap: balance;
+  font: var(--type-title);
+  letter-spacing: -0.01em;
+}
+
+.welcome-hero p {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  margin-top: var(--space-xs);
+}
+
+.section-label {
+  font: var(--type-detail-strong);
+  padding: 6px var(--space-gap);
+}
+
+.footnote {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: 0 var(--space-gap) var(--space-sm);
+}
+
+.plate-stack {
+  margin-bottom: var(--space-gap);
+  overflow: hidden;
+}
+
+.plate-stack .row,
+.plate-stack button.row {
+  box-shadow: none;
+  border-radius: 0;
+  padding: 9px var(--space-md);
+}
+
+.plate-stack .row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.row-value {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.row-ribbon {
+  width: 58px;
+  height: 26px;
+  flex: none;
+}
+
+.row-chevron {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.row-chevron > .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* A plain label is Talaris's own and stays whole; the value beside it gives way. */
+.row > .grow:not(:has(*)):has(+ .row-value) {
+  flex: 1 0 auto;
+}
+
+.row > .row-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A row's own button moves under its words when the longest of them no longer fits beside it. */
+.panel-shell .row:not(.shortcut-row, :has(.is-name)):has(> .btn) {
+  flex-wrap: wrap;
+}
+
+.panel-shell .row:not(.shortcut-row, :has(.is-name)):has(> .btn) > .grow {
+  flex: 1 1 min-content;
+  min-width: min-content;
+}
+
+.panel-shell .row:has(> .btn) > .btn {
+  margin-left: auto;
+}
+
+.panel-shell .split > .btn:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+}
+
+/* A large Windows text size zooms the page, which leaves the panel this narrow. */
+@media (max-width: 300px) {
+  .panel-shell .dock {
+    gap: var(--space-xs);
+  }
+
+  .panel-shell .dock .dock-review {
+    width: 48px;
+    height: 48px;
+    align-self: center;
+  }
+
+  .panel-shell .tabs {
+    min-width: 0;
+  }
+
+  /* By label length, so the longest one is not cut. */
+  .panel-shell .tab {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  .panel-shell .sheet-inner .btn:not(.btn-sm) {
+    height: auto;
+    min-height: 40px;
+    white-space: normal;
+  }
+}
+
+.shortcut-row {
+  flex-wrap: wrap;
+}
+
+.shortcut-row > .grow {
+  flex: 1 0 auto;
+}
+
+/* In the panel only a name the person gave is cut to one line. */
+.panel-shell .row-title:not(.is-name) {
+  white-space: normal;
+}
+
+/* An error sentence takes the row's width without widening the label beside the button. */
+.shortcut-row .row-error {
+  width: 0;
+  min-width: 100%;
+}
+
+.shortcut-row > .btn {
+  margin-left: auto;
+}
+
+.row-title {
+  display: block;
+  font: var(--type-body-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-sub {
+  display: block;
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.row-icon-ok {
+  color: var(--ok);
+}
+
+.row-icon-warn {
+  color: var(--warn);
+}
+
+/* DESIGN.md, Colors: the red goes on the icon and the words stay in the text role. */
+.row-error,
+.key-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  font: var(--type-detail);
+  color: var(--text);
+}
+
+:is(.row-error, .key-error) > .icon {
+  color: var(--danger);
+}
+
+.big-stat {
+  font: var(--type-title);
+  padding: 0 var(--space-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.big-sub {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+  padding: 0 var(--space-sm) var(--space-md);
+}
+
+.chip-flush {
+  padding: 0;
+}
+
+.chip-flush .row {
+  width: 100%;
+  min-height: 60px;
+  padding: var(--space-gap) var(--space-md) var(--space-gap) 18px;
+  box-shadow: none;
+  border-radius: inherit;
+}
+
+.chip-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.chip-title {
+  font: var(--type-body-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-sub {
+  font: var(--type-detail);
+}
+
+.notice-copy {
+  font: var(--type-detail);
+  margin-top: 2px;
+}
+
+.notice-actions {
+  margin-top: var(--space-md);
+}
+
+.drop-panel {
+  border-radius: var(--radius-sheet);
+  min-height: 280px;
+}
+
+.drop-sub {
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.panel-menu {
+  position: absolute;
+  z-index: 30;
+  border-radius: var(--radius-menu);
+}
+
+.panel-menu:not(.rev-menu) {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - var(--space-md));
+}
+
+/* The list scrolls, not the menu, so the glass rim stays put. */
+.panel-menu:not(.rev-menu) .panel-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Unlike the sheet, a short menu has to show that there is more below. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-secondary) transparent;
+}
+
+.panel-menu:not(.rev-menu) button {
+  padding-block: var(--space-xs);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.panel-menu button small {
+  margin-left: auto;
+  padding-left: var(--space-md);
+  font: var(--type-detail);
+  color: var(--text);
+}
+
+.panel-menu button:is(:hover, :focus-visible, .is-hover, .is-focus):not(:disabled) small {
+  color: var(--on-selected);
+}
+
+.panel-menu-icon-spacer {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.panel-menu .menu-danger-icon {
+  color: var(--danger);
+}
+
+.panel-menu button:is(:hover, :focus-visible) .menu-danger-icon {
+  color: var(--on-selected);
+}
+
+.island-meter {
+  margin-top: 3px;
+}
+
+.island-meter i {
+  will-change: transform;
+  transform-origin: center;
+}
+
+/* Two facts, not buttons: short rows keep the way into Review in sight. */
+.plate-stack.listen-rows .row {
+  min-height: 36px;
+  padding-block: var(--space-sm);
+}
+
+/* A pause reason is a sentence and must be read whole. */
+.listen-rows .row-title {
+  white-space: normal;
+}
+
+.warning .row-title {
+  white-space: normal;
+}
+
+.panel-shell > .sheet {
+  flex: 0 1 auto;
+}
+
+.panel-shell > .notice,
+.panel-shell > .toast,
+.panel-shell > .chip,
+.panel-shell > .dock {
+  flex: none;
+}
+
+.dock .dock-review {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: var(--radius-full);
+}
+
+.dock .tabs {
+  border-radius: var(--radius-sheet);
+}
+
+.panel-textarea-wrap {
+  padding: 0 var(--space-md) var(--space-md);
+}
+
+.panel-quote-text {
+  display: block;
+  font: var(--type-body);
+  white-space: normal;
+}
+
+.panel-model-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 52px;
+  padding: 9px var(--space-md);
+}
+
+.panel-model-row + .panel-model-row {
+  border-top: 1px solid var(--line);
+}
+
+.panel-model-mem {
+  margin-top: 6px;
+}

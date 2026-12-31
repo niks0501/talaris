@@ -6,21 +6,21 @@ import { createServer } from "vite";
 import { api } from "../src/api.ts";
 import { clampCornerRadius, placeMenu } from "../src/panel-geometry.ts";
 import {
-  classifyMicTest,
   describeSpeechFileError,
   importedMessage,
   revealSpeechFileError,
   sameControl,
+  noticesAfter,
+  parseStoppedPart,
+  renderPanelHtml,
+} from "../src/panel-view.ts";
+import {
   describeTranscriptionError,
   formatMeasuredDuration,
   listeningSummaryText,
-  nextPartName,
-  noticesAfter,
-  parseStoppedPart,
   problemHeading,
-  renderPanelHtml,
   suggestedListeningChoice,
-} from "../src/panel-view.ts";
+} from "../src/panel-common.ts";
 import { NO_PROTECTION } from "../src/protection-view.ts";
 import { MISSING_FAST, makeSnapshot, makeUi, panelCases, transcribing } from "./panel-fixtures.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
@@ -579,10 +579,6 @@ test("failed queue notice shows reason, says recording is safe, and offers Go on
 });
 
 test("microphone test distinguishes silence from voice and offers other devices when silent", () => {
-  assert.equal(classifyMicTest(0), "silent");
-  assert.equal(classifyMicTest(0.02), "silent");
-  assert.equal(classifyMicTest(0.05), "heard");
-
   const silentHtml = renderPanelHtml(
     makeSnapshot(),
     makeUi({
@@ -612,8 +608,6 @@ test("microphone test distinguishes silence from voice and offers other devices 
 });
 
 test("microphone stopped mid-recording offers Record part 2 and names the continuation", () => {
-  assert.equal(nextPartName("Interview 02"), "Interview 02, part 2");
-  assert.equal(nextPartName("Interview 02, part 2"), "Interview 02, part 3");
   const html = renderPanelHtml(
     makeSnapshot(),
     makeUi({

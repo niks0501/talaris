@@ -256,7 +256,7 @@ export function compareRustTestItems(label, baseEntries, currentEntries) {
   return errors;
 }
 
-function readRustTestItems(requests) {
+export function readRustTestItems(requests) {
   if (!existsSync(rustGuardManifest)) {
     throw new Error(`Rust test syntax reader is missing: scripts/rust-test-guard/Cargo.toml`);
   }
@@ -509,9 +509,9 @@ const coreShared = /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|crates\/c
 const releaseShared = /^(?:scripts\/release-inputs\.json|scripts\/msix\/(?:AppxManifest\.xml|(?:checks|drive|fetch-models|licences|notices|package)\.mjs)|\.github\/workflows\/release\.yml)$/;
 const alphaInputs = /^scripts\/msix\/alpha|^\.github\/workflows\/alpha\.yml$|^apps\/desktop\/tests\/alpha\.test\.ts$/;
 const stableInputs = /^scripts\/msix\/(?:stable|STABLE\.md|store-proof\.ps1|verify-install\.ps1)|^\.github\/workflows\/stable\.yml$|^apps\/desktop\/tests\/stable\.test\.ts$/;
-const panelInputs = /^(?:apps\/desktop\/(?:panel|index)\.html|apps\/desktop\/src\/(?:panel(?:-view|-geometry|-common|-settings)?|appearance|glass|icons|my-words|practice|protection-actions|protection-view|types|api|voice-notes)\.ts|apps\/desktop\/src\/(?:components|tokens|panel-welcome)\.css|apps\/desktop\/tests\/(?:panel(?:-scale)?\.test|first-run-scale\.test|panel-fixtures|rendered-page)\.ts|DESIGN\.md)$/;
-const reviewInputs = /^(?:apps\/desktop\/review\.html|apps\/desktop\/src\/(?:review(?:-view)?|ask-ai(?:-control)?|chapter-note|check-quotes|guide|study-view|theme-table(?:-view)?|appearance|glass|icons|my-words|practice|types|api)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:review\.test|rendered-page)\.ts|DESIGN\.md)$/;
-const galleryInputs = /^(?:apps\/desktop\/components\.html|apps\/desktop\/src\/(?:components-page|glass|icons|appearance|panel-geometry)\.ts|apps\/desktop\/src\/(?:components|tokens)\.css|apps\/desktop\/tests\/(?:components-page\.test|design-controls|rendered-page)\.ts|DESIGN\.md)$/;
+const panelInputs = /^(?:apps\/desktop\/(?:panel|index)\.html|apps\/desktop\/src\/(?:panel(?:-view|-geometry|-common|-settings)?|appearance|glass|icons|my-words|practice|protection-actions|protection-view|types|api|voice-notes)\.ts|apps\/desktop\/src\/(?:components|tokens|panel-welcome|styles\/[\w-]+)\.css|apps\/desktop\/tests\/(?:panel(?:-scale)?\.test|first-run-scale\.test|panel-fixtures|rendered-page|stylesheet)\.ts|DESIGN\.md)$/;
+const reviewInputs = /^(?:apps\/desktop\/review\.html|apps\/desktop\/src\/(?:review(?:-view)?|ask-ai(?:-control)?|chapter-note|check-quotes|guide|study-view|theme-table(?:-view)?|appearance|glass|icons|my-words|practice|types|api)\.ts|apps\/desktop\/src\/(?:components|tokens|styles\/[\w-]+)\.css|apps\/desktop\/tests\/(?:review\.test|rendered-page|stylesheet)\.ts|DESIGN\.md)$/;
+const galleryInputs = /^(?:apps\/desktop\/components\.html|apps\/desktop\/src\/(?:components-page|glass|icons|appearance|panel-geometry)\.ts|apps\/desktop\/src\/(?:components|tokens|styles\/[\w-]+)\.css|apps\/desktop\/tests\/(?:components-page\.test|design-controls|rendered-page|stylesheet)\.ts|DESIGN\.md)$/;
 const renderedLayoutInputs = /^apps\/desktop\/tests\/rendered-layouts\.test\.ts$/;
 const siteShortcutInputs = /^(?:apps\/desktop\/src\/(?:panel(?:-view|-common|-settings)?|review(?:-view)?|guide|types)\.ts|apps\/desktop\/src-tauri\/src\/.*\.rs|apps\/site\/src\/(?:docs\.ts|components\/KeysTable\.astro|pages\/docs\/)|apps\/site\/tests\/(?:pages\.spec|app-source)\.ts|\.github\/workflows\/site\.yml)$/;
 
@@ -548,6 +548,7 @@ export const verifierTestFiles = [
   "scripts/guard.test.mjs",
   "scripts/guard-crlf.test.mjs",
   "scripts/test-patterns.test.mjs",
+  "scripts/dead-code.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -557,7 +558,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -779,6 +780,7 @@ function runPlan(plan, options) {
     node("apps/desktop", "node_modules/oxlint/bin/oxlint", "--config", "oxlint-promises.json", "--type-aware",
       ...(limits ? [`--threads=${limits.oxlint}`] : []), "src");
   }
+  if (routes && !hook && (plan.desktopTsc || plan.site || plan.rust)) node(".", "scripts/dead-code.mjs");
   if (plan.rust) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];

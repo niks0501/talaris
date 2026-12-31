@@ -74,24 +74,9 @@ export interface PanelUiState {
   protection?: ProtectionUi;
 }
 
-export const MIC_TEST_VOICE_THRESHOLD = 0.03;
-
 export function jobDisplayName(job: { interview_id: string; display_name?: string | null }): string {
   const name = job.display_name?.trim();
   return name ? name : job.interview_id;
-}
-
-export function classifyMicTest(peak: number): "heard" | "silent" {
-  return peak >= MIC_TEST_VOICE_THRESHOLD ? "heard" : "silent";
-}
-
-export function nextPartName(base: string): string {
-  const trimmed = base.trim();
-  const match = /^(.*),\s*part\s+(\d+)$/i.exec(trimmed);
-  if (match && match[1].trim()) {
-    return `${match[1].trim()}, part ${Number(match[2]) + 1}`;
-  }
-  return trimmed ? `${trimmed}, part 2` : "Interview, part 2";
 }
 
 /** Says which file is wanted and the page that adds it, as the app's own mapper does. */

@@ -28,7 +28,7 @@ function ask(requests, then) {
 
 const ANSWER = 'Quiet matters.\n"nobody asks me to help with the dishes"';
 
-function codex({ id, method, params }) {
+function codex({ id, method }) {
   const reply = (result) => send({ id, result });
   if (method === "initialize") return reply({ userAgent: "stand-in" });
   if (method === "account/read") {

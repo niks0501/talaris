@@ -37,7 +37,7 @@ import type {
   StudyDto,
 } from "./types.ts";
 import { detailPart, durationWord, renderPlayer, studyMasks } from "./review-detail.ts";
-export { speakerDisplayCode, speakerRoleIndex, studyMasks } from "./review-detail.ts";
+export { studyMasks } from "./review-detail.ts";
 
 export interface ReviewLogos {
   light: string;
@@ -668,7 +668,7 @@ export function renderMatchAside(snapshot: AppSnapshotDto, ui: ReviewUiState): s
   const matches = ui.detail.word_matches ?? [];
   const applied = (ui.detail.applied_word_matches ?? []).filter((a) => !a.undone);
 
-  let body = "";
+  let body: string;
   if (mode === "auto") {
     const appliedItems =
       applied.length > 0

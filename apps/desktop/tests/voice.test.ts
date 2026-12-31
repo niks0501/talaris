@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
-import { describeTranscriptionError } from "../src/panel-view.ts";
+import { describeTranscriptionError } from "../src/panel-common.ts";
 
 // Voice and content strategy: check what authors put in copy, not identifiers,
 // operators, markup attributes or the interview words supplied at runtime.

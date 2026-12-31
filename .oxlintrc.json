@@ -8,7 +8,8 @@
     "denyWarnings": true
   },
   "rules": {
-    "eslint/no-unused-vars": "off",
+    "eslint/no-unused-vars": "error",
+    "eslint/no-useless-assignment": "error",
     "unicorn/no-useless-fallback-in-spread": "off",
     "unicorn/prefer-string-starts-ends-with": "off"
   }
