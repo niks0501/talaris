@@ -537,6 +537,7 @@ export function siteLabelsChanged(changed) {
 export const verifierTestFiles = [
   "scripts/app-patterns.test.mjs",
   "scripts/invoke-arguments.test.mjs",
+  "scripts/shipped-crates.test.mjs",
   "scripts/selection.test.mjs",
   "scripts/affected.test.mjs",
   "scripts/rust-platform.test.mjs",

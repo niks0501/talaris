@@ -103,7 +103,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   const ui = hits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/);
   const web = hits(/^(?:apps\/site\/|DESIGN\.md$|assets\/|apps\/desktop\/src\/(?:tokens\.css|glass|icons|practice))/);
   result.all = broad;
-  result.verifierTests = broad;
+  result.verifierTests = broad || changed.includes("scripts/msix/shipped-crates.mjs") || changed.includes("scripts/msix/notices.mjs");
   result.rust = broad || core || native;
   result.desktopTsc = broad || ui || release;
   result.site = broad || web;
