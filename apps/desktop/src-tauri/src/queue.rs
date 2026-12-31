@@ -497,6 +497,7 @@ impl TranscriptionQueue {
 mod tests {
     use super::*;
     use crate::storage::create_job_dir;
+    use std::sync::Condvar;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -504,12 +505,78 @@ mod tests {
     use talaris_core::engine::{Segment, TimedWord};
     use talaris_core::transcript::Review;
 
+    struct PauseGate {
+        released: Mutex<bool>,
+        cvar: Condvar,
+    }
+
+    impl PauseGate {
+        fn new() -> Self {
+            Self {
+                released: Mutex::new(false),
+                cvar: Condvar::new(),
+            }
+        }
+
+        fn release(&self) {
+            let mut released = self.released.lock().unwrap();
+            *released = true;
+            self.cvar.notify_all();
+        }
+
+        fn wait(&self, timeout: Duration) -> bool {
+            let guard = self.released.lock().unwrap();
+            let (guard, _) = self
+                .cvar
+                .wait_timeout_while(guard, timeout, |released| !*released)
+                .unwrap();
+            *guard
+        }
+    }
+
+    fn wait_for_status(
+        rx: &mpsc::Receiver<QueueStatus>,
+        queue: &TranscriptionQueue,
+        want: QueueStatus,
+        timeout: Duration,
+    ) {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if queue.snapshot().status == want {
+                return;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                panic!(
+                    "timed out waiting for status {want:?}, last status {:?}",
+                    queue.snapshot().status
+                );
+            }
+            match rx.recv_timeout(remaining) {
+                Ok(status) if status == want => return,
+                Ok(_) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if queue.snapshot().status == want {
+                        return;
+                    }
+                    panic!(
+                        "timed out waiting for status {want:?}, last status {:?}",
+                        queue.snapshot().status
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("queue change channel disconnected while waiting for {want:?}");
+                }
+            }
+        }
+    }
+
     struct ControlledFakeEngine {
         id: &'static str,
         order: Arc<Mutex<Vec<&'static str>>>,
         active: Arc<AtomicUsize>,
         max_active: Arc<AtomicUsize>,
-        pause_once: Option<(Arc<AtomicBool>, mpsc::Sender<()>)>,
+        pause_once: Option<(Arc<AtomicBool>, mpsc::Sender<()>, Arc<PauseGate>)>,
     }
 
     impl TranscriptionEngine for ControlledFakeEngine {
@@ -526,19 +593,19 @@ mod tests {
         ) -> talaris_core::Result<Option<Vec<Segment>>> {
             let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_active.fetch_max(cur, Ordering::SeqCst);
-            if let Some((flag, tx)) = &self.pause_once
+            if let Some((flag, tx, gate)) = &self.pause_once
                 && flag.swap(false, Ordering::SeqCst)
             {
                 let _ = tx.send(());
-                for _ in 0..100 {
-                    if control.stop_requested().is_some() {
-                        self.active.fetch_sub(1, Ordering::SeqCst);
-                        return Ok(None);
-                    }
-                    thread::sleep(Duration::from_millis(5));
+                assert!(
+                    gate.wait(Duration::from_secs(2)),
+                    "timed out waiting for pause handshake"
+                );
+                if control.stop_requested().is_some() {
+                    self.active.fetch_sub(1, Ordering::SeqCst);
+                    return Ok(None);
                 }
             }
-            thread::sleep(Duration::from_millis(20));
             let res = if control.stop_requested().is_some() {
                 Ok(None)
             } else {
@@ -573,21 +640,24 @@ mod tests {
         let max_active = Arc::new(AtomicUsize::new(0));
         let pause_flag = Arc::new(AtomicBool::new(true));
         let (entered_tx, entered_rx) = mpsc::channel();
+        let pause_gate = Arc::new(PauseGate::new());
 
-        let mk = |id: &'static str, pause_once: Option<(Arc<AtomicBool>, mpsc::Sender<()>)>| {
-            let order = order.clone();
-            let active = active.clone();
-            let max_active = max_active.clone();
-            Arc::new(move |_: &Path| {
-                Ok(Box::new(ControlledFakeEngine {
-                    id,
-                    order: order.clone(),
-                    active: active.clone(),
-                    max_active: max_active.clone(),
-                    pause_once: pause_once.clone(),
-                }) as Box<dyn TranscriptionEngine>)
-            }) as EngineFactory
-        };
+        let mk =
+            |id: &'static str,
+             pause_once: Option<(Arc<AtomicBool>, mpsc::Sender<()>, Arc<PauseGate>)>| {
+                let order = order.clone();
+                let active = active.clone();
+                let max_active = max_active.clone();
+                Arc::new(move |_: &Path| {
+                    Ok(Box::new(ControlledFakeEngine {
+                        id,
+                        order: order.clone(),
+                        active: active.clone(),
+                        max_active: max_active.clone(),
+                        pause_once: pause_once.clone(),
+                    }) as Box<dyn TranscriptionEngine>)
+                }) as EngineFactory
+            };
 
         let queue = TranscriptionQueue::new(QueueMode::Quiet);
         assert_eq!(queue.snapshot().mode, QueueMode::Quiet);
@@ -596,24 +666,29 @@ mod tests {
         queue.set_mode(QueueMode::Quiet);
         assert_eq!(queue.snapshot().mode, QueueMode::Quiet);
 
-        let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+        let (status_tx, status_rx) = mpsc::channel();
+        let notify_queue = queue.clone();
+        let on_change: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = status_tx.send(notify_queue.snapshot().status);
+        });
         queue
             .enqueue(
                 tmp.path().to_path_buf(),
                 job_a.clone(),
-                mk("A", Some((pause_flag, entered_tx))),
-                noop.clone(),
+                mk("A", Some((pause_flag, entered_tx, pause_gate.clone()))),
+                on_change.clone(),
             )
             .unwrap();
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         queue.pause();
+        pause_gate.release();
 
-        for _ in 0..100 {
-            if queue.snapshot().status == QueueStatus::Paused {
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
+        wait_for_status(
+            &status_rx,
+            &queue,
+            QueueStatus::Paused,
+            Duration::from_secs(2),
+        );
         assert_eq!(queue.snapshot().status, QueueStatus::Paused);
         assert_eq!(
             queue.snapshot().paused_job_id.as_deref(),
@@ -627,7 +702,7 @@ mod tests {
                     tmp.path().to_path_buf(),
                     job_a.clone(),
                     mk("WRONG", None),
-                    noop.clone()
+                    on_change.clone()
                 )
                 .is_err()
         );
@@ -636,19 +711,19 @@ mod tests {
                 tmp.path().to_path_buf(),
                 job_b.clone(),
                 mk("B", None),
-                noop.clone(),
+                on_change.clone(),
             )
             .unwrap();
         assert_eq!(queue.snapshot().status, QueueStatus::Paused);
 
         // Resume with a different fallback factory; paused A must still run with "A".
-        assert!(queue.resume(tmp.path().to_path_buf(), mk("WRONG", None), noop));
-        for _ in 0..200 {
-            if queue.snapshot().status == QueueStatus::Idle {
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+        assert!(queue.resume(tmp.path().to_path_buf(), mk("WRONG", None), on_change));
+        wait_for_status(
+            &status_rx,
+            &queue,
+            QueueStatus::Idle,
+            Duration::from_secs(4),
+        );
 
         assert_eq!(queue.snapshot().status, QueueStatus::Idle);
         assert_eq!(max_active.load(Ordering::SeqCst), 1);

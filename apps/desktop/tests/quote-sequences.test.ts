@@ -74,25 +74,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function withSavedApi<T>(fn: () => Promise<T>): Promise<T> {
-  const saved = {
-    askPreview: api.askPreview,
-    askStatus: api.askStatus,
-    askStop: api.askStop,
-    askStart: api.askStart,
-    askSendDraft: api.askSendDraft,
-    askSeen: api.askSeen,
-  };
-  return fn().finally(() => {
-    api.askPreview = saved.askPreview;
-    api.askStatus = saved.askStatus;
-    api.askStop = saved.askStop;
-    api.askStart = saved.askStart;
-    api.askSendDraft = saved.askSendDraft;
-    api.askSeen = saved.askSeen;
-  });
-}
-
 function makeController(
   ask: AskState,
   currentDetail: () => JobDetailDto,
@@ -116,220 +97,214 @@ const sendButton = (ask: AskState, detail: JobDetailDto) =>
 
 const settle = () => new Promise<void>((done) => setImmediate(done));
 
-test("switching interviews during hide keeps hidden words and stop calls bound to their own interview", async () => {
-  await withSavedApi(async () => {
-    let activeDetail = makeDetail("interview-a");
-    const ask = createAskState();
-    forInterview(ask, activeDetail.job_id);
-    ask.screen = "share";
-    ask.status = makeStatus({
-      active: {
-        app: "Claude",
-        record_id: "rec-a",
-        job_id: "interview-a",
-        stage: "reading",
-      },
-    });
-
-    const stopWait = deferred<AskStatusDto>();
-    const stoppedJobs: string[] = [];
-    api.askPreview = async () => ({
-      text: "Preview text",
-      question: "What did I miss?",
-      passages: 1,
-      hidden: 0,
-    });
-    api.askStop = (jobId: string) => {
-      stoppedJobs.push(jobId);
-      return stopWait.promise;
-    };
-
-    const ctrl = makeController(ask, () => activeDetail);
-    const hidePromise = ctrl.hide({ value: "Ate Liza" } as HTMLInputElement);
-
-    // Switch to interview-b before interview-a's stop completes.
-    activeDetail = makeDetail("interview-b");
-    forInterview(ask, activeDetail.job_id);
-    ask.screen = "share";
-    ask.error = "";
-
-    stopWait.resolve(makeStatus({ active: null }));
-    await hidePromise;
-    await settle();
-
-    assert.deepEqual(stoppedJobs, ["interview-a"]);
-    assert.deepEqual(ask.hidden, [], "interview-b must not inherit interview-a's hidden word");
-    assert.equal(ask.error, "", "interview-a's stop notice must not land on interview-b");
-
-    // Switching back keeps interview-a's hidden word.
-    forInterview(ask, "interview-a");
-    assert.deepEqual(ask.hidden, ["Ate Liza"]);
+test("switching interviews during hide keeps hidden words and stop calls bound to their own interview", async (t) => {
+  let activeDetail = makeDetail("interview-a");
+  const ask = createAskState();
+  forInterview(ask, activeDetail.job_id);
+  ask.screen = "share";
+  ask.status = makeStatus({
+    active: {
+      app: "Claude",
+      record_id: "rec-a",
+      job_id: "interview-a",
+      stage: "reading",
+    },
   });
+
+  const stopWait = deferred<AskStatusDto>();
+  const stoppedJobs: string[] = [];
+  t.mock.method(api, "askPreview", async () => ({
+    text: "Preview text",
+    question: "What did I miss?",
+    passages: 1,
+    hidden: 0,
+  }));
+  t.mock.method(api, "askStop", (jobId: string) => {
+    stoppedJobs.push(jobId);
+    return stopWait.promise;
+  });
+
+  const ctrl = makeController(ask, () => activeDetail);
+  const hidePromise = ctrl.hide({ value: "Ate Liza" } as HTMLInputElement);
+
+  // Switch to interview-b before interview-a's stop completes.
+  activeDetail = makeDetail("interview-b");
+  forInterview(ask, activeDetail.job_id);
+  ask.screen = "share";
+  ask.error = "";
+
+  stopWait.resolve(makeStatus({ active: null }));
+  await hidePromise;
+  await settle();
+
+  assert.deepEqual(stoppedJobs, ["interview-a"]);
+  assert.deepEqual(ask.hidden, [], "interview-b must not inherit interview-a's hidden word");
+  assert.equal(ask.error, "", "interview-a's stop notice must not land on interview-b");
+
+  // Switching back keeps interview-a's hidden word.
+  forInterview(ask, "interview-a");
+  assert.deepEqual(ask.hidden, ["Ate Liza"]);
 });
 
-test("late preview from another interview cannot overwrite active view or authorize send", async () => {
-  await withSavedApi(async () => {
-    let activeDetail = makeDetail("interview-a");
-    const ask = createAskState();
-    forInterview(ask, activeDetail.job_id);
-    ask.screen = "share";
-    chooseQuestion(ask, "test");
-    ask.consented.add("interview:interview-b");
-    ask.trainingOff.add("claude");
+test("late preview from another interview cannot overwrite active view or authorize send", async (t) => {
+  let activeDetail = makeDetail("interview-a");
+  const ask = createAskState();
+  forInterview(ask, activeDetail.job_id);
+  ask.screen = "share";
+  chooseQuestion(ask, "test");
+  ask.consented.add("interview:interview-b");
+  ask.trainingOff.add("claude");
 
-    const previewA = deferred<AskShareDto>();
-    const previewB = deferred<AskShareDto>();
-    api.askPreview = (jobId: string) =>
-      jobId === "interview-a" ? previewA.promise : previewB.promise;
+  const previewA = deferred<AskShareDto>();
+  const previewB = deferred<AskShareDto>();
+  t.mock.method(api, "askPreview", (jobId: string) =>
+    jobId === "interview-a" ? previewA.promise : previewB.promise);
 
-    const ctrl = makeController(ask, () => activeDetail);
-    const pA = ctrl.preview();
+  const ctrl = makeController(ask, () => activeDetail);
+  const pA = ctrl.preview();
 
-    // Switch to interview-b and start its own preview.
-    activeDetail = makeDetail("interview-b");
-    forInterview(ask, activeDetail.job_id);
-    ask.screen = "share";
-    chooseQuestion(ask, "test");
-    const pB = ctrl.preview();
+  // Switch to interview-b and start its own preview.
+  activeDetail = makeDetail("interview-b");
+  forInterview(ask, activeDetail.job_id);
+  ask.screen = "share";
+  chooseQuestion(ask, "test");
+  const pB = ctrl.preview();
 
-    // Late answer for interview-a arrives first with unmasked text.
-    previewA.resolve({
-      text: "UNMASKED_INTERVIEW_A_TEXT",
-      question: "Test",
-      passages: 1,
-      hidden: 0,
-    });
-    await pA;
-    await settle();
-
-    const currentShare = (): AskShareDto | null => ask.share;
-    assert.equal(currentShare(), null, "late preview from interview-a must be ignored");
-    assert.equal(ask.stale, true, "interview-b must remain stale until its own preview returns");
-    assert.equal(sendButton(ask, activeDetail), " disabled");
-
-    // Resolve interview-b preview.
-    previewB.resolve({
-      text: "CLEAN_INTERVIEW_B_TEXT",
-      question: "Test",
-      passages: 1,
-      hidden: 0,
-    });
-    await pB;
-    await settle();
-
-    assert.equal(currentShare()?.text, "CLEAN_INTERVIEW_B_TEXT");
-    assert.equal(ask.stale, false);
-    assert.equal(sendButton(ask, activeDetail), "");
+  // Late answer for interview-a arrives first with unmasked text.
+  previewA.resolve({
+    text: "UNMASKED_INTERVIEW_A_TEXT",
+    question: "Test",
+    passages: 1,
+    hidden: 0,
   });
+  await pA;
+  await settle();
+
+  const currentShare = (): AskShareDto | null => ask.share;
+  assert.equal(currentShare(), null, "late preview from interview-a must be ignored");
+  assert.equal(ask.stale, true, "interview-b must remain stale until its own preview returns");
+  assert.equal(sendButton(ask, activeDetail), " disabled");
+
+  // Resolve interview-b preview.
+  previewB.resolve({
+    text: "CLEAN_INTERVIEW_B_TEXT",
+    question: "Test",
+    passages: 1,
+    hidden: 0,
+  });
+  await pB;
+  await settle();
+
+  assert.equal(currentShare()?.text, "CLEAN_INTERVIEW_B_TEXT");
+  assert.equal(ask.stale, false);
+  assert.equal(sendButton(ask, activeDetail), "");
 });
 
-test("draft send rejected as changed or resolving after switch cannot authorize wrong interview", async () => {
-  await withSavedApi(async () => {
-    let activeDetail = makeDetail("interview-a");
-    const ask = createAskState();
-    forInterview(ask, activeDetail.job_id);
-    ask.screen = "share";
-    ask.status = makeStatus({
-      draft: {
-        app: "claude",
-        at_unix_ms: 1000,
-        text: "Draft A text",
-        hidden: ["Ate Liza"],
-        changed: false,
-        outdated: false,
-      },
-    });
-
-    const sendWait = deferred<void>();
-    api.askSendDraft = () => sendWait.promise;
-    api.askStatus = async () => makeStatus();
-    api.askPreview = async () => ({
-      text: "Fresh text",
-      question: "Test",
-      passages: 1,
-      hidden: 0,
-    });
-
-    const ctrl = makeController(ask, () => activeDetail);
-    const sendPromise = ctrl.action("ask-send-draft", {
-      dataset: {},
-    } as HTMLElement);
-
-    // Switch to interview-b while draft send for interview-a is in flight.
-    activeDetail = makeDetail("interview-b");
-    forInterview(ask, activeDetail.job_id);
-    ask.screen = "share";
-
-    sendWait.resolve(undefined);
-    await sendPromise;
-    await settle();
-
-    assert.equal(ask.jobId, "interview-b");
-    assert.equal(ask.screen, "share", "late draft send for interview-a must not move interview-b to wait");
-
-    // Stale draft rejected with "changed" refreshes instead of entering wait.
-    ask.status = makeStatus({
-      draft: {
-        app: "claude",
-        at_unix_ms: 2000,
-        text: "Stale Draft B text",
-        hidden: [],
-        changed: true,
-        outdated: false,
-      },
-    });
-    api.askSendDraft = async () => Promise.reject("changed");
-    let refreshed = 0;
-    api.askStatus = async () => {
-      refreshed += 1;
-      return makeStatus({ draft: null });
-    };
-    await ctrl.action("ask-send-draft", { dataset: {} } as HTMLElement);
-    await settle();
-
-    assert.equal(refreshed, 1);
-    assert.equal(ask.screen, "share");
+test("draft send rejected as changed or resolving after switch cannot authorize wrong interview", async (t) => {
+  let activeDetail = makeDetail("interview-a");
+  const ask = createAskState();
+  forInterview(ask, activeDetail.job_id);
+  ask.screen = "share";
+  ask.status = makeStatus({
+    draft: {
+      app: "claude",
+      at_unix_ms: 1000,
+      text: "Draft A text",
+      hidden: ["Ate Liza"],
+      changed: false,
+      outdated: false,
+    },
   });
+
+  const sendWait = deferred<void>();
+  let sendDraft: () => Promise<void> = () => sendWait.promise;
+  let refreshed = 0;
+  let statusReply: () => Promise<AskStatusDto> = async () => makeStatus();
+  t.mock.method(api, "askSendDraft", () => sendDraft());
+  t.mock.method(api, "askStatus", () => statusReply());
+  t.mock.method(api, "askPreview", async () => ({
+    text: "Fresh text",
+    question: "Test",
+    passages: 1,
+    hidden: 0,
+  }));
+
+  const ctrl = makeController(ask, () => activeDetail);
+  const sendPromise = ctrl.action("ask-send-draft", {
+    dataset: {},
+  } as HTMLElement);
+
+  // Switch to interview-b while draft send for interview-a is in flight.
+  activeDetail = makeDetail("interview-b");
+  forInterview(ask, activeDetail.job_id);
+  ask.screen = "share";
+
+  sendWait.resolve(undefined);
+  await sendPromise;
+  await settle();
+
+  assert.equal(ask.jobId, "interview-b");
+  assert.equal(ask.screen, "share", "late draft send for interview-a must not move interview-b to wait");
+
+  // Stale draft rejected with "changed" refreshes instead of entering wait.
+  ask.status = makeStatus({
+    draft: {
+      app: "claude",
+      at_unix_ms: 2000,
+      text: "Stale Draft B text",
+      hidden: [],
+      changed: true,
+      outdated: false,
+    },
+  });
+  sendDraft = async () => Promise.reject("changed");
+  statusReply = async () => {
+    refreshed += 1;
+    return makeStatus({ draft: null });
+  };
+  await ctrl.action("ask-send-draft", { dataset: {} } as HTMLElement);
+  await settle();
+
+  assert.equal(refreshed, 1);
+  assert.equal(ask.screen, "share");
 });
 
-test("stale preview and uncommitted hide draft block send and keep warning text", async () => {
-  await withSavedApi(async () => {
-    const detail = makeDetail("interview-a");
-    const ask = createAskState();
-    forInterview(ask, detail.job_id);
-    ask.screen = "share";
-    chooseQuestion(ask, "test");
-    ask.share = {
-      text: "Locked quote text",
-      question: "Test",
-      passages: 1,
-      hidden: 0,
-    };
-    ask.consented.add("interview:interview-a");
-    ask.trainingOff.add("claude");
+test("stale preview and uncommitted hide draft block send and keep warning text", (t) => {
+  const detail = makeDetail("interview-a");
+  const ask = createAskState();
+  forInterview(ask, detail.job_id);
+  ask.screen = "share";
+  chooseQuestion(ask, "test");
+  ask.share = {
+    text: "Locked quote text",
+    question: "Test",
+    passages: 1,
+    hidden: 0,
+  };
+  ask.consented.add("interview:interview-a");
+  ask.trainingOff.add("claude");
 
-    const ctrl = makeController(ask, () => detail);
-    assert.equal(sendButton(ask, detail), "");
+  const ctrl = makeController(ask, () => detail);
+  assert.equal(sendButton(ask, detail), "");
 
-    // Typing a word to hide without pressing Enter blocks send immediately.
-    ctrl.typed({
-      dataset: { ask: "hide" },
-      value: "Ate Maria",
-    } as unknown as HTMLInputElement);
-    assert.equal(askNeeds(ask)?.words, "Press Enter to hide that word");
-    assert.equal(sendButton(ask, detail), " disabled");
+  // Typing a word to hide without pressing Enter blocks send immediately.
+  ctrl.typed({
+    dataset: { ask: "hide" },
+    value: "Ate Maria",
+  } as unknown as HTMLInputElement);
+  assert.equal(askNeeds(ask)?.words, "Press Enter to hide that word");
+  assert.equal(sendButton(ask, detail), " disabled");
 
-    // Clearing the draft restores send, then a pending preview blocks it again.
-    ctrl.typed({
-      dataset: { ask: "hide" },
-      value: "",
-    } as unknown as HTMLInputElement);
-    assert.equal(sendButton(ask, detail), "");
+  // Clearing the draft restores send, then a pending preview blocks it again.
+  ctrl.typed({
+    dataset: { ask: "hide" },
+    value: "",
+  } as unknown as HTMLInputElement);
+  assert.equal(sendButton(ask, detail), "");
 
-    const hang = deferred<AskShareDto>();
-    api.askPreview = () => hang.promise;
-    void ctrl.preview();
-    assert.equal(ask.stale, true);
-    assert.equal(sendButton(ask, detail), " disabled");
-  });
+  const hang = deferred<AskShareDto>();
+  t.mock.method(api, "askPreview", () => hang.promise);
+  void ctrl.preview();
+  assert.equal(ask.stale, true);
+  assert.equal(sendButton(ask, detail), " disabled");
 });
