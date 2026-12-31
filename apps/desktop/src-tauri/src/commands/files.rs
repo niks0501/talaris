@@ -281,7 +281,7 @@ pub async fn export_theme_table_docx(
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
     let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
-        let loaded = load_all_jobs_with_data(&j_root, &my_words);
+        let loaded = load_all_jobs_with_data(&j_root, &my_words).readable;
         let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
         let table = build_theme_export_table(&interviews, &[], mode);
         let bytes = render_theme_docx(&table, None).map_err(|e| e.to_string())?;
@@ -315,7 +315,7 @@ pub async fn export_theme_table_csv(
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
     let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
-        let loaded = load_all_jobs_with_data(&j_root, &my_words);
+        let loaded = load_all_jobs_with_data(&j_root, &my_words).readable;
         let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
         let table = build_theme_export_table(&interviews, &[], mode);
         let bytes = render_theme_csv(&table);
@@ -355,7 +355,7 @@ pub async fn export_defense_proof_pack(
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
     let my_words = current_my_words(&state);
     tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
-        let loaded = load_all_jobs_with_data(&j_root, &my_words);
+        let loaded = load_all_jobs_with_data(&j_root, &my_words).readable;
         let mut audio_paths = BTreeMap::new();
         let mut interviews = Vec::with_capacity(loaded.len());
         for (_job_id, dir, has_audio, data) in loaded {

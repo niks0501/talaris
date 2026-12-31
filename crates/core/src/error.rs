@@ -46,6 +46,12 @@ impl<T> IoContext<T> for std::io::Result<T> {
 
 impl<T> IoContext<T> for std::result::Result<T, hound::Error> {
     fn at(self, path: &Path) -> Result<T> {
-        self.map_err(|e| Error::Audio(format!("{}: {e}", path.display())))
+        self.map_err(|e| match e {
+            hound::Error::IoError(source) => Error::Io {
+                path: path.to_path_buf(),
+                source,
+            },
+            other => Error::Audio(format!("{}: {other}", path.display())),
+        })
     }
 }

@@ -1,3 +1,4 @@
+import { unreadableLines } from "./chapter-note.ts";
 import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, pluralize } from "./panel-view.ts";
@@ -208,6 +209,9 @@ export function renderThemeTablePage(
   }
 
   const table = ui.table;
+  const missing = unreadableLines(table?.unreadable)
+    .map((line) => `<div class="tt-left-out" role="status">${icon("triangle-alert")}<span class="grow">${escapeHtml(line)}</span></div>`)
+    .join("");
   if (!table || table.rows.length === 0) {
     const leftOutHtml =
       table && table.left_out_count > 0
@@ -220,7 +224,7 @@ export function renderThemeTablePage(
     return `<div class="tt-page">
       <h1 class="rev-display">Theme table</h1>
       <p class="rev-subtitle">Lock a labeled quote to start the table.</p>
-      ${leftOutHtml}
+      ${missing}${leftOutHtml}
     </div>`;
   }
 
@@ -383,7 +387,7 @@ export function renderThemeTablePage(
     <h1 class="rev-display">Theme table</h1>
     <p class="rev-subtitle">${escapeHtml(`${pluralize(orderedRows.length, "theme")}, ${peopleWord(table.people.length)}, ${pluralize(totalQuotes, "quote")}`)}</p>
     ${tipsHtml}
-    ${leftOutHtml}
+    ${missing}${leftOutHtml}
     ${saveErrorHtml}
     ${controlsHtml}
     ${bodyHtml}

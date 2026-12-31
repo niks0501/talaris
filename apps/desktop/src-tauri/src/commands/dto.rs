@@ -206,7 +206,21 @@ pub struct LeftOutQuoteDto {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct UnreadableInterview {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChapterNoteDto {
+    #[serde(flatten)]
+    pub counts: NoteCounts,
+    pub unreadable: Vec<UnreadableInterview>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ThemeTableDto {
+    pub unreadable: Vec<UnreadableInterview>,
     pub rows: Vec<ThemeRowDto>,
     pub people: Vec<String>,
     pub left_out_count: usize,
@@ -248,6 +262,7 @@ pub struct ThemeMutationResultDto {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct JobDetailDto {
+    pub second_listen_warning: Option<String>,
     pub job_id: String,
     pub interview_id: String,
     pub display_name: Option<String>,

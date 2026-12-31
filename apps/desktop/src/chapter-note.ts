@@ -1,4 +1,4 @@
-import type { ChapterNoteCounts } from "./types.ts";
+import type { ChapterNoteCounts, UnreadableInterview } from "./types.ts";
 
 /** Which AI apps read any text, said once; nothing when none did. */
 function askedSentence(counts: ChapterNoteCounts): string {
@@ -48,9 +48,12 @@ export function chapterNoteText(counts: ChapterNoteCounts): string | null {
     .join(" ");
 }
 
-/** Quotes the student made that the note does not count. */
-export function chapterNoteLeftOut({ unlocked, outside_table }: ChapterNoteCounts): string[] {
-  const lines: string[] = [];
+export function unreadableLines(interviews: UnreadableInterview[] = []): string[] {
+  return interviews.map(({ name, reason }) => `Not counted: ${name}. ${reason}`);
+}
+
+export function chapterNoteLeftOut({ unlocked, outside_table, unreadable }: ChapterNoteCounts): string[] {
+  const lines = unreadableLines(unreadable);
   if (unlocked) {
     lines.push(
       unlocked === 1

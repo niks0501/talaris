@@ -38,77 +38,11 @@ pub struct QueueSnapshotDto {
     pub last_error_message: Option<String>,
 }
 
-/// Maps raw transcription failures to plain-word messages that reassure the
-/// student their recording is safe and tell them what to do next.
-/// Says which file is wanted and the page that adds it.
-fn missing_model_advice(lower: &str) -> String {
-    let (what, page) = if lower.contains("model large v3 turbo") {
-        ("The More accurate speech file", "Speech files")
-    } else if lower.contains("model small") {
-        ("The Fast speech file", "Speech files")
-    } else if lower.contains("model tiny") {
-        ("The Tiny speech model", "Speech model")
-    } else if lower.contains("model base") {
-        ("The Base speech model", "Speech model")
-    } else if lower.contains("model medium") {
-        ("The Medium speech model", "Speech model")
-    } else {
-        ("The speech model", "Speech files")
-    };
-    format!(
-        "{what} is missing or damaged. The recording is safe. Add it under {page} in Settings, then go on."
-    )
-}
+mod failure;
+pub use failure::Failure;
 
-pub fn describe_transcription_error(raw: &str) -> String {
-    let lower = raw.to_lowercase();
-    if lower.contains("whisper-cli")
-        || lower.contains("engine")
-        || lower.contains("os error 2")
-        || lower.contains("os error 3")
-        || (lower.contains("executable") && lower.contains("not found"))
-    {
-        "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on."
-            .into()
-    } else if lower.contains("audio")
-        || lower.contains("wav")
-        || lower.contains("header")
-        || lower.contains("unreadable")
-        || lower.contains("hound")
-        || lower.contains("cannot decode")
-    {
-        "The audio file could not be read. The recording is safe on this PC. Try again, or import another copy."
-            .into()
-    } else if lower.contains("model")
-        || lower.contains("checksum")
-        || lower.contains("sha256")
-        || lower.contains("ggml")
-        || lower.contains("corrupt")
-    {
-        if lower.contains("free memory for more accurate") {
-            return "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings."
-                .into();
-        }
-        missing_model_advice(&lower)
-    } else if lower.contains("out of memory")
-        || lower.contains("cannot allocate")
-        || lower.contains("not enough memory")
-        || lower.contains("enomem")
-        || lower.contains("0xc0000017")
-    {
-        "This PC ran out of memory. The recording is safe. Close other apps, then go on.".into()
-    } else if lower.contains("disk full")
-        || lower.contains("no space")
-        || lower.contains("not enough space")
-        || lower.contains("enospc")
-        || lower.contains("os error 112")
-    {
-        "This PC ran out of disk space. The recording is safe. Free some space, then go on.".into()
-    } else {
-        "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on."
-            .into()
-    }
-}
+#[cfg(test)]
+use failure::describe_transcription_error;
 
 /// Estimates minutes remaining from this PC's measured speed on completed chunks.
 /// Returns `None` until at least one chunk has finished.
@@ -128,7 +62,7 @@ pub fn estimate_remaining_minutes(
 pub type CompletionCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub type EngineFactory =
-    Arc<dyn Fn(&Path) -> Result<Box<dyn TranscriptionEngine>, String> + Send + Sync>;
+    Arc<dyn Fn(&Path) -> Result<Box<dyn TranscriptionEngine>, Failure> + Send + Sync>;
 
 struct QueuedJob {
     job_id: String,
@@ -146,7 +80,7 @@ struct QueueInner {
     done_chunks: usize,
     total_chunks: usize,
     estimated_minutes_left: Option<u32>,
-    last_error: Option<String>,
+    last_error: Option<Failure>,
     control: Option<Arc<Control>>,
     on_completed: Option<CompletionCallback>,
     worker_running: bool,
@@ -199,8 +133,8 @@ impl TranscriptionQueue {
             total_chunks: g.total_chunks,
             estimated_minutes_left: g.estimated_minutes_left,
             queued_job_ids: g.pending.iter().map(|q| q.job_id.clone()).collect(),
-            last_error_message: g.last_error.as_deref().map(describe_transcription_error),
-            last_error: g.last_error.clone(),
+            last_error_message: g.last_error.as_ref().map(Failure::message),
+            last_error: g.last_error.as_ref().map(|e| e.raw.clone()),
         }
     }
 
@@ -386,7 +320,7 @@ impl TranscriptionQueue {
                     Ok(d) => d,
                     Err(e) => {
                         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        g.last_error = Some(e);
+                        g.last_error = Some(Failure::other(e));
                         g.status = QueueStatus::Failed;
                         g.paused_job_id = Some(queued.job_id);
                         g.paused_factory = None;
@@ -436,7 +370,7 @@ impl TranscriptionQueue {
                         }
                         notify();
                     })
-                    .map_err(|e| e.to_string());
+                    .map_err(Failure::from);
                     drop(engine);
                     out
                 });

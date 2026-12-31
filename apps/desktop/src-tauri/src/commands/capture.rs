@@ -318,6 +318,18 @@ pub(super) fn repair_unfinished(job_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn enqueue_saved(state: &AppState, app: &AppHandle, job_id: String) -> Result<(), String> {
+    let root = ensure_safe_jobs_root(&state.app_root)
+        .map_err(|_| "The recording was saved. Talaris could not reopen the interviews folder.")?;
+    state
+        .queue
+        .enqueue(root, job_id, state.engine_factory(), notify_cb(app.clone()))
+        .map_err(|_| {
+            "The recording was saved. Transcription is paused or stopped. Choose Go on to resume."
+                .into()
+        })
+}
+
 pub fn stop_recording_inner(
     state: &AppState,
     app: Option<&AppHandle>,
@@ -346,23 +358,17 @@ pub fn stop_recording_inner(
     let stop_result = active.recorder.stop();
     match stop_result {
         Ok(st) => {
-            let banner = format!(
-                "Saved {} ({}). Queued for background transcription.",
+            state.drop_tray_failure();
+            let mut banner = format!(
+                "Saved {} ({}).",
                 active.interview_id,
                 export::clock(st.duration_ms)
             );
-            *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = Some(banner);
-            state.drop_tray_failure();
-            if let Some(app_handle) = app
-                && let Ok(j_root) = ensure_safe_jobs_root(&state.app_root)
-            {
-                let _ = state.queue.enqueue(
-                    j_root,
-                    active.job_id,
-                    state.engine_factory(),
-                    notify_cb(app_handle.clone()),
-                );
+            if let Some(app_handle) = app {
+                enqueue_saved(state, app_handle, active.job_id)?;
+                banner.push_str(" Queued for background transcription.");
             }
+            *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = Some(banner);
             Ok(state.snapshot())
         }
         Err(e) => {
@@ -581,13 +587,7 @@ pub async fn import_audio_file(
     .await
     .map_err(|e| format!("import task failed: {e}"))??;
     if enqueue {
-        let j_root = ensure_safe_jobs_root(&state.app_root)?;
-        let _ = state.queue.enqueue(
-            j_root,
-            final_id,
-            state.engine_factory(),
-            notify_cb(app.clone()),
-        );
+        enqueue_saved(&state, &app, final_id).inspect_err(|_| state.emit_state(&app))?;
     }
     drop(guard);
     let snap = state.snapshot();
@@ -687,13 +687,7 @@ pub async fn import_voice_notes(
     .map_err(|e| format!("voice note import failed: {e}"))??;
 
     if enqueue && joined_count > 0 {
-        let j_root = ensure_safe_jobs_root(&state.app_root)?;
-        let _ = state.queue.enqueue(
-            j_root,
-            final_id,
-            state.engine_factory(),
-            notify_cb(app.clone()),
-        );
+        enqueue_saved(&state, &app, final_id).inspect_err(|_| state.emit_state(&app))?;
     }
     drop(guard);
     let snapshot = state.snapshot();
