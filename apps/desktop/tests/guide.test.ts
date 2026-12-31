@@ -6,6 +6,7 @@ import { createAskState } from "../src/ask-ai.ts";
 import { createPracticeDetail } from "../src/practice.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, JobDetailDto, JobSummaryDto } from "../src/types.ts";
+import { makeSnapshot } from "./panel-fixtures.ts";
 
 // The sample interview the app ships, read as a saved one.
 const interview = (over: Partial<JobDetailDto> = {}): JobDetailDto => ({
@@ -34,22 +35,14 @@ const job = (over: Partial<JobSummaryDto> = {}): JobSummaryDto => ({
   ...over,
 });
 
-const snapshot = (jobs: JobSummaryDto[], queue: Partial<AppSnapshotDto["queue"]> = {}) =>
-  ({
-    settings: { last_export_format: "docx", tips_seen: [] },
-    queue: {
-      active_job_id: null,
-      paused_job_id: null,
-      status: "idle",
-      done_chunks: 0,
-      total_chunks: 0,
-      queued_job_ids: [],
-      last_error: null,
-      ...queue,
-    },
-    recording: { active: false },
-    jobs,
-  }) as unknown as AppSnapshotDto;
+const snapshot = (jobs: JobSummaryDto[], queue: Partial<AppSnapshotDto["queue"]> = {}): AppSnapshotDto => {
+  const base = makeSnapshot({ jobs });
+  return {
+    ...base,
+    settings: { ...base.settings, last_export_format: "docx", tips_seen: [] },
+    queue: { ...base.queue, ...queue },
+  } satisfies AppSnapshotDto;
+};
 
 const review = (over: Partial<ReviewUiState> = {}): ReviewUiState => ({
   view: "list",
@@ -143,7 +136,13 @@ test("practice says nothing is saved and Study cues explains its own list", () =
 
   const studying = reading(interview(), {
     study: { mode: "list" } as ReviewUiState["study"],
-    studyData: { contexts: [], cues: [] } as unknown as ReviewUiState["studyData"],
+    studyData: {
+      contexts: [],
+      times_text: "",
+      cues: [],
+      text: "",
+      error: null,
+    } satisfies NonNullable<ReviewUiState["studyData"]>,
   });
   const sheets = steps(snapshot([job()]), studying);
   assert.match(sheets[0], /<h2>Study cues<\/h2>/);

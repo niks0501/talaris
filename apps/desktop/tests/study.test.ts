@@ -2,6 +2,7 @@
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createAskState } from "../src/ask-ai.ts";
 import { studyJudgement, studyTarget } from "../src/check-quotes.ts";
 import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import {
@@ -11,7 +12,8 @@ import {
   studyDoneHint,
   type StudyUiState,
 } from "../src/study-view.ts";
-import type { JobDetailDto, StudyDto, TurnDto } from "../src/types.ts";
+import type { JobDetailDto, SecondListenWindowDto, StudyDto, TurnDto } from "../src/types.ts";
+import { makeSnapshot } from "./panel-fixtures.ts";
 
 const turn: TurnDto = {
   index: 0,
@@ -48,7 +50,9 @@ function detail(checked: boolean): JobDetailDto {
         time_range: "0:18-0:24",
       },
     ],
-  } as unknown as JobDetailDto;
+    speakers: ["Participant 1"],
+    last_export_format: null,
+  } satisfies JobDetailDto;
 }
 
 const study: StudyDto = {
@@ -77,23 +81,57 @@ const ui: StudyUiState = {
 
 const options = { secondListenOpen: false, fixing: false };
 
+function secondListenWindow(
+  id: number,
+  word: number,
+  first_text: string,
+  second_text: string,
+): SecondListenWindowDto {
+  return {
+    id,
+    start_ms: 18_000,
+    end_ms: 24_000,
+    turn_indices: [0],
+    has_live_mark: true,
+    first_word: 0,
+    last_word: 3,
+    status: "done",
+    first_text,
+    second_text,
+    outcome: "diff",
+    decision: "none",
+    heard_first: false,
+    heard_second: false,
+    diffs: [{ same: false, first_word_index: word, first_text, second_text }],
+  };
+}
+
 /** The Study cues page as Review draws it, with `selectedWordRange` in hand. */
 function studyPage(from: JobDetailDto, selectedWordRange: { first: number; last: number } | null): string {
-  return renderReviewHtml(
-    { jobs: [], queue: { status: "idle" }, settings: {} } as unknown as Parameters<typeof renderReviewHtml>[0],
-    {
-      view: "detail",
-      detail: { ...from, speakers: ["Participant 1"] },
-      selectedJobId: from.job_id,
-      selectedTurnIndex: 0,
-      selectedWordRange,
-      selectedAiHighlights: new Set(),
-      redactions: [],
-      study: ui,
-      studyData: study,
-    } as unknown as ReviewUiState,
-    { light: "", dark: "" },
-  );
+  const snapshot = makeSnapshot({ jobs: [] });
+  const reviewState = {
+    view: "detail",
+    detail: { ...from, speakers: ["Participant 1"] },
+    selectedJobId: from.job_id,
+    selectedTurnIndex: 0,
+    fixingBoundary: false,
+    isListening: false,
+    activePlayMs: 0,
+    activeTurnIndex: null,
+    showMarkedOnly: false,
+    aiOpen: false,
+    ask: createAskState(),
+    copyRefusal: null,
+    menu: null,
+    menuStyle: "",
+    deleteDialogOpen: false,
+    toast: null,
+    errorMessage: null,
+    selectedWordRange,
+    study: ui,
+    studyData: study,
+  } satisfies ReviewUiState;
+  return renderReviewHtml(snapshot, reviewState, { light: "", dark: "" });
 }
 
 test("a cue kind is offered only once the passage is a locked quote", () => {
@@ -223,12 +261,12 @@ test("Sounds right in Study cues locks only its own quote", () => {
 
 // Another open quote waits in the queue, which Q must not reach from here.
 test("a checked passage with no quote stays, and asks for Q", () => {
-  const settled = {
+  const settled: JobDetailDto = {
     ...detail(false),
     highlights: [{ ...detail(false).highlights[0]!, first: 0, last: 1 }],
     checks: [{ first: 2, last: 3 }],
-    queue: [{ kind: "quote", turn_index: 0, first: 0, last: 1 }],
-  } as unknown as JobDetailDto;
+    queue: [{ kind: "quote", turn_index: 0, first: 0, last: 1, start_ms: 18_000, end_ms: 21_000 }],
+  } satisfies JobDetailDto;
   const range = { first: 2, last: 3 };
 
   assert.equal(studyJudgement(settled, studyTarget(settled, 0, null, range)!), "done");
@@ -237,21 +275,13 @@ test("a checked passage with no quote stays, and asks for Q", () => {
 });
 
 test("a second listen waits only on the words of the passage in hand", () => {
-  const listened = {
+  const listened: JobDetailDto = {
     ...detail(true),
     second_listen: {
-      windows: [
-        {
-          id: 1,
-          status: "done",
-          outcome: "diff",
-          decision: "none",
-          turn_indices: [0],
-          diffs: [{ same: false, first_word_index: 3, first_text: "oxygen", second_text: "nitrogen" }],
-        },
-      ],
+      enabled: true,
+      windows: [secondListenWindow(1, 3, "oxygen", "nitrogen")],
     },
-  } as unknown as JobDetailDto;
+  } satisfies JobDetailDto;
 
   assert.doesNotMatch(studyPage(listened, { first: 0, last: 1 }), /Choose between the two listens first/);
   assert.match(studyPage(listened, { first: 2, last: 3 }), /Choose between the two listens first/);
@@ -259,19 +289,17 @@ test("a second listen waits only on the words of the passage in hand", () => {
 
 // Two turns joined by a speaker edit keep a second listen each.
 test("only the second listen of the selected words takes the reading buttons", () => {
-  const window = (id: number, word: number, first_text: string, second_text: string) => ({
-    id,
-    status: "done",
-    outcome: "diff",
-    decision: "none",
-    turn_indices: [0],
-    diffs: [{ same: false, first_word_index: word, first_text, second_text }],
-  });
-  const joined = {
+  const joined: JobDetailDto = {
     ...twoQuotes(),
     heard: [{ first: 0, last: 3 }],
-    second_listen: { windows: [window(1, 0, "Cold", "Gold"), window(2, 3, "oxygen", "nitrogen")] },
-  } as unknown as JobDetailDto;
+    second_listen: {
+      enabled: true,
+      windows: [
+        secondListenWindow(1, 0, "Cold", "Gold"),
+        secondListenWindow(2, 3, "oxygen", "nitrogen"),
+      ],
+    },
+  } satisfies JobDetailDto;
   const readings = (range: { first: number; last: number } | null) =>
     [...studyPage(joined, range).matchAll(/data-action="pick-reading"[^>]*>([^<]*)/g)].map((m) => m[1]);
 

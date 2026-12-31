@@ -241,7 +241,20 @@ test("Numbers, not-words and dates are covered, everyday words are not", () => {
 // changes text or removes a lock."
 test("A locked quote a later listen disagrees with asks to be heard again", () => {
   const detail = baseDetail({ enabled: true, windows: [finished(LINE, { 1: "nakaka-guilty" })] });
-  detail.highlights = [{ index: 0, id: "q-1", first: 0, last: 3, checked: true, labels: [] } as unknown as JobDetailDto["highlights"][number]];
+  detail.highlights = [
+    {
+      index: 0,
+      id: "q-1",
+      first: 0,
+      last: 3,
+      checked: true,
+      labels: [],
+      text: LINE.join(" "),
+      speaker: "S1",
+      participant_code: "P04",
+      time_range: "0:01–0:02",
+    } satisfies JobDetailDto["highlights"][number],
+  ];
   detail.key_moments = [];
   const html = page(detail);
   assert.match(html, /<span>Quote, one word to hear<\/span>/);

@@ -4,6 +4,7 @@ import { chapterNoteLeftOut, chapterNoteText } from "../src/chapter-note.ts";
 import { createAskState } from "../src/ask-ai.ts";
 import { type ReviewUiState, renderReviewHtml } from "../src/review-view.ts";
 import type { AppSnapshotDto, ChapterNoteCounts, JobDetailDto } from "../src/types.ts";
+import { makeSnapshot } from "./panel-fixtures.ts";
 
 // The counts of TALA-40's prototype note: 24 quotes from 4 interviews, 6 corrected.
 const prototype: ChapterNoteCounts = {
@@ -77,9 +78,12 @@ test("no count of anything makes the note claim accuracy", () => {
   }
 });
 
-const snapshot = { settings: { tips_seen: [] }, jobs: [], queue: {}, recording: {} } as unknown as AppSnapshotDto;
+const snapshot: AppSnapshotDto = makeSnapshot({
+  settings: { ...makeSnapshot().settings, tips_seen: [] },
+  jobs: [],
+});
 
-const detail = {
+const detail: JobDetailDto = {
   job_id: "int-1",
   interview_id: "INT-1",
   duration_ms: 134_000,
@@ -87,11 +91,23 @@ const detail = {
   has_raw_transcript: true,
   marks: [],
   turns: [],
-  highlights: [{ index: 0, first: 0, last: 3, checked: true, text: "Hati-hati kaming tatlo sa gastos" }],
+  highlights: [
+    {
+      index: 0,
+      first: 0,
+      last: 3,
+      checked: true,
+      text: "Hati-hati kaming tatlo sa gastos",
+      speaker: null,
+      participant_code: null,
+      time_range: "0:00–0:04",
+    },
+  ],
   participant_codes: {},
   speakers: [],
+  last_export_format: null,
   queue: [],
-} as unknown as JobDetailDto;
+} satisfies JobDetailDto;
 
 const ui = (overrides: Partial<ReviewUiState>) =>
   ({

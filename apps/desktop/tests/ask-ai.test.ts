@@ -46,7 +46,7 @@ test("the button stays off until the text is there, read to its end and both tic
   assert.equal(button(ask), " disabled");
 });
 
-test("a lecture needs its own permission tick, which keeping it on this PC takes back", async () => {
+test("a lecture needs its own permission tick, which keeping it on this PC takes back", async (t) => {
   // Intent: TALA-63, a student can choose Lecture for one share, with the tick
   // "My teacher or school allows this".
   const ask = sharing();
@@ -62,17 +62,18 @@ test("a lecture needs its own permission tick, which keeping it on this PC takes
   await tick(ask, "consent", true);
   assert.equal(button(ask), "");
 
-  api.askKeep = async () => status();
+  t.mock.method(api, "askKeep", async () => status());
   await tick(ask, "keep", true);
   assert.equal(button(ask), " disabled");
   await press(ask, "ask-kind", { kind: "interview" });
   assert.equal(button(ask), " disabled");
 });
 
-test("the button is off while the text is being built again", async () => {
+test("the button is off while the text is being built again", async (t) => {
   // Intent: TALA-62, the button stays off until the text matches.
   const ask = sharing();
-  api.askPreview = async () => share;
+  let preview: () => Promise<AskShareDto> = async () => share;
+  t.mock.method(api, "askPreview", () => preview());
   const asking = controller(ask, () => "[]");
   await asking.preview();
   ask.readToEnd = true;
@@ -80,30 +81,30 @@ test("the button is off while the text is being built again", async () => {
   await tick(ask, "consent", true);
   assert.equal(button(ask), "");
 
-  api.askPreview = () => new Promise<AskShareDto>(() => {});
+  preview = () => new Promise<AskShareDto>(() => {});
   void asking.preview();
   assert.equal(button(ask), " disabled");
 });
 
-test("hiding one more word stops a share that is already on", async () => {
+test("hiding one more word stops a share that is already on", async (t) => {
   // Intent: TALA-62, the student hides words and they do not leave this PC;
   // a share made before the word was hidden still holds it.
   const ask = sharing();
   const active = activeShare("Claude", "one");
   ask.status = status({ active });
-  api.askPreview = async () => share;
+  t.mock.method(api, "askPreview", async () => share);
   const stopped: string[] = [];
-  api.askStop = async (job) => {
+  t.mock.method(api, "askStop", async (job: string) => {
     stopped.push(job);
     return status();
-  };
+  });
   const input = { value: " Ate Liza " } as HTMLInputElement;
   await controller(ask, () => "[]").hide(input);
   assert.deepEqual(stopped, ["library"]);
   assert.deepEqual(ask.hidden, ["Ate Liza"]);
 });
 
-test("a missing Claude or no internet says so, keeps every choice and sends on the next press", async () => {
+test("a missing Claude or no internet says so, keeps every choice and sends on the next press", async (t) => {
   // Intent: TALA-62, a missing app, no internet or a used-up plan keeps the
   // question, the hidden words and the ticks for another try.
   const ask = sharing();
@@ -114,11 +115,13 @@ test("a missing Claude or no internet says so, keeps every choice and sends on t
   ask.trainingOff.add("claude");
   ask.hidden = ["Ate Liza"];
   await tick(ask, "consent", true);
-  api.askPreview = async () => share;
-  api.askStatus = async () => status();
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStatus", async () => status());
   const sent: unknown[] = [];
+  let start: typeof api.askStart = async () => {};
+  t.mock.method(api, "askStart", (...args: Parameters<typeof api.askStart>) => start(...args));
   for (const [failure, says] of [["no_app", "Claude Code is not on this PC"], ["offline", "There is no internet"]]) {
-    api.askStart = async () => Promise.reject(failure);
+    start = async () => Promise.reject(failure);
     await press(ask, "ask-go");
     await settled();
     assert.ok(renderAskSheet(ask, detail).includes(says), failure);
@@ -126,7 +129,7 @@ test("a missing Claude or no internet says so, keeps every choice and sends on t
     assert.equal(ask.question, "test");
     assert.equal(button(ask), "");
   }
-  api.askStart = async (_job, app, request) => {
+  start = async (_job, app, request) => {
     sent.push({ app, question: request.question, scope: request.scope, hidden: request.hidden });
   };
   await press(ask, "ask-go");
@@ -134,12 +137,12 @@ test("a missing Claude or no internet says so, keeps every choice and sends on t
   assert.equal(ask.screen, "wait");
 });
 
-test("Antigravity is offered the locked quotes only, and leaving it restores the question's own choice", async () => {
+test("Antigravity is offered the locked quotes only, and leaving it restores the question's own choice", async (t) => {
   // Intent: TALA-62, the captain's choice that Antigravity reads only quotes
   // already locked for the chapter.
   const ask = sharing();
   ask.status = status({ set_up: ["antigravity"], installed: ["antigravity"] });
-  api.askPreview = async () => share;
+  t.mock.method(api, "askPreview", async () => share);
   chooseQuestion(ask, "missed");
   await press(ask, "ask-antigravity");
   assert.deepEqual([ask.screen, ask.question, ask.scope], ["share", "test", "locked"]);
@@ -152,7 +155,7 @@ test("Antigravity is offered the locked quotes only, and leaving it restores the
   assert.equal(ask.scope, "picked");
 });
 
-test("an answer asked for inside Talaris opens the findings, or says why there is none and keeps the choices", async () => {
+test("an answer asked for inside Talaris opens the findings, or says why there is none and keeps the choices", async (t) => {
   // Intent: TALA-64, program missing, not signed in, plan used up and no
   // internet each say what happened and keep the student's choices.
   const ask = sharing();
@@ -161,8 +164,10 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   ask.hidden = ["Ate Liza"];
   const active = activeShare("ChatGPT", "one");
   let now = status({ active });
-  api.askStatus = async () => now;
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askPreview", async () => share);
+  let start: typeof api.askStart = async () => {};
+  t.mock.method(api, "askStart", (...args: Parameters<typeof api.askStart>) => start(...args));
   const asking = controller(ask, () => "[]");
   const cases = [
     ["no_app", "Codex is not on this PC"],
@@ -176,7 +181,7 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
       ask.share = share;
       ask.trainingOff.add("chatgpt");
       await tick(ask, "consent", true);
-      api.askStart = async () => Promise.reject(kind);
+      start = async () => Promise.reject(kind);
       await press(ask, "ask-go");
     } else {
       now = status({ active });
@@ -201,13 +206,13 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   assert.doesNotMatch(renderAskSheet(ask, detail), /Sharing stopped|sharing stopped/);
 });
 
-test("a share still being answered is returned to under its own app's name", async () => {
+test("a share still being answered is returned to under its own app's name", async (t) => {
   // Intent: TALA-64, the sheet shows ChatGPT's own wait, and why it failed.
   const ask = sharing();
   const active = activeShare("ChatGPT", "two");
   let now = status({ active });
-  api.askStatus = async () => now;
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askPreview", async () => share);
   ask.status = now;
   ask.screen = "apps";
   const asking = controller(ask, () => "[]");
@@ -222,7 +227,7 @@ test("a share still being answered is returned to under its own app's name", asy
   assert.match(renderAskSheet(ask, detail), /You are not signed in to Codex/);
 });
 
-test("a failure seen from the app list is not blamed on hidden words, and Stop never opens older findings", async () => {
+test("a failure seen from the app list is not blamed on hidden words, and Stop never opens older findings", async (t) => {
   // Intent: TALA-64, each failure says what happened.
   const ask = sharing();
   ask.app = "chatgpt";
@@ -235,9 +240,9 @@ test("a failure seen from the app list is not blamed on hidden words, and Stop n
   };
   const active = activeShare("ChatGPT", "two");
   let now = status({ record, active });
-  api.askStatus = async () => now;
-  api.askStop = async () => status({ record });
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askStop", async () => status({ record }));
+  t.mock.method(api, "askPreview", async () => share);
   const asking = controller(ask, () => "[]");
   ask.screen = "apps";
   await asking.changed("library");
@@ -252,7 +257,7 @@ test("a failure seen from the app list is not blamed on hidden words, and Stop n
   assert.equal(ask.screen, "apps");
 });
 
-test("a lecture stays a lecture, with its permission, until a company's program has answered", async () => {
+test("a lecture stays a lecture, with its permission, until a company's program has answered", async (t) => {
   // Intent: TALA-64, failures keep the student's choices.
   const ask = sharing();
   ask.app = "chatgpt";
@@ -263,9 +268,9 @@ test("a lecture stays a lecture, with its permission, until a company's program 
   await tick(ask, "consent", true);
   const active = activeShare("ChatGPT", "one");
   let now = status({ active });
-  api.askStart = async () => {};
-  api.askPreview = async () => share;
-  api.askStatus = async () => now;
+  t.mock.method(api, "askStart", async () => {});
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStatus", async () => now);
   const asking = controller(ask, () => "[]");
   await asking.action("ask-go", {} as HTMLElement);
   now = status({ unanswered: { app: "ChatGPT", kind: "offline" } });
@@ -282,13 +287,13 @@ test("a lecture stays a lecture, with its permission, until a company's program 
   assert.equal(ask.kind, "interview");
 });
 
-test("Claude is set up like the other apps, and asked once its sign-in is made", async () => {
+test("Claude is set up like the other apps, and asked once its sign-in is made", async (t) => {
   // Intent: TALA-113, Claude answers inside Talaris through Claude Code, set up
   // with the same two rows as the others.
   const ask = sharing();
   ask.status = status({ installed: ["claude"] });
-  api.askStatus = async () => status({ installed: ["claude"], set_up: ["claude"] });
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStatus", async () => status({ installed: ["claude"], set_up: ["claude"] }));
+  t.mock.method(api, "askPreview", async () => share);
   await press(ask, "ask-claude");
   const setup = renderAskSheet(ask, detail);
   assert.match(setup, /Claude Code is on this PC/);
@@ -342,15 +347,15 @@ test("Claude's wait screen leads back to the list of AI apps", () => {
   assert.match(renderAskSheet(ask, detail), /data-action="ask-back">Ask another AI app/);
 });
 
-test("a word typed under Words to hide keeps the button off until it is entered", async () => {
+test("a word typed under Words to hide keeps the button off until it is entered", async (t) => {
   // Intent: TALA-62, the student hides words and they do not leave this PC.
   const ask = sharing();
   ask.share = share;
   ask.readToEnd = true;
   ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
-  api.askPreview = async () => share;
-  api.askStop = async () => status();
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStop", async () => status());
   const input = { dataset: { ask: "hide" }, value: "Liza" } as unknown as HTMLInputElement;
   controller(ask, () => "[]").typed(input);
   assert.equal(button(ask), " disabled");
@@ -361,11 +366,11 @@ test("a word typed under Words to hide keeps the button off until it is entered"
   assert.equal(ask.hideDraft, "");
 });
 
-test("a status asked for earlier does not undo a later one", async () => {
+test("a status asked for earlier does not undo a later one", async (t) => {
   // Intent: TALA-63, the sheet shows what stands now.
   const ask = sharing();
   const answers: Array<(value: AskStatusDto) => void> = [];
-  api.askStatus = () => new Promise((done) => answers.push(done));
+  t.mock.method(api, "askStatus", () => new Promise((done) => answers.push(done)));
   const asking = controller(ask, () => "[]");
   const first = asking.changed("library");
   const second = asking.changed("library");
@@ -375,7 +380,7 @@ test("a status asked for earlier does not undo a later one", async () => {
   assert.equal(ask.status?.online, false);
 });
 
-test("a pressed quote opens its passage only if it is still the one that was checked", async () => {
+test("a pressed quote opens its passage only if it is still the one that was checked", async (t) => {
   // Intent: TALA-62, only a matching quote can be used.
   const ask = sharing();
   ask.screen = "findings";
@@ -390,7 +395,7 @@ test("a pressed quote opens its passage only if it is still the one that was che
     findings: [{ finding: "Quiet.", quotes: [quoted] }],
   });
   ask.status = answered;
-  api.askStatus = async () => answered;
+  t.mock.method(api, "askStatus", async () => answered);
   const opened: number[][] = [];
   const asking = controller(ask, () => "[]", {
     openPassage: (first, last) => opened.push([first, last]),
@@ -399,10 +404,11 @@ test("a pressed quote opens its passage only if it is still the one that was che
     asking.action("ask-quote", { dataset: { finding: "0", quote: "0" } } as unknown as HTMLElement);
 
   const pressed: unknown[] = [];
-  api.askFound = async (_job, shown) => {
+  let foundReply: typeof api.askFound = async (_job, shown) => {
     pressed.push(shown);
     return Promise.reject("Those words changed. Read the results again.");
   };
+  t.mock.method(api, "askFound", (...args: Parameters<typeof api.askFound>) => foundReply(...args));
   await quote();
   assert.deepEqual(pressed, [
     { finding: 0, quote: 0, answered_at_unix_ms: 7, text: "It is quiet", first: 3, last: 5 },
@@ -410,7 +416,7 @@ test("a pressed quote opens its passage only if it is still the one that was che
   assert.deepEqual(opened, []);
   assert.match(renderAskSheet(ask, detail), /Those words changed\./);
 
-  api.askFound = async () => answered;
+  foundReply = async () => answered;
   await quote();
   assert.deepEqual(opened, [[3, 5]]);
 });
@@ -436,21 +442,21 @@ test("a text counts as read only when its end is in view", () => {
   assert.equal(ask.readToEnd, true);
 });
 
-test("a word hidden before the sheet has heard of the share still ends it", async () => {
+test("a word hidden before the sheet has heard of the share still ends it", async (t) => {
   // Intent: TALA-62, hiding more ends sharing.
   const ask = sharing();
   ask.share = share;
   ask.readToEnd = true;
   ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
-  api.askPreview = async () => share;
-  api.askStart = async () => {};
-  api.askStatus = () => new Promise<AskStatusDto>(() => {});
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStart", async () => {});
+  t.mock.method(api, "askStatus", () => new Promise<AskStatusDto>(() => {}));
   const stopped: string[] = [];
-  api.askStop = async (job) => {
+  t.mock.method(api, "askStop", async (job: string) => {
     stopped.push(job);
     return status();
-  };
+  });
   const asking = controller(ask, () => "[]");
   const press = (action: string) => asking.action(action, { dataset: {} } as unknown as HTMLElement);
   void press("ask-go");
@@ -461,11 +467,11 @@ test("a word hidden before the sheet has heard of the share still ends it", asyn
   assert.match(renderAskSheet(ask, detail), /You hid more words, so sharing stopped\./);
 });
 
-test("findings saved while another interview was in view show on the way back", async () => {
+test("findings saved while another interview was in view show on the way back", async (t) => {
   // Intent: TALA-63, a late reply stays with its own share.
   const ask = createAskState();
-  api.askPreview = async () => share;
-  api.askStatus = async () =>
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStatus", async () =>
     status({
       active: activeShare("Claude", "one"),
       record: {
@@ -474,22 +480,22 @@ test("findings saved while another interview was in view show on the way back", 
         answer: { app: "Claude", share_id: "one", at_unix_ms: 1, findings: [], hidden: [] },
         found: [],
       },
-    });
+    }));
   await controller(ask, () => "[]").open();
   assert.equal(ask.screen, "findings");
 });
 
-test("a send that fails brings its warning into view", async () => {
+test("a send that fails brings its warning into view", async (t) => {
   // Intent: TALA-63, a student sees why nothing was sent.
   const ask = sharing();
   ask.share = share;
   ask.readToEnd = true;
   ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
-  api.askPreview = async () => share;
-  api.askStart = async () => {
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStart", async () => {
     throw "offline";
-  };
+  });
   const seen: string[] = [];
   const asking = controller(ask, () => "[]", {
     showProblem: () => seen.push(renderAskSheet(ask, detail)),
@@ -499,7 +505,7 @@ test("a send that fails brings its warning into view", async () => {
   assert.match(seen[0], /role="alert"[\s\S]*There is no internet/);
 });
 
-test("hiding a word after a copy never says sharing stopped", async () => {
+test("hiding a word after a copy never says sharing stopped", async (t) => {
   // Intent: TALA-63, the sheet says sharing stopped only when a share did.
   const ask = sharing();
   ask.app = "other";
@@ -507,12 +513,12 @@ test("hiding a word after a copy never says sharing stopped", async () => {
   ask.readToEnd = true;
   ask.trainingOff.add("other");
   await tick(ask, "consent", true);
-  api.askPreview = async () => share;
-  api.askStart = async () => {};
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStart", async () => {});
   // Another interview's share with Claude stays on beside the copy.
   const elsewhere = activeShare("Claude", "two", "market");
-  api.askStatus = async () => status({ active: elsewhere });
-  api.askStop = async () => status({ active: elsewhere });
+  t.mock.method(api, "askStatus", async () => status({ active: elsewhere }));
+  t.mock.method(api, "askStop", async () => status({ active: elsewhere }));
   const asking = controller(ask, () => "[]");
   const press = (action: string) => asking.action(action, { dataset: {} } as unknown as HTMLElement);
   await press("ask-go");
@@ -521,18 +527,18 @@ test("hiding a word after a copy never says sharing stopped", async () => {
   assert.doesNotMatch(renderAskSheet(ask, detail), /sharing stopped/);
 });
 
-test("a word hidden while the share is being sent does not end on the waiting screen", async () => {
+test("a word hidden while the share is being sent does not end on the waiting screen", async (t) => {
   // Intent: TALA-62, hiding more ends sharing, and the sheet says so.
   const ask = sharing();
   ask.share = share;
   ask.readToEnd = true;
   ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
-  api.askPreview = async () => share;
+  t.mock.method(api, "askPreview", async () => share);
   let arrive = () => {};
-  api.askStart = () => new Promise<void>((done) => (arrive = done));
-  api.askStop = async () => status();
-  api.askStatus = async () => status();
+  t.mock.method(api, "askStart", () => new Promise<void>((done) => (arrive = done)));
+  t.mock.method(api, "askStop", async () => status());
+  t.mock.method(api, "askStatus", async () => status());
   const asking = controller(ask, () => "[]");
   const going = asking.action("ask-go", { dataset: {} } as unknown as HTMLElement);
   const hiding = asking.hide({ value: "Liza" } as HTMLInputElement);
@@ -542,7 +548,7 @@ test("a word hidden while the share is being sent does not end on the waiting sc
   assert.match(renderAskSheet(ask, detail), /You hid more words, so sharing stopped\./);
 });
 
-test("only the quote pressed last opens, or says it cannot, however the checks come back", async () => {
+test("only the quote pressed last opens, or says it cannot, however the checks come back", async (t) => {
   // Intent: TALA-62, the passage of the chosen quote opens.
   const ask = sharing();
   ask.screen = "findings";
@@ -557,16 +563,16 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
     findings: [{ finding: "Quiet.", quotes: [quoted(1), quoted(2)] }],
   });
   ask.status = answered;
-  api.askStatus = async () => answered;
+  t.mock.method(api, "askStatus", async () => answered);
   const opened: number[] = [];
   const asking = controller(ask, () => "[]", {
     openPassage: (first) => opened.push(first),
   });
   const checks: Array<{ pass: () => void; fail: () => void }> = [];
-  api.askFound = () =>
+  t.mock.method(api, "askFound", () =>
     new Promise<AskStatusDto>((done, reject) =>
       checks.push({ pass: () => done(answered), fail: () => reject("Those words changed.") }),
-    );
+    ));
   const quote = (index: number) =>
     asking.action("ask-quote", { dataset: { finding: "0", quote: String(index) } } as unknown as HTMLElement);
 
@@ -592,7 +598,7 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
   assert.match(renderAskSheet(ask, detail), /Those words changed\./);
 });
 
-test("a sheet drawn for one interview does nothing while another is shown", async () => {
+test("a sheet drawn for one interview does nothing while another is shown", async (t) => {
   // Intent: TALA-62, only the interview the student is looking at is shared.
   const ask = sharing();
   forInterview(ask, "market");
@@ -602,20 +608,20 @@ test("a sheet drawn for one interview does nothing while another is shown", asyn
   ask.trainingOff.add("claude");
   await tick(ask, "consent", true);
   const sent: string[] = [];
-  api.askStart = async (job) => {
+  t.mock.method(api, "askStart", async (job: string) => {
     sent.push(job);
-  };
+  });
   await press(ask, "ask-go");
   assert.deepEqual(sent, []);
 });
 
-test("hiding a name in My words rebuilds the text on screen, though the interview did not change", async () => {
+test("hiding a name in My words rebuilds the text on screen, though the interview did not change", async (t) => {
   // Intent: hiding a name in My words changes settings only, and the text on
   // screen must not stay as it was and then be sent.
   const ask = sharing();
   let words = "[]";
   let text = TEXT;
-  api.askPreview = async () => ({ ...share, text });
+  t.mock.method(api, "askPreview", async () => ({ ...share, text }));
   const asking = controller(ask, () => words);
   asking.drawn();
   await settled();
@@ -639,7 +645,7 @@ test("a share ended by a newly hidden name leaves the waiting screen and says wh
   let words = "[]";
   const active = activeShare("Claude", "one");
   ask.status = status({ active });
-  api.askStatus = async () => status(words === "[]" ? { active } : {});
+  t.mock.method(api, "askStatus", async () => status(words === "[]" ? { active } : {}));
   const asking = controller(ask, () => words);
   asking.drawn();
   await settled();
@@ -715,16 +721,18 @@ test("the missing passage link puts the passages on screen before it looks for a
 const PROGRAMS: Partial<AskStatusDto> = { set_up: ["chatgpt"], installed: ["chatgpt"] };
 const found = [{ finding: "Home is loud.", quotes: [] }];
 
-test("the sheet opens on what has not been looked at, then on the app asked last while it is ready", async () => {
+test("the sheet opens on what has not been looked at, then on the app asked last while it is ready", async (t) => {
   // Intent: TALA-81, "I want to make it seamless and async": the sheet returns
   // to what arrived, or to the question of the app last used.
   const looked: string[] = [];
-  api.askSeen = async (job) => {
+  let statusOver: Partial<AskStatusDto> = {};
+  t.mock.method(api, "askSeen", async (job: string) => {
     looked.push(job);
-  };
-  api.askPreview = async () => share;
+  });
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askStatus", async () => status(statusOver));
   const opened = async (over: Partial<AskStatusDto>, mark: AskMark | null = null) => {
-    api.askStatus = async () => status(over);
+    statusOver = over;
     const ask = createAskState();
     await controller(ask, () => "[]").open(mark);
     return { ask, html: renderAskSheet(ask, detail) };
@@ -749,7 +757,7 @@ test("the sheet opens on what has not been looked at, then on the app asked last
   assert.match(failed.html, /Your ChatGPT plan is used up for now/);
 });
 
-test("every answer stays as a row, and asking again keeps what the AI reads and the hidden words", async () => {
+test("every answer stays as a row, and asking again keeps what the AI reads and the hidden words", async (t) => {
   // Intent: TALA-81, "store per-interview findings history" and "add Ask
   // another question keeping scope and redactions".
   const quote = { finding: "Home is loud.", quotes: [] };
@@ -758,11 +766,11 @@ test("every answer stays as a row, and asking again keeps what the AI reads and 
   const sent = { id: "one", app: "ChatGPT", at_unix_ms: 1, scope: "locked" as const, passages: 1, hidden: 1, text: TEXT, read: true };
   const record = { keep_on_pc: false, shares: [sent], answer: second, earlier: [first], found: [] };
   const asked: (number | null | undefined)[] = [];
-  api.askStatus = async (_job, viewing) => {
+  t.mock.method(api, "askStatus", async (_job: string, viewing?: number | null) => {
     asked.push(viewing);
     return status({ ...PROGRAMS, record, viewing: viewing ?? 2, findings: [quote] });
-  };
-  api.askPreview = async () => share;
+  });
+  t.mock.method(api, "askPreview", async () => share);
   const ask = sharing();
   ask.screen = "apps";
   await controller(ask, () => "[]").open();
@@ -782,7 +790,7 @@ test("every answer stays as a row, and asking again keeps what the AI reads and 
   );
 });
 
-test("without internet the question is saved, and only Send now sends it", async () => {
+test("without internet the question is saved, and only Send now sends it", async (t) => {
   // Intent: TALA-81, the captain's choice that a question asked offline is kept
   // and sent only when the student confirms it online.
   const ask = sharing();
@@ -793,15 +801,15 @@ test("without internet the question is saved, and only Send now sends it", async
   await tick(ask, "consent", true);
   const draft = { app: "chatgpt" as const, at_unix_ms: 3, text: TEXT, hidden: [], changed: false, outdated: false };
   let now = status({ ...PROGRAMS, draft, online: false });
-  api.askStart = async () => {};
-  api.askStatus = async () => now;
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStart", async () => {});
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askPreview", async () => share);
   const sends: string[] = [];
-  api.askSendDraft = async (job) => {
+  t.mock.method(api, "askSendDraft", async (job: string) => {
     sends.push(job);
     const active = { app: "ChatGPT", record_id: "one", job_id: job, stage: "reading" as const };
     now = status({ ...PROGRAMS, active });
-  };
+  });
   const asking = controller(ask, () => "[]");
   const send = () => renderAskSheet(ask, detail).match(/data-action="ask-send-draft"( disabled)?>/);
 
@@ -831,23 +839,23 @@ test("without internet the question is saved, and only Send now sends it", async
   assert.equal(ask.screen, "wait");
 });
 
-test("Sign in waits for the company's own sign-in and sends nothing by itself", async () => {
+test("Sign in waits for the company's own sign-in and sends nothing by itself", async (t) => {
   // Intent: TALA-81, "Add one-click Sign in via each company's CLI".
   const ask = sharing();
   ask.app = "chatgpt";
   ask.screen = "setup";
   let now = status({ installed: ["chatgpt"] });
-  api.askStatus = async () => now;
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askPreview", async () => share);
   const signIns: string[] = [];
-  api.askSignIn = async (_job, app) => {
+  t.mock.method(api, "askSignIn", async (_job: string, app: "claude" | "chatgpt" | "antigravity") => {
     signIns.push(app);
     now = status({ installed: ["chatgpt"], sign_in: { app, failed: null } });
-  };
+  });
   let sends = 0;
-  api.askStart = async () => {
+  t.mock.method(api, "askStart", async () => {
     sends += 1;
-  };
+  });
   const asking = controller(ask, () => "[]");
   await asking.action("ask-recheck", {} as HTMLElement);
   assert.doesNotMatch(renderAskSheet(ask, detail), /Signed in there/);
@@ -878,18 +886,18 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   assert.doesNotMatch(renderAskSheet(ask, detail), /The sign-in did not finish/);
 });
 
-test("a sign-in that ends while another interview's news is in view is still known to have worked", async () => {
+test("a sign-in that ends while another interview's news is in view is still known to have worked", async (t) => {
   // Intent: TALA-81, sign-in is one click and nothing else is asked of the
   // student, whatever they look at while it goes on.
   const ask = sharing();
   ask.app = "chatgpt";
   ask.screen = "setup";
   let now = status({ installed: ["chatgpt"] });
-  api.askStatus = async () => now;
-  api.askPreview = async () => share;
-  api.askSignIn = async (_job, app) => {
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askPreview", async () => share);
+  t.mock.method(api, "askSignIn", async (_job: string, app: "claude" | "chatgpt" | "antigravity") => {
     now = status({ installed: ["chatgpt"], sign_in: { app, failed: null } });
-  };
+  });
   const asking = controller(ask, () => "[]");
   await asking.action("ask-sign-in", {} as HTMLElement);
 
@@ -900,18 +908,18 @@ test("a sign-in that ends while another interview's news is in view is still kno
   assert.match(renderAskSheet(ask, detail), /Signed in there/);
 });
 
-test("a sign-in given up is not taken for one that worked", async () => {
+test("a sign-in given up is not taken for one that worked", async (t) => {
   // Intent: TALA-81, "Signed in there" only after a sign-in that succeeded.
   const ask = sharing();
   ask.app = "chatgpt";
   ask.screen = "setup";
   // Set up before and since signed out, so the app is already in the list.
   let now = status(PROGRAMS);
-  api.askStatus = async () => now;
-  api.askSignIn = async (_job, app) => {
+  t.mock.method(api, "askStatus", async () => now);
+  t.mock.method(api, "askSignIn", async (_job: string, app: "claude" | "chatgpt" | "antigravity") => {
     now = status({ ...PROGRAMS, sign_in: { app, failed: null } });
-  };
-  api.askCancelSignIn = async () => status(PROGRAMS);
+  });
+  t.mock.method(api, "askCancelSignIn", async () => status(PROGRAMS));
   const asking = controller(ask, () => "[]");
   await asking.action("ask-sign-in", {} as HTMLElement);
   await asking.action("ask-cancel-sign-in", {} as HTMLElement);
@@ -935,7 +943,7 @@ test("the wait ticks each step only once the answer has come that far", () => {
   assert.deepEqual([ticked("reading"), ticked("writing"), ticked("checking")], [0, 2, 3]);
 });
 
-test("a fourth question at once is refused with the choices kept", async () => {
+test("a fourth question at once is refused with the choices kept", async (t) => {
   // Intent: TALA-81, "capped at 3 concurrent in-app runs".
   const ask = sharing();
   ask.app = "chatgpt";
@@ -944,8 +952,8 @@ test("a fourth question at once is refused with the choices kept", async () => {
   ask.hidden = ["Ate Liza"];
   ask.trainingOff.add("chatgpt");
   await tick(ask, "consent", true);
-  api.askStart = async () => Promise.reject("busy");
-  api.askPreview = async () => share;
+  t.mock.method(api, "askStart", async () => Promise.reject("busy"));
+  t.mock.method(api, "askPreview", async () => share);
   await press(ask, "ask-go");
   await settled();
   assert.match(renderAskSheet(ask, detail), /Three interviews are already waiting/);

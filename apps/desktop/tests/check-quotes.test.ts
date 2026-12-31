@@ -487,7 +487,28 @@ test("A second listen over two lines is answered line by line", () => {
     decision: "none" as const,
   };
   const over = (diffs: (typeof window)["diffs"]) =>
-    makeDetail({ second_listen: { windows: [{ ...window, diffs }] } as unknown as JobDetailDto["second_listen"] });
+    makeDetail({
+      second_listen: {
+        enabled: true,
+        windows: [
+          {
+            ...window,
+            start_ms: 0,
+            end_ms: 4_000,
+            turn_indices: [0, 1],
+            has_live_mark: false,
+            first_word: 2,
+            last_word: 7,
+            first_text: "top really.",
+            second_text: "tapos rarely. so",
+            outcome: "diff",
+            heard_first: false,
+            heard_second: false,
+            diffs,
+          },
+        ],
+      } satisfies JobDetailDto["second_listen"],
+    });
   const lineOne = { first: 2, last: 4 };
   const lineTwo = { first: 5, last: 7 };
   const asked = (detail: JobDetailDto, range: { first: number; last: number }) =>

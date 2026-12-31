@@ -54,7 +54,7 @@ for (const scenario of scales) {
     }, snapshot);
 
     await page.goto(server.resolvedUrls!.local[0]);
-    await page.waitForSelector('[data-action="first-run-mic"]');
+    await page.locator('[data-action="first-run-mic"]').waitFor({ state: "visible" });
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
