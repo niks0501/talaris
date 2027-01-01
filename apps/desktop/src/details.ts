@@ -11,6 +11,7 @@ const ACTIONS = {
   "Recording did not start": "start recording",
   "Recording did not stop": "stop recording",
   "Review did not open": "open Review",
+  "Something went wrong": "use Talaris",
   "Sound settings did not open": "open sound settings",
   "Study cues did not open": "open study cues",
   "Study cues did not update": "update study cues",
