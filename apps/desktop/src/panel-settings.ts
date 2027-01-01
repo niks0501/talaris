@@ -16,6 +16,9 @@ import {
 } from "./types.ts";
 import {
   type PanelUiState,
+  PANEL_CLOSE_LABEL,
+  PANEL_CLOSE_RECORDING_LABEL,
+  PANEL_DRAG_LABEL,
   microphoneBlocked,
   MODEL_META,
   escapeHtml,
@@ -183,8 +186,16 @@ export function isFirstRun(snapshot: AppSnapshotDto, ui: PanelUiState): boolean 
   return false;
 }
 
+export function renderPanelControls(liveRecording = false): string {
+  const closeLabel = liveRecording ? PANEL_CLOSE_RECORDING_LABEL : PANEL_CLOSE_LABEL;
+  return `<div class="panel-window-controls" data-panel-drag="true">
+    <span class="panel-drag-grip" data-panel-drag="true" title="${PANEL_DRAG_LABEL}" aria-hidden="true">${icon("grip-vertical")}</span>
+    <button type="button" class="round round-sm panel-close" data-action="close-panel" title="${closeLabel}" aria-label="${closeLabel}">${icon("x")}</button>
+  </div>`;
+}
+
 export function renderSheetHead(title: string, backAction?: string, isName = false): string {
-  return `<div class="sheet-head">
+  return `<div class="sheet-head" data-panel-drag="true">
     ${backAction ? `<button class="round" data-action="${backAction}" aria-label="Back" title="Back">${icon("chevron-left")}</button>` : ""}
     <h1${isName ? ` class="is-name"` : ""}>${escapeHtml(title)}</h1>
   </div>`;

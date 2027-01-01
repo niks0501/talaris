@@ -17,7 +17,8 @@ const galleryOnly = (reason, ...names) => names.map(name => ({ id: `class:deskto
 
 export const exceptions = [
   ...galleryOnly("The component gallery's own layout and preview controls",
-    "bar", "clearest", "column", "columns", "group", "island-long-demo", "island-wrap-demo", "logo",
+    "bar", "clearest", "column", "columns", "controls-demo-item", "controls-demo-row", "group",
+    "island-long-demo", "island-slot", "island-wrap-demo", "logo",
     "menu-long-demo", "narrow-demo", "page", "sheet-demo", "state", "states", "wall-art", "wall-worst"),
   ...galleryOnly("A component style only the gallery draws; no app screen uses it yet",
     "badge-danger", "badge-ok", "banner-ok", "banner-warn", "btn-danger-ghost", "job-sub", "job-title",

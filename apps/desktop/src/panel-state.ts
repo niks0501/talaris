@@ -50,6 +50,7 @@ export class PanelState {
 
   draggingNoteIndex: number | null = null;
   listenRowsAsked: string | null = null;
+  closing = false;
 }
 
 export const state = new PanelState();

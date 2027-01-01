@@ -1,6 +1,7 @@
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
+import { canStartPanelDrag } from "./panel-common";
 import { handleAction } from "./panel-actions";
 import { observeGlassPieces } from "./panel-geometry";
 import {
@@ -96,7 +97,7 @@ async function init(): Promise<void> {
     }
   });
   bindVoiceNoteDrag();
-  bindControls();
+  bindControls(webview);
 }
 
 function bindVoiceNoteDrag(): void {
@@ -140,7 +141,26 @@ function bindVoiceNoteDrag(): void {
   });
 }
 
-function bindControls(): void {
+function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void {
+  root!.addEventListener("mousedown", (event) => {
+    if (
+      !canStartPanelDrag(event, event.target, {
+        dropping: ui.dropping,
+        reorderingVoiceNotes: state.draggingNoteIndex !== null,
+      })
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void bestEffort(webview.startDragging(), "Native movement is unavailable while the panel is closing or dragging is refused.");
+  });
+
+  root!.addEventListener("dblclick", (event) => {
+    if (event.target instanceof Element && event.target.closest("[data-panel-drag='true']")) {
+      event.preventDefault();
+    }
+  });
+
   root!.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     const actionEl = target.closest<HTMLElement>("[data-action]");
