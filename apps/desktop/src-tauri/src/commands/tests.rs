@@ -2,6 +2,20 @@ use super::*;
 use talaris_core::audio::write_wav;
 use talaris_core::recording::RecordingSession;
 
+/// Intent: importing audio never replaces either recording format.
+#[test]
+fn importing_audio_refuses_existing_plain_or_sealed_recordings() {
+    for name in [AUDIO_FILE, SEALED_AUDIO_FILE] {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join(name);
+        write_wav(&existing, &vec![1; 16_000]).unwrap();
+        let bytes = std::fs::read(&existing).unwrap();
+        let error = import_job_audio(Path::new("missing-source"), dir.path()).unwrap_err();
+        assert!(error.contains(name), "{error}");
+        assert_eq!(std::fs::read(existing).unwrap(), bytes);
+    }
+}
+
 /// Intent: a recording whose save failed can be transcribed without
 /// restarting Talaris, and one still being recorded is left alone.
 #[test]

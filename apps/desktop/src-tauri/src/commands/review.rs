@@ -629,6 +629,15 @@ pub struct RemovedQuote {
     text: String,
 }
 
+fn restore_and_spend<T>(
+    removed: &mut Option<RemovedQuote>,
+    restore: impl FnOnce(Option<&RemovedQuote>) -> Result<T, String>,
+) -> Result<T, String> {
+    let restored = restore(removed.as_ref())?;
+    *removed = None;
+    Ok(restored)
+}
+
 pub(super) fn remove_quote(
     review: &mut Review,
     job_id: &str,
@@ -769,10 +778,12 @@ pub fn restore_highlight(
     let _displayed = (first, last, checked, labels, note, heard, hidden);
     let dir = job_dir(&state, &job_id)?;
     let mut removed = state.removed.lock().unwrap_or_else(|e| e.into_inner());
-    let (review, ()) = save_review(&state, &job_id, |r, _| {
-        restore_quote(removed.as_ref(), r, &job_id, index, &id)
-    })?; // WHY: the quote is spent only once it is back on disk, so a failed save can be retried.
-    *removed = None;
+    let review = restore_and_spend(&mut removed, |removed| {
+        save_review(&state, &job_id, |r, _| {
+            restore_quote(removed, r, &job_id, index, &id)
+        })
+        .map(|(review, ())| review)
+    })?;
     drop(removed);
     let listen = if let Some(quote) = review.highlights.iter().find(|h| h.id == id) {
         let saved = listen_to_quote(&state, &dir, &review, quote.first, quote.last);
@@ -782,4 +793,30 @@ pub fn restore_highlight(
         Ok(())
     };
     quote_detail(&state, &app, &job_id, &review, listen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn removed() -> RemovedQuote {
+        RemovedQuote {
+            job_id: "job".into(),
+            highlight: Highlight::default(),
+            text: String::new(),
+        }
+    }
+
+    /// Intent: a failed restore keeps its one-step undo available.
+    #[test]
+    fn failed_restore_does_not_spend_the_removed_quote() {
+        let mut removed = Some(removed());
+        assert_eq!(
+            restore_and_spend(&mut removed, |_| Err::<(), _>("save failed".into())),
+            Err("save failed".into())
+        );
+        assert!(removed.is_some());
+        assert_eq!(restore_and_spend(&mut removed, |_| Ok(7)), Ok(7));
+        assert!(removed.is_none());
+    }
 }

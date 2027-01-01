@@ -703,16 +703,10 @@ pub async fn replace_job_audio(
         .unwrap_or(0);
     let src = PathBuf::from(src_path);
     let dir_clone = dir.clone();
-    let new_duration_ms = tauri::async_runtime::spawn_blocking(move || {
-        // WHY: importing never overwrites, whichever form the recording takes.
-        let existing = audio_path(&dir_clone);
-        if existing.exists() {
-            return Err(format!("{} already exists", existing.display()));
-        }
-        import_audio(&src, &new_audio_path(&dir_clone)).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("failed to replace audio: {e}"))??;
+    let new_duration_ms =
+        tauri::async_runtime::spawn_blocking(move || import_job_audio(&src, &dir_clone))
+            .await
+            .map_err(|e| format!("failed to replace audio: {e}"))??;
     let length_mismatch = old_duration_ms > 0 && new_duration_ms.abs_diff(old_duration_ms) > 2_000;
     state.refresh_row(&job_id, None);
     let detail = job_detail(&state, &j_root, &job_id);
@@ -729,6 +723,14 @@ pub async fn replace_job_audio(
         old_duration_ms,
         new_duration_ms,
     })
+}
+
+fn import_job_audio(src: &Path, dir: &Path) -> Result<u64, String> {
+    let existing = audio_path(dir);
+    if existing.exists() {
+        return Err(format!("{} already exists", existing.display()));
+    }
+    import_audio(src, &new_audio_path(dir)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
