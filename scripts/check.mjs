@@ -494,6 +494,7 @@ const siteShortcutInputs = /^(?:apps\/desktop\/src\/(?:panel(?:-view|-common|-se
 
 export const coreIntegrationMap = [
   ["checking", /^crates\/core\/(?:tests\/checking\.rs|src\/(?:checking|export|manifest|marks|themes|transcript)\.rs|src\/transcript\/)/],
+  ["copy_details", /^crates\/core\/(?:tests\/copy_details\.rs|src\/(?:error|models|plain)\.rs)$/],
   ["my_words_names", /^crates\/core\/(?:tests\/my_words_names\.rs|src\/(?:ask|audio|export|manifest|my_words|names|recording|theme_export|themes|transcript)\.rs|src\/(?:theme_export|transcript)\/)/],
   ["offline", /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|apps\/desktop\/src-tauri\/Cargo\.toml|crates\/core\/tests\/offline\.rs)$/],
   ["pipeline", /^crates\/core\/(?:tests\/pipeline\.rs|src\/(?:ask|audio|engine|export|fsutil|job|manifest|marks|recording|scratch|soundpipe|transcript)\.rs|src\/transcript\/)/],
@@ -599,7 +600,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
       .map(file => file.slice("apps/desktop/".length));
     for (const file of unitFiles) {
-      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/panel-controls.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts" || file === "tests/review-redraw.test.ts" || file === "tests/delete-interview.test.ts" || file === "tests/mic-test.test.ts" || file === "tests/plain-errors.test.ts")) {
+      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/panel-controls.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts" || file === "tests/review-redraw.test.ts" || file === "tests/delete-interview.test.ts" || file === "tests/mic-test.test.ts" || file === "tests/plain-errors.test.ts" || file === "tests/copy-details.test.ts")) {
         skippedPlatforms.push(`Skipping ${file} browser test on non-Windows; Windows CI runs it in Edge.`);
         continue;
       }
