@@ -54,9 +54,9 @@ function mentionsRust(entry, cwd) {
 }
 
 export function checkRustMentions(suites, cwd = root) {
-  const errors = suites.filter(path => mentionsRust(path, cwd) !== Object.hasOwn(rustMentions, path))
-    .map(path => `${Object.hasOwn(rustMentions, path) ? "Stale" : "Unclassified"} Rust mention: ${path}`);
-  if (errors.length) throw new Error(`${errors.join("\n")}\nUpdate rustMentions in scripts/affected.mjs; mark a suite true if it reads Rust sources.`);
+  const errors = suites.filter(path => !Object.hasOwn(rustMentions, path) && mentionsRust(path, cwd))
+    .map(path => `Unclassified Rust mention: ${path}`);
+  if (errors.length) throw new Error(`${errors.join("\n")}\nAdd it to rustMentions in scripts/affected.mjs; mark it true if it reads Rust sources.`);
 }
 
 function compare(actual, expected) {

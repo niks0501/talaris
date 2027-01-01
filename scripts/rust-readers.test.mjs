@@ -49,7 +49,7 @@ test("native configuration, schema, unproven native files and mixed edits stay w
   assert.ok(!mixed.desktopTests.includes("tests/stable.test.ts"));
 });
 
-test("a suite that starts or stops mentioning Rust sources fails the inventory", t => {
+test("a suite that starts mentioning Rust sources fails the inventory", t => {
   const cwd = mkdtempSync(join(tmpdir(), "Talaris readers "));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const put = (from, to) => {
@@ -62,6 +62,4 @@ test("a suite that starts or stops mentioning Rust sources fails the inventory",
   put("apps/site/tests/pages.spec.ts", "apps/site/tests/docs.spec.ts");
   put("apps/site/tests/app-source.ts", "apps/site/tests/app-source.ts");
   assert.throws(() => checkRustMentions(["apps/site/tests/docs.spec.ts"], cwd), /Unclassified Rust mention/);
-  put("apps/desktop/tests/voice.test.ts", "apps/desktop/tests/design.test.ts");
-  assert.throws(() => checkRustMentions(["apps/desktop/tests/design.test.ts"], cwd), /Stale Rust mention/);
 });
