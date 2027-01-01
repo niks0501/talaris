@@ -34,6 +34,8 @@ export interface PanelToast {
   iconName?: "circle-check" | "bookmark" | "folder" | "import" | "rotate-ccw" | "trash-2";
   actionLabel?: string;
   actionId?: string;
+  /** The failure behind the words. */
+  details?: Plain;
 }
 
 export interface PanelUiState {

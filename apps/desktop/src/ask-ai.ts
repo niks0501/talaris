@@ -1,3 +1,4 @@
+import { detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
@@ -35,7 +36,7 @@ export interface AskState {
   /** Typed under Words to hide and not yet entered. */
   hideDraft: string;
   share: AskShareDto | null;
-  shareError: string;
+  shareError: Plain | null;
   /** `share` is being built again, so what is on screen may not be what would leave. */
   stale: boolean;
   readToEnd: boolean;
@@ -73,7 +74,7 @@ export function createAskState(): AskState {
     hiddenElsewhere: new Map(),
     hideDraft: "",
     share: null,
-    shareError: "",
+    shareError: null,
     stale: false,
     readToEnd: false,
     consented: new Set(),
@@ -142,7 +143,7 @@ export function askNeeds(ask: AskState): { id: string; words: string } | null {
   if (ask.question === "own" && !ask.own.trim()) return { id: "ask-own", words: "Write your question" };
   if (ask.hideDraft.trim()) return { id: "ask-hide", words: "Press Enter to hide that word" };
   if (!ask.share || ask.stale) {
-    const words = ask.shareError || "Preparing the text";
+    const words = ask.shareError?.plain ?? "Preparing the text";
     return { id: ask.scope === "picked" && !ask.share ? "ask-pick" : "ask-text", words };
   }
   if (ask.scope === "whole" && !ask.readToEnd) return { id: "ask-text", words: "Read the text to its end" };
@@ -366,7 +367,7 @@ function problem(ask: AskState): string {
   }
   const own = insideProblem(ask);
   if (own) return own;
-  return ask.error ? warning(ask.error.plain, "") : "";
+  return ask.error ? warning(ask.error.plain, "", detailsButton("ask an AI app", ask.error)) : "";
 }
 
 function appRow(action: string, title: string, sub: string, off: boolean): string {
@@ -584,7 +585,8 @@ function shareScreen(ask: AskState): string {
     <p class="section-label">Words to hide</p>
     <div class="plate plate-stack"><div class="tags">${tags}<input id="ask-hide" type="text" data-ask="hide" value="${escapeHtml(ask.hideDraft)}" placeholder="Add a name" aria-label="Add a word to hide" /></div></div>
     <p class="section-label" id="ask-text-label">Exactly what leaves this PC</p>
-    <div class="plate plate-stack"><div class="preview ask-text" id="ask-text" tabindex="0" role="region" aria-labelledby="ask-text-label">${escapeHtml(ask.share?.text ?? ask.shareError)}</div></div>
+    <div class="plate plate-stack"><div class="preview ask-text" id="ask-text" tabindex="0" role="region" aria-labelledby="ask-text-label">${escapeHtml(ask.share?.text ?? ask.shareError?.plain ?? "")}</div></div>
+    ${ask.share ? "" : detailsButton("ask an AI app", ask.shareError)}
     <p class="my-words-quiet">${passages}. Never the sound, the interview’s name or your notes.</p>
     <div class="plate plate-stack">
       <label class="row"><input type="checkbox" id="ask-consent" data-ask="consent"${ask.consented.has(consentKey(ask)) ? " checked" : ""} />

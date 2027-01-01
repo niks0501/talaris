@@ -17,7 +17,7 @@ import {
   onVoiceNotesKeepSeparate,
   onVoiceNotesMakeOne,
 } from "./panel-actions-import";
-import { onBack, onClosePanel, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
+import { onBack, onClosePanel, onCopyDetails, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
 import { onEnqueueJob, onOpenJob, onQueueCancel, onQueuePause, onQueueResume } from "./panel-actions-transcription";
 import {
   onChangeMic,
@@ -127,6 +127,7 @@ export const handlers = {
   "copy-all": onCopyAll,
 
   "go-ai": onGoAi,
+  "copy-details": onCopyDetails,
 
   "dismiss-key-reminder": onDismissKeyReminder,
   "remind-make-key": onRemindMakeKey,

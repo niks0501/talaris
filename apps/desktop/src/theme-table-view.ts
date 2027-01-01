@@ -1,3 +1,4 @@
+import { detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import { unreadableLines } from "./chapter-note.ts";
 import { formatClock } from "./api.ts";
@@ -198,6 +199,24 @@ function renderNewThemeInlineRow(ui: ThemeTableUiState): string {
   </div>`;
 }
 
+function renderSaveError(saveErr: ThemeSaveErrorState | null | undefined): string {
+  return saveErr
+    ? `<div class="glass notice" role="alert">
+        <div class="notice-title"><span class="danger-icon">${icon("triangle-alert")}</span>${escapeHtml(saveErr.kind === "file_open" ? `${saveErr.fileName} is open in Word` : "Could not save")}</div>
+        <p class="notice-copy">${escapeHtml(saveErr.message.plain)}</p>
+        <div class="notice-actions">
+          ${
+            saveErr.kind === "file_open"
+              ? `<button class="btn btn-sm btn-primary" data-action="tt-save-retry">Try again</button>
+                 <button class="btn btn-sm" data-action="tt-save-copy">Save a copy</button>`
+              : `${detailsButton("save file", saveErr.message)}
+                 <button class="btn btn-sm" data-action="tt-save-error-dismiss">Dismiss</button>`
+          }
+        </div>
+      </div>`
+    : "";
+}
+
 export function renderThemeTablePage(
   snapshot: AppSnapshotDto,
   ui: ThemeTableUiState,
@@ -256,21 +275,7 @@ export function renderThemeTablePage(
         </div>`
       : "";
 
-  const saveErr = ui.saveError;
-  const saveErrorHtml = saveErr
-    ? `<div class="glass notice" role="alert">
-        <div class="notice-title"><span class="danger-icon">${icon("triangle-alert")}</span>${escapeHtml(saveErr.kind === "file_open" ? `${saveErr.fileName} is open in Word` : "Could not save")}</div>
-        <p class="notice-copy">${escapeHtml(saveErr.message.plain)}</p>
-        <div class="notice-actions">
-          ${
-            saveErr.kind === "file_open"
-              ? `<button class="btn btn-sm btn-primary" data-action="tt-save-retry">Try again</button>
-                 <button class="btn btn-sm" data-action="tt-save-copy">Save a copy</button>`
-              : `<button class="btn btn-sm" data-action="tt-save-error-dismiss">Dismiss</button>`
-          }
-        </div>
-      </div>`
-    : "";
+  const saveErrorHtml = renderSaveError(ui.saveError);
 
   const controlsHtml = `<div class="tt-controls">
     <div class="mode-toggle" role="group" aria-label="Detail level">

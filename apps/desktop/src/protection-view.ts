@@ -4,6 +4,7 @@
  * The recovery key page's markup is here too, so the two ask for the key alike.
  */
 
+import { detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import { icon } from "./icons.ts";
 import type { ProtectionDto } from "./types.ts";
@@ -50,7 +51,7 @@ function warning(title: string, body: string): string {
 }
 
 export function renderKeyEntry(ui: ProtectionUi): string {
-  const error = ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error.plain)}</span></p>` : "";
+  const error = ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error.plain)}</span></p>${detailsButton("use recovery key", ui.error)}` : "";
   return `<div class="field key-field">
       <label for="recovery-code">Recovery key</label>
       <textarea id="recovery-code" class="mono" data-field="recovery-code" rows="2" autocomplete="off" autocapitalize="characters" spellcheck="false">${escapeHtml(ui.code)}</textarea>
@@ -72,7 +73,7 @@ export function renderLocked(protection: ProtectionDto, ui: ProtectionUi): strin
         <button class="btn btn-primary" data-action="start-fresh"${ui.busy ? " disabled" : ""}>Move them and start fresh</button>
         <button class="btn btn-quiet" data-action="keep-locked">Keep them</button>
       </div>
-      ${ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error.plain)}</span></p>` : ""}`;
+      ${ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error.plain)}</span></p>${detailsButton("use recovery key", ui.error)}` : ""}`;
   }
 
   const way = protection.can_unlock

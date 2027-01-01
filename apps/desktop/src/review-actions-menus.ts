@@ -1,5 +1,6 @@
 import { plainError } from "./plain.ts";
 import type { ReviewAction } from "./review-actions";
+import { api } from "./api";
 import { forInterview } from "./ask-ai";
 import { focusAskButton, openAsk } from "./review-interviews";
 import {
@@ -13,6 +14,7 @@ import {
   renderKeepingDrafts,
   showError,
   showGuideStep,
+  showToast,
   toggleMenu,
 } from "./review-screen";
 import { type ReviewState } from "./review-state";
@@ -83,6 +85,18 @@ export async function onShowAnswered(state: ReviewState): Promise<void> {
 
 export async function onAsk(_state: ReviewState, el: HTMLElement, action: ReviewAction): Promise<void> {
   await asking.action(action, el);
+}
+
+export async function onCopyDetails(state: ReviewState, el: HTMLElement): Promise<void> {
+  // WHY: A confirmation would replace a toast that still offers Undo.
+  const undoing = state.ui.toast?.actionId === "toast-undo";
+  try {
+    const res = await api.copyPrivately(el.dataset.line ?? "");
+    if (!res.ok) showToast({ message: res.message.plain, isError: true });
+    else if (!undoing) showToast({ message: "Details copied", iconName: "copy" });
+  } catch (e) {
+    showToast({ message: plainError(e).plain, isError: true });
+  }
 }
 
 export async function onToastUndo(state: ReviewState): Promise<void> {

@@ -41,6 +41,7 @@ import {
 } from "./review-actions-listening";
 import {
   onAsk,
+  onCopyDetails,
   onDismissGuideHint,
   onGuide,
   onMenuFmt,
@@ -335,6 +336,7 @@ export const handlers = {
   "ask-another": onAsk,
   "ask-report": onAsk,
   "toast-undo": onToastUndo,
+  "copy-details": onCopyDetails,
 
   "unlock-interviews": onProtection,
   "ask-start-fresh": onProtection,
@@ -352,7 +354,8 @@ function isAction(value: string): value is ReviewAction {
 
 export async function handleAction(action: string, el: HTMLElement, event?: MouseEvent): Promise<void> {
   if (!state.snapshot) return;
-  if (action !== "player-seek") ui.copyRefusal = null;
+  // WHY: Copying the details leaves the message they belong to on screen.
+  if (action !== "player-seek" && action !== "copy-details") ui.copyRefusal = null;
   if (!isAction(action)) return;
   const handle: Handler = handlers[action];
   await handle(state, el, action, event);

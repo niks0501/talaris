@@ -1,3 +1,4 @@
+import { actionFor, detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import type { Failure } from "./plain.ts";
 import { formatClock } from "./api.ts";
@@ -74,6 +75,8 @@ export interface ReviewToast {
   actionId?: string;
   second?: { label: string; actionId: string };
   isError?: boolean;
+  /** The failure behind an error toast. */
+  details?: Plain;
 }
 
 export interface ReviewUiState {
@@ -522,6 +525,7 @@ function renderToast(ui: ReviewUiState): string {
   return `<div class="glass toast rev-toast" role="${ui.toast.isError ? "alert" : "status"}">
     ${icon(ui.toast.iconName ?? (ui.toast.isError ? "triangle-alert" : "circle-check")).replace('class="icon"', `class="icon ${iconCls}"`)}
     <span class="grow">${escapeHtml(ui.toast.message)}</span>
+    ${detailsButton("update study cues", ui.toast.details)}
     ${ui.toast.second ? `<button class="btn btn-sm" data-action="${escapeHtml(ui.toast.second.actionId)}">${escapeHtml(ui.toast.second.label)}</button>` : ""}
     ${ui.toast.actionLabel && ui.toast.actionId ? `<button class="btn btn-sm" data-action="${escapeHtml(ui.toast.actionId)}">${escapeHtml(ui.toast.actionLabel)}</button>` : ""}
   </div>`;
@@ -534,6 +538,7 @@ function renderErrorBanner(ui: ReviewUiState): string {
     <div class="banner banner-danger" role="alert">
       <span class="banner-title">${escapeHtml(ui.errorMessage?.heading.plain ?? "Second listen")}</span>
       <span>${escapeHtml(message.plain)}</span>
+      ${detailsButton(ui.errorMessage ? actionFor(ui.errorMessage.heading) : "listen again", message)}
     </div>
   </div>`;
 }

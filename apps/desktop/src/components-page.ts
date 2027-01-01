@@ -1,4 +1,5 @@
-import { plain } from "./plain.ts";
+import { GENERAL, plain } from "./plain.ts";
+import { detailsButton } from "./details.ts";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { chooseApp, createAskState, forInterview, markRow, renderAskSheet, type AskState } from "./ask-ai.ts";
@@ -76,6 +77,13 @@ function studyStates(): string {
     renderWaitingMarks(study, detail),
     renderWaitingMarks({ ...study, contexts: [{ mark_ms: 1_122_000, start_ms: 900_000, end_ms: 900_000, past_sound: true }] }, detail),
   ].join("");
+}
+
+/** A notice and a banner for a failure with no fix. */
+function copyDetailsDemos(): string {
+  return `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The file was not saved</div><p>${GENERAL.plain}</p>
+      <div class="actions">${detailsButton("save file", GENERAL)}<button class="btn btn-sm">Dismiss</button></div></div>
+    <div class="banner banner-danger" role="alert"><span class="banner-title">This interview did not open</span><span>${GENERAL.plain}</span>${detailsButton("open interview", GENERAL)}</div>`;
 }
 
 function group(title: string, body: string): string {
@@ -407,7 +415,7 @@ function page(theme: "light" | "dark"): string {
       <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}Saving stopped at 12:40</div><p>What was saved before then is kept. Check the free space on this PC. The rest becomes Interview 02, part 2.</p>
         <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button></div></div>
       <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
-        <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>
+        <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>${copyDetailsDemos()}
       <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote removed</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
       <div class="glass toast">${icon("rotate-ccw")}<span class="grow">Words saved. Listen again before locking.</span><button class="btn btn-sm">Add “Ate Lorna” to My words</button><button class="btn btn-sm btn-quiet">Undo</button></div>
       <div class="glass thick modal-card"><h2>Delete “Interview 01”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
