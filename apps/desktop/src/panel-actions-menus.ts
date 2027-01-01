@@ -1,8 +1,20 @@
 import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
+import { bestEffort } from "./best-effort";
 import { openMenu, refreshInputDevices, refreshModels, render, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
 import { type PanelMenuKind, type PanelTab } from "./panel-view";
+
+export async function onClosePanel(state: PanelState): Promise<void> {
+  if (state.closing) return;
+  state.closing = true;
+  try {
+    await api.hidePanel();
+  } catch (error) {
+    state.closing = false;
+    await bestEffort(Promise.reject(error), "The panel may already be closing.");
+  }
+}
 
 export function onOpenMenu(_state: PanelState, _el: HTMLElement, action: PanelAction): void {
   if (action === "menu-mic") void refreshInputDevices();

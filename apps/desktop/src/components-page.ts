@@ -4,7 +4,7 @@ import { chooseApp, createAskState, forInterview, markRow, renderAskSheet, type 
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
-import { renderListenRows } from "./panel-view.ts";
+import { renderListenRows, renderPanelControls } from "./panel-view.ts";
 import {
   NO_PROTECTION,
   createProtectionUi,
@@ -276,6 +276,42 @@ function micTestBars(): string {
         <div class="plate plate-stack"><div class="row"><div class="grow"><span class="row-title">Microphone level</span><div class="mic-meter is-ok" aria-hidden="true"><i style="transform:scaleX(0.6)"></i></div></div><button class="btn btn-sm">Stop</button></div></div>`;
 }
 
+function recordingIslandDemos(): string {
+  const bars = [0.3, 0.6, 0.9, 0.5, 0.8, 0.4, 0.7, 1, 0.5, 0.3, 0.6, 0.2, 0.4, 0.7, 0.5, 0.3, 0.2]
+    .map((v) => `<i style="transform:scaleY(${v})"></i>`)
+    .join("");
+  const island = (slot: string, extra: string, timer: string, mark: string, closeLabel: string, meter: string, disabled = "") =>
+    `<div class="island-slot ${slot}"><div class="glass island${extra}" data-panel-drag="true">
+      <div class="island-top" data-panel-drag="true">
+        <span class="panel-drag-grip island-grip" data-panel-drag="true" title="Drag to move panel" aria-hidden="true">${icon("grip-vertical")}</span>
+        <div class="island-status"><div class="timer">${timer}</div><div class="level island-meter" aria-hidden="true">${meter}</div></div>
+        <button type="button" class="round round-sm panel-close island-close" aria-label="${closeLabel}" title="${closeLabel}">${icon("x")}</button>
+      </div>
+      <div class="island-actions" data-panel-drag="true"><button class="btn mark"${disabled}>${icon("bookmark")}${mark}</button><button class="stop" aria-label="Stop and save"><i></i></button></div>
+    </div></div>`;
+  return (
+    island("island-long-demo", "", "12:04", "Mark", "Close panel, recording continues", bars) +
+    island("island-long-demo", "", "100:00:00", "<span>9999</span>", "Close panel, recording continues", bars) +
+    island("island-wrap-demo", "", "1:02:34", "Mark", "Close panel, recording continues", bars) +
+    island("island-long-demo", " is-stopped", "12:04", "Mark", "Close panel", "<i></i>".repeat(17), " disabled") +
+    everyState((c, off) => `<button class="stop ${c}" aria-label="Stop" ${off}><i></i></button>`)
+  );
+}
+
+function sheetHeadingDemos(): string {
+  return (
+    `<div class="glass sheet sheet-demo"><div class="sheet-head sheet-head-fixed" data-panel-drag="true"><h1>How should Talaris listen, and where should it keep the text?</h1>${renderPanelControls(false)}</div></div>` +
+    `<div class="glass sheet sheet-demo"><div class="sheet-head sheet-head-fixed" data-panel-drag="true"><button class="round" aria-label="Back" title="Back">${icon("chevron-left")}</button><h1 class="is-name">Interview with the market vendors, second visit</h1>${renderPanelControls(false)}</div></div>` +
+    `<div class="glass sheet sheet-demo"><div class="controls-demo-row">
+      <div class="controls-demo-item">${renderPanelControls(false)}<small>rest</small></div>
+      <div class="controls-demo-item"><button type="button" class="round round-sm panel-close is-hover" aria-label="Close panel" title="Close panel">${icon("x")}</button><small>hover</small></div>
+      <div class="controls-demo-item"><button type="button" class="round round-sm panel-close is-pressed" aria-label="Close panel" title="Close panel">${icon("x")}</button><small>pressed</small></div>
+      <div class="controls-demo-item"><button type="button" class="round round-sm panel-close is-focus" aria-label="Close panel" title="Close panel">${icon("x")}</button><small>focus</small></div>
+      <div class="controls-demo-item"><button type="button" class="round round-sm panel-close" aria-label="Close panel, recording continues" title="Close panel, recording continues">${icon("x")}</button><small>recording</small></div>
+    </div></div>`
+  );
+}
+
 function page(theme: "light" | "dark"): string {
   const logo = theme === "light" ? logoLight : logoDark;
   return [
@@ -301,18 +337,7 @@ function page(theme: "light" | "dark"): string {
       everyState((c, off) => `<div class="split"><button class="btn btn-primary ${c}" ${off}>Save as Word</button><button class="btn btn-primary ${c}" title="Other formats" aria-label="Other formats" ${off}>${icon("chevron-down")}</button></div>`),
     ),
     group("Record button", everyState((c, off) => `<button class="record ${c}" aria-label="Start recording" ${off}><i></i></button>`)),
-    group(
-      "Recording island",
-      `<div class="glass island"><div class="grow"><div class="timer">12:04</div><div class="level" aria-hidden="true">${[0.3, 0.6, 0.9, 0.5, 0.8, 0.4, 0.7, 1, 0.5, 0.3, 0.6, 0.2].map((v) => `<i style="transform:scaleY(${v})"></i>`).join("")}</div></div>
-        <button class="btn mark">${icon("bookmark")}Mark</button><button class="stop" aria-label="Stop"><i></i></button></div>
-        <div class="glass island island-long-demo"><div class="grow"><div class="timer">100:00:00</div></div>
-        <button class="btn mark">${icon("bookmark")}<span>9999</span></button><button class="stop" aria-label="Stop"><i></i></button></div>
-        <div class="glass island island-wrap-demo"><div class="grow"><div class="timer">100:00:00</div></div>
-        <button class="btn mark">${icon("bookmark")}<span>9999</span></button><button class="stop" aria-label="Stop"><i></i></button></div>` +
-        `<div class="glass island is-stopped"><div class="grow"><div class="timer">12:04</div><div class="level" aria-hidden="true">${"<i></i>".repeat(12)}</div></div>
-        <button class="btn mark" disabled>${icon("bookmark")}Mark</button><button class="stop" aria-label="Stop and save"><i></i></button></div>` +
-        everyState((c, off) => `<button class="stop ${c}" aria-label="Stop" ${off}><i></i></button>`),
-    ),
+    group("Recording island", recordingIslandDemos()),
     group(
       "Dock",
       `<div class="dock"><div class="glass tabs" role="tablist">
@@ -449,11 +474,7 @@ function page(theme: "light" | "dark"): string {
       </div></div>`,
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
-    group(
-      "Sheet heading",
-      `<div class="glass sheet sheet-demo"><div class="sheet-head"><h1>How should Talaris listen, and where should it keep the text?</h1></div></div>` +
-        `<div class="glass sheet sheet-demo"><div class="sheet-head"><button class="round" aria-label="Back" title="Back">${icon("chevron-left")}</button><h1 class="is-name">Interview with the market vendors, second visit</h1></div></div>`,
-    ),
+    group("Sheet heading", sheetHeadingDemos()),
     group(
       "Voice notes sheet",
       `<div class="glass sheet sheet-demo">

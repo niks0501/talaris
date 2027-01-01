@@ -26,48 +26,57 @@
     line-height: 15px;
   }
 
+  .panel-shell .panel-sheet-chrome {
+    top: 6px;
+    left: 10px;
+    right: 10px;
+  }
+
   .panel-shell .sheet-inner:has(.welcome-setup) {
-    padding: 8px 10px;
+    padding: 6px 10px 4px;
   }
 
   .panel-shell .welcome-setup-hero {
-    padding: 0 2px 5px;
+    padding: 0 2px 2px;
   }
 
   .panel-shell .welcome-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: center;
-    gap: 8px;
-    margin-bottom: 4px;
+    justify-content: flex-start;
+    gap: 4px 8px;
+    min-height: 32px;
+    margin-bottom: 2px;
   }
 
   .panel-shell .welcome-setup-hero .welcome-logo {
     width: 28px;
-    margin: 0;
+    margin: 5px 0 4px;
     flex: none;
   }
 
   .panel-shell .welcome-setup-hero h1 {
+    flex: 1 0 100%;
     font-size: 18px;
-    line-height: 22px;
+    line-height: 21px;
     margin: 0;
-    text-align: left;
+    text-align: center;
   }
 
   .panel-shell .welcome-setup-hero p {
     font-size: 12px;
-    line-height: 15px;
-    padding: 4px 8px;
+    line-height: 14px;
+    padding: 3px 8px;
     margin: 0 auto;
   }
 
   .panel-shell .welcome-setup {
-    margin-bottom: 5px;
+    margin-bottom: 4px;
   }
 
   .panel-shell .welcome-setup .row {
-    padding: 5px 8px;
+    padding: 4px 8px;
     gap: 8px;
     flex-wrap: nowrap;
   }
@@ -83,7 +92,7 @@
 
   .panel-shell .welcome-setup .row-sub {
     font-size: 11px;
-    line-height: 14px;
+    line-height: 13px;
   }
 
   .panel-shell .welcome-setup .row > .btn-sm {
@@ -94,15 +103,15 @@
   }
 
   .panel-shell .welcome-tip {
-    padding: 0 0 4px;
+    padding: 0 0 3px;
   }
 
   .panel-shell .welcome-tip .tip-pill {
     margin-top: 0;
-    padding: 4px 8px;
+    padding: 3px 8px;
     gap: 6px;
     font-size: 11px;
-    line-height: 14px;
+    line-height: 13px;
   }
 
   .panel-shell .welcome-tip .tip-pill .icon {
@@ -121,8 +130,8 @@
 
   .panel-shell .welcome-links .btn:not(.btn-sm) {
     height: auto;
-    min-height: 26px;
-    padding: 3px 8px;
+    min-height: 24px;
+    padding: 2px 8px;
     font-size: 12px;
     line-height: 15px;
     gap: 4px;

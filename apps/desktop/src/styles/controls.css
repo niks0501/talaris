@@ -171,22 +171,56 @@
 
 .island {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-sm);
+  justify-content: center;
+  gap: var(--space-md);
   min-height: 80px;
-  padding: 12px 12px 12px 26px;
+  padding: var(--space-lg);
   border-radius: var(--radius-full);
 }
 
-.island > .grow {
-  flex: 1 0 auto;
+.island-top {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  grid-template-areas: "grip status close";
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  padding-inline: 12px;
+}
+
+.island-grip {
+  grid-area: grip;
+}
+
+.island-close {
+  grid-area: close;
+}
+
+.island-status {
+  grid-area: status;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  justify-self: center;
+}
+
+.island-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-lg);
+  width: 100%;
 }
 
 .island .timer {
   font: var(--type-timer);
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .level {
@@ -204,8 +238,7 @@
   transform: scaleY(0.2);
 }
 
-.island.is-stopped > .grow {
-  margin-left: calc(0px - var(--space-md));
+.island.is-stopped .island-status {
   padding: 0 var(--space-md);
   background: var(--card, var(--plate));
   border-radius: var(--radius-plate);
@@ -261,7 +294,7 @@
 }
 
 .island .mark {
-  flex: 1000 0 min-content;
+  flex: 0 1 auto;
   /* WHY: The fixed width is for a WebView without calc-size(). */
   max-width: 99px;
   max-width: calc-size(min-content, size + 28px);
@@ -280,10 +313,24 @@
   margin-right: var(--space-sm);
 }
 
-@media (max-width: 360px) {
+@container (max-width: 315px) {
   .island {
-    gap: var(--space-xs);
-    padding-left: var(--space-md);
+    padding: var(--space-xl) var(--space-md) calc(var(--space-lg) * 2);
+  }
+
+  .island-top {
+    grid-template-columns: 32px 32px;
+    grid-template-areas:
+      "grip close"
+      "status status";
+    justify-content: center;
+    column-gap: 48px;
+    row-gap: var(--space-sm);
+    padding-inline: 0;
+  }
+
+  .island-actions {
+    gap: var(--space-md);
   }
 }
 

@@ -314,3 +314,75 @@ export function listeningSummaryText(settings: SettingsDto): string {
   );
   return measured ? `${label}, ${measured} for 1 hour` : label;
 }
+
+export const PANEL_DRAG_LABEL = "Drag to move panel";
+export const PANEL_CLOSE_LABEL = "Close panel";
+export const PANEL_CLOSE_RECORDING_LABEL = "Close panel, recording continues";
+
+const DRAG_EXCLUDE_SELECTOR = [
+  "button",
+  "a",
+  "input",
+  "select",
+  "textarea",
+  "label",
+  "summary",
+  "kbd",
+  "[role='button']",
+  "[role='menuitem']",
+  "[role='tab']",
+  "[role='radio']",
+  "[contenteditable='true']",
+  ".panel-menu",
+  ".drop-target",
+  ".voice-note-row[draggable='true']",
+  ".recovery-key",
+  ".sheet-inner",
+].join(", ");
+
+const TEXT_ELEMENT_SELECTOR =
+  "p, h1, h2, h3, span, small, b, strong, em, time, .timer, .row-title, .row-sub, .big-stat, .big-sub";
+
+export interface DragCheckEvent {
+  button: number;
+  buttons?: number;
+  detail?: number;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  metaKey?: boolean;
+}
+
+export interface DragCheckContext {
+  dropping?: boolean;
+  reorderingVoiceNotes?: boolean;
+}
+
+function isSelectableTextTarget(target: Element): boolean {
+  if (target.closest(".panel-drag-grip")) return false;
+  const textEl = target.closest(TEXT_ELEMENT_SELECTOR);
+  if (!textEl || !textEl.textContent?.trim()) return false;
+  const view = textEl.ownerDocument?.defaultView;
+  const userSelect = view ? view.getComputedStyle(textEl).userSelect : "";
+  return userSelect !== "none";
+}
+
+/** Returns true only for an unmodified single primary press on the grip or safe panel chrome. */
+export function canStartPanelDrag(
+  event: DragCheckEvent,
+  target: EventTarget | null,
+  context: DragCheckContext = {},
+): boolean {
+  if (context.dropping || context.reorderingVoiceNotes) return false;
+  if (event.button !== 0) return false;
+  if (event.buttons !== undefined && event.buttons !== 1) return false;
+  if (event.detail !== undefined && event.detail > 1) return false;
+  if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return false;
+  if (!(target instanceof Element)) return false;
+  if (target.closest(".panel-drag-grip")) return true;
+  const region = target.closest("[data-panel-drag='true']");
+  if (!region) return false;
+  if (target.closest(DRAG_EXCLUDE_SELECTOR)) return false;
+  if (isSelectableTextTarget(target)) return false;
+  return true;
+}

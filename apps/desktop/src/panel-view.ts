@@ -19,6 +19,9 @@ import {
 import {
   type PanelLogos,
   DEFAULT_LOGOS,
+  PANEL_CLOSE_LABEL,
+  PANEL_CLOSE_RECORDING_LABEL,
+  PANEL_DRAG_LABEL,
   type PanelTab,
   type PanelSubpage,
   type PanelUiState,
@@ -40,6 +43,7 @@ import {
   renderSpeechFilesPage,
   renderSpeechFilesActions,
   isFirstRun,
+  renderPanelControls,
   renderSheetHead,
   renderMicTestButton,
   renderMicTestMeter,
@@ -75,6 +79,7 @@ export {
   describeSpeechFileError,
   revealSpeechFileError,
   importedMessage,
+  renderPanelControls,
 } from "./panel-settings.ts";
 
 export function voiceRibbonSvg(seed: string, barCount = 16, className = "ribbon"): string {
@@ -492,7 +497,7 @@ function renderVoiceNotesPage(ui: PanelUiState): string {
     })
     .join("");
 
-  return `<div class="sheet-head"><h1>${escapeHtml(pluralize(count, "voice note"))}</h1>${badge}</div>
+  return `<div class="sheet-head" data-panel-drag="true"><h1>${escapeHtml(pluralize(count, "voice note"))}</h1>${badge}</div>
     ${orderLine}
     <div class="plate plate-stack">${rows}</div>
     <div class="voice-note-actions">
@@ -709,14 +714,21 @@ function renderRecordingIsland(snapshot: AppSnapshotDto): string {
   const bars = "<i></i>".repeat(17);
 
   const stopped = rec.problem !== null;
+  const closeLabel = stopped ? PANEL_CLOSE_LABEL : PANEL_CLOSE_RECORDING_LABEL;
 
-  return `<div class="glass island${stopped ? " is-stopped" : ""}" data-glass-piece="recording-island" data-glass-kind="island">
-    <div class="grow">
-      <div class="timer" id="rec-timer" role="timer">${formatClock(rec.duration_ms)}</div>
-      <div class="level island-meter" id="rec-level" role="img" aria-label="${stopped ? "Not recording" : "Microphone level"}">${bars}</div>
+  return `<div class="glass island${stopped ? " is-stopped" : ""}" data-glass-piece="recording-island" data-glass-kind="island" data-panel-drag="true">
+    <div class="island-top" data-panel-drag="true">
+      <span class="panel-drag-grip island-grip" data-panel-drag="true" title="${PANEL_DRAG_LABEL}" aria-hidden="true">${icon("grip-vertical")}</span>
+      <div class="island-status">
+        <div class="timer" id="rec-timer" role="timer">${formatClock(rec.duration_ms)}</div>
+        <div class="level island-meter" id="rec-level" role="img" aria-label="${stopped ? "Not recording" : "Microphone level"}">${bars}</div>
+      </div>
+      <button type="button" class="round round-sm panel-close island-close" data-action="close-panel" aria-label="${closeLabel}" title="${closeLabel}">${icon("x")}</button>
     </div>
-    <button class="btn mark"${stopped ? " disabled" : ""} data-action="mark-moment" aria-label="Mark a moment, ${marks} marked" title="Mark a moment (${escapeHtml(snapshot.settings.mark_shortcut)})">${icon("bookmark")}<span id="rec-marks">${marks > 0 ? marks : "Mark"}</span></button>
-    <button class="stop" data-action="stop-record" aria-label="Stop and save" title="Stop and save"><i></i></button>
+    <div class="island-actions" data-panel-drag="true">
+      <button class="btn mark"${stopped ? " disabled" : ""} data-action="mark-moment" aria-label="Mark a moment, ${marks} marked" title="Mark a moment (${escapeHtml(snapshot.settings.mark_shortcut)})">${icon("bookmark")}<span id="rec-marks">${marks > 0 ? marks : "Mark"}</span></button>
+      <button class="stop" data-action="stop-record" aria-label="Stop and save" title="Stop and save"><i></i></button>
+    </div>
   </div>`;
 }
 
@@ -738,6 +750,32 @@ function renderDock(ui: PanelUiState): string {
   </div>`;
 }
 
+const SHEET_HEAD_RE = /^<div class="sheet-head"([^>]*)>([\s\S]*?)<\/div>/;
+const GATE_TITLE_RE = /^<h1 class="gate-title">([\s\S]*?)<\/h1>/;
+
+function liftSheetHead(html: string): { header: string; body: string } {
+  const match = SHEET_HEAD_RE.exec(html);
+  if (!match) return { header: "", body: html };
+  const rawAttrs = match[1] ?? "";
+  const headInner = match[2] ?? "";
+  const attrs = rawAttrs.includes("data-panel-drag") ? rawAttrs : `${rawAttrs} data-panel-drag="true"`;
+  const header = `<div class="sheet-head sheet-head-fixed"${attrs}>${headInner}${renderPanelControls(false)}</div>`;
+  return { header, body: html.slice(match[0].length) };
+}
+
+function liftGateHead(html: string): { header: string; body: string } {
+  const match = GATE_TITLE_RE.exec(html);
+  if (!match) {
+    return {
+      header: `<div class="panel-sheet-top panel-sheet-top-flush" data-panel-drag="true">${renderPanelControls(false)}</div>`,
+      body: html,
+    };
+  }
+  const titleInner = match[1] ?? "";
+  const header = `<div class="panel-sheet-top" data-panel-drag="true"><h1 class="gate-title">${titleInner}</h1>${renderPanelControls(false)}</div>`;
+  return { header, body: html.slice(match[0].length) };
+}
+
 export function renderPanelHtml(
   snapshot: AppSnapshotDto,
   ui: PanelUiState,
@@ -745,8 +783,10 @@ export function renderPanelHtml(
 ): string {
   const gate = snapshot.recording.active ? null : renderGate(snapshot.protection, ui.protection ?? createProtectionUi());
   if (gate !== null) {
+    const { header, body } = liftGateHead(gate);
     return `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
-      <div class="sheet-inner">${gate}</div>
+      ${header}
+      <div class="sheet-inner">${body}</div>
     </div>`;
   }
   if (snapshot.recording.active) {
@@ -783,8 +823,18 @@ export function renderPanelHtml(
       view === "rec" && isFirstRun(snapshot, ui) && snapshot.settings.mic_setup_done && needsSpeechFilesStep(snapshot));
     if (view === "speech-files" || firstOpenFiles) footer = renderSpeechFilesActions(snapshot, ui, firstOpenFiles);
 
+    const { header: sheetHead, body } = liftSheetHead(inner);
+    const isWelcomeSetup = inner.includes("welcome-setup-hero");
+    const chrome = sheetHead
+      ? sheetHead
+      : isWelcomeSetup
+        ? `<div class="panel-sheet-chrome" data-panel-drag="true">${renderPanelControls(false)}</div>`
+        : `<div class="panel-sheet-top panel-sheet-top-flush" data-panel-drag="true">${renderPanelControls(false)}</div>`;
+    const innerClass = `${footer ? " has-footer" : ""}${sheetHead ? " has-fixed-head" : ""}${!sheetHead && !isWelcomeSetup ? " has-top-controls" : ""}`;
+
     mainPiece = `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">
-      <div class="sheet-inner${footer ? " has-footer" : ""}">${inner}</div>
+      ${chrome}
+      <div class="sheet-inner${innerClass}">${body}</div>
       ${footer}
     </div>`;
   }

@@ -16,7 +16,7 @@ import {
   onVoiceNotesKeepSeparate,
   onVoiceNotesMakeOne,
 } from "./panel-actions-import";
-import { onBack, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
+import { onBack, onClosePanel, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
 import { onEnqueueJob, onOpenJob, onQueueCancel, onQueuePause, onQueueResume } from "./panel-actions-transcription";
 import {
   onChangeMic,
@@ -84,6 +84,7 @@ export const handlers = {
   "menu-mic": onOpenMenu,
   "tab": onTab,
   "back": onBack,
+  "close-panel": onClosePanel,
 
   "start-record": onStartRecord,
   "record-part-2": onStartRecord,

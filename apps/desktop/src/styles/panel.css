@@ -4,6 +4,7 @@
 }
 
 .panel-shell {
+  container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -16,7 +17,13 @@
 }
 
 .panel-shell.is-recording {
-  justify-content: flex-end;
+  justify-content: safe flex-end;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.panel-shell.is-recording::-webkit-scrollbar {
+  display: none;
 }
 
 .panel-shell.is-dropping {
@@ -109,12 +116,106 @@
   display: none;
 }
 
+.sheet-inner.has-fixed-head,
+.sheet-inner.has-top-controls {
+  padding-top: 0;
+}
+
+.panel-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: none;
+  margin-left: auto;
+}
+
+.panel-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: var(--text);
+  cursor: grab;
+  user-select: none;
+  border-radius: var(--radius-full);
+}
+
+.panel-drag-grip .icon {
+  transform: rotate(90deg);
+}
+
+.panel-drag-grip:active {
+  cursor: grabbing;
+}
+
+.panel-close {
+  color: var(--text);
+}
+
+[data-panel-drag="true"] {
+  cursor: grab;
+}
+
+[data-panel-drag="true"]:active {
+  cursor: grabbing;
+}
+
+[data-panel-drag="true"] :is(button, a, input, select, textarea, label, kbd, .row-sub) {
+  cursor: pointer;
+}
+
+[data-panel-drag="true"] :is(p, h1, h2, .timer, .row-title, .row-sub, .big-stat, .big-sub) {
+  cursor: auto;
+}
+
 .sheet-head {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   min-height: 40px;
   margin-bottom: var(--space-md);
+}
+
+.sheet-head-fixed {
+  flex: none;
+  margin-bottom: 0;
+  padding: var(--space-md) var(--space-md) var(--space-sm);
+}
+
+.panel-sheet-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 40px;
+  padding: var(--space-md) var(--space-md) var(--space-sm);
+}
+
+.panel-sheet-top .gate-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.panel-sheet-top-flush {
+  padding-bottom: 0;
+}
+
+.panel-sheet-chrome {
+  position: absolute;
+  top: var(--space-md);
+  left: var(--space-md);
+  right: var(--space-md);
+  z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.panel-sheet-chrome .panel-window-controls {
+  pointer-events: auto;
 }
 
 .sheet-head h1 {
@@ -527,7 +628,7 @@
 }
 
 .island-meter {
-  margin-top: 3px;
+  margin-top: 0;
 }
 
 .island-meter i {
@@ -555,6 +656,7 @@
 .panel-shell > .notice,
 .panel-shell > .toast,
 .panel-shell > .chip,
+.panel-shell > .island,
 .panel-shell > .dock {
   flex: none;
 }
