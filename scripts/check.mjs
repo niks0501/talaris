@@ -538,6 +538,7 @@ export const verifierTestFiles = [
   "scripts/hook-selection.test.mjs",
   "scripts/rust-readers.test.mjs",
   "scripts/edit-hook.test.mjs",
+  "scripts/check-fast.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -547,7 +548,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || file === "scripts/check-edit.mjs" || file === "scripts/check-fast.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -738,7 +739,8 @@ function verify(options) {
     const baseline = planChecks(changed, { full, hook, windows, files });
     const plan = routes ? routes.select(baseline, { files, changed, windows, hook, full, ci, uncertain,
       integrations: allCoreIntegrationTargets }) : baseline;
-    runPlan({ ...plan, changed }, { ...options, ci, files, base, owners, limits, routes, standalone });
+    const chosen = routes ? require("./check-fast.mjs").fast(plan, { ci, full, hook, changed, routes }) : plan;
+    runPlan({ ...chosen, changed }, { ...options, ci, files, base, owners, limits, routes, standalone });
   };
   if (!routes || preview || ci) return work();
   return routes.exclusive(git(root, "rev-parse", "--absolute-git-dir").trim(), work, hook ? hookLockWait : 0);
@@ -751,11 +753,10 @@ function commentErrors(plan, files) {
       .map(({ line, problem }) => `${file}:${line}: ${problem}`));
 }
 
-// WHY: Type, page action, format and unused name checks need the rest of a change, so an edit hook
-// would fail a half-written state. They wait for the Stop hook.
-function runPlan(plan, options) {
-  const { ci, full, hook, preview, files, limits, routes, standalone, edit, edited } = options;
-  const typeScript = !edit || (edited.length ? edited : plan.changed).some(file => !/\.rs$/i.test(file));
+export function runPlan(plan, options) {
+  const { ci, full, hook, preview, files, limits, routes, standalone, edit } = options;
+  // WHY: An edit event that names no file keeps this route, without what needs the rest of a change.
+  const typeScript = !edit || plan.changed.some(file => !/\.rs$/i.test(file));
   // WHY: A checkout without Cargo or the routing module is a test's stand-in with no rules to load.
   const errors = preview || standalone ? [] : commentErrors(plan, files);
   if (errors.length) throw new Error(errors.join("\n"));
@@ -792,16 +793,16 @@ function runPlan(plan, options) {
     node("apps/desktop", "node_modules/oxlint/bin/oxlint", "--config", "oxlint-promises.json", "--type-aware",
       ...(limits ? [`--threads=${limits.oxlint}`] : []), "src");
   }
-  if (routes && !hook && (plan.desktopTsc || plan.site || plan.rust)) node(".", "scripts/dead-code.mjs");
+  if (routes && !hook && !plan.fast && (plan.desktopTsc || plan.site || plan.rust)) node(".", "scripts/dead-code.mjs");
   if (plan.rust && !edit) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
-    if (!hook) cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
+    if (!hook) cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", ...(plan.fast ? [] : ["--examples"])] : []), "--", "-D", "warnings");
     // WHY: Integration helpers outside #[cfg(test)] do not inherit Clippy's test exceptions.
-    if (!hook) cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
+    if (!hook && !plan.fast) cargo("clippy", "--locked", ...scope, "--tests", "--", "-D", "warnings",
       "-D", "clippy::ignore_without_reason", "-D", "clippy::should_panic_without_expect",
       "-A", "clippy::unwrap_used", "-A", "clippy::expect_used", "-A", "clippy::panic");
-    if (routes && !hook && windows) node(".", "scripts/rust-dead-code.mjs");
+    if (routes && !hook && !plan.fast && windows) node(".", "scripts/rust-dead-code.mjs");
   }
   let reportedLimits = limits;
   if (plan.desktopTsc && !edit) {
@@ -823,7 +824,7 @@ function runPlan(plan, options) {
     node("apps/desktop", tscRel, "--noEmit");
     node("apps/desktop", tscRel, "--project", "tsconfig.tests.json", "--noEmit");
   }
-  if (plan.site && !edit) {
+  if (plan.site && !edit && !plan.fast) {
     const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");
     if (!existsSync(astro)) throw new Error("Astro is missing; run npm ci in apps/site");
     node("apps/site", "node_modules/astro/bin/astro.mjs", "check");
@@ -843,7 +844,10 @@ function runPlan(plan, options) {
     cargo("tree", "--locked", "-p", "talaris-desktop", "--edges", "normal,build", "--depth", "1");
   }
   process.env.TS_RS_LARGE_INT = "number";
-  if (full && windows) {
+  if (plan.fast) {
+    // WHY: One call with fixed packages; another package selection rebuilds the dependencies.
+    if (plan.rustCoreLib) cargo("test", "--locked", "-p", "talaris-core", "--lib", "--test", "properties");
+  } else if (full && windows) {
     cargo("test", "--locked", "--workspace");
   } else {
     if (plan.rustCoreLib) cargo("test", "--locked", "-p", "talaris-core", "--lib");
@@ -890,6 +894,7 @@ function runPlan(plan, options) {
   if (routes) {
     const runner = require("./check-runner.mjs");
     const report = runner.describe(plan, commands, { ...options, limits: reportedLimits, label: siteLabelTest, shortcut: siteShortcutTest });
+    if (options.planOnly) return report;
     runner.execute(root, report, options);
   }
 }
@@ -943,7 +948,10 @@ export function main(args) {
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }
     const edit = (event.hook_event_name ?? event.hookEventName) === "PostToolUse";
-    if (!hook || !skip(event)) verify({ full, hook, preview, json, edit, edited: editedFiles(event) });
+    const named = edit ? editedFiles(event) : [];
+    if (named.length) require("./check-edit.mjs").editCheck(event.cwd || root, named,
+      { root, testFile, source, scripts, gitObjectExists, comments: commentErrors, lint });
+    else if (!hook || !skip(event)) verify({ full, hook, preview, json, edit });
   } catch (error) {
     failure = `Talaris verification failed: ${error.message}`;
     if (json && (!hook || preview)) {

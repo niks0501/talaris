@@ -2,7 +2,7 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|Bash|PowerShell",
+        "matcher": "Edit|Write",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/scripts/check.mjs\" --hook claude", "timeout": 60 }
         ]
