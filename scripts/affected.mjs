@@ -241,8 +241,33 @@ export function limits(env) {
 
 const checkLock = gitDir => join(gitDir, "talaris-check.lock");
 
+const copyMark = (lock, pid) => `${lock}.copy-${pid}`;
+
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+// WHY: A killed copy only held the folder still, so its lock is safe to take back. A killed check's
+// is not: programs it started may still be running. Removing the mark lets only one run do this.
+function reclaim(lock) {
+  try {
+    const pid = Number(readFileSync(lock, "utf8"));
+    if (!(pid > 0) || running(pid)) return;
+    unlinkSync(copyMark(lock, pid));
+    unlinkSync(lock);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
 export function acquire(gitDir) {
   const lock = checkLock(gitDir);
+  reclaim(lock);
   try {
     writeFileSync(lock, String(process.pid), { flag: "wx" });
   } catch (error) {
@@ -250,6 +275,21 @@ export function acquire(gitDir) {
     return null;
   }
   return () => unlinkSync(lock);
+}
+
+// WHY: The mark is written before the lock, so a run killed at any point never leaves one unmarked.
+export function borrow(gitDir) {
+  const mark = copyMark(checkLock(gitDir), process.pid);
+  writeFileSync(mark, "");
+  const release = acquire(gitDir);
+  if (!release) {
+    unlinkSync(mark);
+    return null;
+  }
+  return () => {
+    release();
+    unlinkSync(mark);
+  };
 }
 
 export function exclusive(gitDir, work, wait = 0) {
