@@ -28,12 +28,14 @@ export function describe(plan, commands, { base, ci, full, hook, owners, limits,
     protections: ["existing tests", "source length", "inline Rust", "app patterns", "public metadata", "test inventory"],
     selected: [...selected.keys()].sort().map(id => ({ id, reason: selected.get(id) })),
     skipped: skipped.map(id => ({ id, reason: hook ? "Deferred to finish or CI" : "Outside selected inputs, mode or platform" })),
-    platformSkips: plan.skippedPlatforms, limits, commands };
+    platformSkips: plan.skippedPlatforms, left: plan.left, limits, commands };
 }
 
 export function execute(root, report, { hook, json, preview }) {
   const result = { status: preview ? "preview" : "running", passed: 0, completed: 0 };
-  const print = (!hook || preview) && !json;
+  // WHY: The fast command prints one line on a pass and only the failing command's output.
+  const brief = Boolean(report.left) && !preview && !json;
+  const print = (!hook || preview) && !json && !brief;
   if (print) {
     console.log(`${result.status}: ${report.mode} on ${report.platform} from ${report.base}; limits: ${JSON.stringify(report.limits)}`);
     console.log(`Inputs: ${report.changed.join(", ") || "none"}; protections: ${report.protections.join(", ")}`);
@@ -63,4 +65,5 @@ export function execute(root, report, { hook, json, preview }) {
   if (!preview) result.status = "passed";
   if (json) console.log(JSON.stringify({ plan: report, result }));
   else if (print && !preview) console.log(`Passed: ${result.passed} tests, ${result.completed} commands`);
+  else if (brief) console.log(`Passed: ${result.passed} tests, ${result.completed} commands. Left to CI: ${report.left.join(", ") || "nothing"}.`);
 }

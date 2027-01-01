@@ -2,11 +2,11 @@
 
 [DESIGN.md](DESIGN.md) is the only source of design truth. Every interface change follows it.
 
-## Before finishing any task
+## After finishing your edits
 
-From the repository root, run `node scripts/check.mjs` and fix failures (exit 2, details on stderr).
-Use `node scripts/check.mjs --full` for all desktop tests, Rust tests and Astro checks.
-Hooks are scoped feedback, not a substitute for the final command: edit hooks judge what one edit can answer, and the Stop hook runs the rest. Trust them only in a trusted checkout.
+From the repository root, run `node scripts/check.mjs` and fix failures (exit 2, details on stderr). Do not run it mid-task.
+CI runs every check. `node scripts/check.mjs --full` is an optional manual run before a push.
+Hooks are scoped feedback, not a substitute for this command. Trust them only in a trusted checkout.
 
 - Use Git, Node 24, the Rust toolchain in `rust-toolchain.toml`, and `npm ci` in both `apps/desktop` and `apps/site` (`npm.cmd ci` in PowerShell).
 - Update the pinned Rust toolchain in its own pull request.
@@ -15,7 +15,7 @@ Hooks are scoped feedback, not a substitute for the final command: edit hooks ju
 - Never weaken or change existing tests or assertions without explicit instruction. Add new tests for new behavior.
 - Only for an authorized test edit, set `ALLOW_TEST_EDITS=1` for the local check and use the `allow-test-edits` pull request label for CI.
 - Adding or removing the label reruns CI. Pushes to `main` permit merged test edits. Neither exception waives other checks.
-- Before a push, `node scripts/check.mjs` guards the branch's commits since `origin/main` (or local `main`) and uncommitted changes, including untracked sources. It fails when the local `origin/main` or `main` has check script or rule configuration changes the branch lacks: rebase, then rerun it. Edit hooks guard uncommitted changes only. CI compares against the pull request base or previous main revision.
+- Before a push, `node scripts/check.mjs` guards the branch's commits since `origin/main` (or local `main`) and uncommitted changes, including untracked sources. It fails when the local `origin/main` or `main` has check script or rule configuration changes the branch lacks: rebase, then rerun it. Edit hooks check only the edited file. CI compares against the pull request base or previous main revision.
 
 ## Architecture
 

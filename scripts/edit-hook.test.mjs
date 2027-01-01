@@ -88,24 +88,39 @@ describe("edit and Stop hooks", () => {
 
   test("rules about one file still fail the edit", t => {
     t.after(reset);
-    add(typescript, "\nexport function early(work: Promise<void>): void { void work.catch(() => {}); }\n");
-    fails(edited(typescript), /Empty promise catch/);
-    reset();
     add(typescript, "\nexport const early: any = 1;\n");
     fails(edited(typescript), /explicit any/);
     reset();
     change("crates/core/src/study_cues/tests.rs", "#[test]", "#[ignore]\n#[test]");
-    add(native, "\nfn half(value: u32 {\n");
-    fails(edited(native), /existing test changed/);
+    fails(edited("crates/core/src/study_cues/tests.rs"), /existing test changed/);
   });
 
-  test("a Rust edit checks invoke arguments and leaves the TypeScript linters alone", t => {
+  test("an edit judges only the file it names and waits for no lock", t => {
+    const lock = join(cwd, ".git/talaris-check.lock");
+    t.after(() => { rmSync(lock, { force: true }); reset(); });
+    change("crates/core/src/study_cues/tests.rs", "#[test]", "#[ignore]\n#[test]");
+    add("apps/desktop/src/api.ts", "\nexport const early: any = 1;\n");
+    writeFileSync(lock, String(process.pid));
+    passes(edited(typescript));
+  });
+
+  test("rules that read more than the edited file wait for the stop", t => {
     t.after(reset);
-    add(typescript, "\nexport function early(work: Promise<void>): void { work.then(() => 1); }\n");
-    fails(edited(typescript), /no-floating-promises/);
+    add(typescript, "\nexport function early(work: Promise<void>): void { void work.catch(() => {}); }\n");
+    passes(edited(typescript));
+    fails(stopped(), /Empty promise catch/);
+    reset();
+    change("crates/core/src/study_cues/tests.rs", "#[test]", "#[ignore]\n#[test]");
     passes(edited(native));
+    fails(stopped(), /existing test changed/);
+    reset();
+    add(typescript, "\nexport function early(work: Promise<void>): void { work.then(() => 1); }\n");
+    passes(edited(typescript));
+    fails(stopped(), /no-floating-promises/);
+    reset();
     change("apps/desktop/src-tauri/src/commands.rs", "job_id: String, start_ms: u64", "job_id: String, offset_ms: u64");
-    fails(edited("apps/desktop/src-tauri/src/commands.rs"), /Arguments for play_from/);
+    passes(edited("apps/desktop/src-tauri/src/commands.rs"));
+    fails(stopped(), /Arguments for play_from/);
   });
 
   test("a Stop hook sends the agent back once, and Codex gets JSON when it passes", t => {
@@ -123,7 +138,7 @@ describe("edit and Stop hooks", () => {
     writeFileSync(lock, String(process.pid));
     assert.throws(() => exclusive(join(cwd, ".git"), () => {}), /Verification already running/);
     const release = spawn(process.execPath, ["-e", "setTimeout(() => require('node:fs').unlinkSync(process.argv[1]), 2000)", lock]);
-    passes(edited(typescript));
+    passes(stopped());
     release.kill();
     assert.ok(!existsSync(lock));
   });
