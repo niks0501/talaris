@@ -539,6 +539,7 @@ export const verifierTestFiles = [
   "scripts/rust-readers.test.mjs",
   "scripts/edit-hook.test.mjs",
   "scripts/check-fast.test.mjs",
+  "scripts/warm-start.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -548,7 +549,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || file === "scripts/check-edit.mjs" || file === "scripts/check-fast.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || file === "scripts/check-edit.mjs" || file === "scripts/check-fast.mjs" || file === "scripts/warm-start.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -695,6 +696,8 @@ export function guardApp(cwd, base, delta, edit = false) {
   const errors = checkAppPatterns(cwd, base, delta, { git, gitObjectExists, readRustTestItems, testFile, edit });
   if (errors.length) throw new Error(errors.join("\n"));
 }
+
+const inCi = () => Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
 
 function verify(options) {
   const { full, hook, preview, edit } = options;
@@ -928,7 +931,7 @@ export function samePath(a, b) {
   return windows ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-export function main(args) {
+export async function main(args) {
   const preview = args.includes("--plan");
   const json = args.includes("--json");
   args = args.filter(arg => arg !== "--plan" && arg !== "--json");
@@ -946,6 +949,10 @@ export function main(args) {
       event = JSON.parse(readFileSync(0, "utf8")) ?? {};
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
+    }
+    // Loaded on demand: a checkout without Cargo has no build to copy and may lack the module.
+    if (!hook && !preview && !inCi() && existsSync(join(root, "Cargo.toml"))) {
+      await require("./warm-start.mjs").warmStart(root);
     }
     const edit = (event.hook_event_name ?? event.hookEventName) === "PostToolUse";
     const named = edit ? editedFiles(event) : [];

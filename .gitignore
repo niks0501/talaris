@@ -21,6 +21,7 @@ recordings/
 transcription_output/
 
 target/
+target.warm-*/
 
 apps/desktop/node_modules/
 apps/desktop/dist/

@@ -238,25 +238,34 @@ export function limits(env) {
     oxlint: cap(env.RAYON_NUM_THREADS), browser: 1 };
 }
 
+const checkLock = gitDir => join(gitDir, "talaris-check.lock");
+
+// Returns the release, or null while another run holds the working copy.
+export function acquire(gitDir) {
+  const lock = checkLock(gitDir);
+  try {
+    writeFileSync(lock, String(process.pid), { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    return null;
+  }
+  return () => unlinkSync(lock);
+}
+
 export function exclusive(gitDir, work, wait = 0) {
-  const lock = join(gitDir, "talaris-check.lock");
   const deadline = Date.now() + wait;
-  for (;;) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (Date.now() >= deadline) {
-        throw new Error(`Verification already running. Retry after it exits; remove ${lock} only if its recorded process has stopped.`);
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  let release = acquire(gitDir);
+  while (!release) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Verification already running. Retry after it exits; remove ${checkLock(gitDir)} only if its recorded process has stopped.`);
     }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    release = acquire(gitDir);
   }
   try {
     return work();
   } finally {
-    unlinkSync(lock);
+    release();
   }
 }
 
