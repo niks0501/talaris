@@ -13,7 +13,7 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
 # WHY: two desktop tests hash model-sized blank files, which is far too slow
-# unoptimized, so only dev and test builds optimize sha2. Release builds keep
-# their own profile.
+# unoptimized, so only dev and test builds use this override. Release builds
+# already optimize sha2 by default.
 [profile.dev.package.sha2]
 opt-level = 3
