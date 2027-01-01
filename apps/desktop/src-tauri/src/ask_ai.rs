@@ -292,10 +292,7 @@ pub fn ask_start(
         return Err("Read the text to its end".into());
     }
     let dir = job_dir(&state, &job_id)?;
-    // WHY: the hiding state is taken before the text is built, so a name hidden in between ends the
-    // share.
-    let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
-    let out = outgoing(&state, &dir, app, &request)?;
+    let (hiding, out) = ask_snapshot(&state, &dir, app, &request)?;
     if out.text != shown {
         return Err("The text changed. Read it again.".into());
     }
@@ -331,6 +328,28 @@ pub async fn ask_discard_draft(
     AskRecord::update(&dir, |record| record.draft = None).map_err(|e| e.to_string())?;
     state.refresh_row(&job_id, None);
     status(&state, &job_id, None)
+}
+
+fn ask_snapshot(
+    state: &AppState,
+    dir: &Path,
+    app: AiApp,
+    request: &ShareRequest,
+) -> Result<(Hiding, Share), String> {
+    snapshot_then_build(
+        || Hiding::now(dir, &current_my_words(state)).map_err(|e| e.to_string()),
+        || outgoing(state, dir, app, request),
+    )
+}
+
+fn snapshot_then_build<H, B, E, T>(snapshot: H, build: B) -> Result<(T, Share), E>
+where
+    H: FnOnce() -> Result<T, E>,
+    B: FnOnce() -> Result<Share, E>,
+{
+    let snapshot = snapshot()?;
+    let share = build()?;
+    Ok((snapshot, share))
 }
 
 /// Hands the text over, or keeps it as a draft while there is no internet.
@@ -707,6 +726,24 @@ mod tests {
     use talaris_core::transcript::Word;
 
     use super::*;
+
+    /// Intent: hiding state is captured before shared text is built.
+    #[test]
+    fn ask_snapshot_runs_the_hiding_read_before_text_building() {
+        let order = std::cell::RefCell::new(Vec::new());
+        let result: Result<(u8, Share), &str> = snapshot_then_build(
+            || {
+                order.borrow_mut().push("hiding");
+                Ok(1)
+            },
+            || {
+                order.borrow_mut().push("text");
+                Err("stop after ordering")
+            },
+        );
+        assert!(matches!(result, Err("stop after ordering")));
+        assert_eq!(*order.borrow(), ["hiding", "text"]);
+    }
 
     /// Intent: TALA-121, a report opens a new public issue holding the AI app's
     /// name and the Talaris version and nothing from any interview.

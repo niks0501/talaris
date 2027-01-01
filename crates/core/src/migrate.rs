@@ -174,17 +174,26 @@ fn seal_audio(dir: &Path) -> Result<()> {
             .open(&temp)
             .and_then(|f| f.set_modified(modified))
             .at(&temp)?;
-        // WHY: the sealed copy is read back from disk before the only plain copy is touched.
-        if sound_hash(&temp)? != expected {
-            return Err(different());
-        }
-        temp.persist_noclobber(&sealed)
-            .map_err(|e| e.error)
-            .at(&sealed)?;
+        persist_sealed_copy(temp, &sealed, &expected, different)?;
     }
     let doomed = dir.join(SCRUBBING);
     fs::rename(&plain, &doomed).at(&plain)?;
     scrub_file(&doomed);
+    Ok(())
+}
+
+fn persist_sealed_copy(
+    temp: tempfile::TempPath,
+    sealed: &Path,
+    expected: &(u64, Vec<u8>),
+    different: impl FnOnce() -> Error,
+) -> Result<()> {
+    temp.persist_noclobber(sealed)
+        .map_err(|e| e.error)
+        .at(sealed)?;
+    if &sound_hash(sealed)? != expected {
+        return Err(different());
+    }
     Ok(())
 }
 
@@ -324,4 +333,32 @@ pub fn migrate_with(root: &Path, progress: &mut dyn FnMut(Progress)) -> Report {
         tell(n + 1, sealed);
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::write_wav;
+
+    /// Intent: the only plain recording stays available unless the persisted sealed copy matches.
+    #[test]
+    fn a_different_persisted_audio_copy_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.wav");
+        let staged = dir.path().join("staged.wav");
+        let sealed = dir.path().join("sealed.wav");
+        write_wav(&plain, &vec![1; 1_600]).unwrap();
+        write_wav(&staged, &vec![2; 1_600]).unwrap();
+        let expected = sound_hash(&plain).unwrap();
+        let temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let temp_path = temp.into_temp_path();
+        std::fs::copy(&staged, &temp_path).unwrap();
+
+        let result = persist_sealed_copy(temp_path, &sealed, &expected, || {
+            Error::Invalid("copy did not match".into())
+        });
+        assert!(result.is_err());
+        assert!(plain.exists());
+        assert!(sealed.exists());
+    }
 }
