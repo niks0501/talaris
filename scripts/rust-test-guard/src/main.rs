@@ -437,7 +437,6 @@ fn run() -> Result<(), String> {
             });
             continue;
         }
-        // Each source reports its own parse error, so a caller can still judge the others.
         let extracted = match parse_source(key, source) {
             Ok(entries) => entries,
             Err(error) => {

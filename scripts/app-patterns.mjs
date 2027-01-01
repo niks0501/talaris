@@ -57,7 +57,7 @@ const messages = {
   blocking: "Main-thread Tauri command. Use async fn or #[tauri::command(async)].",
 };
 
-// An edit can come before the registration or Rust syntax it needs, so `edit` leaves those to the Stop hook.
+// WHY: An edit can come before the registration or Rust syntax it needs, so `edit` leaves those to the Stop hook.
 function compare(label, before, after, registered, signatures, edit, complete) {
   const errors = [];
   const remaining = [...before];

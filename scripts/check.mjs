@@ -255,7 +255,6 @@ export function compareRustTestItems(label, baseEntries, currentEntries) {
   return errors;
 }
 
-// Sources that do not parse are collected in `unparsed` when the caller gives one, and fail otherwise.
 export function readRustTestItems(requests, unparsed) {
   if (!existsSync(rustGuardManifest)) {
     throw new Error(`Rust test syntax reader is missing: scripts/rust-test-guard/Cargo.toml`);
@@ -749,8 +748,8 @@ function commentErrors(plan, files) {
       .map(({ line, problem }) => `${file}:${line}: ${problem}`));
 }
 
-// An edit hook judges only what one edit can answer. Type, page action, format and unused name checks
-// need the rest of a change, so they wait for the Stop hook.
+// WHY: Type, page action, format and unused name checks need the rest of a change, so an edit hook
+// would fail a half-written state. They wait for the Stop hook.
 function runPlan(plan, options) {
   const { ci, full, hook, preview, files, limits, routes, standalone, edit, edited } = options;
   const typeScript = !edit || (edited.length ? edited : plan.changed).some(file => !/\.rs$/i.test(file));
@@ -904,10 +903,9 @@ function skip(event) {
   return /^(?:(?:git (?:status|diff|log|show|ls-files)|ls|pwd|cat|Get-Content|Get-ChildItem)(?: [\w./: -]+)?|node scripts\/check\.mjs(?: --full)?)$/i.test(command.trim());
 }
 
-// Under the hosts' 60 second limit, with room for the check that follows.
+// WHY: Hosts stop an edit hook after 60 seconds, so the wait leaves room for the check that follows.
 const hookLockWait = 20_000;
 
-// The files an edit event names. Shell and unknown tools name none.
 function editedFiles(event) {
   const input = event.tool_input ?? {};
   if (input.file_path) return [input.file_path];
