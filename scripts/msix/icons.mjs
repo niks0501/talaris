@@ -1,5 +1,4 @@
-// The icons Windows draws at taskbar sizes, from the geometry of assets/brand/talaris-logo.svg
-// and the colours of DESIGN.md. Run it to rewrite the program's icon.ico.
+// WHY: The geometry is that of assets/brand/talaris-logo.svg and the colours those of DESIGN.md.
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
