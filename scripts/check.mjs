@@ -522,6 +522,7 @@ export const verifierTestFiles = [
   "scripts/check.test.mjs",
   "scripts/branch-guard.test.mjs",
   "scripts/stale-branch.test.mjs",
+  "scripts/stale-rules.test.mjs",
   "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
   "scripts/desktop-types.test.mjs",
