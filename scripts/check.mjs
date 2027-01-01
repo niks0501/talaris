@@ -697,11 +697,9 @@ export function guardApp(cwd, base, delta, edit = false) {
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
-const inCi = () => Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
-
-function verify(options) {
+async function verify(options) {
   const { full, hook, preview, edit } = options;
-  const ci = inCi();
+  const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
   const { base, uncertain, explicitBase } = selectionBase(root);
   const delta = changes(root, base);
   const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
@@ -709,6 +707,9 @@ function verify(options) {
   const routes = standalone ? null : require("./affected.mjs");
   if (standalone && preview) throw new Error("Missing verifier modules; restore scripts/affected.mjs and scripts/check-runner.mjs");
   if (routes && !hook && !preview && !ci && !explicitBase) require("./stale-branch.mjs").requireCurrentChecks(root);
+  // WHY: After the guard, so a rejected run copies nothing, and before this run takes its own lock.
+  // Loaded on demand: a checkout without Cargo has no build to copy and may lack the module.
+  if (!hook && !preview && !ci && existsSync(join(root, "Cargo.toml"))) await require("./warm-start.mjs").warmStart(root);
   const limits = ci || !routes ? null : routes.limits(process.env);
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
     RAYON_NUM_THREADS: String(limits.oxlint) });
@@ -950,15 +951,11 @@ export async function main(args) {
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }
-    // WHY: Loaded on demand: a checkout without Cargo has no build to copy and may lack the module.
-    if (!hook && !preview && !inCi() && existsSync(join(root, "Cargo.toml"))) {
-      await require("./warm-start.mjs").warmStart(root);
-    }
     const edit = (event.hook_event_name ?? event.hookEventName) === "PostToolUse";
     const named = edit ? editedFiles(event) : [];
     if (named.length) require("./check-edit.mjs").editCheck(event.cwd || root, named,
       { root, testFile, source, scripts, gitObjectExists, comments: commentErrors, lint });
-    else if (!hook || !skip(event)) verify({ full, hook, preview, json, edit });
+    else if (!hook || !skip(event)) await verify({ full, hook, preview, json, edit });
   } catch (error) {
     failure = `Talaris verification failed: ${error.message}`;
     if (json && (!hook || preview)) {

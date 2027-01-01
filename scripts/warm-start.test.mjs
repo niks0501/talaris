@@ -48,7 +48,8 @@ function copies(t) {
   const fresh = join(base, "new");
   const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com",
     "-c", "commit.gpgSign=false", ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
-  for (const path of [...manifests, "scripts/check.mjs", "scripts/affected.mjs", "scripts/warm-start.mjs", "scripts/rust-dead-code.mjs"]) {
+  for (const path of [...manifests, "scripts/check.mjs", "scripts/affected.mjs", "scripts/warm-start.mjs", "scripts/rust-dead-code.mjs",
+    "scripts/stale-branch.mjs"]) {
     mkdirSync(dirname(join(main, path)), { recursive: true });
     copyFileSync(join(root, path), join(main, path));
   }
@@ -256,18 +257,33 @@ test("the next run removes what a killed copy recorded, and nothing else", async
   assert.ok(existsSync(join(fresh, "target")));
 });
 
+const check = (cwd, args = [], env = {}) => spawnSync(process.execPath, ["scripts/check.mjs", ...args], {
+  cwd, input: JSON.stringify({ cwd, tool_name: "Edit" }), encoding: "utf8",
+  env: { ...process.env, CI: "", GITHUB_ACTIONS: "", CHECK_BASE: "", ...env },
+});
+
+test("a branch behind main's check scripts is rejected before anything is copied", t => {
+  const { main, fresh, git, untouched } = copies(t);
+  write(main, "scripts/newer.mjs", "export {};\n");
+  git(main, "add", "scripts/newer.mjs");
+  git(main, "commit", "-qm", "newer check script");
+  for (const args of [[], ["--full"]]) {
+    const { status, stderr } = check(fresh, args);
+    assert.equal(status, 2);
+    assert.match(stderr, /lacks check script changes/);
+    assert.doesNotMatch(stderr, /Warm start/);
+    untouched();
+  }
+});
+
 test("only a local check copies: CI, edit hooks and previews do not", t => {
   const { fresh } = copies(t);
-  const run = (args, env) => spawnSync(process.execPath, ["scripts/check.mjs", ...args], {
-    cwd: fresh, input: JSON.stringify({ cwd: fresh, tool_name: "Edit" }), encoding: "utf8",
-    env: { ...process.env, CI: "", GITHUB_ACTIONS: "", CHECK_BASE: "", ...env },
-  });
   for (const [args, env] of [[[], { CI: "true" }], [[], { GITHUB_ACTIONS: "true" }], [["--hook", "claude"]], [["--plan"]]]) {
-    run(args, env);
+    check(fresh, args, env);
     assert.ok(!existsSync(join(fresh, "target")), `${args} ${JSON.stringify(env)}`);
   }
   // WHY: The small checkout fails its later checks; the copy comes first. A nearly full disk refuses it.
-  const { stderr } = run([]);
+  const { stderr } = check(fresh);
   assert.match(stderr, /Warm start: (copied|could not copy an earlier build \(low disk space)/);
   assert.equal(existsSync(join(fresh, "target/debug/build")), stderr.includes("Warm start: copied"));
 });
