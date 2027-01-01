@@ -527,6 +527,7 @@ export const verifierTestFiles = [
   "scripts/guard.test.mjs",
   "scripts/guard-crlf.test.mjs",
   "scripts/test-patterns.test.mjs",
+  "scripts/site-config.test.mjs",
   "scripts/dead-code.test.mjs",
   "scripts/generated-styles.test.mjs",
   "scripts/rust-dead-code.test.mjs",
@@ -856,6 +857,7 @@ function runPlan(plan, options) {
     if (plan.siteShortcutBrowser) patterns.push(siteShortcutTest);
     node("apps/site", "node_modules/astro/bin/astro.mjs", "build");
     if (plan.siteSpecs?.length) {
+      if (plan.siteServers) test("apps/site", ["tests/site-servers.test.ts"]);
       const pagefind = "node_modules/pagefind/lib/runner/bin.cjs";
       if (!existsSync(join(root, "apps/site", pagefind))) throw new Error("Pagefind is missing; run npm ci in apps/site");
       node("apps/site", pagefind, "--site", "dist");
