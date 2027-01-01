@@ -531,6 +531,7 @@ export const verifierTestFiles = [
   "scripts/rust-dead-code.test.mjs",
   "scripts/comments.test.mjs",
   "scripts/hook-selection.test.mjs",
+  "scripts/rust-readers.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
