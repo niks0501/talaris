@@ -696,12 +696,16 @@ async function init(): Promise<void> {
   });
   const own = getCurrentWebview().label;
   await api.onJobChanged((jobId, by) => {
-    if (by?.window !== own) refreshJob(jobId).catch((e) => showError(String(e)));
-    if (jobId !== ui.detail?.job_id) return;
-    if (ui.detail.has_raw_transcript && !ui.study) return;
+    const current = () => ui.detail?.job_id === jobId && state.deletingJobId !== jobId;
+    if (!current()) return;
+    const report = (message: string) => {
+      if (current()) showError(message);
+    };
+    if (by?.window !== own) refreshJob(jobId).catch((e) => report(String(e)));
+    if (ui.detail?.has_raw_transcript && !ui.study) return;
     refreshStudy()
       .then(render)
-      .catch(() => showError(STUDY_READ_FAILED));
+      .catch(() => report(STUDY_READ_FAILED));
   });
   await api.onSelectJob((jobId) => {
     selectJob(jobId).catch((e) => showError(String(e)));

@@ -147,6 +147,7 @@ export async function onConfirmDelete(state: ReviewState): Promise<void> {
   const id = ui.detail.job_id;
   ui.deleteDialogOpen = false;
   stopPlaybackTicker();
+  state.deletingJobId = id;
   try {
     state.snapshot = await api.deleteJob(id);
     ui.detail = null;
@@ -156,6 +157,8 @@ export async function onConfirmDelete(state: ReviewState): Promise<void> {
     showToast({ message: "Interview deleted.", iconName: "trash-2" });
   } catch (e) {
     showError(String(e));
+  } finally {
+    state.deletingJobId = null;
   }
 }
 
