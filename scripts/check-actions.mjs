@@ -56,7 +56,7 @@ function collect(file, page) {
 let check = "";
 for (const page of Object.keys(pages)) {
   for (const file of files) {
-    if (file.startsWith(`${page}-`) || file === `${page}.ts` || ["practice.ts", "protection-view.ts"].includes(file)
+    if (file.startsWith(`${page}-`) || file === `${page}.ts` || ["practice.ts", "protection-view.ts", "details.ts"].includes(file)
         || (page === "review" && ["study-view.ts", "theme-table-view.ts", "ask-ai.ts"].includes(file))) collect(file, page);
   }
   const rows = Array.from(pages[page], key => `  ${JSON.stringify(key)}: true,`).join("\n");
