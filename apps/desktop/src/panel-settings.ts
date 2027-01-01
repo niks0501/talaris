@@ -190,17 +190,24 @@ export function renderSheetHead(title: string, backAction?: string, isName = fal
   </div>`;
 }
 
+/** -50 dBFS or quieter draws nothing, full scale the whole bar. */
+export function micBarScale(level: number): string {
+  const share = Math.min(1, Math.max(0, (20 * Math.log10(level) + 50) / 50));
+  return `scaleX(${share.toFixed(2)})`;
+}
+
 export function renderMicTestMeter(ui: PanelUiState): string {
   const state = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
-  if (state === "idle") return "";
-  const pct =
-    state === "listening"
-      ? 45
-      : state === "heard"
-        ? Math.max(35, Math.min(100, Math.round((ui.micTestPeak ?? 0.6) * 100)))
-        : 6;
+  if (state === "idle" || state === "failed" || ui.micTestRunning === false) return "";
   const cls = state === "heard" ? " is-ok" : state === "listening" ? "" : " is-warn";
-  return `<div class="mic-meter${cls}" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
+  return `<div class="mic-meter${cls}" aria-hidden="true"><i style="transform:${micBarScale(ui.micTestPeak ?? 0)}"></i></div>`;
+}
+
+/** Test becomes Stop while the microphone is open. */
+export function renderMicTestButton(ui: PanelUiState, action: 'data-action="test-mic"' | 'data-action="first-run-mic"', cls: string): string {
+  const waiting = !ui.micTestRunning && ui.micTestState === "listening";
+  const label = ui.micTestRunning ? "Stop" : waiting ? "Listening" : "Test";
+  return `<button class="${cls}" ${action}${waiting ? " disabled" : ""}>${label}</button>`;
 }
 
 export function renderOtherMicrophones(snapshot: AppSnapshotDto, ui: PanelUiState): string {
@@ -385,11 +392,7 @@ export function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): 
       : "";
 
   const micLabel = s.input_device?.trim() || "Windows default";
-  const micState = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
-  const micSub =
-    micState === "listening"
-      ? "Listening for 4 seconds. Say a few words"
-      : ui.micTestMessage ?? micLabel;
+  const micSub = ui.micTestMessage ?? micLabel;
   const jobsBytes = snapshot.jobs_bytes ?? 0;
 
   return `${renderSheetHead("Settings")}
@@ -418,7 +421,7 @@ export function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): 
           ${microphoneBlocked(micSub) ? `<div class="mic-device-list"><button class="btn btn-sm" data-action="open-microphone-settings">Open microphone settings</button></div>` : ""}
           ${renderOtherMicrophones(snapshot, ui)}
         </div>
-        <button class="btn btn-sm" data-action="test-mic"${micState === "listening" ? " disabled" : ""}>${micState === "listening" ? "Listening" : "Test"}</button>
+        ${renderMicTestButton(ui, 'data-action="test-mic"', "btn btn-sm")}
       </div>
     </div>
     <p class="section-label">Shortcuts</p>

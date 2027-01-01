@@ -21,7 +21,6 @@ use crate::{framed, vault};
 pub const AUDIO_FILE: &str = "audio.wav";
 pub const SEALED_AUDIO_FILE: &str = "audio.enc";
 pub const STATE_FILE: &str = "recording.state.json";
-pub const MIC_TEST_DURATION_MS: u64 = 4_000;
 pub const MIC_TEST_VOICE_THRESHOLD: f32 = 0.03;
 pub(crate) const RECORDING_LOCK: &str = "recording.lock";
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
@@ -66,10 +65,12 @@ pub struct InputDeviceInfo {
 )]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MicTestResult {
+    /// Loudest sample since the last reading, in `0.0..=1.0`.
+    pub level: f32,
+    /// A voice level was reached at some point in this test.
     pub heard: bool,
-    pub peak: f32,
-    pub device_name: String,
-    pub message: String,
+    /// Why the microphone can no longer be tested.
+    pub failure: Option<String>,
 }
 
 /// True when a microphone peak amplitude counts as a spoken voice during Test.
@@ -212,7 +213,6 @@ fn start_failure_for(error: &cpal::Error, packaged: bool) -> Error {
 /// A microphone that is delivering sound.
 struct OpenMic {
     stream: cpal::Stream,
-    receive: mpsc::Receiver<Vec<f32>>,
     peak_bits: Arc<AtomicU32>,
     stream_error: Arc<Mutex<Option<cpal::Error>>>,
     heartbeat: Arc<Heartbeat>,
@@ -221,25 +221,29 @@ struct OpenMic {
 }
 
 /// Starts the named (or default) microphone and returns its name with it.
-fn open_microphone(preferred: Option<&str>) -> Result<(String, OpenMic)> {
+fn open_microphone(
+    preferred: Option<&str>,
+    send: Option<mpsc::Sender<Vec<f32>>>,
+) -> Result<(String, OpenMic)> {
     let host = cpal::default_host();
     let device = select_input_device(&host, preferred).ok_or(Error::Microphone(NO_MICROPHONE))?;
     let (device, mic) = open_or_direct(
         device,
         |refused| host.device_by_id(&refused.id().ok()?),
-        start_stream,
+        |device| start_stream(device, send.clone()),
     )?;
     Ok((device_display_name(&device), mic))
 }
 
-fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
+/// `send` is where a recording takes the sound. Without it no sound is queued,
+/// and the level is the loudest since it was last taken.
+fn start_stream(device: &cpal::Device, send: Option<mpsc::Sender<Vec<f32>>>) -> Result<OpenMic> {
     let supported = device
         .default_input_config()
         .map_err(|e| start_failure(&e))?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let (input_rate, input_channels) = (config.sample_rate, config.channels);
-    let (send, receive) = mpsc::channel::<Vec<f32>>();
     let peak_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
     let stream_error = Arc::new(Mutex::new(None));
     let build = match format {
@@ -261,7 +265,6 @@ fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
     stream.play().map_err(|e| start_failure(&e))?;
     Ok(OpenMic {
         stream,
-        receive,
         peak_bits,
         stream_error,
         heartbeat,
@@ -270,48 +273,60 @@ fn start_stream(device: &cpal::Device) -> Result<OpenMic> {
     })
 }
 
-/// Samples the chosen (or default) microphone for `duration` and reports whether
-/// a voice level was reached.
-pub fn test_input_device(preferred: Option<&str>, duration: Duration) -> Result<MicTestResult> {
-    let (device_name, mic) = open_microphone(preferred)?;
-    let OpenMic {
-        stream,
-        receive: _receive,
-        peak_bits,
-        stream_error,
-        ..
-    } = mic;
-    let start = Instant::now();
-    let mut max_peak = 0.0f32;
-    while start.elapsed() < duration {
-        let p = f32::from_bits(peak_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
-        if p > max_peak {
-            max_peak = p;
-        }
-        if mic_test_heard(max_peak) {
-            break;
-        }
-        if let Ok(slot) = stream_error.lock()
-            && let Some(err) = slot.as_ref()
-        {
-            // WHY: WASAPI starts on its own thread, so a refused start arrives here.
-            return Err(start_failure(err));
-        }
-        std::thread::sleep(Duration::from_millis(80));
+const TEST_STALLED: &str =
+    "The microphone stopped. Check the cable or choose another microphone, then test again.";
+
+/// An open microphone being tried out. Nothing is kept; dropping it closes the
+/// microphone.
+pub struct MicTest {
+    _stream: cpal::Stream,
+    meter: TestMeter,
+    stream_error: Arc<Mutex<Option<cpal::Error>>>,
+    heartbeat: Arc<Heartbeat>,
+}
+
+impl MicTest {
+    /// Opens the named (or default) microphone.
+    pub fn open(preferred: Option<&str>) -> Result<Self> {
+        let (_, mic) = open_microphone(preferred, None)?;
+        Ok(Self {
+            _stream: mic.stream,
+            meter: TestMeter {
+                peak_bits: mic.peak_bits,
+                heard: false,
+            },
+            stream_error: mic.stream_error,
+            heartbeat: mic.heartbeat,
+        })
     }
-    drop(stream);
-    let heard = mic_test_heard(max_peak);
-    let message = if heard {
-        "Talaris hears you".into()
-    } else {
-        "No sound yet".into()
-    };
-    Ok(MicTestResult {
-        heard,
-        peak: max_peak,
-        device_name,
-        message,
-    })
+
+    pub fn read(&mut self) -> MicTestResult {
+        // WHY: WASAPI starts on its own thread, so a refused start arrives here.
+        let refused = self
+            .stream_error
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|e| start_failure(e).to_string()));
+        self.meter.read(refused, self.heartbeat.silent_for())
+    }
+}
+
+struct TestMeter {
+    peak_bits: Arc<AtomicU32>,
+    heard: bool,
+}
+
+impl TestMeter {
+    fn read(&mut self, refused: Option<String>, silent_for: Duration) -> MicTestResult {
+        let level = f32::from_bits(self.peak_bits.swap(0, Ordering::Relaxed));
+        self.heard |= mic_test_heard(level);
+        let stalled = || (silent_for > STALLED_AFTER).then(|| TEST_STALLED.to_string());
+        MicTestResult {
+            level,
+            heard: self.heard,
+            failure: refused.or_else(stalled),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -499,10 +514,10 @@ impl MicRecorder {
         // WHY: The session is created only once the stream is running, so a refused microphone
         // leaves no empty recording behind. Audio heard before the writer starts waits in the
         // channel.
-        let (device_name, mic) = open_microphone(preferred_device)?;
+        let (send, receive) = mpsc::channel::<Vec<f32>>();
+        let (device_name, mic) = open_microphone(preferred_device, Some(send))?;
         let OpenMic {
             stream,
-            receive,
             peak_bits,
             stream_error,
             heartbeat,
@@ -596,7 +611,7 @@ fn stopped(state: RecordingState, fault: Option<String>) -> Result<RecordingStat
 fn input_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    send: mpsc::Sender<Vec<f32>>,
+    send: Option<mpsc::Sender<Vec<f32>>>,
     peak_bits: Arc<AtomicU32>,
     stream_error: Arc<Mutex<Option<cpal::Error>>>,
     heartbeat: Arc<Heartbeat>,
@@ -610,17 +625,8 @@ where
             config,
             move |data: &[T], _: &_| {
                 heartbeat.beat();
-                let mut peak = 0.0f32;
-                let block: Vec<f32> = data
-                    .iter()
-                    .map(|&s| {
-                        let v = s.to_sample::<f32>();
-                        peak = peak.max(v.abs());
-                        v
-                    })
-                    .collect();
-                peak_bits.store(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
-                let _ = send.send(block);
+                let samples = data.iter().map(|&s| s.to_sample::<f32>());
+                take_block(samples, send.as_ref(), &peak_bits);
             },
             move |e| {
                 // WHY: These leave the stream recording.
@@ -637,6 +643,30 @@ where
             None,
         )
         .map_err(|e| start_failure(&e))
+}
+
+/// A recording keeps the block and shows its peak. A test keeps nothing but the
+/// loudest sample until it is read.
+fn take_block(
+    samples: impl Iterator<Item = f32>,
+    send: Option<&mpsc::Sender<Vec<f32>>>,
+    peak_bits: &AtomicU32,
+) {
+    let mut peak = 0.0f32;
+    let samples = samples.inspect(|v| peak = peak.max(v.abs()));
+    match send {
+        Some(send) => {
+            let block: Vec<f32> = samples.collect();
+            peak_bits.store(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+            // reason: The writer is gone only after a save failed, which `problem` reports.
+            let _ = send.send(block);
+        }
+        None => {
+            samples.for_each(drop);
+            // WHY: Bits of floats from 0 up order as the numbers do.
+            peak_bits.fetch_max(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -868,6 +898,28 @@ mod tests {
         let desktop = start_failure_for(&denied, false).to_string();
         assert!(desktop.contains("let desktop apps use it"), "{desktop}");
         assert_eq!(start_failure(&denied).to_string(), desktop);
+    }
+
+    /// Intent: a test reads the loudest moment since it was last read, keeps
+    /// "heard" through silence, and fails only for a microphone that stopped.
+    #[test]
+    fn a_test_reading_is_the_loudest_since_the_last_one() {
+        let peak_bits = Arc::new(AtomicU32::new(0));
+        let mut meter = TestMeter {
+            peak_bits: peak_bits.clone(),
+            heard: false,
+        };
+        for v in [0.2, 0.5, 0.01] {
+            take_block([0.0, -v].into_iter(), None, &peak_bits);
+        }
+        let first = meter.read(None, Duration::ZERO);
+        assert_eq!((first.level, first.heard, first.failure), (0.5, true, None));
+        let quiet = meter.read(None, STALLED_AFTER);
+        assert_eq!((quiet.level, quiet.heard, quiet.failure), (0.0, true, None));
+        let lost = meter.read(None, STALLED_AFTER + Duration::from_millis(1));
+        assert_eq!(lost.failure.as_deref(), Some(TEST_STALLED));
+        let refused = meter.read(Some("refused".into()), Duration::ZERO);
+        assert_eq!(refused.failure.as_deref(), Some("refused"));
     }
 
     /// Intent: the 4-second microphone test distinguishes silence from a spoken level.

@@ -717,16 +717,40 @@ pub fn list_input_devices() -> Vec<InputDeviceInfo> {
 }
 
 #[tauri::command]
-pub async fn test_microphone(device_name: Option<String>) -> Result<MicTestResult, String> {
+pub async fn start_mic_test(app: AppHandle, device_name: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        test_input_device(
-            device_name.as_deref(),
-            std::time::Duration::from_millis(MIC_TEST_DURATION_MS),
-        )
-        .map_err(|e| e.to_string())
+        let state = app.state::<AppState>();
+        let (number, replaced) = state.mic_test.begin();
+        drop(replaced);
+        if state.recording_status().active {
+            state.mic_test.refused(number);
+            return Err("Stop the recording before testing the microphone.".to_string());
+        }
+        match MicTest::open(device_name.as_deref()) {
+            Ok(test) => drop(state.mic_test.opened(number, Box::new(test))),
+            // WHY: A failure nobody waits for any more is not news.
+            Err(e) if state.mic_test.refused(number) => return Err(e.to_string()),
+            Err(_) => {}
+        }
+        Ok(())
     })
     .await
-    .map_err(|e| format!("microphone test failed: {e}"))?
+    .map_err(|_| "The microphone test did not start. Try again.".to_string())?
+}
+
+/// `None` once the test has ended.
+#[tauri::command(async)]
+pub fn read_mic_test(state: State<'_, AppState>) -> Option<MicTestResult> {
+    let reading = state.mic_test.read();
+    if reading.as_ref().is_some_and(|r| r.failure.is_some()) {
+        drop(state.mic_test.end());
+    }
+    reading
+}
+
+#[tauri::command(async)]
+pub fn stop_mic_test(state: State<'_, AppState>) {
+    drop(state.mic_test.end());
 }
 
 #[tauri::command]

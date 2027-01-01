@@ -269,6 +269,14 @@ function guides(): string {
   ].join("");
 }
 
+function micTestBars(): string {
+  return `<div class="mic-meter" aria-label="Microphone listening level"><i style="transform:scaleX(0.48)"></i></div>
+        <div class="mic-meter is-ok" aria-label="Microphone heard voice"><i style="transform:scaleX(0.76)"></i></div>
+        <div class="mic-meter is-warn" aria-label="No sound detected"><i style="transform:scaleX(0)"></i></div>
+        <p class="row-sub">The test bar steps ten times a second with no easing, also with reduced motion.</p>
+        <div class="plate plate-stack"><div class="row"><div class="grow"><span class="row-title">Microphone level</span><div class="mic-meter is-ok" aria-hidden="true"><i style="transform:scaleX(0.6)"></i></div></div><button class="btn btn-sm">Stop</button></div></div>`;
+}
+
 function page(theme: "light" | "dark"): string {
   const logo = theme === "light" ? logoLight : logoDark;
   return [
@@ -363,9 +371,7 @@ function page(theme: "light" | "dark"): string {
       `<div class="glass sheet sheet-demo"><div class="plate warning">${icon("triangle-alert")}<div><b>This text will leave your PC.</b><br />Read it before you copy.</div></div>
         <div class="plate preview">P01: The morning trip moved an hour later.</div>
         <div class="memory" aria-label="Memory needed"><i style="width:40%"></i></div>
-        <div class="mic-meter" aria-label="Microphone listening level"><i style="width:48%"></i></div>
-        <div class="mic-meter is-ok" aria-label="Microphone heard voice"><i style="width:76%"></i></div>
-        <div class="mic-meter is-warn" aria-label="No sound detected"><i style="width:8%"></i></div></div>`,
+        ${micTestBars()}</div>`,
     ),
     group(
       "Notice, toast and alert",

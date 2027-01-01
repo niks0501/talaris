@@ -4,6 +4,7 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import { api, formatClock } from "./api";
 import { bendGlass } from "./glass";
 import { placeMenu } from "./panel-geometry";
+import { stopMicrophoneTest } from "./panel-microphone";
 import { protectionUi, root, state, ui } from "./panel-state";
 import {
   currentPanelView,
@@ -14,7 +15,6 @@ import {
   type PanelMenuKind,
   type PanelToast,
 } from "./panel-view";
-import { TIP_IDS, withTipSeen } from "./practice";
 import { type AppSnapshotDto, type ExportFormat, type RecordingStatusDto, type SettingsDto } from "./types";
 import {
   describeVoiceNoteFailure,
@@ -94,6 +94,9 @@ export function render(): void {
   root.classList.toggle("is-recording", state.snapshot.recording.active);
   root.classList.toggle("is-dropping", ui.dropping);
   root.innerHTML = renderPanelHtml(state.snapshot, ui, { light: logoLight, dark: logoDark });
+
+  // WHY: Every way to another page draws one without the bar, so the test ends here.
+  if (ui.micTestRunning && !root.querySelector(".mic-meter")) stopMicrophoneTest();
 
   const nextInner = root.querySelector<HTMLElement>(".sheet-inner");
   if (nextInner && prevScroll > 0) nextInner.scrollTop = prevScroll;
@@ -200,40 +203,6 @@ export async function refreshInputDevices(): Promise<void> {
     render();
   } catch {
     ui.inputDevices = [];
-  }
-}
-
-export async function runMicrophoneTest(): Promise<void> {
-  if (!state.snapshot) return;
-  if (!(state.snapshot.settings.tips_seen ?? []).includes(TIP_IDS.setupMic)) {
-    const next = withTipSeen(state.snapshot.settings, TIP_IDS.setupMic);
-    state.snapshot.settings = next;
-    void bestEffort(api.saveSettings(next), "A missed hint preference only repeats the hint.");
-  }
-  ui.micTestState = "listening";
-  ui.micTestPeak = 0;
-  ui.micTestMessage = "Listening for four seconds. Say a few words";
-  render();
-  try {
-    await refreshInputDevices();
-    const res = await api.testMicrophone(state.snapshot.settings.input_device ?? null);
-    ui.micTestPeak = res.peak;
-    if (res.heard) {
-      ui.micTested = true;
-      ui.micTestState = "heard";
-      ui.micTestMessage = "Talaris hears you";
-      showToast({ message: "Talaris hears you", iconName: "circle-check" });
-    } else {
-      ui.micTested = false;
-      ui.micTestState = "silent";
-      ui.micTestMessage = "No sound yet. Try another microphone or check it is not muted.";
-      render();
-    }
-  } catch (e) {
-    ui.micTested = false;
-    ui.micTestState = "failed";
-    ui.micTestMessage = String(e);
-    render();
   }
 }
 

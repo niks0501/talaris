@@ -108,7 +108,7 @@ Technical testers can try an unsigned pre-release on [GitHub Releases](https://g
 
 ### Your first ten minutes
 
-1. Install Talaris, open it from the Windows tray (<kbd>Ctrl+Shift+Space</kbd>), and run the 4-second microphone test.
+1. Install Talaris, open it from the Windows tray (<kbd>Ctrl+Shift+Space</kbd>), and test your microphone by saying a few words.
 2. Under **Speech files**, download **Fast** (488 MB) and **More accurate** (574 MB) in your browser and add them.
 3. Choose **Fast** or **More accurate** as your listening speed (you can change this later in Settings).
 4. Complete the 2-minute practice interview to learn `Tab`, `Space`, `Enter`, and `Q`.

@@ -25,9 +25,9 @@ use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::my_words::MyWordEntry;
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
-    AUDIO_FILE, InputDeviceInfo, MIC_TEST_DURATION_MS, MicRecorder, MicTestResult,
-    RecordingProblem, RecordingState, RecordingStatus, SEALED_AUDIO_FILE, STATE_FILE, audio_path,
-    list_input_devices as core_list_input_devices, new_audio_path, recover_job, test_input_device,
+    AUDIO_FILE, InputDeviceInfo, MicRecorder, MicTest, MicTestResult, RecordingProblem,
+    RecordingState, RecordingStatus, SEALED_AUDIO_FILE, STATE_FILE, audio_path,
+    list_input_devices as core_list_input_devices, new_audio_path, recover_job,
 };
 use talaris_core::second_listen::SecondListenWindowStatus;
 use talaris_core::speaker::{
@@ -144,6 +144,7 @@ pub struct AppState {
     /// What an AI app may read while a share is on.
     pub asks: Arc<crate::ask_share::ShareHub>,
     pub startup_work: crate::tray::ActivityCounter,
+    pub mic_test: crate::mic_test::MicTests,
     pub migration: protection::Migration,
     /// Held for as long as this copy of Talaris owns the app folder.
     instance: Mutex<Option<InstanceLock>>,
@@ -191,6 +192,7 @@ impl AppState {
             quitting: std::sync::atomic::AtomicBool::new(false),
             asks: Arc::default(),
             startup_work: crate::tray::ActivityCounter::default(),
+            mic_test: crate::mic_test::MicTests::default(),
         };
         state.rescan();
         state
@@ -284,6 +286,7 @@ impl AppState {
             && self.active_exports.try_lock().is_ok_and(|g| g.is_empty())
             && self.desktop_glass.try_lock().is_ok_and(|g| g.is_none())
             && self.startup_work.try_is_idle()
+            && self.mic_test.try_is_idle()
             && self.queue.try_is_idle()
             && self.speaker_guess.try_is_idle()
             && self.second_listen.try_is_idle()
