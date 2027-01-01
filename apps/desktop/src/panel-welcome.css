@@ -1,5 +1,5 @@
 .welcome-setup-hero {
-  padding: 4px 12px 10px;
+  padding: 4px 12px 6px;
 }
 
 .welcome-setup-hero .welcome-logo {
@@ -8,6 +8,24 @@
 }
 
 @media (max-width: 300px), (max-height: 510px) {
+  .panel-shell .sheet-inner:has(.mic-level) .welcome-hero {
+    padding: 4px 2px 6px;
+  }
+
+  .panel-shell .sheet-inner:has(.mic-level) .welcome-big-mic {
+    display: none;
+  }
+
+  .panel-shell .sheet-inner:has(.mic-level) .welcome-hero h1 {
+    font-size: 18px;
+    line-height: 22px;
+  }
+
+  .panel-shell .sheet-inner:has(.mic-level) .welcome-hero p {
+    font-size: 12px;
+    line-height: 15px;
+  }
+
   .panel-shell .sheet-inner:has(.welcome-setup) {
     padding: 8px 10px;
   }

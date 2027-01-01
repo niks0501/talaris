@@ -7,6 +7,7 @@ mod commands;
 mod desktop_glass;
 mod first_timing;
 mod inside;
+mod mic_test;
 mod packaged;
 mod panel_place;
 mod protection;
@@ -315,6 +316,13 @@ pub fn destroy_panel_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         let _ = window.destroy();
     }
+    end_mic_test(app);
+}
+
+fn end_mic_test(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.mic_test.end_off_thread();
+    }
 }
 
 #[cfg(windows)]
@@ -560,6 +568,7 @@ fn run_menu(app: &AppHandle, id: &str) {
         "quit" => {
             if let Some(state) = app.try_state::<AppState>() {
                 state.quitting.store(true, Ordering::SeqCst);
+                drop(state.mic_test.end());
                 if let Err(error) = commands::stop_recording_inner(&state, None) {
                     state.record_error(app, error);
                 }
@@ -686,7 +695,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         commands::play_voice_sample,
         commands::rename_job,
         commands::list_input_devices,
-        commands::test_microphone,
+        commands::start_mic_test,
+        commands::read_mic_test,
+        commands::stop_mic_test,
         commands::play_from,
         commands::replay_mark,
         commands::replay_boundary,
@@ -747,7 +758,23 @@ fn main() -> ExitCode {
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .invoke_handler(invoke_handler())
+        .on_page_load(|webview, payload| {
+            if webview.label() == PANEL_LABEL
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                end_mic_test(webview.app_handle());
+            }
+        })
         .on_window_event(|window, event| {
+            let left_panel = match event {
+                tauri::WindowEvent::Destroyed => true,
+                // WHY: Windows reports minimizing as a resize.
+                tauri::WindowEvent::Resized(_) => window.is_minimized().unwrap_or(false),
+                _ => false,
+            };
+            if window.label() == PANEL_LABEL && left_panel {
+                end_mic_test(window.app_handle());
+            }
             if window.label() == REVIEW_LABEL && matches!(event, tauri::WindowEvent::Destroyed) {
                 commands::stop_playback(window.state::<AppState>());
                 let state = window.state::<AppState>();

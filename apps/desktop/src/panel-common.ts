@@ -55,6 +55,8 @@ export interface PanelUiState {
   micTestMessage: string | null;
   micTestState?: "idle" | "listening" | "heard" | "silent" | "failed";
   micTestPeak?: number;
+  /** The microphone is open for a test. Unset before any test. */
+  micTestRunning?: boolean;
   stoppedPart?: StoppedPartState | null;
   dropping: boolean;
   menu: PanelMenuKind;

@@ -1,7 +1,8 @@
 import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
 import { myWordsToText, parseMyWordsText } from "./my-words";
-import { refreshModels, render, runMicrophoneTest, saveSettingsNow, setSnapshot, showToast } from "./panel-screen";
+import { chooseMicrophone, stopMicrophoneTest, toggleMicrophoneTest } from "./panel-microphone";
+import { refreshModels, render, saveSettingsNow, setSnapshot, showToast } from "./panel-screen";
 import { protectionUi, type PanelState } from "./panel-state";
 import { describeSpeechFileError, needsSpeechFilesStep, revealSpeechFileError, type PanelSubpage } from "./panel-view";
 import { PRACTICE_JOB_ID } from "./practice";
@@ -24,13 +25,9 @@ export async function onSetLanguage(_state: PanelState, el: HTMLElement): Promis
   await saveSettingsNow({ language });
 }
 
-export async function onSetInputDevice(state: PanelState, el: HTMLElement): Promise<void> {
-  const { ui } = state;
+export async function onSetInputDevice(_state: PanelState, el: HTMLElement): Promise<void> {
   const raw = el.dataset.device ?? "";
-  const input_device = raw.trim() ? raw.trim() : null;
-  ui.micTestState = "idle";
-  ui.micTestMessage = null;
-  await saveSettingsNow({ input_device });
+  await chooseMicrophone(raw.trim() ? raw.trim() : null);
 }
 
 export async function onDismissKeyReminder(): Promise<void> {
@@ -198,6 +195,7 @@ export async function onFinishFirstRun(state: PanelState, _el: HTMLElement, acti
     (needsSpeechFilesStep(state.snapshot) ||
       (Boolean(state.snapshot.bundled_both_ready) && !state.snapshot.settings.listening_setup_done) ||
       !state.snapshot.settings.my_words_setup_done);
+  stopMicrophoneTest();
   ui.micTestState = "idle";
   ui.micTestMessage = null;
   if (!needsNext) {
@@ -224,6 +222,10 @@ export async function onOpenMicrophoneSettings(state: PanelState): Promise<void>
 
 export async function onOpenPractice(state: PanelState): Promise<void> {
   const { ui } = state;
+  if (ui.micTestRunning) {
+    stopMicrophoneTest();
+    render();
+  }
   await api.openReviewWindow(PRACTICE_JOB_ID).catch((e) => {
     ui.problemMessage = String(e);
     render();
@@ -272,7 +274,7 @@ export async function onImportModel(state: PanelState): Promise<void> {
 }
 
 export async function onFirstRunMic(): Promise<void> {
-  await runMicrophoneTest();
+  await toggleMicrophoneTest();
 }
 
 export async function onPickNotes(): Promise<void> {

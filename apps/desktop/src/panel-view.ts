@@ -41,6 +41,7 @@ import {
   renderSpeechFilesActions,
   isFirstRun,
   renderSheetHead,
+  renderMicTestButton,
   renderMicTestMeter,
   renderOtherMicrophones,
   renderListeningPage,
@@ -238,12 +239,22 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
     const hasModel = Boolean(snapshot.selected_speech_ready);
     const micState = ui.micTestState ?? (ui.micTested ? "heard" : "idle");
 
+    const levelPlate = ui.micTestRunning
+      ? `<div class="plate plate-stack mic-level">
+        <div class="row">
+          <div class="grow"><span class="row-title">Microphone level</span>${renderMicTestMeter(ui)}</div>
+          ${renderMicTestButton(ui, 'data-action="first-run-mic"', "btn btn-sm")}
+        </div>
+      </div>`
+      : "";
+
     if (micState === "heard") {
       return `<div class="welcome-hero">
         <div class="welcome-big-mic row-icon-ok">${icon("circle-check")}</div>
         <h1>Talaris hears you</h1>
         <p aria-live="polite">This microphone is ready for the interview.</p>
       </div>
+      ${levelPlate}
       <div class="welcome-actions">
         <button class="btn btn-primary" data-action="finish-first-run">${needsSpeechFilesStep(snapshot) || (snapshot.bundled_both_ready && !snapshot.settings.listening_setup_done) ? "Go on" : "Done"}</button>
         <button class="btn btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Try a practice interview</span></button>
@@ -252,14 +263,18 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
 
     if (micState === "silent" || micState === "failed") {
       const failure = micState === "failed" ? (ui.micTestMessage ?? "") : "";
+      const advice = failure
+        ? problemAdvice(failure)
+        : `${ui.micTestRunning ? "Still listening. " : ""}Try another microphone, or check that this one is not muted.`;
       return `<div class="welcome-hero">
         <div class="welcome-big-mic is-warn">${icon("triangle-alert")}</div>
         <h1>${escapeHtml(failure ? problemHeading(failure) : "No sound yet")}</h1>
-        <p aria-live="polite">${escapeHtml(failure ? problemAdvice(failure) : "Try another microphone, or check that this one is not muted.")}</p>
+        <p aria-live="polite">${escapeHtml(advice)}</p>
       </div>
+      ${levelPlate}
       ${renderOtherMicrophones(snapshot, ui)}
       <div class="welcome-actions">
-        <button class="btn btn-primary" data-action="first-run-mic">Test again</button>
+        ${ui.micTestRunning ? "" : `<button class="btn btn-primary" data-action="first-run-mic">Test again</button>`}
         ${
           microphoneBlocked(failure)
             ? `<button class="btn btn-quiet" data-action="open-microphone-settings">Open microphone settings</button>`
@@ -269,12 +284,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
       </div>`;
     }
 
-    const micSub =
-      micState === "listening"
-        ? "Listening for four seconds. Say a few words"
-        : ui.micTestMessage
-          ? ui.micTestMessage
-          : "4-second test, not kept";
+    const micSub = ui.micTestMessage || "Runs until you stop it, not kept";
     const speechSub = hasModel
       ? "Ready to use"
       : snapshot.speech_files_checking
@@ -305,7 +315,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
           <span class="row-sub">${escapeHtml(micSub)}</span>
           ${renderMicTestMeter(ui)}
         </div>
-        <button class="btn btn-sm btn-primary" data-action="first-run-mic"${micState !== "listening" ? "" : " disabled"}>${micState === "listening" ? "Listening" : "Test"}</button>
+        ${renderMicTestButton(ui, 'data-action="first-run-mic"', "btn btn-sm btn-primary")}
       </div>
     </div>
     ${showMicTip ? `<div class="welcome-center welcome-tip"><p class="tip-pill">${icon("mic")}<span>Press Test and say a few words.</span></p></div>` : ""}

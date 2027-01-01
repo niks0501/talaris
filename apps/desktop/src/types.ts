@@ -219,7 +219,19 @@ export type MarkDto = {
  * Position in the recording.
  */
 offset_ms: number, created_unix_ms: number, };
-export type MicTestResultDto = { heard: boolean, peak: number, device_name: string, message: string, };
+export type MicTestResultDto = {
+/**
+ * Loudest sample since the last reading, in `0.0..=1.0`.
+ */
+level: number,
+/**
+ * A voice level was reached at some point in this test.
+ */
+heard: boolean,
+/**
+ * Why the microphone can no longer be tested.
+ */
+failure: string | null, };
 export type ModelInfoDto = { name: string, file: string, size: number, sha256: string, installed: boolean, installed_path: string | null, };
 export type MomentKind = "marked" | "unclear";
 export type MyWordEntryDto = { text: string, hidden: boolean, };

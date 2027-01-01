@@ -219,8 +219,10 @@ export const api = {
     invoke<void>("play_voice_sample", { jobId, speaker }),
 
   listInputDevices: () => invoke<InputDeviceInfoDto[]>("list_input_devices"),
-  testMicrophone: (deviceName?: string | null) =>
-    invoke<MicTestResultDto>("test_microphone", { deviceName: deviceName ?? null }),
+  startMicTest: (deviceName?: string | null) =>
+    invoke<void>("start_mic_test", { deviceName: deviceName ?? null }),
+  readMicTest: () => invoke<MicTestResultDto | null>("read_mic_test"),
+  stopMicTest: () => invoke<void>("stop_mic_test"),
 
   playFrom: (jobId: string, startMs: number) =>
     invoke<void>("play_from", { jobId, startMs }),

@@ -241,6 +241,7 @@ pub fn start_recording_inner(
             return Err("a recording is already in progress".into());
         }
     }
+    drop(state.mic_test.end());
     let preferred_device = state
         .settings
         .lock()
@@ -265,6 +266,8 @@ pub fn start_recording_inner(
         job_dir,
         recorder,
     });
+    // WHY: A test asked for while the recorder was opening saw no recording yet.
+    drop(state.mic_test.end());
     state.refresh_row(&id, None);
     state.second_listen.stop(None);
     state.timing.stop();
