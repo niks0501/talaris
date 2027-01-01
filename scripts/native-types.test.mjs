@@ -186,7 +186,8 @@ test("check planner uses native tsc locally and keeps legacy tsc for CI and --fu
     const res = spawnSync(process.execPath, ["scripts/check.mjs", ...args, "--plan", "--json"], {
       cwd,
       encoding: "utf8",
-      env: { ...process.env, CHECK_BASE: base, ALLOW_TEST_EDITS: "", CI: "", GITHUB_ACTIONS: "", ...env },
+      // WHY: a limit inherited from the shell would replace the default that cases without an override expect.
+      env: { ...process.env, GOMAXPROCS: undefined, CHECK_BASE: base, ALLOW_TEST_EDITS: "", CI: "", GITHUB_ACTIONS: "", ...env },
     });
     assert.equal(res.status, 0, res.stderr || res.stdout);
     const parsed = JSON.parse(res.stdout);
