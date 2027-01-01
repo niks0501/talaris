@@ -12,7 +12,8 @@ dbg_macro = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
-# Dev and test builds only: two desktop tests hash model-sized blank files,
-# which is far too slow unoptimized. Release builds keep their own profile.
+# WHY: two desktop tests hash model-sized blank files, which is far too slow
+# unoptimized, so only dev and test builds optimize sha2. Release builds keep
+# their own profile.
 [profile.dev.package.sha2]
 opt-level = 3
