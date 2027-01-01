@@ -240,7 +240,6 @@ export function limits(env) {
 
 const checkLock = gitDir => join(gitDir, "talaris-check.lock");
 
-// Returns the release, or null while another run holds the working copy.
 export function acquire(gitDir) {
   const lock = checkLock(gitDir);
   try {

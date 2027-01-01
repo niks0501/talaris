@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, statfs, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { acquire } from "./affected.mjs";
@@ -11,11 +12,25 @@ const spare = 2 * 1024 ** 3;
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
 const gitDir = cwd => git(cwd, "rev-parse", "--absolute-git-dir").trim();
 
-function buildInputs(root) {
+const workspaces = [
+  // The root folder goes last: while it is missing, the next run tries again.
+  { folder: `${guardDir}/target`, dir: guardDir },
+  { folder: "target", dir: "." },
+];
+
+function buildInputs(root, dir) {
   const read = file => readFileSync(join(root, file), "utf8").replaceAll("\r\n", "\n");
-  const profiles = read("Cargo.toml").split(/^(?=\[)/m).filter(table => table.startsWith("[profile"))
-    .map(table => table.trim()).sort();
-  return JSON.stringify([read("Cargo.lock"), read("rust-toolchain.toml"), profiles]);
+  const tables = read(join(dir, "Cargo.toml")).split(/^(?=[ \t]*\[)/m);
+  const profiles = [
+    ...tables.filter(table => /^\s*\[\s*["']?profile\b/.test(table)),
+    ...tables.flatMap(table => table.match(/^[ \t]*profile\s*\..*$/gm) ?? []),
+  ].map(text => text.trim()).sort();
+  return JSON.stringify([read(join(dir, "Cargo.lock")), read("rust-toolchain.toml"), profiles]);
+}
+
+function compatible(root, source, dir) {
+  return ["rust-toolchain.toml", join(dir, "Cargo.toml"), join(dir, "Cargo.lock")]
+    .every(file => existsSync(join(source, file))) && buildInputs(source, dir) === buildInputs(root, dir);
 }
 
 function lastBuilt(root) {
@@ -28,41 +43,43 @@ function lastBuilt(root) {
 }
 
 function matches(root) {
-  const inputs = buildInputs(root);
   return git(root, "worktree", "list", "--porcelain", "-z").split("\0")
     .filter(line => line.startsWith("worktree ")).map(line => line.slice("worktree ".length))
-    .filter(path => existsSync(join(path, ".git")) && existsSync(join(path, "target"))
-      && ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"].every(file => existsSync(join(path, file)))
-      && buildInputs(path) === inputs)
+    .filter(path => existsSync(join(path, ".git")) && existsSync(join(path, "target")) && compatible(root, path, "."))
     .sort((a, b) => lastBuilt(b) - lastBuilt(a));
 }
 
-// WHY: Cargo judges this repository's crates fresh by file times. A checkout can be older than the
-// other copy's build while holding different code, so every file has to look newer than the build.
-const checkoutFiles = root => git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0");
-
-async function touch(root, files) {
-  const now = new Date();
-  for (const file of files) {
-    const path = join(root, file);
-    if (file && existsSync(path) && lstatSync(path).isFile()) await utimes(path, now, now);
-  }
+function localPackages(root, dir) {
+  const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1",
+    "--manifest-path", join(root, dir, "Cargo.toml")], { cwd: root, encoding: "utf8", stdio: "pipe" }));
+  return new Set(metadata.packages.map(pkg => pkg.name));
 }
 
-async function list(folder, below = "") {
+// WHY: Only what checks compile is taken: release programs and packages would stay stale and run
+// as this checkout's own. This repository's crates stay behind because Cargo judges them fresh by
+// file times, which cannot tell another checkout's code from this one's.
+async function inventory(folder, local) {
   const files = [];
-  for (const entry of await readdir(join(folder, below), { withFileTypes: true })) {
-    const path = below ? `${below}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) {
-      if (entry.name === "incremental" || entry.name === "dead-code-rust") continue;
-      files.push(...await list(folder, path));
-    } else if (entry.isFile() && entry.name !== ".cargo-lock") {
-      const { size, atime, mtime } = await stat(join(folder, path));
-      files.push({ path, size, atime, mtime });
+  let skipped = 0;
+  async function walk(below) {
+    for (const entry of await readdir(join(folder, below), { withFileTypes: true })) {
+      const path = below ? `${below}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (below === "debug/build" && local.has(entry.name)) skipped++;
+        else if (path === "debug" || path === "debug/build" || path.startsWith("debug/build/")) await walk(path);
+      } else if (entry.isFile() && (path.startsWith("debug/build/") || path === ".rustc_info.json" || path === "CACHEDIR.TAG")) {
+        const { size, atime, mtime } = await stat(join(folder, path));
+        files.push({ path, size, atime, mtime });
+      }
     }
   }
-  return files;
+  await walk("");
+  // A Cargo that files its results elsewhere would get them past the exclusion above.
+  if (!skipped) throw new Error(`no results of this repository's crates where expected in ${folder}`);
+  return files.sort((a, b) => a.path.localeCompare(b.path));
 }
+
+const snapshot = files => JSON.stringify(files.map(({ path, size, mtime }) => [path, size, mtime.getTime()]));
 
 // WHY: Cargo compares file times between build outputs. Windows copies keep them; others do not.
 async function keepTimes(from, to, { atime, mtime }) {
@@ -71,7 +88,6 @@ async function keepTimes(from, to, { atime, mtime }) {
 }
 
 async function copyTree(from, to, files, copy, stopped) {
-  await mkdir(to, { recursive: true });
   for (const dir of new Set(files.map(file => join(to, file.path, "..")))) await mkdir(dir, { recursive: true });
   let next = 0;
   let failure;
@@ -93,22 +109,15 @@ async function copyTree(from, to, files, copy, stopped) {
 
 const remove = path => rm(path, { recursive: true, force: true, maxRetries: 3 });
 
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code !== "ESRCH";
-  }
-}
+const recordFile = root => join(gitDir(root), "talaris-warm.json");
 
-// WHY: A killed process cannot clean up, so the next run removes what it left.
-async function removeAbandoned(folder) {
-  if (!existsSync(folder)) return;
-  for (const name of readdirSync(folder)) {
-    const pid = /^target\.warm-(\d+)$/.exec(name)?.[1];
-    if (pid && !alive(Number(pid))) await remove(join(folder, name));
-  }
+// WHY: A killed process cannot clean up. Only folders a run recorded as its own are removed, and
+// the caller holds the check lock, so that run is over.
+async function removeAbandoned(root) {
+  const record = recordFile(root);
+  if (!existsSync(record)) return;
+  for (const path of JSON.parse(readFileSync(record, "utf8"))) await remove(path);
+  await remove(record);
 }
 
 async function freeSpace(path) {
@@ -116,42 +125,57 @@ async function freeSpace(path) {
   return bavail * bsize;
 }
 
-async function copyBuild(root, source, { copy, free, stopped }) {
-  // The root folder goes last: while it is missing, the next run tries again.
-  const folders = [`${guardDir}/target`, "target"]
-    .filter(folder => existsSync(join(source, folder)) && !existsSync(join(root, folder)));
+async function copyBuild(root, source, { copy, publish, free, stopped }) {
   const trees = [];
   let bytes = 0;
-  for (const folder of folders) {
-    const files = await list(join(source, folder));
+  for (const { folder, dir } of workspaces) {
+    const from = join(source, folder);
+    const to = join(root, folder);
+    if (!existsSync(from) || existsSync(to) || !compatible(root, source, dir)) continue;
+    const local = localPackages(root, dir);
+    const files = await inventory(from, local);
     bytes += files.reduce((sum, file) => sum + file.size, 0);
-    trees.push({ folder, files });
+    trees.push({ from, to, local, files, staging: `${to}.warm-${randomUUID()}` });
   }
   const gigabytes = size => `${(size / 1024 ** 3).toFixed(1)} GB`;
   const available = await free(root);
   if (available < bytes + spare) {
     throw new Error(`low disk space: ${gigabytes(available)} free, ${gigabytes(bytes + spare)} needed`);
   }
-  // Listed before the temporary folders exist: re-dating the copied build would pass it off as fresh.
-  const checkout = checkoutFiles(root);
-  const temporary = folder => `${join(root, folder)}.warm-${process.pid}`;
+  writeFileSync(recordFile(root), JSON.stringify(trees.map(tree => tree.staging)));
+  const published = [];
   try {
-    for (const { folder, files } of trees) {
-      await copyTree(join(source, folder), temporary(folder), files, copy, stopped);
+    for (const { from, files, staging } of trees) {
+      await mkdir(staging);
+      await copyTree(from, staging, files, copy, stopped);
     }
-    await touch(root, checkout);
-    for (const { folder } of trees) await rename(temporary(folder), join(root, folder));
+    // WHY: The check lock does not stop a Cargo run started by hand.
+    for (const { from, local, files } of trees) {
+      if (snapshot(await inventory(from, local)) !== snapshot(files)) {
+        throw new Error("the other build changed while it was copied");
+      }
+    }
+    for (const { staging, to } of trees) {
+      stopped();
+      await publish(staging, to);
+      published.push(to);
+    }
+    // A signal that arrived during the last rename is only delivered on a later turn.
+    await new Promise(setImmediate);
+    stopped();
+  } catch (error) {
+    for (const path of published) await remove(path);
+    throw error;
   } finally {
-    for (const { folder } of trees) await remove(temporary(folder));
+    await removeAbandoned(root);
   }
   return gigabytes(bytes);
 }
 
-// Returns once `target` holds a copy of another working copy's build, or a cold build is due.
-export async function warmStart(root, { copy = keepTimes, free = freeSpace, log = console.error } = {}) {
-  if (existsSync(join(root, "target")) || process.env.CARGO_TARGET_DIR) return;
+export async function warmStart(root, { copy = keepTimes, publish = rename, free = freeSpace, log = console.error } = {}) {
+  const wanted = !existsSync(join(root, "target")) && !process.env.CARGO_TARGET_DIR;
+  if (!wanted && !existsSync(recordFile(root))) return;
   const release = acquire(gitDir(root));
-  // The check that follows reports the run already holding this working copy.
   if (!release) return;
   let interrupted;
   const interrupt = signal => { interrupted = signal; };
@@ -162,13 +186,13 @@ export async function warmStart(root, { copy = keepTimes, free = freeSpace, log 
   const cold = why => log(`Warm start: ${why}. Building Rust from nothing.`);
   try {
     await removeAbandoned(root);
-    await removeAbandoned(join(root, guardDir));
+    if (!wanted) return;
     const sources = matches(root);
     for (const source of sources) {
       const releaseSource = acquire(gitDir(source));
       if (!releaseSource) continue;
       try {
-        const size = await copyBuild(root, source, { copy, free, stopped });
+        const size = await copyBuild(root, source, { copy, publish, free, stopped });
         log(`Warm start: copied ${size} of Rust build from ${source}.`);
       } finally {
         releaseSource();
