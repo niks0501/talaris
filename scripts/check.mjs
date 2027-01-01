@@ -255,7 +255,7 @@ export function compareRustTestItems(label, baseEntries, currentEntries) {
   return errors;
 }
 
-export function readRustTestItems(requests) {
+export function readRustTestItems(requests, unparsed) {
   if (!existsSync(rustGuardManifest)) {
     throw new Error(`Rust test syntax reader is missing: scripts/rust-test-guard/Cargo.toml`);
   }
@@ -287,7 +287,9 @@ export function readRustTestItems(requests) {
   }
   const map = new Map();
   for (const item of parsed.items) {
-    map.set(item.key, item.entries);
+    if (item.error === undefined) map.set(item.key, item.entries);
+    else if (unparsed) unparsed.add(item.key);
+    else throw new Error(`Rust test syntax reader failed: ${item.error}`);
   }
   return map;
 }
@@ -297,7 +299,7 @@ function normalizeRustSource(source) {
   return source.replaceAll("\r\n", "\n");
 }
 
-function checkInlineRustTests(cwd, base, { touched, staged }, allow) {
+function checkInlineRustTests(cwd, base, { touched, staged }, allow, unparsed) {
   if (allow === "1") return [];
   const resolved = resolveBase(base);
   const stagedSet = new Set(staged);
@@ -340,26 +342,27 @@ function checkInlineRustTests(cwd, base, { touched, staged }, allow) {
   }
   if (!plan.length) return [];
 
-  const parsed = readRustTestItems(requests);
+  const parsed = readRustTestItems(requests, unparsed);
   const errors = [];
+  const unfinished = key => unparsed?.has(key);
   for (const item of plan) {
     const baseEntries = parsed.get(item.baseKey) ?? [];
     if (!baseEntries.length) continue;
     if (item.indexDeleted) {
       errors.push(...compareRustTestItems(`${item.file} (staged)`, baseEntries, []));
-    } else if (item.indexKey) {
+    } else if (item.indexKey && !unfinished(item.indexKey)) {
       errors.push(...compareRustTestItems(`${item.file} (staged)`, baseEntries, parsed.get(item.indexKey) ?? []));
     }
     if (item.worktreeDeleted) {
       errors.push(...compareRustTestItems(item.file, baseEntries, []));
-    } else if (item.worktreeKey) {
+    } else if (item.worktreeKey && !unfinished(item.worktreeKey)) {
       errors.push(...compareRustTestItems(item.file, baseEntries, parsed.get(item.worktreeKey) ?? []));
     }
   }
   return errors;
 }
 
-export function guard(cwd, delta, allow, base = "HEAD", onAdvisory) {
+export function guard(cwd, delta, allow, base = "HEAD", onAdvisory, unparsed) {
   const { touched, staged, edited } = delta;
   const errors = [];
   if (allow !== "1") {
@@ -375,7 +378,7 @@ export function guard(cwd, delta, allow, base = "HEAD", onAdvisory) {
     if (capped(file) && existsSync(path) && lstatSync(path).isFile()) size(file, read(path));
   }
   for (const file of staged.filter(capped)) size(`${file} (staged)`, git(cwd, "show", `:${file}`));
-  errors.push(...checkInlineRustTests(cwd, base, delta, allow));
+  errors.push(...checkInlineRustTests(cwd, base, delta, allow, unparsed));
   const testPatternsPath = join(import.meta.dirname, "test-patterns.mjs");
   if (existsSync(testPatternsPath)) {
     const { checkTestPatterns } = require("./test-patterns.mjs");
@@ -532,6 +535,7 @@ export const verifierTestFiles = [
   "scripts/comments.test.mjs",
   "scripts/hook-selection.test.mjs",
   "scripts/rust-readers.test.mjs",
+  "scripts/edit-hook.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -682,15 +686,15 @@ export function selectionChanges(cwd, base, delta = changes(cwd, base), pending 
   return [...touched].sort();
 }
 
-export function guardApp(cwd, base, delta) {
+export function guardApp(cwd, base, delta, edit = false) {
   if (![...delta.touched].some(file => /\.(?:rs|[cm]?tsx?)$/.test(file))) return;
   const { checkAppPatterns } = require("./app-patterns.mjs");
-  const errors = checkAppPatterns(cwd, base, delta, { git, gitObjectExists, readRustTestItems, testFile });
+  const errors = checkAppPatterns(cwd, base, delta, { git, gitObjectExists, readRustTestItems, testFile, edit });
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
 function verify(options) {
-  const { full, hook, preview } = options;
+  const { full, hook, preview, edit } = options;
   const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
   const { base, uncertain, explicitBase } = selectionBase(root);
   const delta = changes(root, base);
@@ -714,25 +718,27 @@ function verify(options) {
     } : undefined;
     if (!preview) {
       if (since === "HEAD") onAdvisory?.(["No history shared with main, so only uncommitted changes are guarded. Fetch main or set CHECK_BASE."]);
-      if (!hook || explicitBase || !pending) guard(root, branch, process.env.ALLOW_TEST_EDITS, since, onAdvisory);
-      if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS, "HEAD", onAdvisory);
+      const unparsed = edit ? new Set() : undefined;
+      if (!hook || explicitBase || !pending) guard(root, branch, process.env.ALLOW_TEST_EDITS, since, onAdvisory, unparsed);
+      if (pending) guard(root, pending, process.env.ALLOW_TEST_EDITS, "HEAD", onAdvisory, unparsed);
     }
     if (!preview && routes) {
-      guardApp(root, since, branch);
-      if (pending) guardApp(root, "HEAD", pending);
+      guardApp(root, since, branch, edit);
+      if (pending) guardApp(root, "HEAD", pending, edit);
     }
     const changed = selectionChanges(root, base, delta, pending);
     if (standalone && hook && !changed.length) return;
     const files = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0")
       .filter(file => file && existsSync(join(root, file)) && lstatSync(join(root, file)).isFile()).sort();
-    const owners = routes?.inventory(files, allCoreIntegrationTargets, verifierTestFiles);
+    // WHY: A new test file is registered by a second edit, so only a whole turn can be judged.
+    const owners = edit ? verifierTestFiles : routes?.inventory(files, allCoreIntegrationTargets, verifierTestFiles);
     const baseline = planChecks(changed, { full, hook, windows, files });
     const plan = routes ? routes.select(baseline, { files, changed, windows, hook, full, ci, uncertain,
       integrations: allCoreIntegrationTargets }) : baseline;
     runPlan({ ...plan, changed }, { ...options, ci, files, base, owners, limits, routes, standalone });
   };
   if (!routes || preview || ci) return work();
-  return routes.exclusive(git(root, "rev-parse", "--absolute-git-dir").trim(), work);
+  return routes.exclusive(git(root, "rev-parse", "--absolute-git-dir").trim(), work, hook ? hookLockWait : 0);
 }
 
 function commentErrors(plan, files) {
@@ -742,8 +748,11 @@ function commentErrors(plan, files) {
       .map(({ line, problem }) => `${file}:${line}: ${problem}`));
 }
 
+// WHY: Type, page action, format and unused name checks need the rest of a change, so an edit hook
+// would fail a half-written state. They wait for the Stop hook.
 function runPlan(plan, options) {
-  const { ci, full, hook, preview, files, limits, routes, standalone } = options;
+  const { ci, full, hook, preview, files, limits, routes, standalone, edit, edited } = options;
+  const typeScript = !edit || (edited.length ? edited : plan.changed).some(file => !/\.rs$/i.test(file));
   // WHY: A checkout without Cargo or the routing module is a test's stand-in with no rules to load.
   const errors = preview || standalone ? [] : commentErrors(plan, files);
   if (errors.length) throw new Error(errors.join("\n"));
@@ -770,18 +779,18 @@ function runPlan(plan, options) {
   const test = (dir, paths, workers = limits?.node) => {
     if (paths.length) node(dir, "--test", "--test-reporter=tap", ...(workers ? [`--test-concurrency=${workers}`] : []), ...paths);
   };
-  if (plan.lintFiles.length) {
+  if (typeScript && plan.lintFiles.length) {
     const oxlint = join(root, "apps/desktop/node_modules/oxlint/bin/oxlint");
     if (!existsSync(oxlint)) throw new Error("Oxlint is missing; run npm ci in apps/desktop");
-    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", ...(limits ? [`--threads=${limits.oxlint}`] : []), "--", ...plan.lintFiles);
+    node(".", oxlint, "--config", join(root, ".oxlintrc.json"), "--deny-warnings", ...(edit ? ["--allow=no-unused-vars"] : []), ...(limits ? [`--threads=${limits.oxlint}`] : []), "--", ...plan.lintFiles);
   }
-  if (routes && plan.desktopTsc) {
-    node(".", "scripts/check-actions.mjs");
+  if (routes && plan.desktopTsc && typeScript) {
+    if (!edit) node(".", "scripts/check-actions.mjs");
     node("apps/desktop", "node_modules/oxlint/bin/oxlint", "--config", "oxlint-promises.json", "--type-aware",
       ...(limits ? [`--threads=${limits.oxlint}`] : []), "src");
   }
   if (routes && !hook && (plan.desktopTsc || plan.site || plan.rust)) node(".", "scripts/dead-code.mjs");
-  if (plan.rust) {
+  if (plan.rust && !edit) {
     cargo("fmt", "--check");
     const scope = windows ? ["--workspace"] : ["-p", "talaris-core"];
     if (!hook) cargo("clippy", "--locked", ...scope, "--lib", ...(windows ? ["--bins", "--examples"] : []), "--", "-D", "warnings");
@@ -792,7 +801,7 @@ function runPlan(plan, options) {
     if (routes && !hook && windows) node(".", "scripts/rust-dead-code.mjs");
   }
   let reportedLimits = limits;
-  if (plan.desktopTsc) {
+  if (plan.desktopTsc && !edit) {
     const native = !ci && !full;
     const tscRel = native ? "node_modules/typescript-native/bin/tsc" : "node_modules/typescript/bin/tsc";
     const tsc = join(root, "apps/desktop", tscRel);
@@ -811,7 +820,7 @@ function runPlan(plan, options) {
     node("apps/desktop", tscRel, "--noEmit");
     node("apps/desktop", tscRel, "--project", "tsconfig.tests.json", "--noEmit");
   }
-  if (plan.site) {
+  if (plan.site && !edit) {
     const astro = join(root, "apps/site/node_modules/astro/bin/astro.mjs");
     if (!existsSync(astro)) throw new Error("Astro is missing; run npm ci in apps/site");
     node("apps/site", "node_modules/astro/bin/astro.mjs", "check");
@@ -822,7 +831,7 @@ function runPlan(plan, options) {
     if (!present.length) throw new Error("No verifier tests found");
     test(".", present);
   }
-  if (plan.all || plan.rustGuardChanged) {
+  if ((plan.all || plan.rustGuardChanged) && !edit) {
     cargo("fmt", "--manifest-path", rustGuardManifest, "--", "--check");
     cargo("clippy", "--locked", "--manifest-path", rustGuardManifest, "--", "-D", "warnings");
   }
@@ -884,12 +893,25 @@ function runPlan(plan, options) {
 
 function skip(event) {
   if (event.hookEventName === "Stop") return event.terminationReason !== "NO_TOOL_CALL" || event.continuationActive;
+  // WHY: A Stop hook that already sent the agent back lets the next stop through, or it could loop.
+  if (event.hook_event_name === "Stop") return Boolean(event.stop_hook_active);
   const tool = event.toolCall?.name ?? event.tool_name;
   // WHY: Antigravity must preserve shell output; its Stop hook checks any edits left by commands.
   if (tool === "run_command") return true;
   if (!["Bash", "PowerShell"].includes(tool)) return false;
   const command = event.tool_input?.command ?? "";
   return /^(?:(?:git (?:status|diff|log|show|ls-files)|ls|pwd|cat|Get-Content|Get-ChildItem)(?: [\w./: -]+)?|node scripts\/check\.mjs(?: --full)?)$/i.test(command.trim());
+}
+
+// WHY: Hosts stop an edit hook after 60 seconds, so the wait leaves room for the check that follows.
+const hookLockWait = 20_000;
+
+function editedFiles(event) {
+  const input = event.tool_input ?? {};
+  if (input.file_path) return [input.file_path];
+  if (event.tool_name !== "apply_patch") return [];
+  return [...String(input.command ?? "").matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)]
+    .map(match => match[1].trim());
 }
 
 export function samePath(a, b) {
@@ -917,7 +939,8 @@ export function main(args) {
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }
-    if (!hook || !skip(event)) verify({ full, hook, preview, json });
+    const edit = (event.hook_event_name ?? event.hookEventName) === "PostToolUse";
+    if (!hook || !skip(event)) verify({ full, hook, preview, json, edit, edited: editedFiles(event) });
   } catch (error) {
     failure = `Talaris verification failed: ${error.message}`;
     if (json && (!hook || preview)) {
@@ -938,6 +961,9 @@ export function main(args) {
   } else if (failure) {
     console.error(failure);
     process.exitCode = 2;
+  } else if (!preview && hook === "codex" && event.hook_event_name === "Stop") {
+    // WHY: Codex rejects a Stop hook that exits 0 without JSON on stdout.
+    console.log("{}");
   }
 }
 

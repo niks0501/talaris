@@ -1,6 +1,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "../apps/desktop/node_modules/typescript/lib/typescript.js";
+import { serverFS } from "../apps/desktop/node_modules/typescript-native/dist/api/fs.js";
+import { API, formatDiagnostics, ModuleKind, ModuleResolutionKind, ScriptTarget }
+  from "../apps/desktop/node_modules/typescript-native/dist/api/sync/api.js";
 
 const source = resolve(import.meta.dirname, "../apps/desktop/src");
 const contract = resolve(source, "page-action-contract.ts");
@@ -59,13 +62,23 @@ for (const page of Object.keys(pages)) {
   const rows = Array.from(pages[page], key => `  ${JSON.stringify(key)}: true,`).join("\n");
   check += `const ${page}: Record<keyof typeof import("./${page}-actions").handlers, true> = {\n${rows}\n};\n`;
 }
-const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [] };
-const host = ts.createCompilerHost(options);
-const read = host.readFile;
-host.readFile = file => resolve(file) === contract ? check : read(file);
-const program = ts.createProgram([contract], options, host);
-const errors = program.getSemanticDiagnostics(program.getSourceFile(contract));
-if (errors.length) {
-  console.error(ts.formatDiagnostics(errors, host));
-  process.exitCode = 2;
+// WHY: The contract exists only in memory. The native compiler takes a virtual file only when every
+// file system callback is supplied.
+const virtual = file => resolve(file).toLowerCase() === contract.toLowerCase();
+const api = new API({ cwd: process.cwd(), fs: {
+  readFile: file => virtual(file) ? check : serverFS.useOS,
+  fileExists: file => virtual(file) || serverFS.useOS,
+  directoryExists: serverFS.useOS, getAccessibleEntries: serverFS.useOS, realpath: serverFS.useOS, stat: serverFS.useOS,
+  writeFile: serverFS.noop, removeFile: serverFS.noop,
+} });
+try {
+  const compilerOptions = { target: ScriptTarget.ES2022, module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, types: [] };
+  const program = api.createSnapshot({ createPrograms: [{ rootFiles: [contract], compilerOptions }] }).operation.createdPrograms[0];
+  const errors = program.getSemanticDiagnostics(contract);
+  if (errors.length) {
+    console.error(formatDiagnostics(errors, program));
+    process.exitCode = 2;
+  }
+} finally {
+  api.close();
 }

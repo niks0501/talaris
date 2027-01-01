@@ -431,11 +431,19 @@ fn run() -> Result<(), String> {
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{key}: request entry must include a string 'source'"))?;
         if entry.get("patterns") == Some(&Value::Bool(true)) {
-            let entries = patterns::scan(key, source)?;
-            out_items.push(json!({"key": key, "entries": entries}));
+            out_items.push(match patterns::scan(key, source) {
+                Ok(entries) => json!({"key": key, "entries": entries}),
+                Err(error) => json!({"key": key, "error": error}),
+            });
             continue;
         }
-        let extracted = parse_source(key, source)?;
+        let extracted = match parse_source(key, source) {
+            Ok(entries) => entries,
+            Err(error) => {
+                out_items.push(json!({"key": key, "error": error}));
+                continue;
+            }
+        };
         let json_entries: Vec<Value> = extracted
             .into_iter()
             .map(|e| {

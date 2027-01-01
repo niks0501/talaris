@@ -6,7 +6,7 @@
 
 From the repository root, run `node scripts/check.mjs` and fix failures (exit 2, details on stderr).
 Use `node scripts/check.mjs --full` for all desktop tests, Rust tests and Astro checks.
-Hooks are scoped feedback, not a substitute for the final command. Trust them only in a trusted checkout.
+Hooks are scoped feedback, not a substitute for the final command: edit hooks judge what one edit can answer, and the Stop hook runs the rest. Trust them only in a trusted checkout.
 
 - Use Git, Node 24, the Rust toolchain in `rust-toolchain.toml`, and `npm ci` in both `apps/desktop` and `apps/site` (`npm.cmd ci` in PowerShell).
 - Update the pinned Rust toolchain in its own pull request.

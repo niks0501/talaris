@@ -57,7 +57,8 @@ const messages = {
   blocking: "Main-thread Tauri command. Use async fn or #[tauri::command(async)].",
 };
 
-function compare(label, before, after, registered, signatures) {
+// WHY: An edit can come before the registration or Rust syntax it needs, so `edit` leaves those to the Stop hook.
+function compare(label, before, after, registered, signatures, edit, complete) {
   const errors = [];
   const remaining = [...before];
   for (const entry of after) {
@@ -65,9 +66,9 @@ function compare(label, before, after, registered, signatures) {
     const fail = message => errors.push(`${label}:${line}: ${message}`);
     if (kind === "registered" || kind === "signature") continue;
     if (kind === "invoke") {
-      if (!registered.has(id)) fail(`Unregistered Tauri invoke: ${id}`);
+      if (!edit && !registered.has(id)) fail(`Unregistered Tauri invoke: ${id}`);
       const expected = signatures.get(id);
-      if (registered.has(id) && signatures.size && !expected) fail(`Missing Tauri signature: ${id}`);
+      if (registered.has(id) && signatures.size && complete && !expected) fail(`Missing Tauri signature: ${id}`);
       const actual = entry.keys.toSorted();
       if (expected && (expected.length !== actual.length || expected.some((key, i) => key !== actual[i]))) {
         fail(`Arguments for ${id}: expected [${expected}], received [${actual}]`);
@@ -83,7 +84,7 @@ function compare(label, before, after, registered, signatures) {
   return errors;
 }
 
-export function checkAppPatterns(cwd, base, { touched, staged }, { git, gitObjectExists, readRustTestItems, testFile }) {
+export function checkAppPatterns(cwd, base, { touched, staged }, { git, gitObjectExists, readRustTestItems, testFile, edit }) {
   const paths = [...touched].filter(file => production.test(file) && !testFile.test(file));
   if (!paths.length) return [];
   const requests = [];
@@ -120,17 +121,22 @@ export function checkAppPatterns(cwd, base, { touched, staged }, { git, gitObjec
       checks.push({ label: version ? file : `${file} (staged)`, current, previous, handlers, version });
     }
   }
-  if (requests.length) for (const [key, entries] of readRustTestItems(requests)) parsed.set(key, entries);
+  const unparsed = edit ? new Set() : undefined;
+  if (requests.length) for (const [key, entries] of readRustTestItems(requests, unparsed)) parsed.set(key, entries);
   const parameters = new Map();
+  const incomplete = new Set();
   for (const [version, files] of signatures) {
     const byName = new Map();
+    if (files.some(file => unparsed?.has(file))) incomplete.add(version);
     for (const { kind, id, keys, snake } of files.flatMap(file => parsed.get(file))) {
       if (kind === "signature") byName.set(id, keys.map(key => snake ? key : key.replace(/_+(\w)/g, (_, c) => c.toUpperCase())).sort());
     }
     parameters.set(version, byName);
   }
   return checks.flatMap(({ label, current, previous, handlers, version }) => {
+    if (unparsed?.has(current) || unparsed?.has(previous)) return [];
     const registered = new Set(parsed.get(handlers)?.filter(item => item.kind === "registered").map(item => item.id));
-    return compare(label, parsed.get(previous), parsed.get(current), registered, parameters.get(version));
+    return compare(label, parsed.get(previous), parsed.get(current), registered, parameters.get(version) ?? new Map(), edit,
+      !incomplete.has(version));
   });
 }
