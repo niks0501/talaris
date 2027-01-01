@@ -223,6 +223,23 @@ test("an unusable syntax reader build is left behind and the rest is copied", as
   assert.match(notes.join(), /left the syntax reader's build behind/);
 });
 
+test("a failed copy leaves no folder even when its record is lost", async t => {
+  for (const lose of [path => writeFileSync(path, "["), path => rmSync(path)]) {
+    const { fresh, git, log, untouched } = copies(t);
+    const record = join(git(fresh, "rev-parse", "--absolute-git-dir"), "talaris-warm.json");
+    const copy = async (from, to) => {
+      if (from.endsWith(".rlib")) {
+        lose(record);
+        throw new Error("ENOSPC: no space left on device, write");
+      }
+      cpSync(from, to);
+    };
+    await warmStart(fresh, { copy, log, free: roomy });
+    untouched();
+    assert.ok(!existsSync(record));
+  }
+});
+
 test("the next run removes what a killed copy recorded, and nothing else", async t => {
   const { main, fresh, git, log } = copies(t);
   const id = "6f9619ff-8b86-4d01-b42d-00c04fc964ff";

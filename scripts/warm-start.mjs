@@ -174,10 +174,12 @@ async function copyBuild(root, trees, { copy, publish, free, stopped }) {
   const created = [];
   const published = [];
   try {
-    for (const { from, files, id, staging } of trees) {
+    for (const { staging } of trees) {
       await mkdir(staging);
-      created.push(id);
-      writeFileSync(recordFile(root), JSON.stringify(created));
+      created.push(staging);
+    }
+    writeFileSync(recordFile(root), JSON.stringify(trees.map(tree => tree.id)));
+    for (const { from, files, staging } of trees) {
       await copyTree(from, staging, files, copy, stopped);
     }
     // WHY: The check lock does not stop a Cargo run started by hand.
@@ -198,7 +200,9 @@ async function copyBuild(root, trees, { copy, publish, free, stopped }) {
     for (const path of published) await remove(path);
     throw error;
   } finally {
-    await removeAbandoned(root);
+    // The record serves a killed run; this one knows its folders even if the record is lost.
+    for (const path of created) await remove(path);
+    await remove(recordFile(root));
   }
   return gigabytes(bytes);
 }
