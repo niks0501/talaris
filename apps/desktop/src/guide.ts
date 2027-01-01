@@ -1,4 +1,3 @@
-// What Review's ? says about the screen in view.
 import type { icon } from "./icons.ts";
 import { transcribeOffer } from "./review-detail.ts";
 import type { ReviewUiState } from "./review-view.ts";

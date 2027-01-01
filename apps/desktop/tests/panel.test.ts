@@ -193,7 +193,7 @@ test("Listening sends a way with no speech file to Speech files and never sugges
   assert.doesNotMatch(html, /listens again/);
 });
 
-// Intent, from the approved plan: with only the other file added, say which
+// Intent: (the approved plan) with only the other file added, say which
 // file the next interview needs and offer the added one, never swap it in.
 test("Record and Speech files name the selected file that is missing and offer the added one", () => {
   const onlyAccurate = makeSnapshot({ fast_file_added: false, selected_speech_ready: false });
@@ -275,7 +275,7 @@ test("a transcription short of memory for More accurate says so until Fast is ad
   assert.match(added, /The speech file is ready/);
 });
 
-// Intent, DESIGN.md: a file still being read is not asked for again.
+// Intent: (DESIGN.md) a file still being read is not asked for again.
 test("Speech model shows Checking, not Add file, for a speech file still being read", () => {
   const models = ["Small", "Base"].map((name) => ({
     name,
@@ -292,7 +292,7 @@ test("Speech model shows Checking, not Add file, for a speech file still being r
   assert.equal(renderPanelHtml(makeSnapshot(), ui()).match(/data-action="import-model"/g)?.length, 2);
 });
 
-// Intent, DESIGN.md: while the files are being read nothing is called missing.
+// Intent: (DESIGN.md) while the files are being read nothing is called missing.
 test("Listening and Speech files ask for no file while Talaris is still reading them", () => {
   const reading = makeSnapshot({ speech_files_checking: true, fast_file_added: false, accurate_file_added: false });
   for (const sub of ["listening", "speech-files"] as const) {

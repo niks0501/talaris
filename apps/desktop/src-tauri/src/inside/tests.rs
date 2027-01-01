@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use super::*;
 
-// Intent, from the task's ask: the company's program is started only for one
+// Intent: (the ask) the company's program is started only for one
 // question, in an empty folder and read-only, is refused whatever it asks
 // to do, gets only the text shown on the sheet and is stopped afterwards.
 
@@ -273,7 +273,7 @@ fn claude_with(
     (answer, noted(&log))
 }
 
-// Intent, TALA-113: Claude Code gets the shown text once it is on record,
+// Intent: Claude Code gets the shown text once it is on record,
 // and nothing it can do but answer.
 #[test]
 fn claude_gets_only_the_shown_text_and_is_stopped() {
@@ -477,7 +477,7 @@ fn signing_in_to_claude_code_is_its_own_and_says_how_it_went() {
     );
 }
 
-// Intent, TALA-113: the installed Claude Code takes the chosen settings
+// Intent: the installed Claude Code takes the chosen settings
 // together, and the person's own hooks, instructions, add-ons and telemetry
 // neither run nor receive the text.
 #[test]

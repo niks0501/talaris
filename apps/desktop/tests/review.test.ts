@@ -488,7 +488,7 @@ test("Failed interview in Review waiting screen shows plain reason, says sound i
   assert.match(html, /Go on/);
 });
 
-// Intent, DESIGN.md: a transcription stopped for a missing file offers the page
+// Intent: (DESIGN.md) a transcription stopped for a missing file offers the page
 // that adds it as its one next step, and Go on once the file is ready.
 test("Review offers the speech file page, not a retry, until the file is added", () => {
   const snapshot = (ready: boolean) =>

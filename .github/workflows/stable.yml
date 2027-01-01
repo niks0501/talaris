@@ -161,20 +161,16 @@ jobs:
       && inputs.step == 'submit' && inputs.live && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # One queue for every job that writes a release, so none acts on another's
-    # half-done draft, and none is dropped while it waits.
     concurrency:
       group: stable-drafts
       cancel-in-progress: false
       queue: max
-    # Holds the Store sign-in's values and the candidate key, and allows main only.
     environment: stable-release
     permissions:
       contents: write
       actions: read
       id-token: write
     steps:
-      # The submitting code is main's, and nothing of the chosen commit runs.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -214,8 +210,6 @@ jobs:
       && inputs.step == 'promote' && inputs.live && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One queue for every job that writes a release, so none acts on another's
-    # half-done draft, and none is dropped while it waits.
     concurrency:
       group: stable-drafts
       cancel-in-progress: false

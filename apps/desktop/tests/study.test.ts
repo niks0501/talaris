@@ -1,4 +1,4 @@
-// Intent for every test here: a student adds and copies only the passage they
+// Intent: for every test here, a student adds and copies only the passage they
 // checked, and each mark stays findable.
 import assert from "node:assert/strict";
 import { test } from "node:test";

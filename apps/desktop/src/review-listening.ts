@@ -329,4 +329,3 @@ export async function tabOn(): Promise<void> {
   else await goNext();
 }
 
-/** Enter: the words match the sound. */

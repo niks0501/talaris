@@ -5,7 +5,7 @@ const ALLOWED = new Set([
 
 /** An SPDX expression is shippable when one side of every OR and both sides of every AND are. */
 export function allowed(expression) {
-  // Crates written before SPDX separate alternatives with a slash.
+  // WHY: Crates written before SPDX separate alternatives with a slash.
   const tokens = (expression ?? "").replace(/\//g, " OR ").match(/\(|\)|[^\s()]+/g) ?? [];
   let at = 0;
   const one = () => {

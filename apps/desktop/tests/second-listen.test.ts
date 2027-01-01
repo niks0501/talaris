@@ -185,7 +185,7 @@ test("Two listens that match say so and ask nothing", () => {
   assert.doesNotMatch(html, /data-action="pick-reading"/);
 });
 
-// Intent, the ask: a student judges a quote by ear before seeing the words that
+// Intent: (the ask) a student judges a quote by ear before seeing the words that
 // can change its meaning, then picks between the readings without being told
 // which listen wrote which. Covers ship off: "If covers find no more, ship them
 // off", and the trial found no more.

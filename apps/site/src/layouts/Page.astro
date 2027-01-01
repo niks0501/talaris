@@ -58,8 +58,7 @@ const page = (name: string) => (here === name ? "page" : undefined);
         <a href={href("privacy/")} aria-current={page("privacy")}>Privacy</a>
         <a href={href("support/")} aria-current={page("support")}>Support</a>
       </nav>
-      {/* On the Get page the button would lead to itself; the page has its own filled one. */}
-      <a class:list={["btn", { main: home || here === "docs" || here === "privacy" || here === "support", away: here === "get" }]} href={href("get/")}>Get<span>Talaris</span></a>
+            <a class:list={["btn", { main: home || here === "docs" || here === "privacy" || here === "support", away: here === "get" }]} href={href("get/")}>Get<span>Talaris</span></a>
     </header>
     <main id="main" tabindex="-1"><slot /></main>
     <footer class="foot">
