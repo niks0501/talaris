@@ -9,7 +9,7 @@ const root = resolve(import.meta.dirname, "..");
 const desktop = "apps/desktop/src-tauri";
 const core = "crates/core";
 const example = `${core}/examples/talaris-cli.rs`;
-const name = "talaris-dead-code";
+export const deadCodePackage = "talaris-dead-code";
 const coreCopy = `${desktop}/src/talaris_core`;
 
 export const exceptions = [];
@@ -43,7 +43,7 @@ function manifest(cwd) {
       tables.get(table).set(dependency.name, merged);
     }
   }
-  const lines = ["[workspace]", 'resolver = "3"', "", "[package]", `name = "${name}"`, `version = "${app.version}"`,
+  const lines = ["[workspace]", 'resolver = "3"', "", "[package]", `name = "${deadCodePackage}"`, `version = "${app.version}"`,
     `edition = "${app.edition}"`];
   for (const [table, dependencies] of tables) {
     lines.push("", `[${table}]`);

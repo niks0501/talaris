@@ -539,6 +539,7 @@ export const verifierTestFiles = [
   "scripts/rust-readers.test.mjs",
   "scripts/edit-hook.test.mjs",
   "scripts/check-fast.test.mjs",
+  "scripts/warm-start.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -548,7 +549,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || file === "scripts/check-edit.mjs" || file === "scripts/check-fast.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || file === "scripts/check-edit.mjs" || file === "scripts/check-fast.mjs" || file === "scripts/warm-start.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -696,20 +697,24 @@ export function guardApp(cwd, base, delta, edit = false) {
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
-function verify(options) {
+async function verify(options) {
   const { full, hook, preview, edit } = options;
   const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
   const { base, uncertain, explicitBase } = selectionBase(root);
-  const delta = changes(root, base);
   const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
     && !gitObjectExists(root, "HEAD:scripts/affected.mjs") && !gitObjectExists(root, `${base}:scripts/affected.mjs`);
   const routes = standalone ? null : require("./affected.mjs");
   if (standalone && preview) throw new Error("Missing verifier modules; restore scripts/affected.mjs and scripts/check-runner.mjs");
   if (routes && !hook && !preview && !ci && !explicitBase) require("./stale-branch.mjs").requireCurrentChecks(root);
+  // WHY: After the guard, so a rejected run copies nothing, and before this run takes its own lock.
+  // Loaded on demand: a checkout without Cargo has no build to copy and may lack the module.
+  if (!hook && !preview && !ci && existsSync(join(root, "Cargo.toml"))) await require("./warm-start.mjs").warmStart(root);
   const limits = ci || !routes ? null : routes.limits(process.env);
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
     RAYON_NUM_THREADS: String(limits.oxlint) });
   const work = () => {
+    // WHY: Read after the warm start, which takes long enough for a file to be edited meanwhile.
+    const delta = changes(root, base);
     const since = hook || explicitBase ? base : branchBase(root) ?? base;
     const branch = since === base ? delta : changes(root, since);
     const pending = headDelta(root, since);
@@ -928,7 +933,7 @@ export function samePath(a, b) {
   return windows ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-export function main(args) {
+export async function main(args) {
   const preview = args.includes("--plan");
   const json = args.includes("--json");
   args = args.filter(arg => arg !== "--plan" && arg !== "--json");
@@ -951,7 +956,7 @@ export function main(args) {
     const named = edit ? editedFiles(event) : [];
     if (named.length) require("./check-edit.mjs").editCheck(event.cwd || root, named,
       { root, testFile, source, scripts, gitObjectExists, comments: commentErrors, lint });
-    else if (!hook || !skip(event)) verify({ full, hook, preview, json, edit });
+    else if (!hook || !skip(event)) await verify({ full, hook, preview, json, edit });
   } catch (error) {
     failure = `Talaris verification failed: ${error.message}`;
     if (json && (!hook || preview)) {
