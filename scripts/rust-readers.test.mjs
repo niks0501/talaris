@@ -28,7 +28,7 @@ test("a desktop Rust edit keeps the Rust checks and only the suites that can see
   assert.ok(plan.siteAppSourceTest && plan.siteLabelBrowser && plan.siteShortcutBrowser);
   const selected = describe(plan, [], { owners: Object.keys(rustMentions), label: siteLabelTest, shortcut: siteShortcutTest })
     .selected.map(suite => suite.id.split("#")[0]);
-  for (const [path, reads] of Object.entries(rustMentions)) if (reads) assert.ok(selected.includes(path), path);
+  for (const [path, reads] of Object.entries(rustMentions)) if (reads === true) assert.ok(selected.includes(path), path);
 });
 
 test("native configuration, schema, unproven native files and mixed edits stay wide", () => {
@@ -62,4 +62,6 @@ test("a suite that starts mentioning Rust sources fails the inventory", t => {
   put("apps/site/tests/pages.spec.ts", "apps/site/tests/docs.spec.ts");
   put("apps/site/tests/app-source.ts", "apps/site/tests/app-source.ts");
   assert.throws(() => checkRustMentions(["apps/site/tests/docs.spec.ts"], cwd), /Unclassified Rust mention/);
+  put("apps/desktop/tests/design.test.ts", "apps/desktop/tests/msix.test.ts");
+  assert.throws(() => checkRustMentions(["apps/desktop/tests/msix.test.ts"], cwd), /named by a non-reader: apps\/desktop\/tests\/msix/);
 });

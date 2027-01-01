@@ -21,10 +21,11 @@ export const browsers = new Set(browser.map(desktopTest));
 const unique = paths => [...new Set(paths)].sort();
 const rustSource = /^apps\/desktop\/src-tauri\/src\/.*\.rs$/;
 const rustMention = /\.rs\b|src-tauri|crates[\\/"']/;
+const rustPath = /\.rs\b|src-tauri[\\/"', ]+src\b/;
 
-// WHY: Every app suite whose code or local imports mention Rust sources, marked true when it reads
-// them. A desktop .rs edit runs the true ones and connection-policy, so the inventory rejects an
-// unlisted mention rather than let a new reader be skipped.
+// WHY: A desktop .rs edit runs only the true suites and connection-policy. "names" holds paths to
+// Rust sources without reading them; the inventory rejects a false suite that starts naming one, or
+// an unlisted mention, so a new reader is not skipped.
 export const rustMentions = {
   "apps/desktop/tests/alpha.test.ts": false,
   "apps/desktop/tests/connection-policy.test.ts": false,
@@ -32,18 +33,18 @@ export const rustMentions = {
   "apps/desktop/tests/msix.test.ts": false,
   "apps/desktop/tests/release-safeguards.test.ts": false,
   "apps/desktop/tests/stable.test.ts": false,
-  "apps/site/tests/app-source.test.ts": false,
-  "apps/site/tests/claims.spec.ts": false,
+  "apps/site/tests/app-source.test.ts": "names",
+  "apps/site/tests/claims.spec.ts": "names",
   "apps/site/tests/claims.test.ts": true,
   "apps/site/tests/pages.spec.ts": true,
-  "apps/site/tests/publish.spec.ts": false,
+  "apps/site/tests/publish.spec.ts": "names",
 };
 
-function mentionsRust(entry, cwd) {
+function mentions(pattern, entry, cwd) {
   const reached = new Set([entry]);
   for (const path of reached) {
     const text = readFileSync(join(cwd, path), "utf8");
-    if (rustMention.test(text)) return true;
+    if (pattern.test(text)) return true;
     for (const [, name] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g)) {
       const raw = posix.join(posix.dirname(path), name);
       const target = [raw, `${raw}.ts`].find(file => /\.(?:ts|mjs)$/.test(file) && existsSync(join(cwd, file)));
@@ -54,9 +55,13 @@ function mentionsRust(entry, cwd) {
 }
 
 export function checkRustMentions(suites, cwd = root) {
-  const errors = suites.filter(path => !Object.hasOwn(rustMentions, path) && mentionsRust(path, cwd))
-    .map(path => `Unclassified Rust mention: ${path}`);
-  if (errors.length) throw new Error(`${errors.join("\n")}\nAdd it to rustMentions in scripts/affected.mjs; mark it true if it reads Rust sources.`);
+  const errors = [];
+  for (const path of suites) {
+    if (!Object.hasOwn(rustMentions, path)) {
+      if (mentions(rustMention, path, cwd)) errors.push(`Unclassified Rust mention: ${path}`);
+    } else if (rustMentions[path] === false && mentions(rustPath, path, cwd)) errors.push(`Rust source named by a non-reader: ${path}`);
+  }
+  if (errors.length) throw new Error(`${errors.join("\n")}\nUpdate rustMentions in scripts/affected.mjs; mark a suite true if it reads Rust sources.`);
 }
 
 function compare(actual, expected) {
@@ -208,7 +213,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
     if (fallback.length > before) add(...units, ...browser);
   }
   if (others.length < changed.length) {
-    const readers = Object.keys(rustMentions).filter(path => rustMentions[path] && path.startsWith(desktop));
+    const readers = Object.keys(rustMentions).filter(path => rustMentions[path] === true && path.startsWith(desktop));
     for (const file of [...readers.map(path => path.slice(desktop.length)), desktopTest("connection-policy")]) {
       selected.add(file);
       result.reasons[file] ??= "Kept for a desktop Rust edit";
