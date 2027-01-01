@@ -238,13 +238,20 @@ export function limits(env) {
     oxlint: cap(env.RAYON_NUM_THREADS), browser: 1 };
 }
 
-export function exclusive(gitDir, work) {
+export function exclusive(gitDir, work, wait = 0) {
   const lock = join(gitDir, "talaris-check.lock");
-  try {
-    writeFileSync(lock, String(process.pid), { flag: "wx" });
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    throw new Error(`Verification already running. Retry after it exits; remove ${lock} only if its recorded process has stopped.`);
+  const deadline = Date.now() + wait;
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (Date.now() >= deadline) {
+        throw new Error(`Verification already running. Retry after it exits; remove ${lock} only if its recorded process has stopped.`);
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
   }
   try {
     return work();

@@ -9,7 +9,7 @@
       }
     ],
     "Stop": [
-      { "type": "command", "command": "node ../scripts/check.mjs --hook antigravity", "timeout": 60 }
+      { "type": "command", "command": "node ../scripts/check.mjs --hook antigravity", "timeout": 300 }
     ]
   }
 }
