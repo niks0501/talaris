@@ -122,7 +122,7 @@ impl AskRecord {
     }
 
     pub fn update(job_dir: &Path, change: impl FnOnce(&mut Self)) -> Result<Self> {
-        let _lock = FileLock::acquire(&job_dir.join("ask_ai.lock"))?;
+        let _lock = UpdateLock::acquire(&job_dir.join("ask_ai.lock"))?;
         let mut record = Self::load(job_dir)?;
         change(&mut record);
         write_json(&job_dir.join(ASK_FILE), &record)?;

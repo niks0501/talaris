@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::export::{REDACTED, clock, hidden_mask, speaker_names};
-use crate::fsutil::{FileLock, read_json, write_json};
+use crate::fsutil::{UpdateLock, read_json, write_json};
 use crate::manifest::Manifest;
 use crate::my_words::MyWordEntry;
 use crate::speaker::INTERVIEWER_LABEL;

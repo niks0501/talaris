@@ -4,6 +4,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 #[cfg(windows)]
 use std::path::{Component, PathBuf, Prefix};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -142,12 +143,34 @@ impl FileLock {
             Err(fs::TryLockError::Error(e)) => Err(e).at(path),
         }
     }
+}
 
-    /// Waits for a lock that is only ever held for one small file update.
+/// A [`FileLock`] for one small file update, and this process's turn to make one.
+///
+/// Updates in this process queue without a time limit, so a slow disk never
+/// fails them. Only a lock that another process keeps is given up on. Taking a
+/// second one on the same thread would wait forever.
+pub(crate) struct UpdateLock {
+    // WHY: Fields drop in this order, so the next turn finds the file unlocked.
+    _file: FileLock,
+    _turn: MutexGuard<'static, ()>,
+}
+
+static UPDATE_TURN: Mutex<()> = Mutex::new(());
+
+impl UpdateLock {
     pub(crate) fn acquire(path: &Path) -> Result<Self> {
-        for _ in 0..1000 {
-            if let Some(lock) = Self::try_acquire(path)? {
-                return Ok(lock);
+        Self::acquire_within(path, 1000)
+    }
+
+    fn acquire_within(path: &Path, tries: u32) -> Result<Self> {
+        let turn = UPDATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for _ in 0..tries {
+            if let Some(file) = FileLock::try_acquire(path)? {
+                return Ok(Self {
+                    _file: file,
+                    _turn: turn,
+                });
             }
             thread::sleep(Duration::from_millis(2));
         }
@@ -333,7 +356,30 @@ pub(crate) fn path_from(dir: &Path, path: &Path) -> PathBuf {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+
     use super::*;
+
+    /// Intent: a change is not refused because earlier ones in Talaris are slow
+    /// to reach the disk, however many tries the wait would have taken.
+    #[test]
+    fn an_update_waits_for_a_slow_one_in_the_same_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manifest.lock");
+        let slow = UpdateLock::acquire(&path).unwrap();
+        let (send, outcome) = channel();
+        let waiting = thread::spawn(move || {
+            send.send(UpdateLock::acquire_within(&path, 10).map(drop))
+                .unwrap();
+        });
+        assert!(matches!(
+            outcome.recv_timeout(Duration::from_millis(500)),
+            Err(RecvTimeoutError::Timeout)
+        ));
+        drop(slow);
+        outcome.recv().unwrap().unwrap();
+        waiting.join().unwrap();
+    }
 
     /// Intent: text and speakers come out for a student whose user folder has
     /// letters outside English, which neither program can be handed.
