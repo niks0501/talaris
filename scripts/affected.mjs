@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, posix, relative, resolve } from "node:path";
 
@@ -19,6 +19,50 @@ export const hookVerifierTests = ["affected", "ci", "comments", "generated-style
   .map(name => `scripts/${name}.test.mjs`);
 export const browsers = new Set(browser.map(desktopTest));
 const unique = paths => [...new Set(paths)].sort();
+const rustSource = /^apps\/desktop\/src-tauri\/src\/.*\.rs$/;
+const rustMention = /\.rs\b|src-tauri|crates[\\/"']/;
+const rustPath = /\.rs\b|src-tauri[\\/"', ]+src\b/;
+
+// WHY: A desktop .rs edit runs only the true suites and connection-policy. "names" holds paths to
+// Rust sources without reading them; the inventory rejects a false suite that starts naming one, or
+// an unlisted mention, so a new reader is not skipped.
+export const rustMentions = {
+  "apps/desktop/tests/alpha.test.ts": false,
+  "apps/desktop/tests/connection-policy.test.ts": false,
+  "apps/desktop/tests/design.test.ts": true,
+  "apps/desktop/tests/msix.test.ts": false,
+  "apps/desktop/tests/release-safeguards.test.ts": false,
+  "apps/desktop/tests/stable.test.ts": false,
+  "apps/site/tests/app-source.test.ts": "names",
+  "apps/site/tests/claims.spec.ts": "names",
+  "apps/site/tests/claims.test.ts": true,
+  "apps/site/tests/pages.spec.ts": true,
+  "apps/site/tests/publish.spec.ts": "names",
+};
+
+function mentions(pattern, entry, cwd) {
+  const reached = new Set([entry]);
+  for (const path of reached) {
+    const text = readFileSync(join(cwd, path), "utf8");
+    if (pattern.test(text)) return true;
+    for (const [, name] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g)) {
+      const raw = posix.join(posix.dirname(path), name);
+      const target = [raw, `${raw}.ts`].find(file => /\.(?:ts|mjs)$/.test(file) && existsSync(join(cwd, file)));
+      if (target) reached.add(target);
+    }
+  }
+  return false;
+}
+
+export function checkRustMentions(suites, cwd = root) {
+  const errors = [];
+  for (const path of suites) {
+    if (!Object.hasOwn(rustMentions, path)) {
+      if (mentions(rustMention, path, cwd)) errors.push(`Unclassified Rust mention: ${path}`);
+    } else if (rustMentions[path] === false && mentions(rustPath, path, cwd)) errors.push(`Rust source named by a non-reader: ${path}`);
+  }
+  if (errors.length) throw new Error(`${errors.join("\n")}\nUpdate rustMentions in scripts/affected.mjs; mark a suite true if it reads Rust sources.`);
+}
 
 function compare(actual, expected) {
   const errors = [];
@@ -33,6 +77,7 @@ export function inventory(files, integrations, verifier, cwd = root) {
     ...[...specs, "tests/app-source.test.ts", "tests/claims.test.ts", "tests/site-servers.test.ts"].map(path => `apps/site/${path}`)];
   compare(files.filter(path => /(?:^|[./-])(?:test|spec)\.[cm]?[jt]sx?$|^crates\/core\/tests\/[^/]+\.rs$/i.test(path)
     && path !== "apps/site/tests/test.ts"), owned);
+  checkRustMentions(owned.filter(path => path.startsWith("apps/")));
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--locked", "--format-version", "1"],
     { cwd, encoding: "utf8" }));
   const targets = metadata.packages.flatMap(pkg => pkg.targets.filter(target => target.test)
@@ -104,6 +149,10 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   const core = hits(/^(?:crates\/core\/|Cargo\.|clippy\.toml)/);
   const release = hits(/^(?:scripts\/(?:msix\/|release-inputs\.json)|\.github\/workflows\/(?:release|alpha|stable|stable-certify)\.yml)/);
   const ui = hits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/);
+  // WHY: Only the suites in rustMentions can see a Rust source edit, so it widens nothing else.
+  const others = changed.filter(path => !rustSource.test(path));
+  const otherHits = pattern => others.some(path => pattern.test(path));
+  const nativeConfig = others.includes("apps/desktop/src/types.ts") || otherHits(/^apps\/desktop\/src-tauri\//);
   const web = hits(/^(?:apps\/site\/|DESIGN\.md$|assets\/|apps\/desktop\/src\/(?:tokens\.css|glass|icons|practice))/);
   const widen = broad && !hook;
   result.all = widen;
@@ -128,7 +177,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
 
   const selected = new Set();
   const add = (...names) => names.forEach(name => selected.add(desktopTest(name)));
-  const site = broad || web || native || hits(/^apps\/desktop\/public\//);
+  const site = broad || web || nativeConfig || hits(/^apps\/desktop\/public\//);
   result.claims = site || core || ui || release;
   result.siteAppSourceTest = site || plan.siteAppSourceTest;
   result.siteSpecs = windows && site ? specs : [];
@@ -137,12 +186,12 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   result.siteShortcutBrowser = windows && (site || plan.siteShortcutBrowser);
   if (!windows && (site || plan.siteAppSourceTest)) result.skippedPlatforms.push("Skipping website browser tests on non-Windows; Website CI runs them in Edge.");
   if (web) add("voice", "design");
-  if (release || native || hits(/^apps\/desktop\/(?:tests\/(?:alpha|stable|msix|release-safeguards)\.test|package)/)) add(...packaging);
+  if (release || nativeConfig || hits(/^apps\/desktop\/(?:tests\/(?:alpha|stable|msix|release-safeguards)\.test|package)/)) add(...packaging);
   if (broad) add(...units, ...browser, ...packaging);
-  else if (ui) {
+  else if (otherHits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/)) {
     add("voice", "design", "connection-policy");
     const before = fallback.length;
-    const closure = dependents(files, changed, fallback);
+    const closure = dependents(files, others, fallback);
     for (const [path, input] of closure) {
       const file = path.slice(desktop.length);
       if (desktopTests.includes(file)) {
@@ -158,10 +207,17 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
       }
     }
     for (const file of plan.desktopTests) if (browsers.has(file) && !file.includes("scale")) selected.add(file);
-    if (native || hits(/^(?:assets\/|DESIGN\.md|apps\/desktop\/(?!src\/[^/]+\.ts$|tests\/[^/]+\.ts$)|apps\/desktop\/src\/(?:types|vite-env\.d|api)\.ts)/)) {
+    if (nativeConfig || otherHits(/^(?:assets\/|DESIGN\.md|apps\/desktop\/(?!src\/[^/]+\.ts$|tests\/[^/]+\.ts$)|apps\/desktop\/src\/(?:types|vite-env\.d|api)\.ts)/)) {
       fallback.push("Shared desktop styles, schema, native code or configuration");
     }
     if (fallback.length > before) add(...units, ...browser);
+  }
+  if (others.length < changed.length) {
+    const readers = Object.keys(rustMentions).filter(path => rustMentions[path] === true && path.startsWith(desktop));
+    for (const file of [...readers.map(path => path.slice(desktop.length)), desktopTest("connection-policy")]) {
+      selected.add(file);
+      result.reasons[file] ??= "Kept for a desktop Rust edit";
+    }
   }
   if (selected.has(desktopTest("panel"))) add("first-run-scale", "panel-scale");
   if ([...selected].some(path => browsers.has(path))) {
