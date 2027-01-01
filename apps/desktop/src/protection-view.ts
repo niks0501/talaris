@@ -1,10 +1,10 @@
-import { detailsButton } from "./details.ts";
 /**
  * Markup for what stands between a student and their interviews: preparing
  * what an earlier version saved, and the locked screen after a Windows reset.
  * The recovery key page's markup is here too, so the two ask for the key alike.
  */
 
+import { detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import { icon } from "./icons.ts";
 import type { ProtectionDto } from "./types.ts";
