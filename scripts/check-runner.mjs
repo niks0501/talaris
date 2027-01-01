@@ -7,7 +7,7 @@ export function describe(plan, commands, { base, ci, full, hook, owners, limits,
   const add = (path, why) => selected.set(path, why);
   const reason = full ? "Full verification" : ci ? "CI baseline" : plan.fallback.join("; ");
   for (const owner of owners) {
-    if (plan.verifierTests && owner.startsWith("scripts/")) add(owner, reason || "Verifier inputs");
+    if (plan.verifierTests && owner.startsWith("scripts/") && (!plan.verifierFiles || plan.verifierFiles.includes(owner))) add(owner, reason || "Verifier inputs");
     if (owner.startsWith("crates/") && plan.rustIntegrationTargets.includes(owner.split("/").pop().slice(0, -3))) {
       add(owner, reason || "Core contract");
     }

@@ -530,6 +530,7 @@ export const verifierTestFiles = [
   "scripts/generated-styles.test.mjs",
   "scripts/rust-dead-code.test.mjs",
   "scripts/comments.test.mjs",
+  "scripts/hook-selection.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -816,7 +817,7 @@ function runPlan(plan, options) {
   }
   for (const file of plan.mjsSyntaxFiles) node(".", "--check", file);
   if (plan.verifierTests) {
-    const present = verifierTestFiles.filter(file => files.includes(file));
+    const present = (plan.verifierFiles ?? verifierTestFiles).filter(file => files.includes(file));
     if (!present.length) throw new Error("No verifier tests found");
     test(".", present);
   }

@@ -13,6 +13,10 @@ const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connecti
 const specs = ["claims", "docs", "pages", "publish", "site", "store"].map(name => `tests/${name}.spec.ts`);
 const desktopTest = name => `tests/${name}.test.ts`;
 const desktopTests = [...browser, ...packaging, ...units].map(desktopTest);
+// WHY: Hosts stop an edit hook after 60 seconds, so hooks run only verifier tests that take a few
+// seconds and compile nothing. The finish check and CI run every verifier test.
+export const hookVerifierTests = ["affected", "ci", "comments", "generated-styles", "hook-selection", "rust-dead-code", "site-config", "test-patterns"]
+  .map(name => `scripts/${name}.test.mjs`);
 export const browsers = new Set(browser.map(desktopTest));
 const unique = paths => [...new Set(paths)].sort();
 
@@ -101,13 +105,15 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   const release = hits(/^(?:scripts\/(?:msix\/|release-inputs\.json)|\.github\/workflows\/(?:release|alpha|stable|stable-certify)\.yml)/);
   const ui = hits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/);
   const web = hits(/^(?:apps\/site\/|DESIGN\.md$|assets\/|apps\/desktop\/src\/(?:tokens\.css|glass|icons|practice))/);
-  result.all = broad;
-  result.verifierTests = broad || changed.includes("scripts/msix/shipped-crates.mjs") || changed.includes("scripts/msix/notices.mjs");
-  result.rust = broad || core || native;
-  result.desktopTsc = broad || ui || release;
-  result.site = broad || web;
+  const widen = broad && !hook;
+  result.all = widen;
+  result.verifierTests = broad || (!hook && (changed.includes("scripts/msix/shipped-crates.mjs") || changed.includes("scripts/msix/notices.mjs")));
+  if (hook) result.verifierFiles = hookVerifierTests;
+  result.rust = widen || core || native;
+  result.desktopTsc = widen || ui || release || changed.includes("scripts/check-actions.mjs");
+  result.site = widen || web;
   result.lintFiles = files.filter(path => /\.(?:[cm]?[jt]sx?|astro)$/i.test(path) && (broad || changed.includes(path)));
-  result.mjsSyntaxFiles = files.filter(path => /^scripts\/.*\.mjs$/.test(path) && (broad || changed.includes(path)));
+  result.mjsSyntaxFiles = files.filter(path => /^scripts\/.*\.mjs$/.test(path) && (widen || changed.includes(path)));
   result.skippedPlatforms = [];
   if (hook) return { ...result, desktop: false, desktopTests: [], rustCoreLib: false, rustIntegrationTargets: [],
     rustDesktopBins: false, siteAppSourceTest: false, siteLabelBrowser: false, siteShortcutBrowser: false };
