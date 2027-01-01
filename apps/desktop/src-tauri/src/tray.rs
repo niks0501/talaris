@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use talaris_core::plain::Plain;
 
 use talaris_core::recording::RecordingProblem;
 
@@ -132,10 +133,10 @@ pub fn apply_tray_update(shown: &mut Option<TrayStatus>, live: TrayStatus) -> Op
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayRecordOutcome {
     ClearAndSync,
-    ReportAndReveal { error: String },
+    ReportAndReveal { error: Plain },
 }
 
-pub fn tray_record_outcome(result: Result<(), String>) -> TrayRecordOutcome {
+pub fn tray_record_outcome(result: Result<(), Plain>) -> TrayRecordOutcome {
     match result {
         Ok(()) => TrayRecordOutcome::ClearAndSync,
         Err(error) => TrayRecordOutcome::ReportAndReveal { error },
@@ -145,7 +146,10 @@ pub fn tray_record_outcome(result: Result<(), String>) -> TrayRecordOutcome {
 /// What the tray says. Recording outranks an error: the panel may be closed
 /// while the microphone is on, and the tray is then the only sign of it.
 /// `recording` is `None` while idle, and holds what is wrong with a running one.
-pub fn tray_status(recording: Option<Option<RecordingProblem>>, error: Option<&str>) -> TrayStatus {
+pub fn tray_status(
+    recording: Option<Option<RecordingProblem>>,
+    error: Option<&Plain>,
+) -> TrayStatus {
     TrayStatus {
         tooltip: match (recording, error) {
             (Some(Some(problem)), _) => {
@@ -284,9 +288,9 @@ mod tests {
     fn tray_record_outcome_matches_result() {
         assert_eq!(tray_record_outcome(Ok(())), TrayRecordOutcome::ClearAndSync);
         assert_eq!(
-            tray_record_outcome(Err("No microphone was found.".into())),
+            tray_record_outcome(Err(talaris_core::plain!("No microphone was found."))),
             TrayRecordOutcome::ReportAndReveal {
-                error: "No microphone was found.".into(),
+                error: talaris_core::plain!("No microphone was found."),
             }
         );
     }

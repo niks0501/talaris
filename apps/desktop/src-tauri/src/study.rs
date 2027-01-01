@@ -1,6 +1,8 @@
 //! Study cues commands: what the Review page shows and the guarded copy.
 
 use std::path::Path;
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 
 use serde::Serialize;
 use talaris_core::my_words::MyWordEntry;
@@ -23,7 +25,7 @@ pub struct StudyDto {
     /// Identifies the cues behind `text`; a copy names the one it showed.
     pub stamp: String,
     /// Set when the saved cue list cannot be read. Times and replay still work.
-    pub error: Option<String>,
+    pub error: Option<Plain>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -32,7 +34,7 @@ pub struct StudyCopyDto {
     pub ok: bool,
     /// The text changed since it was shown; nothing was copied.
     pub changed: bool,
-    pub message: String,
+    pub message: Plain,
     pub text: String,
 }
 
@@ -48,11 +50,11 @@ fn read_study(
     dir: &Path,
     my_words: &[MyWordEntry],
     redactions: &[String],
-) -> Result<StudyDto, String> {
-    let contexts = study_cues::mark_contexts(dir).map_err(|e| e.to_string())?;
+) -> Result<StudyDto, Plain> {
+    let contexts = study_cues::mark_contexts(dir).map_err(Plain::from)?;
     let (listing, error) = match study_cues::read(dir, my_words, redactions) {
         Ok(listing) => (listing, None),
-        Err(e) => (Listing::default(), Some(e.to_string())),
+        Err(e) => (Listing::default(), Some(Plain::from(e))),
     };
     Ok(StudyDto {
         times_text: study_cues::times_text(&contexts),
@@ -73,17 +75,17 @@ fn copy_checked(
     (shown, stamp): (&str, &str),
     (my_words, redactions): (&[MyWordEntry], &[String]),
     copy: impl FnOnce(&str) -> CopyResultDto,
-) -> Result<StudyCopyDto, String> {
+) -> Result<StudyCopyDto, Plain> {
     let (now, now_stamp) = match which {
         CopyWhich::Times => {
-            let contexts = study_cues::mark_contexts(dir).map_err(|e| e.to_string())?;
+            let contexts = study_cues::mark_contexts(dir).map_err(Plain::from)?;
             (
                 study_cues::times_text(&contexts),
                 study_cues::times_stamp(&contexts),
             )
         }
         CopyWhich::Cues => {
-            let listing = study_cues::read(dir, my_words, redactions).map_err(|e| e.to_string())?;
+            let listing = study_cues::read(dir, my_words, redactions).map_err(Plain::from)?;
             (listing.text, listing.stamp)
         }
     };
@@ -91,7 +93,7 @@ fn copy_checked(
         return Ok(StudyCopyDto {
             ok: false,
             changed: true,
-            message: "The source changed, so nothing was copied. Refresh the preview.".into(),
+            message: plain!("The source changed, so nothing was copied. Refresh the preview."),
             text: now,
         });
     }
@@ -109,8 +111,8 @@ fn copy_checked(
 pub(crate) fn with_job<T>(
     state: &AppState,
     job_id: &str,
-    work: impl FnOnce(&Path) -> Result<T, String>,
-) -> Result<T, String> {
+    work: impl FnOnce(&Path) -> Result<T, Plain>,
+) -> Result<T, Plain> {
     let jobs = ensure_safe_jobs_root(&state.app_root)?;
     let result = work(&resolve_job_dir(&jobs, job_id)?)?;
     state.refresh_row(job_id, None);
@@ -122,7 +124,7 @@ pub fn get_study(
     state: State<'_, AppState>,
     job_id: String,
     redactions: Vec<String>,
-) -> Result<StudyDto, String> {
+) -> Result<StudyDto, Plain> {
     let jobs = ensure_safe_jobs_root(&state.app_root)?;
     read_study(
         &resolve_job_dir(&jobs, &job_id)?,
@@ -137,9 +139,9 @@ pub fn set_study_cue(
     job_id: String,
     highlight_id: String,
     kind: CueKind,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     with_job(&state, &job_id, |dir| {
-        study_cues::include(dir, &highlight_id, kind).map_err(|e| e.to_string())
+        study_cues::include(dir, &highlight_id, kind).map_err(Plain::from)
     })
 }
 
@@ -148,9 +150,9 @@ pub fn remove_study_cue(
     state: State<'_, AppState>,
     job_id: String,
     highlight_id: String,
-) -> Result<Option<Cue>, String> {
+) -> Result<Option<Cue>, Plain> {
     with_job(&state, &job_id, |dir| {
-        study_cues::remove(dir, &highlight_id).map_err(|e| e.to_string())
+        study_cues::remove(dir, &highlight_id).map_err(Plain::from)
     })
 }
 
@@ -159,9 +161,9 @@ pub fn restore_study_cue(
     state: State<'_, AppState>,
     job_id: String,
     cue: Cue,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     with_job(&state, &job_id, |dir| {
-        study_cues::restore(dir, cue).map_err(|e| e.to_string())
+        study_cues::restore(dir, cue).map_err(Plain::from)
     })
 }
 
@@ -173,7 +175,7 @@ pub fn copy_study_text(
     shown: String,
     stamp: String,
     redactions: Vec<String>,
-) -> Result<StudyCopyDto, String> {
+) -> Result<StudyCopyDto, Plain> {
     let my_words = current_my_words(&state);
     with_job(&state, &job_id, |dir| {
         copy_checked(
@@ -208,7 +210,7 @@ mod tests {
             written.borrow_mut().push(text.to_string());
             CopyResultDto {
                 ok: true,
-                message: "Copied".into(),
+                message: talaris_core::plain!("Copied."),
                 text: text.into(),
             }
         };

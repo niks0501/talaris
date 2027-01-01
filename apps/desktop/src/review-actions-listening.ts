@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { TIP_IDS, withTipSeen } from "./practice";
@@ -44,7 +45,7 @@ export async function onFindAudio(state: ReviewState): Promise<void> {
       : null;
     showToast({ message: "Sound file linked.", iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The sound file was not linked", plainError(e));
   }
 }
 
@@ -77,7 +78,7 @@ export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise
     await refreshSuggestionsForTurn(idx);
     const turn = ui.detail?.turns.find((t) => t.index === idx);
     if (turn && ui.detail && !ui.isPractice) {
-      void api.setLastWord(ui.detail.job_id, turn.first_word).catch((e) => showError(String(e)));
+      void api.setLastWord(ui.detail.job_id, turn.first_word).catch((e) => showError("Your place was not saved", plainError(e)));
     }
   }
   render();
@@ -101,7 +102,7 @@ export async function onPlayStart(state: ReviewState): Promise<void> {
     await api.playFrom(ui.detail.job_id, startMs);
     startPlaybackTicker(startMs);
   } catch (e) {
-    showError(String(e));
+    showError("The recording did not play", plainError(e));
   }
 }
 
@@ -115,7 +116,7 @@ export async function onReplayBoundary(state: ReviewState, el: HTMLElement): Pro
     await api.replayBoundary(ui.detail.job_id, turnIdx);
     startPlaybackTicker(startMs, 4_000);
   } catch (e) {
-    showError(String(e));
+    showError("The recording did not play", plainError(e));
   }
 }
 
@@ -137,7 +138,7 @@ export async function onPlayerToggle(state: ReviewState): Promise<void> {
       await api.playFrom(ui.detail.job_id, startMs);
       startPlaybackTicker(startMs);
     } catch (e) {
-      showError(String(e));
+      showError("The recording did not play", plainError(e));
     }
   }
 }

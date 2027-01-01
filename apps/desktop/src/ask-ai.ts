@@ -1,3 +1,4 @@
+import type { Plain } from "./plain.ts";
 import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, pluralize } from "./panel-view.ts";
@@ -53,7 +54,7 @@ export interface AskState {
   signedIn: Set<AskAppKind>;
   /** When a used-up plan opens again, if its program said. */
   resetsAt: number | null;
-  error: string;
+  error: Plain | null;
   answer: string;
   shownTexts: Set<string>;
 }
@@ -84,7 +85,7 @@ export function createAskState(): AskState {
     viewing: null,
     signedIn: new Set(),
     resetsAt: null,
-    error: "",
+    error: null,
     answer: "",
     shownTexts: new Set(),
   };
@@ -365,7 +366,7 @@ function problem(ask: AskState): string {
   }
   const own = insideProblem(ask);
   if (own) return own;
-  return ask.error ? warning(ask.error, "") : "";
+  return ask.error ? warning(ask.error.plain, "") : "";
 }
 
 function appRow(action: string, title: string, sub: string, off: boolean): string {

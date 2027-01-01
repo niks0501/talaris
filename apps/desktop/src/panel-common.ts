@@ -1,3 +1,4 @@
+import type { Plain, Failure } from "./plain.ts";
 import { type VoiceNoteDraft, type VoiceNoteFailure } from "./voice-notes.ts";
 import { type ProtectionUi } from "./protection-view.ts";
 import {
@@ -42,17 +43,17 @@ export interface PanelUiState {
   sub: PanelSubpage[];
   selectedJobId: string | null;
   selectedDetail: JobDetailDto | null;
-  copyFailedMessage: string | null;
+  copyFailedMessage: Plain | null;
   copyFailedText: string;
   pendingCopyQuoteIndex: number | null;
   models: ModelInfoDto[];
   modelsLoaded: boolean;
   speechFileBusy?: boolean;
-  speechFileError?: string | null;
+  speechFileError?: Plain | null;
   inputDevices?: InputDeviceInfoDto[];
   firstRunDismissed: boolean;
   micTested: boolean;
-  micTestMessage: string | null;
+  micTestMessage: Plain | null;
   micTestState?: "idle" | "listening" | "heard" | "silent" | "failed";
   micTestPeak?: number;
   /** The microphone is open for a test. Unset before any test. */
@@ -61,10 +62,10 @@ export interface PanelUiState {
   dropping: boolean;
   menu: PanelMenuKind;
   toast: PanelToast | null;
-  problemMessage: string | null;
+  problemMessage: Failure | null;
   savedDismissed: boolean;
   capturingShortcut: "wake" | "mark" | null;
-  shortcutError: string | null;
+  shortcutError: Plain | null;
   recordTransitionInFlight: boolean;
   voiceNotes?: VoiceNoteDraft[];
   voiceNotesOrderedByName?: boolean;
@@ -79,80 +80,6 @@ export interface PanelUiState {
 export function jobDisplayName(job: { interview_id: string; display_name?: string | null }): string {
   const name = job.display_name?.trim();
   return name ? name : job.interview_id;
-}
-
-/** Says which file is wanted and the page that adds it, as the app's own mapper does. */
-function missingModelAdvice(lower: string): string {
-  const [what, page] = lower.includes("model large v3 turbo")
-    ? ["The More accurate speech file", "Speech files"]
-    : lower.includes("model small")
-      ? ["The Fast speech file", "Speech files"]
-      : lower.includes("model tiny")
-        ? ["The Tiny speech model", "Speech model"]
-        : lower.includes("model base")
-          ? ["The Base speech model", "Speech model"]
-          : lower.includes("model medium")
-            ? ["The Medium speech model", "Speech model"]
-            : ["The speech model", "Speech files"];
-  return `${what} is missing or damaged. The recording is safe. Add it under ${page} in Settings, then go on.`;
-}
-
-export function describeTranscriptionError(raw: string | null | undefined): string {
-  const lower = (raw ?? "").toLowerCase();
-  const code = /os error ([0-9]+)/.exec(lower)?.[1];
-  if (
-    code === "112" || code === "39" ||
-    lower.includes("disk full") ||
-    lower.includes("no space") ||
-    lower.includes("not enough space") ||
-    lower.includes("enospc")
-  ) {
-    return "This PC ran out of disk space. The recording is safe. Free some space, then go on.";
-  }
-  if (code === "32" || code === "33") return "Another app is using the file. The recording is safe. Close the file, then go on.";
-  if (code === "5") return "Windows denied access to the file. The recording is safe. Check the file permissions, then go on.";
-  if (code === "23" || code === "30") return "Windows could not read the file from disk. Check the drive, then try again.";
-  if (
-    lower.includes("whisper-cli") ||
-    lower.includes("engine") ||
-    code === "2" ||
-    code === "3" ||
-    (lower.includes("executable") && lower.includes("not found"))
-  ) {
-    return "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on.";
-  }
-  if (
-    lower.includes("audio") ||
-    lower.includes("wav") ||
-    lower.includes("header") ||
-    lower.includes("unreadable") ||
-    lower.includes("hound") ||
-    lower.includes("cannot decode")
-  ) {
-    return "The audio file could not be read. The recording is safe on this PC. Try again, or import another copy.";
-  }
-  if (
-    lower.includes("model") ||
-    lower.includes("checksum") ||
-    lower.includes("sha256") ||
-    lower.includes("ggml") ||
-    lower.includes("corrupt")
-  ) {
-    if (lower.includes("free memory for more accurate")) {
-      return "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings.";
-    }
-    return missingModelAdvice(lower);
-  }
-  if (
-    lower.includes("out of memory") ||
-    lower.includes("cannot allocate") ||
-    lower.includes("not enough memory") ||
-    lower.includes("enomem") ||
-    lower.includes("0xc0000017")
-  ) {
-    return "This PC ran out of memory. The recording is safe. Close other apps, then go on.";
-  }
-  return "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on.";
 }
 
 /** Reads the words a failed stop answers with; null for any other error. */

@@ -1,7 +1,7 @@
 use super::*;
 
 /// The folder of one interview, refused when it is not inside the jobs folder.
-pub fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, String> {
+pub fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, Plain> {
     resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, job_id)
 }
 
@@ -9,12 +9,12 @@ pub(super) fn job_detail(
     state: &AppState,
     jobs_root: &Path,
     job_id: &str,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     build_job_detail_with_words(jobs_root, job_id, &current_my_words(state))
 }
 
 #[cfg(test)]
-pub(super) fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, String> {
+pub(super) fn build_job_detail(jobs_root: &Path, job_id: &str) -> Result<JobDetailDto, Plain> {
     build_job_detail_with_words(jobs_root, job_id, &[])
 }
 
@@ -22,7 +22,7 @@ fn build_job_detail_with_words(
     jobs_root: &Path,
     job_id: &str,
     my_words: &[MyWordEntry],
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     detail_with_review(jobs_root, job_id, my_words, None)
 }
 
@@ -31,9 +31,9 @@ pub(super) fn detail_with_review(
     job_id: &str,
     my_words: &[MyWordEntry],
     saved: Option<&Review>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
-    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
+    let manifest = Manifest::load(&dir).map_err(Plain::from)?;
     let audio_path = audio_path(&dir);
     let has_audio = audio_path.is_file();
     let duration_ms = has_audio
@@ -41,7 +41,7 @@ pub(super) fn detail_with_review(
         .flatten()
         .unwrap_or(0);
     let has_raw_transcript = dir.join(RAW_FILE).is_file();
-    let marks = load_marks(&dir).map_err(|e| e.to_string())?;
+    let marks = load_marks(&dir).map_err(Plain::from)?;
     let mut detail = JobDetailDto {
         job_id: job_id.into(),
         interview_id: manifest.interview_id,
@@ -62,7 +62,7 @@ pub(super) fn detail_with_review(
         let review = if let Some(saved) = saved {
             saved
         } else {
-            loaded = Review::load(&dir).map_err(|e| e.to_string())?;
+            loaded = Review::load(&dir).map_err(Plain::from)?;
             &loaded
         };
         let masked = review.masked_words();
@@ -193,7 +193,7 @@ impl JobDetailDto {
         &mut self,
         review: &Review,
         masked_words: &[talaris_core::transcript::Word],
-    ) -> Result<(), String> {
+    ) -> Result<(), Plain> {
         self.speakers_guessed = has_guessed_speakers(review);
         for window in self.second_listen.iter_mut().flat_map(|s| &mut s.windows) {
             if window.status == SecondListenWindowStatus::Done {
@@ -242,12 +242,7 @@ impl JobDetailDto {
             let slice = masked_words
                 .get(hl.first..=hl.last)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    format!(
-                        "highlight {index} has an invalid word range ({}..={})",
-                        hl.first, hl.last
-                    )
-                })?;
+                .ok_or_else(Plain::general)?;
             let text = talaris_core::transcript::join(slice);
             let speaker = slice.first().and_then(|w| w.speaker.clone());
             let code = speaker
@@ -304,7 +299,7 @@ pub fn choose_second_listen(
     choice: ListenChoice,
     first: usize,
     last: usize,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     use talaris_core::second_listen::{
         SecondListenDecision, hold, load_second_listen, save_second_listen,
     };
@@ -317,17 +312,17 @@ pub fn choose_second_listen(
     let held = hold(&state.second_listen.file);
     let (review, listen) = save_review(&state, &job_id, |review, dir| {
         let mut listen = load_second_listen(dir)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "Second listen data was not found for this interview.".to_string())?;
+            .map_err(Plain::from)?
+            .ok_or_else(|| plain!("Second listen data was not found for this interview."))?;
         listen
             .choose(review, window_id, &diffs, decision, (first, last))
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(listen)
     })?;
     let result = save_second_listen(&dir, &listen);
     drop(held);
     state.refresh_row(&job_id, Some(&review));
-    result.map_err(|e| e.to_string())?;
+    result.map_err(Plain::from)?;
     saved_detail(&state, &app, &job_id, &review)
 }
 
@@ -337,12 +332,12 @@ fn quote_detail(
     job_id: &str,
     review: &Review,
     listen: talaris_core::Result<()>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     state.refresh_row(job_id, Some(review));
     let mut detail = saved_detail(state, app, job_id, review)?;
     detail.second_listen_warning = listen.err().map(|error| match error {
-        talaris_core::Error::Locked => error.to_string(),
-        _ => "The quote change was saved, but Talaris could not update the second listen.".into(),
+        talaris_core::Error::Locked => Plain::from(error),
+        _ => plain!("The quote change was saved, but Talaris could not update the second listen."),
     });
     Ok(detail)
 }
@@ -396,7 +391,7 @@ pub fn get_job_detail(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     state.second_listen.wake(&app, &job_id);
     let my_words = current_my_words(&state);
@@ -411,11 +406,11 @@ pub fn apply_word_match(
     first: usize,
     last: usize,
     entry: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         review
             .apply_word_match(first, last, &entry)
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -428,11 +423,11 @@ pub fn refuse_word_match(
     first: usize,
     last: usize,
     entry: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         review
             .refuse_word_match(first, last, &entry)
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -442,12 +437,12 @@ pub fn apply_auto_word_matches(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let my_words = current_my_words(&state);
     let (review, changed) = edit(&state, &job_id, |review, _| {
         review
             .apply_auto_word_matches(&my_words)
-            .map_err(|e| e.to_string())
+            .map_err(Plain::from)
     })?;
     if changed > 0 {
         return saved_detail(&state, &app, &job_id, &review);
@@ -466,11 +461,11 @@ pub fn undo_applied_word_match(
     state: State<'_, AppState>,
     job_id: String,
     match_id: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         review
             .undo_applied_word_match(&match_id)
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -481,10 +476,10 @@ pub fn play_word_match(
     job_id: String,
     start_ms: u64,
     end_ms: u64,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let span = end_ms.saturating_sub(start_ms);
     let pad = 2_000u64.saturating_sub(span) / 2;
     let clip_start = start_ms.saturating_sub(pad.max(400));
@@ -496,7 +491,7 @@ pub fn play_word_match(
             end_ms: clip_end,
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(Plain::from)?;
     let mut slot = state.playback.lock().unwrap_or_else(|e| e.into_inner());
     *slot = Some(pb);
     Ok(())
@@ -510,11 +505,11 @@ pub fn assign_speaker(
     first: usize,
     last: usize,
     label: Option<String>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         review
             .assign_speaker(first, last, label.as_deref())
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -526,7 +521,7 @@ pub fn set_participant_code(
     job_id: String,
     label: String,
     code: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_manifest(&state, &app, &job_id, |m| {
         if code.trim().is_empty() {
             m.participant_codes.remove(&label);
@@ -544,26 +539,26 @@ pub fn move_words(
     turn: usize,
     direction: WordDirection,
     count: usize,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         match direction {
             WordDirection::Next => review.move_to_next(turn, count),
             WordDirection::Previous => review.move_to_previous(turn, count),
         }
-        .map_err(|e| e.to_string())?;
+        .map_err(Plain::from)?;
         Ok(())
     })
 }
 
 /// A new lock or check says the words match the sound, so the file there now
 /// must still hold them, however long ago they were heard.
-fn require_sound(review: &Review, job_dir: &Path, first: usize, last: usize) -> Result<(), String> {
+fn require_sound(review: &Review, job_dir: &Path, first: usize, last: usize) -> Result<(), Plain> {
     let total = wav_len(&audio_path(job_dir))
-        .map_err(|_| "The sound for this passage is missing.".to_string())?;
+        .map_err(|_| plain!("The sound for this passage is missing."))?;
     review
         .passage_window(first, last, samples_to_ms(total))
         .map(drop)
-        .map_err(|e| e.to_string())
+        .map_err(Plain::from)
 }
 
 /// Quotes `first..=last`. Without the sound file the quote waits unlocked.
@@ -573,10 +568,8 @@ pub(super) fn quote_passage(
     first: usize,
     last: usize,
     lock: bool,
-) -> Result<(), String> {
-    let index = review
-        .add_highlight(first, last)
-        .map_err(|e| e.to_string())?;
+) -> Result<(), Plain> {
+    let index = review.add_highlight(first, last).map_err(Plain::from)?;
     if lock {
         lock_quote(review, job_dir, index, true)?;
     } else if require_sound(review, job_dir, first, last).is_err() {
@@ -590,13 +583,11 @@ pub(super) fn lock_quote(
     job_dir: &Path,
     index: usize,
     checked: bool,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     if checked && let Some(quote) = review.highlights.get(index) {
         require_sound(review, job_dir, quote.first, quote.last)?;
     }
-    review
-        .set_checked(index, checked)
-        .map_err(|e| e.to_string())
+    review.set_checked(index, checked).map_err(Plain::from)
 }
 
 /// Checks `first..=last` and locks any quote inside it.
@@ -605,9 +596,9 @@ pub(super) fn check_and_lock(
     job_dir: &Path,
     first: usize,
     last: usize,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     require_sound(review, job_dir, first, last)?;
-    review.add_check(first, last).map_err(|e| e.to_string())?;
+    review.add_check(first, last).map_err(Plain::from)?;
     let inside: Vec<usize> = review
         .highlights
         .iter()
@@ -631,8 +622,8 @@ pub struct RemovedQuote {
 
 fn restore_and_spend<T>(
     removed: &mut Option<RemovedQuote>,
-    restore: impl FnOnce(Option<&RemovedQuote>) -> Result<T, String>,
-) -> Result<T, String> {
+    restore: impl FnOnce(Option<&RemovedQuote>) -> Result<T, Plain>,
+) -> Result<T, Plain> {
     let restored = restore(removed.as_ref())?;
     *removed = None;
     Ok(restored)
@@ -642,8 +633,8 @@ pub(super) fn remove_quote(
     review: &mut Review,
     job_id: &str,
     index: usize,
-) -> Result<RemovedQuote, String> {
-    let highlight = review.remove_highlight(index).map_err(|e| e.to_string())?;
+) -> Result<RemovedQuote, Plain> {
+    let highlight = review.remove_highlight(index).map_err(Plain::from)?;
     let text = talaris_core::transcript::join(
         review
             .words
@@ -663,20 +654,20 @@ pub(super) fn restore_quote(
     job_id: &str,
     index: usize,
     id: &str,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     let was = removed
         .filter(|r| r.job_id == job_id && r.highlight.id == id)
-        .ok_or_else(|| "that quote was not taken out here".to_string())?;
+        .ok_or_else(|| plain!("That quote was not taken out here."))?;
     let unchanged = review
         .words
         .get(was.highlight.first..=was.highlight.last)
         .is_some_and(|words| talaris_core::transcript::join(words) == was.text);
     if !unchanged {
-        return Err("The words changed since this quote was taken out.".into());
+        return Err(plain!("The words changed since this quote was taken out."));
     }
     review
         .restore_highlight(index, was.highlight.clone())
-        .map_err(|e| e.to_string())
+        .map_err(Plain::from)
 }
 
 #[tauri::command]
@@ -687,7 +678,7 @@ pub fn add_highlight(
     first: usize,
     last: usize,
     checked: bool,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let dir = job_dir(&state, &job_id)?;
     let (review, ()) = save_review(&state, &job_id, |r, dir| {
         quote_passage(r, dir, first, last, checked)
@@ -704,7 +695,7 @@ pub fn set_highlight_checked(
     job_id: String,
     index: usize,
     checked: bool,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, dir| {
         lock_quote(review, dir, index, checked)?;
         Ok(())
@@ -717,25 +708,25 @@ pub fn list_input_devices() -> Vec<InputDeviceInfo> {
 }
 
 #[tauri::command]
-pub async fn start_mic_test(app: AppHandle, device_name: Option<String>) -> Result<(), String> {
+pub async fn start_mic_test(app: AppHandle, device_name: Option<String>) -> Result<(), Plain> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let (number, replaced) = state.mic_test.begin();
         drop(replaced);
         if state.recording_status().active {
             state.mic_test.refused(number);
-            return Err("Stop the recording before testing the microphone.".to_string());
+            return Err(plain!("Stop the recording before testing the microphone."));
         }
         match MicTest::open(device_name.as_deref()) {
             Ok(test) => drop(state.mic_test.opened(number, Box::new(test))),
             // WHY: A failure nobody waits for any more is not news.
-            Err(e) if state.mic_test.refused(number) => return Err(e.to_string()),
+            Err(e) if state.mic_test.refused(number) => return Err(Plain::from(e)),
             Err(_) => {}
         }
         Ok(())
     })
     .await
-    .map_err(|_| "The microphone test did not start. Try again.".to_string())?
+    .map_err(|_| plain!("The microphone test did not start. Try again."))?
 }
 
 /// `None` once the test has ended.
@@ -759,7 +750,7 @@ pub fn rename_job(
     state: State<'_, AppState>,
     job_id: String,
     name: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let trimmed = name.trim().to_string();
     edit_manifest(&state, &app, &job_id, |m| {
         m.display_name = Some(trimmed);
@@ -772,7 +763,7 @@ pub fn remove_highlight(
     state: State<'_, AppState>,
     job_id: String,
     index: usize,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let dir = job_dir(&state, &job_id)?;
     let (review, taken) = save_review(&state, &job_id, |r, _| remove_quote(r, &job_id, index))?;
     let listen = forget_quote_listen(&state, &dir, &review);
@@ -798,7 +789,7 @@ pub fn restore_highlight(
     note: String,
     heard: bool,
     hidden: Vec<usize>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let _displayed = (first, last, checked, labels, note, heard, hidden);
     let dir = job_dir(&state, &job_id)?;
     let mut removed = state.removed.lock().unwrap_or_else(|e| e.into_inner());
@@ -836,8 +827,10 @@ mod tests {
     fn failed_restore_does_not_spend_the_removed_quote() {
         let mut removed = Some(removed());
         assert_eq!(
-            restore_and_spend(&mut removed, |_| Err::<(), _>("save failed".into())),
-            Err("save failed".into())
+            restore_and_spend(&mut removed, |_| Err::<(), _>(plain!(
+                "The quote was not saved."
+            ))),
+            Err(plain!("The quote was not saved."))
         );
         assert!(removed.is_some());
         assert_eq!(restore_and_spend(&mut removed, |_| Ok(7)), Ok(7));

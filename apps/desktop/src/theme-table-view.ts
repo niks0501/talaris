@@ -1,3 +1,4 @@
+import type { Plain } from "./plain.ts";
 import { unreadableLines } from "./chapter-note.ts";
 import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
@@ -28,7 +29,7 @@ export interface ThemeSaveErrorState {
   destPath: string;
   wordsMode: ThemeWordsMode;
   fileName: string;
-  message: string;
+  message: Plain;
 }
 
 export interface ThemeDragState {
@@ -259,7 +260,7 @@ export function renderThemeTablePage(
   const saveErrorHtml = saveErr
     ? `<div class="glass notice" role="alert">
         <div class="notice-title"><span class="danger-icon">${icon("triangle-alert")}</span>${escapeHtml(saveErr.kind === "file_open" ? `${saveErr.fileName} is open in Word` : "Could not save")}</div>
-        <p class="notice-copy">${escapeHtml(saveErr.message)}</p>
+        <p class="notice-copy">${escapeHtml(saveErr.message.plain)}</p>
         <div class="notice-actions">
           ${
             saveErr.kind === "file_open"

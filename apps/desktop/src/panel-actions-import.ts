@@ -1,9 +1,10 @@
+import { plainError, plain } from "./plain.ts";
 import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
 import { handleIncomingAudioPaths, render, setSnapshot, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
 import { importedMessage } from "./panel-view";
-import { SUPPORTED_AUDIO_EXTENSIONS, describeVoiceNoteFailure, moveVoiceNote, type VoiceNoteSender } from "./voice-notes";
+import { SUPPORTED_AUDIO_EXTENSIONS, moveVoiceNote, type VoiceNoteSender, unreadVoiceNote } from "./voice-notes";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onImportAudio(): Promise<void> {
@@ -66,7 +67,7 @@ export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void>
       setSnapshot(await api.importAudio(note.path, true));
       imported += 1;
     } catch (e) {
-      failures.push(describeVoiceNoteFailure(note.fileName, String(e)));
+      failures.push(unreadVoiceNote(note.fileName, plainError(e)));
     }
   }
   ui.voiceNoteFailures = failures;
@@ -93,9 +94,7 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
       true,
     );
     setSnapshot(result.snapshot);
-    ui.voiceNoteFailures = result.failures.map((f) =>
-      describeVoiceNoteFailure(f.file_name, f.reason),
-    );
+    ui.voiceNoteFailures = result.failures.map((f) => unreadVoiceNote(f.file_name, f.message, f.reason));
     ui.voiceNotes = [];
     ui.sub = [];
     ui.tab = "rec";
@@ -108,7 +107,7 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
       render();
     }
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The voice notes were not joined"), message: plainError(e) };
     render();
   }
 }

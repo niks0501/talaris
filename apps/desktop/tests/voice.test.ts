@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
-import { describeTranscriptionError } from "../src/panel-common.ts";
 
 function desktopStrings(path: string, source: string): string[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
@@ -69,8 +68,3 @@ check("use interview, quote, moment or speech model instead of internal terms", 
 check("describe protection and recovery rather than algorithms", text =>
   /\b(?:DPAPI|AES|X?ChaCha|PBKDF|Argon|HKDF|HMAC)(?:\d\w*)?\b/i.test(text));
 
-test("Voice: explain transcription failures without the file path or system code", () => {
-  const message = describeTranscriptionError(String.raw`C:\Interviews\transcript.json: os error 112`);
-  assert.doesNotMatch(message, /C:|Interviews|transcript\.json|112/i);
-  assert.match(message, /Free some space/);
-});

@@ -174,7 +174,7 @@ impl UpdateLock {
             }
             thread::sleep(Duration::from_millis(2));
         }
-        Err(Error::Invalid(format!("{} stays locked", path.display())))
+        Err(Error::Refused(crate::plain::Cause::InUse.words()))
     }
 }
 

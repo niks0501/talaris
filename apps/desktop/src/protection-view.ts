@@ -4,13 +4,14 @@
  * The recovery key page's markup is here too, so the two ask for the key alike.
  */
 
+import type { Plain } from "./plain.ts";
 import { icon } from "./icons.ts";
 import type { ProtectionDto } from "./types.ts";
 
 /** What the person has typed and opened on these screens, kept across renders. */
 export interface ProtectionUi {
   code: string;
-  error: string | null;
+  error: Plain | null;
   confirmFresh: boolean;
   confirmNewKey: boolean;
   /** The recovery key while it is on screen. */
@@ -36,13 +37,6 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** A core message reads as a sentence on screen. */
-export function sentence(message: string): string {
-  const text = message.trim();
-  if (!text) return "";
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
-}
-
 function warning(title: string, body: string): string {
   return `<div class="plate plate-stack">
     <div class="warning">
@@ -56,7 +50,7 @@ function warning(title: string, body: string): string {
 }
 
 export function renderKeyEntry(ui: ProtectionUi): string {
-  const error = ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error)}</span></p>` : "";
+  const error = ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error.plain)}</span></p>` : "";
   return `<div class="field key-field">
       <label for="recovery-code">Recovery key</label>
       <textarea id="recovery-code" class="mono" data-field="recovery-code" rows="2" autocomplete="off" autocapitalize="characters" spellcheck="false">${escapeHtml(ui.code)}</textarea>
@@ -78,7 +72,7 @@ export function renderLocked(protection: ProtectionDto, ui: ProtectionUi): strin
         <button class="btn btn-primary" data-action="start-fresh"${ui.busy ? " disabled" : ""}>Move them and start fresh</button>
         <button class="btn btn-quiet" data-action="keep-locked">Keep them</button>
       </div>
-      ${ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error)}</span></p>` : ""}`;
+      ${ui.error ? `<p class="key-error" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.error.plain)}</span></p>` : ""}`;
   }
 
   const way = protection.can_unlock

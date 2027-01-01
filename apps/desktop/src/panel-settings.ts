@@ -90,21 +90,9 @@ function speechFilesSummary(snapshot: AppSnapshotDto): string {
   return !added[0] ? "Not added" : `${added[0].name} added`;
 }
 
-/** Plain words for a refused file. The text from Windows holds paths. */
-export function describeSpeechFileError(error: string): string {
-  const lower = error.toLowerCase();
-  if (lower.includes("os error 112") || lower.includes("not enough space") || lower.includes("no space")) {
-    return "There is not enough free space for this file. Nothing changed. Free some space, then add it again.";
-  }
-  if (lower.includes("incomplete")) {
-    return "That is not a speech file Talaris knows, or it did not finish downloading. Nothing changed. Download it again, then add it.";
-  }
-  return "Talaris could not add that file. Nothing changed. Try again.";
-}
-
 function renderSpeechFileError(ui: PanelUiState): string {
   return ui.speechFileError
-    ? `<div class="plate plate-stack" role="alert"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(ui.speechFileError)}</span></div></div></div>`
+    ? `<div class="plate plate-stack" role="alert"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(ui.speechFileError.plain)}</span></div></div></div>`
     : "";
 }
 
@@ -269,7 +257,7 @@ export function renderListeningPage(
         : "Pick how Talaris listens. Time updates once this PC is measured.";
 
   const noticeHtml = snapshot.listening_notice
-    ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(snapshot.listening_notice)}</span></div></div></div>`
+    ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(snapshot.listening_notice.plain)}</span></div></div></div>`
     : "";
 
   const way = (choice: ListeningChoice, name: string, time: string | null, desc: string): string => {
@@ -395,15 +383,15 @@ export function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): 
 
   const wakeError =
     ui.shortcutError && ui.capturingShortcut !== "mark"
-      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError)}</span>`
+      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError.plain)}</span>`
       : "";
   const markError =
     ui.shortcutError && ui.capturingShortcut === "mark"
-      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError)}</span>`
+      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError.plain)}</span>`
       : "";
 
   const micLabel = s.input_device?.trim() || "Windows default";
-  const micSub = ui.micTestMessage ?? micLabel;
+  const micSub = ui.micTestMessage?.plain ?? micLabel;
   const jobsBytes = snapshot.jobs_bytes ?? 0;
 
   return `${renderSheetHead("Settings")}

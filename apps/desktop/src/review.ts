@@ -1,3 +1,4 @@
+import { plainError, type Literal, type Plain } from "./plain.ts";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
@@ -51,7 +52,7 @@ root.addEventListener("input", (ev) => {
 
 for (const change of ["focus", "online", "offline"]) {
   window.addEventListener(change, () => {
-    if (ui.aiOpen) asking.resumed().catch((e) => showError(String(e)));
+    if (ui.aiOpen) asking.resumed().catch((e) => showError("Ask AI did not update", plainError(e)));
   });
 }
 
@@ -71,7 +72,7 @@ root.addEventListener("click", (ev) => {
   const action = actionEl.dataset.action;
   if (!action) return;
   if (action === "cancel-delete-backdrop" && target !== actionEl) return;
-  handleAction(action, actionEl, ev).catch((e) => showError(String(e)));
+  handleAction(action, actionEl, ev).catch((e) => showError("That did not finish", plainError(e)));
 });
 
 root.addEventListener("mousedown", (ev) => {
@@ -249,7 +250,7 @@ window.addEventListener("pointerup", () => {
           drag.sourceThemeName,
           targetRow.name,
           "move",
-        ).catch((e) => showError(String(e)));
+        ).catch((e) => showError("The themes were not combined", plainError(e)));
         return;
       }
     }
@@ -257,7 +258,7 @@ window.addEventListener("pointerup", () => {
     const targetRow = ts.table?.rows.find((r) => r.key === drag.targetThemeKey);
     if (targetRow) {
       void applyCombineThemes(drag.sourceThemeKey, drag.sourceThemeName, targetRow.name).catch(
-        (e) => showError(String(e)),
+        (e) => showError("The themes were not combined", plainError(e)),
       );
       return;
     }
@@ -283,11 +284,11 @@ root.addEventListener("change", (ev) => {
         ui.detail = next;
         render();
       })
-      .catch((e) => showError(String(e)));
+      .catch((e) => showError("The themes were not changed", plainError(e)));
     return;
   }
   if (target.dataset.ask !== undefined && target.type !== "text") {
-    void asking.change(target).catch((e) => showError(String(e)));
+    void asking.change(target).catch((e) => showError("Ask AI did not update", plainError(e)));
   }
 });
 
@@ -327,7 +328,7 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
       input.value = "";
       void (async () => {
         if (await labelPassage(turnIdx, label)) render();
-      })().catch((e) => showError(String(e)));
+      })().catch((e) => showError("The label was not saved", plainError(e)));
     }
     return true;
   }
@@ -336,7 +337,7 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
       const saveBtn = root.querySelector<HTMLElement>('[data-action="save-fix"]');
-      if (saveBtn) handleAction("save-fix", saveBtn).catch((e) => showError(String(e)));
+      if (saveBtn) handleAction("save-fix", saveBtn).catch((e) => showError("The line was not saved", plainError(e)));
       return true;
     }
     if (ev.key === " " && (ev.ctrlKey || ev.metaKey)) {
@@ -419,21 +420,21 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     const input = target as HTMLInputElement;
     const val = input.value.trim();
     input.value = "";
-    if (val) hideStudyWord(val).catch(() => showError(STUDY_HIDE_FAILED));
+    if (val) hideStudyWord(val).catch(() => showError("Study cues did not update", STUDY_HIDE_FAILED));
     return true;
   }
 
   if (ev.key === "Enter" && target?.id === "rev-speaker-code-input") {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="save-speaker-code"]');
-    if (saveBtn) handleAction("save-speaker-code", saveBtn).catch((e) => showError(String(e)));
+    if (saveBtn) handleAction("save-speaker-code", saveBtn).catch((e) => showError("The speaker code was not saved", plainError(e)));
     return true;
   }
 
   if (ev.key === "Enter" && target?.id === "rev-rename-input") {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="rename-job"]');
-    if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError(String(e)));
+    if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError("The interview was not renamed", plainError(e)));
     return true;
   }
   return false;
@@ -505,7 +506,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
       return true;
     }
     if (ui.study) {
-      leaveStudy().catch((e) => showError(String(e)));
+      leaveStudy().catch((e) => showError("Study did not close", plainError(e)));
       return true;
     }
     if (ui.selectedTurnIndex !== null) {
@@ -535,13 +536,13 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
       const input = target as HTMLInputElement;
       const oldKey = input.dataset.ttRenameKey ?? "";
       const oldName = input.dataset.ttRenameOld ?? "";
-      void applyRenameTheme(oldKey, oldName, input.value).catch((e) => showError(String(e)));
+      void applyRenameTheme(oldKey, oldName, input.value).catch((e) => showError("The theme was not renamed", plainError(e)));
       return true;
     }
     if (ev.key === "Enter" && target?.id === "tt-new-theme-input") {
       ev.preventDefault();
       const btn = root.querySelector<HTMLElement>('[data-action="tt-confirm-new-theme"]');
-      if (btn) void handleAction("tt-confirm-new-theme", btn).catch((e) => showError(String(e)));
+      if (btn) void handleAction("tt-confirm-new-theme", btn).catch((e) => showError("The theme was not added", plainError(e)));
       return true;
     }
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
@@ -549,7 +550,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
       const top = themeUndoStack.pop();
       if (top) {
         ev.preventDefault();
-        void top.undo().catch((e) => showError(String(e)));
+        void top.undo().catch((e) => showError("Undo did not finish", plainError(e)));
         return true;
       }
     }
@@ -589,17 +590,17 @@ document.addEventListener("keydown", (ev) => {
     });
     if (keyAction.type === "undo" && state.undoAction) {
       ev.preventDefault();
-      void state.undoAction().catch((e) => showError(String(e)));
+      void state.undoAction().catch((e) => showError("Undo did not finish", plainError(e)));
       return;
     }
     if (keyAction.type === "next") {
       ev.preventDefault();
-      void tabOn().catch((e) => showError(String(e)));
+      void tabOn().catch((e) => showError("The next passage did not open", plainError(e)));
       return;
     }
     if (keyAction.type === "sounds_right") {
       ev.preventDefault();
-      if (!ev.repeat) void soundsRight().catch((e) => showError(String(e)));
+      if (!ev.repeat) void soundsRight().catch((e) => showError("The check was not saved", plainError(e)));
       return;
     }
     if (activeTurn && activeTurnIdx !== null) {
@@ -611,7 +612,7 @@ document.addEventListener("keydown", (ev) => {
       if (keyAction.type === "quote") {
         ev.preventDefault();
         state.tabReleased = false;
-        if (!ev.repeat) void quotePassage().catch((e) => showError(String(e)));
+        if (!ev.repeat) void quotePassage().catch((e) => showError("The quote was not saved", plainError(e)));
         return;
       }
       if (keyAction.type === "cant_tell") {
@@ -648,7 +649,7 @@ document.addEventListener("keydown", (ev) => {
         const nextIdx = activeTurnIdx + keyAction.delta;
         if (ui.detail.turns.some((t) => t.index === nextIdx)) {
           ev.preventDefault();
-          void goToTurn(nextIdx).catch((e) => showError(String(e)));
+          void goToTurn(nextIdx).catch((e) => showError("The passage did not open", plainError(e)));
           return;
         }
       }
@@ -688,7 +689,7 @@ async function init(): Promise<void> {
           render();
           return;
         }
-        selectJob(updated.job_id).catch((e) => showError(String(e)));
+        selectJob(updated.job_id).catch((e) => showError("This interview did not open", plainError(e)));
         return;
       }
     }
@@ -698,23 +699,23 @@ async function init(): Promise<void> {
   await api.onJobChanged((jobId, by) => {
     const current = () => ui.detail?.job_id === jobId && state.deletingJobId !== jobId;
     if (!current()) return;
-    const report = (message: string) => {
-      if (current()) showError(message);
+    const report = <H extends string>(heading: Literal<H>, message: Plain) => {
+      if (current()) showError<H>(heading, message);
     };
-    if (by?.window !== own) refreshJob(jobId).catch((e) => report(String(e)));
+    if (by?.window !== own) refreshJob(jobId).catch((e) => report("This interview did not update", plainError(e)));
     if (ui.detail?.has_raw_transcript && !ui.study) return;
     refreshStudy()
       .then(render)
-      .catch(() => report(STUDY_READ_FAILED));
+      .catch(() => report("Study cues did not open", STUDY_READ_FAILED));
   });
   await api.onSelectJob((jobId) => {
-    selectJob(jobId).catch((e) => showError(String(e)));
+    selectJob(jobId).catch((e) => showError("This interview did not open", plainError(e)));
   });
   await api.onAskChanged((jobId) => {
-    asking.changed(jobId).catch((e) => showError(String(e)));
+    asking.changed(jobId).catch((e) => showError("Ask AI did not update", plainError(e)));
   });
   await api.onOpenAsk((jobId) => {
-    openAsk(jobId).catch((e) => showError(String(e)));
+    openAsk(jobId).catch((e) => showError("Ask AI did not open", plainError(e)));
   });
 
   const params = new URLSearchParams(window.location.search);
@@ -728,4 +729,4 @@ async function init(): Promise<void> {
 }
 
 applyAppearance();
-init().catch((e) => showError(String(e)));
+init().catch((e) => showError("Review did not open", plainError(e)));

@@ -81,9 +81,13 @@ pub fn verified_file(path: &Path, model: &ModelSpec) -> Result<LocalFile> {
 fn import_error(error: Error) -> Error {
     match error {
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::StorageFull => {
-            Error::Invalid("Not enough space for the speech file".into())
+            Error::Refused(crate::plain!(
+                "There is not enough free space for this file. Nothing changed. Free some space, then add it again."
+            ))
         }
-        Error::Io { .. } => Error::Invalid("Could not read or save the speech file".into()),
+        Error::Io { .. } => Error::Refused(crate::plain!(
+            "Talaris could not add that file. Nothing changed. Try again."
+        )),
         other => other,
     }
 }
@@ -109,7 +113,9 @@ pub fn install(src: &Path, models_dir: &Path) -> Result<(&'static ModelSpec, Loc
 }
 
 fn unknown() -> Error {
-    Error::Invalid("Not a multilingual Whisper Tiny, Base, Small, Large v3 Turbo or Medium model, or it is incomplete".into())
+    Error::Refused(crate::plain!(
+        "That is not a speech file Talaris knows, or it did not finish downloading. Nothing changed. Download it again, then add it."
+    ))
 }
 
 fn copy_verified(src: &Path, models_dir: &Path, model: &ModelSpec) -> Result<LocalFile> {
@@ -146,6 +152,18 @@ fn copy_verified(src: &Path, models_dir: &Path, model: &ModelSpec) -> Result<Loc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_full_disk_while_adding_a_speech_file_is_said_plainly() {
+        let full = Error::Io {
+            path: PathBuf::from(r"C:\x\ggml-small.bin"),
+            source: std::io::Error::from_raw_os_error(112),
+        };
+        let words = crate::plain::Plain::from(import_error(full));
+        assert!(words.contains("not enough free space"), "{words}");
+        assert!(!words.contains("ggml"), "{words}");
+    }
 
     /// Intent: SHA-256 verification on offline import. A file of the right size
     /// but wrong content must not be installed. The digest of `abc` is the

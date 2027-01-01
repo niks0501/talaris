@@ -82,11 +82,13 @@ pub fn ask_sign_in(
     state: State<'_, AppState>,
     job_id: String,
     app: AiApp,
-) -> Result<(), String> {
-    let company = app.company().ok_or("That app has no sign-in here")?;
-    let program = inside::find(company).ok_or("no_app")?;
+) -> Result<(), AskError> {
+    let company = app
+        .company()
+        .ok_or_else(|| plain!("That app has no sign-in here."))?;
+    let program = inside::find(company).ok_or(AskError::NoApp)?;
     if !online() {
-        return Err("offline".into());
+        return Err(AskError::Offline);
     }
     let marker = state.app_root.join(set_up_marker(app));
     let id = state.asks.sign_in.start(app);
@@ -118,31 +120,32 @@ pub fn ask_sign_in(
 pub async fn ask_cancel_sign_in(
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<AskStatusDto, String> {
+) -> Result<AskStatusDto, AskError> {
     state.asks.sign_in.cancel();
     status(&state, &job_id, None)
 }
 
 /// The student chose this app for this PC.
 #[tauri::command(async)]
-pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), String> {
+pub fn ask_use(state: State<'_, AppState>, app: AiApp) -> Result<(), AskError> {
     if app.company().is_none() {
-        return Err("That app needs no setting up".into());
+        return Err(plain!("That app needs no setting up.").into());
     }
     state.asks.sign_in.forget_failed();
-    std::fs::write(state.app_root.join(set_up_marker(app)), "").map_err(|e| e.to_string())
+    std::fs::write(state.app_root.join(set_up_marker(app)), "")
+        .map_err(|error| Plain::from(error).into())
 }
 
 /// The company's own page for its program, in the student's browser.
 #[tauri::command(async)]
-pub fn ask_get_program(app: AiApp) -> Result<(), String> {
+pub fn ask_get_program(app: AiApp) -> Result<(), AskError> {
     let page = match app.company() {
         Some(Company::Anthropic) => "https://code.claude.com/docs/en/setup",
         Some(Company::OpenAi) => "https://developers.openai.com/codex/cli",
         Some(Company::Google) => "https://antigravity.google/download",
-        None => return Err("That app has no program to get".into()),
+        None => return Err(plain!("That app has no program to get.").into()),
     };
-    open(page).map_err(|_| "The page did not open".into())
+    open(page).map_err(|_| plain!("The page did not open.").into())
 }
 
 /// Windows' own reading of its connection. Talaris opens none to find out.
@@ -160,7 +163,7 @@ pub(super) fn online() -> bool {
     }
 }
 
-pub(super) fn open(target: &str) -> Result<(), String> {
+pub(super) fn open(target: &str) -> Result<(), Plain> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{HSTRING, w};
@@ -179,7 +182,7 @@ pub(super) fn open(target: &str) -> Result<(), String> {
     if result.0 as isize > 32 {
         Ok(())
     } else {
-        Err("It did not open".into())
+        Err(plain!("It did not open."))
     }
 }
 

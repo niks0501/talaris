@@ -32,15 +32,15 @@ pub struct AppSnapshotDto {
     pub jobs_bytes: u64,
     pub jobs_root: String,
     pub models_root: String,
-    pub jobs_root_sync_warning: Option<String>,
-    pub last_error: Option<String>,
+    pub jobs_root_sync_warning: Option<Plain>,
+    pub last_error: Option<Plain>,
     /// Why the tray's Start or Stop failed, until a panel has taken it.
-    pub tray_failure: Option<String>,
+    pub tray_failure: Option<Plain>,
     pub protection: ProtectionDto,
     pub bundled_speech_ready: bool,
     pub bundled_both_ready: bool,
     pub engine_ready: bool,
-    pub listening_notice: Option<String>,
+    pub listening_notice: Option<Plain>,
     pub damaged_model_files: Vec<String>,
     pub fast_file_added: bool,
     pub accurate_file_added: bool,
@@ -225,7 +225,7 @@ pub struct LeftOutQuoteDto {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UnreadableInterview {
     pub name: String,
-    pub reason: String,
+    pub reason: Plain,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChapterNoteCounts"))]
@@ -261,7 +261,7 @@ pub struct ThemeSaveResultDto {
     pub missing_audio_count: usize,
     pub total_duration_ms: u64,
     pub error_kind: Option<SaveErrorKind>,
-    pub error_message: Option<String>,
+    pub error_message: Option<Plain>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -285,7 +285,7 @@ pub struct ThemeMutationResultDto {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct JobDetailDto {
-    pub second_listen_warning: Option<String>,
+    pub second_listen_warning: Option<Plain>,
     pub job_id: String,
     pub interview_id: String,
     pub display_name: Option<String>,

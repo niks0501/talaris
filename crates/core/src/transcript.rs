@@ -486,7 +486,9 @@ impl Review {
         self.check_range(first, last)?;
         let locked = self.locked_ranges();
         if locked.iter().any(|&(lf, ll)| first <= ll && last >= lf) {
-            return Err(Error::Invalid("locked quotes cannot be changed".into()));
+            return Err(Error::Refused(crate::plain!(
+                "Locked quotes cannot be changed."
+            )));
         }
         let original_text = self.words[first..=last]
             .iter()
@@ -591,14 +593,16 @@ impl Review {
             .applied_word_matches
             .iter()
             .position(|m| m.id == match_id && !m.undone)
-            .ok_or_else(|| Error::Invalid("that word change was already undone".into()))?;
+            .ok_or_else(|| Error::Refused(crate::plain!("That word change was already undone.")))?;
         let record = self.applied_word_matches[idx].clone();
         let locked = self.locked_ranges();
         if locked
             .iter()
             .any(|&(lf, ll)| record.first <= ll && record.last >= lf)
         {
-            return Err(Error::Invalid("locked quotes cannot be changed".into()));
+            return Err(Error::Refused(crate::plain!(
+                "Locked quotes cannot be changed."
+            )));
         }
         let orig_len = record.original_text.split_whitespace().count();
         let cur_len = record.last - record.first + 1;

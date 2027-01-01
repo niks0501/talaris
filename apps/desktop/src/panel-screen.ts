@@ -1,3 +1,4 @@
+import { plainError, plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
@@ -17,12 +18,10 @@ import {
 } from "./panel-view";
 import { type AppSnapshotDto, type ExportFormat, type RecordingStatusDto, type SettingsDto } from "./types";
 import {
-  describeVoiceNoteFailure,
   nextParticipantCode,
   parseVoiceNoteFileName,
   shouldOpenVoiceNotesSheet,
-  sortVoiceNotes,
-} from "./voice-notes";
+  sortVoiceNotes, unreadVoiceNote } from "./voice-notes";
 import { save } from "@tauri-apps/plugin-dialog";
 
 export async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
@@ -47,9 +46,9 @@ export async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
       imported += 1;
     } catch (e) {
       if (paths.length > 1) {
-        failures.push(describeVoiceNoteFailure(p, String(e)));
+        failures.push(unreadVoiceNote(p, plainError(e)));
       } else {
-        ui.problemMessage = String(e);
+        ui.problemMessage = { heading: plain("The audio did not import"), message: plainError(e) };
       }
     }
   }
@@ -139,7 +138,7 @@ function loadListenRows(): void {
       render();
     },
     (e) => {
-      ui.problemMessage = String(e);
+      ui.problemMessage = { heading: plain("The listening choices did not load"), message: plainError(e) };
       render();
     },
   );
@@ -233,9 +232,9 @@ export async function saveSettingsNow(patch: Partial<SettingsDto>): Promise<bool
   } catch (e) {
     if (patch.wake_shortcut || patch.mark_shortcut) {
       ui.capturingShortcut = patch.wake_shortcut ? "wake" : "mark";
-      ui.shortcutError = "Talaris couldn’t save this shortcut. Try different keys.";
+      ui.shortcutError = plain("Talaris couldn’t save this shortcut. Try different keys.");
     } else {
-      ui.shortcutError = String(e);
+      ui.shortcutError = plainError(e);
     }
     render();
     return false;
@@ -263,7 +262,7 @@ export async function exportWithFormat(jobId: string, format: ExportFormat): Pro
     showToast({ message: notesFolder ? `Saved to ${notesFolder.split(/[\\/]/).pop()}` : "Saved", iconName: "circle-check" });
     setSnapshot(await api.getSnapshot());
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The file was not saved"), message: plainError(e) };
     render();
   }
 }
@@ -287,7 +286,7 @@ export async function handlePrivateCopy(text: string, quoteIndex: number | null)
     if (!ui.sub.includes("quotes")) ui.sub = ["item", "quotes"];
     render();
   } catch (e) {
-    ui.copyFailedMessage = String(e);
+    ui.copyFailedMessage = plainError(e);
     ui.copyFailedText = text;
     ui.pendingCopyQuoteIndex = quoteIndex;
     render();

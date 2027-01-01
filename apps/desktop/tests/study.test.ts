@@ -1,5 +1,6 @@
 // Intent: for every test here, a student adds and copies only the passage they
 // checked, and each mark stays findable.
+import { plain } from "../src/plain.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAskState } from "../src/ask-ai.ts";
@@ -345,7 +346,7 @@ test("lines that read the same but come from another cue must be previewed again
 });
 
 test("lines that could not be compared are not offered for copying by hand", () => {
-  const preview: StudyUiState = { ...ui, mode: "preview", shown: "\u2022 0:18 \u00b7 Revisit", copyFailed: "Copy did not work." };
+  const preview: StudyUiState = { ...ui, mode: "preview", shown: "\u2022 0:18 \u00b7 Revisit", copyFailed: plain("Copy did not work.") };
   const same = { ...study, text: preview.shown };
 
   assert.match(renderStudyPreview(preview, same, detail(true), []), /copy them yourself/);
@@ -379,7 +380,7 @@ test("a list that could not be read back offers a refresh, not old membership", 
   assert.match(unread, /data-action="study-refresh"/);
   assert.doesNotMatch(unread, /data-action="study-copy"|class="study-lines"/);
 
-  const damaged = renderStudyPreview({ ...ui, mode: "preview" }, { ...study, error: "unreadable" }, detail(true), []);
+  const damaged = renderStudyPreview({ ...ui, mode: "preview" }, { ...study, error: plain("unreadable") }, detail(true), []);
   assert.match(damaged, /data-action="study-refresh"/);
   assert.doesNotMatch(damaged, /Nothing to copy/);
 });

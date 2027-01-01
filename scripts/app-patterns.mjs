@@ -7,6 +7,55 @@ const desktop = /^apps\/desktop\/src\/.*\.[cm]?tsx?$/;
 const production = /^(?:apps\/(?:desktop|site)\/src\/.*\.[cm]?tsx?|(?:crates\/core|apps\/desktop\/src-tauri)\/.*\.rs)$/;
 const helper = "apps/desktop/src/best-effort.ts";
 
+/** Returns the caught values that reach something other than `plainError` or `throw`. */
+function rawCaught(tree) {
+  const named = new Map();
+  (function collect(node) {
+    const value = ts.isVariableDeclaration(node) ? node.initializer : node;
+    if (node.name && value && ts.isFunctionLike(value)) {
+      const name = node.name.getText(tree);
+      named.set(name, [...(named.get(name) ?? []), value]);
+    }
+    ts.forEachChild(node, collect);
+  })(tree);
+
+  const found = new Set();
+  function onlyPlain(binding, body) {
+    if (!ts.isIdentifier(binding)) return void found.add(binding);
+    (function uses(node) {
+      const parent = node.parent;
+      if (ts.isIdentifier(node) && node.text === binding.text && node !== binding
+          && !(ts.isPropertyAccessExpression(parent) && parent.name === node)
+          && !(ts.isPropertyAssignment(parent) && parent.name === node)) {
+        const passed = ts.isCallExpression(parent) && parent.expression.getText(tree) === "plainError"
+          && parent.arguments[0] === node;
+        if (!passed && !(ts.isThrowStatement(parent) && parent.expression === node)) found.add(node);
+      }
+      ts.forEachChild(node, uses);
+    })(body);
+  }
+  function handler(node) {
+    while (ts.isParenthesizedExpression(node)) node = node.expression;
+    const text = node.getText(tree);
+    if (text === "plainError" || text === "undefined" || text === "null") return;
+    const functions = ts.isFunctionLike(node) ? [node] : named.get(text);
+    if (!functions) return void found.add(node);
+    for (const { parameters, body } of functions) {
+      if (parameters[0]) onlyPlain(parameters[0].name, body);
+    }
+  }
+  (function visit(node) {
+    if (ts.isCatchClause(node) && node.variableDeclaration) onlyPlain(node.variableDeclaration.name, node.block);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const member = node.expression.name.text;
+      const caught = member === "catch" ? node.arguments[0] : member === "then" ? node.arguments[1] : undefined;
+      if (caught) handler(caught);
+    }
+    ts.forEachChild(node, visit);
+  })(tree);
+  return [...found];
+}
+
 function scan(file, text) {
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const entries = [];
@@ -48,12 +97,20 @@ function scan(file, text) {
     ts.forEachChild(node, child => visit(child, scope, allowed));
   }
   visit(tree);
+  if (desktop.test(file)) {
+    for (const node of rawCaught(tree)) {
+      entries.push({ kind: "caught", id: node.getText(tree), line: line(node.getStart(tree)) });
+    }
+  }
   return entries;
 }
 
 const messages = {
   catch: "Empty promise catch. Handle the error or use bestEffort(promise, reason).",
   discard: "Ignored call. Handle the result or explain it on the preceding line with // reason: ...",
+  caught: "A caught value may only reach plainError(value) from plain.ts, or be thrown again. Show its words.",
+  command_error: "A command's error reaches a page. Return talaris_core::plain::Plain, made with plain!.",
+  raw_words: "A page shows this field as words. Make it talaris_core::plain::Plain, made with plain!.",
   blocking: "Main-thread Tauri command. Use async fn or #[tauri::command(async)].",
 };
 
@@ -73,6 +130,12 @@ function compare(label, before, after, registered, signatures, edit, complete) {
       if (expected && (expected.length !== actual.length || expected.some((key, i) => key !== actual[i]))) {
         fail(`Arguments for ${id}: expected [${expected}], received [${actual}]`);
       }
+      continue;
+    }
+    // WHY: raw error text has no accepted uses, so an unchanged one still fails.
+    if (kind === "caught" || kind === "command_error" || kind === "raw_words") {
+      // WHY: The command rules wait for the Stop hook and CI.
+      if (kind === "caught" || !edit) fail(`${messages[kind]} (${id})`);
       continue;
     }
     const index = remaining.findIndex(old => old.kind === kind && old.id === id

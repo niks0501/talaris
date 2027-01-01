@@ -200,18 +200,18 @@ impl Review {
         };
         match (side(turn), side(turn + 1)) {
             (Some(a), Some(b)) => Ok([a, b]),
-            _ => Err(Error::Invalid(
-                "both turns at a speaker change need speakers".into(),
-            )),
+            _ => Err(Error::Refused(crate::plain!(
+                "Both turns at a speaker change need speakers."
+            ))),
         }
     }
 
     pub fn move_to_next(&mut self, turn: usize, count: usize) -> Result<()> {
         let [(_, first, len), (next, ..)] = self.boundary(turn)?;
         if count == 0 || count > len {
-            return Err(Error::Invalid(
-                "that turn does not have so many words".into(),
-            ));
+            return Err(Error::Refused(crate::plain!(
+                "That turn does not have so many words."
+            )));
         }
         self.assign_speaker(first + len - count, first + len - 1, Some(&next))
     }
@@ -219,9 +219,9 @@ impl Review {
     pub fn move_to_previous(&mut self, turn: usize, count: usize) -> Result<()> {
         let [(previous, ..), (_, first, len)] = self.boundary(turn)?;
         if count == 0 || count > len {
-            return Err(Error::Invalid(
-                "that turn does not have so many words".into(),
-            ));
+            return Err(Error::Refused(crate::plain!(
+                "That turn does not have so many words."
+            )));
         }
         self.assign_speaker(first, first + count - 1, Some(&previous))
     }
@@ -264,7 +264,7 @@ impl Review {
             .map(|h| (h.first, h.last))
             .ok_or_else(|| Error::Invalid("no such highlight".into()))?;
         if checked && !self.is_heard(first, last) {
-            return Err(Error::Invalid("Listen to the end first".into()));
+            return Err(Error::Refused(crate::plain!("Listen to the end first.")));
         }
         if !checked {
             self.remove_checks(first, last);

@@ -9,7 +9,9 @@ use std::time::SystemTime;
 use crate::error::{Error, Result};
 
 fn refused() -> Error {
-    Error::Invalid("Choose a speech file on a local drive, outside linked folders.".into())
+    Error::Refused(crate::plain!(
+        "Choose a speech file on a local drive, outside linked folders."
+    ))
 }
 
 #[cfg(windows)]

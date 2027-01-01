@@ -10,7 +10,7 @@ impl Review {
         self.validate_fixes()?;
         let new_texts: Vec<&str> = text.split_whitespace().collect();
         if new_texts.is_empty() {
-            return Err(Error::Invalid("a line cannot be empty".into()));
+            return Err(Error::Refused(crate::plain!("A line cannot be empty.")));
         }
         let old_words = self.words[first..=last].to_vec();
         let hunks = if new_texts.contains(&MASKED_NAME) {

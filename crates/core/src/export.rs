@@ -135,13 +135,15 @@ pub fn save_highlights(job_dir: &Path, dest: &Path, my_words: &[MyWordEntry]) ->
 
 fn check_notes_folder(dest: &Path) -> Result<()> {
     let folder = parent_of(dest);
-    if let Some(reason) = synced_folder_reason(folder) {
-        return Err(Error::Invalid(format!(
-            "choose a local notes folder that is not synced: {reason}"
+    if synced_folder_reason(folder).is_some() {
+        return Err(Error::Refused(crate::plain!(
+            "Choose a local notes folder that is not synced."
         )));
     }
     if !folder.is_dir() {
-        return Err(Error::Invalid("the notes folder does not exist".into()));
+        return Err(Error::Refused(crate::plain!(
+            "The notes folder does not exist."
+        )));
     }
     Ok(())
 }
@@ -158,9 +160,9 @@ fn check_outside_jobs(dest: &Path) -> Result<()> {
             .any(|file| dir.join(file).exists())
     };
     if real.ancestors().any(is_job) {
-        return Err(Error::Invalid(
-            "choose a folder outside the interview's job folder".into(),
-        ));
+        return Err(Error::Refused(crate::plain!(
+            "Choose a folder outside the interview's own folder."
+        )));
     }
     Ok(())
 }
@@ -309,16 +311,16 @@ pub(crate) fn checked_passage(
     highlight: &Highlight,
 ) -> Result<(String, String, String)> {
     if !highlight.checked {
-        return Err(Error::Invalid(
-            "check this passage against the audio before quoting it".into(),
-        ));
+        return Err(Error::Refused(crate::plain!(
+            "Check this passage against the audio before quoting it."
+        )));
     }
     let words = review.masked_slice(highlight.first, highlight.last)?;
     let raw_words = review.highlighted(highlight)?;
     if raw_words.iter().any(|w| w.speaker != raw_words[0].speaker) {
-        return Err(Error::Invalid(
-            "this passage has two speakers; quote each one separately".into(),
-        ));
+        return Err(Error::Refused(crate::plain!(
+            "This passage has two speakers. Quote each one separately."
+        )));
     }
     let code = match &raw_words[0].speaker {
         Some(label) => manifest.participant_codes.get(label),
@@ -328,7 +330,7 @@ pub(crate) fn checked_passage(
         }
         None => None,
     }
-    .ok_or_else(|| Error::Invalid("give this speaker a participant code first".into()))?;
+    .ok_or_else(|| Error::Refused(crate::plain!("Give this speaker a participant code first.")))?;
     let range = format!(
         "{}–{}",
         clock(raw_words[0].start_ms),

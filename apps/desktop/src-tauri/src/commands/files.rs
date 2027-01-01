@@ -8,19 +8,19 @@ pub async fn export_job(
     job_id: String,
     format: ExportFormat,
     dest_path: String,
-) -> Result<String, String> {
+) -> Result<Plain, Plain> {
     let guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let dest = PathBuf::from(&dest_path);
     let my_words = current_my_words(&state);
-    let msg = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+    let msg = tauri::async_runtime::spawn_blocking(move || -> Result<Plain, Plain> {
         let _keep = guard;
-        export::save(&dir, format, &dest, &my_words).map_err(|e| e.to_string())?;
-        Ok(format!("Saved {}", dest.display()))
+        export::save(&dir, format, &dest, &my_words).map_err(Plain::from)?;
+        Ok(plain!("Saved {}.", FileName::of(&dest)))
     })
     .await
-    .map_err(|e| format!("export failed: {e}"))??;
+    .map_err(|_| Plain::general())??;
     {
         let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         s.last_export_format = format;
@@ -36,13 +36,12 @@ pub fn get_job_text_preview(
     state: State<'_, AppState>,
     job_id: String,
     format: ExportFormat,
-) -> Result<String, String> {
+) -> Result<String, Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
-    let bytes = export::render(format, &review, &manifest).map_err(|e| e.to_string())?;
-    String::from_utf8(bytes)
-        .map_err(|_| "this format is binary and cannot be copied as text".into())
+    let manifest = Manifest::load(&dir).map_err(Plain::from)?;
+    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(Plain::from)?;
+    let bytes = export::render(format, &review, &manifest).map_err(Plain::from)?;
+    String::from_utf8(bytes).map_err(|_| plain!("This format cannot be copied as text."))
 }
 
 #[tauri::command(async)]
@@ -50,11 +49,11 @@ pub fn get_coded_quote(
     state: State<'_, AppState>,
     job_id: String,
     highlight_index: usize,
-) -> Result<String, String> {
+) -> Result<String, Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
-    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
-    export::coded_quote(&review, &manifest, highlight_index).map_err(|e| e.to_string())
+    let manifest = Manifest::load(&dir).map_err(Plain::from)?;
+    let review = Review::load_hiding(&dir, &current_my_words(&state)).map_err(Plain::from)?;
+    export::coded_quote(&review, &manifest, highlight_index).map_err(Plain::from)
 }
 
 #[tauri::command(async)]
@@ -85,11 +84,11 @@ pub async fn import_local_model(
     app: AppHandle,
     state: State<'_, AppState>,
     src_path: String,
-) -> Result<ModelInfoDto, String> {
+) -> Result<ModelInfoDto, Plain> {
     let m_root = models_root(&state.app_root);
-    let (added, installed) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    let (added, installed) = tauri::async_runtime::spawn_blocking(move || -> Result<_, Plain> {
         let (spec, installed) =
-            models::install(Path::new(&src_path), &m_root).map_err(|e| e.to_string())?;
+            models::install(Path::new(&src_path), &m_root).map_err(Plain::from)?;
         Ok((
             ModelInfoDto {
                 name: spec.name.to_string(),
@@ -103,7 +102,7 @@ pub async fn import_local_model(
         ))
     })
     .await
-    .map_err(|_| "model import failed".to_string())??;
+    .map_err(|_| Plain::general())??;
     speech_file_added(&app, &state, &added.file, installed);
     Ok(added)
 }
@@ -134,22 +133,24 @@ pub async fn export_portable_job(
     state: State<'_, AppState>,
     job_id: String,
     dest_dir: String,
-) -> Result<String, String> {
+) -> Result<Plain, Plain> {
     let guard = state.try_reserve_job_op(&job_id, true)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Plain, Plain> {
         let _keep = guard;
         let dest = Path::new(&dest_dir);
         storage::export_portable_job(&j_root, &job_id, dest)?;
         // WHY: A drive root has no name of its own.
-        let folder = dest
-            .file_name()
-            .map(|name| format!("the {} folder", name.to_string_lossy()))
-            .unwrap_or_else(|| "that drive".into());
-        Ok(format!("Copied to {folder}. The copy is not encrypted."))
+        Ok(match dest.file_name() {
+            Some(_) => plain!(
+                "Copied to the {} folder. The copy is not encrypted.",
+                FileName::of(dest)
+            ),
+            None => plain!("Copied to that drive. The copy is not encrypted."),
+        })
     })
     .await
-    .map_err(|e| format!("portable export failed: {e}"))?
+    .map_err(|_| Plain::general())?
 }
 
 #[tauri::command(async)]
@@ -158,7 +159,7 @@ pub fn delete_job(
     webview: tauri::Webview,
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     let _guard = state.try_reserve_job_op(&job_id, true)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     state.second_listen.stop(Some(&job_id));
@@ -233,7 +234,7 @@ fn theme_save_err(target: &Path, err: &talaris_core::Error) -> ThemeSaveResultDt
     }
 }
 
-fn check_theme_dest_outside_jobs(j_root: &Path, target: &Path) -> Result<(), String> {
+fn check_theme_dest_outside_jobs(j_root: &Path, target: &Path) -> Result<(), Plain> {
     storage::preflight_no_network(target)?;
     let parent = target
         .parent()
@@ -244,7 +245,9 @@ fn check_theme_dest_outside_jobs(j_root: &Path, target: &Path) -> Result<(), Str
             (fs::canonicalize(j_root), fs::canonicalize(parent))
         && real_parent.starts_with(&real_root)
     {
-        return Err("Choose a folder outside Talaris's interview storage.".to_string());
+        return Err(plain!(
+            "Choose a folder outside Talaris's interview storage."
+        ));
     }
     Ok(())
 }
@@ -255,7 +258,7 @@ pub async fn export_theme_table_docx(
     dest_path: String,
     words_mode: Option<WordsMode>,
     save_as_copy: Option<bool>,
-) -> Result<ThemeSaveResultDto, String> {
+) -> Result<ThemeSaveResultDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let raw_dest = PathBuf::from(&dest_path);
     let target = if save_as_copy.unwrap_or(false) {
@@ -268,11 +271,11 @@ pub async fn export_theme_table_docx(
     check_theme_dest_outside_jobs(&j_root, &target)?;
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
     let my_words = current_my_words(&state);
-    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, Plain> {
         let loaded = load_all_jobs_with_data(&j_root, &my_words).readable;
         let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
         let table = build_theme_export_table(&interviews, &[], mode);
-        let bytes = render_theme_docx(&table, None).map_err(|e| e.to_string())?;
+        let bytes = render_theme_docx(&table, None).map_err(Plain::from)?;
         let folder = target.parent().unwrap_or(Path::new("."));
         match talaris_core::fsutil::write_atomic(&target, &bytes) {
             Ok(()) => Ok(theme_save_ok(&target, folder, 0, 0, 0)),
@@ -280,7 +283,7 @@ pub async fn export_theme_table_docx(
         }
     })
     .await
-    .map_err(|e| format!("save failed: {e}"))?
+    .map_err(|_| Plain::general())?
 }
 
 #[tauri::command]
@@ -289,7 +292,7 @@ pub async fn export_theme_table_csv(
     dest_path: String,
     words_mode: Option<WordsMode>,
     save_as_copy: Option<bool>,
-) -> Result<ThemeSaveResultDto, String> {
+) -> Result<ThemeSaveResultDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let raw_dest = PathBuf::from(&dest_path);
     let target = if save_as_copy.unwrap_or(false) {
@@ -302,7 +305,7 @@ pub async fn export_theme_table_csv(
     check_theme_dest_outside_jobs(&j_root, &target)?;
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
     let my_words = current_my_words(&state);
-    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, Plain> {
         let loaded = load_all_jobs_with_data(&j_root, &my_words).readable;
         let interviews: Vec<InterviewData> = loaded.into_iter().map(|(_, _, _, d)| d).collect();
         let table = build_theme_export_table(&interviews, &[], mode);
@@ -314,7 +317,7 @@ pub async fn export_theme_table_csv(
         }
     })
     .await
-    .map_err(|e| format!("save failed: {e}"))?
+    .map_err(|_| Plain::general())?
 }
 
 #[tauri::command]
@@ -323,7 +326,7 @@ pub async fn export_defense_proof_pack(
     dest_dir: String,
     words_mode: Option<WordsMode>,
     save_as_copy: Option<bool>,
-) -> Result<ThemeSaveResultDto, String> {
+) -> Result<ThemeSaveResultDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let parent = PathBuf::from(&dest_dir);
     let base_target = if parent.file_name().is_some_and(|n| {
@@ -342,7 +345,7 @@ pub async fn export_defense_proof_pack(
     check_theme_dest_outside_jobs(&j_root, &target)?;
     let mode = words_mode.unwrap_or(WordsMode::Spoken);
     let my_words = current_my_words(&state);
-    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ThemeSaveResultDto, Plain> {
         let loaded = load_all_jobs_with_data(&j_root, &my_words).readable;
         let mut audio_paths = BTreeMap::new();
         let mut interviews = Vec::with_capacity(loaded.len());
@@ -365,27 +368,27 @@ pub async fn export_defense_proof_pack(
         }
     })
     .await
-    .map_err(|e| format!("save failed: {e}"))?
+    .map_err(|_| Plain::general())?
 }
 
 #[tauri::command(async)]
-pub fn open_saved_folder(folder_path: String) -> Result<(), String> {
+pub fn open_saved_folder(folder_path: String) -> Result<(), Plain> {
     let dir = PathBuf::from(&folder_path);
     storage::preflight_no_network(&dir)?;
     if !dir.is_dir() {
-        return Err("That saved folder could not be found.".into());
+        return Err(plain!("That saved folder could not be found."));
     }
     open_folder_in_shell(&dir)
 }
 
 #[tauri::command(async)]
-pub fn open_job_folder(state: State<'_, AppState>) -> Result<(), String> {
+pub fn open_job_folder(state: State<'_, AppState>) -> Result<(), Plain> {
     let dir = ensure_safe_jobs_root(&state.app_root)?;
     open_folder_in_shell(&dir)
 }
 
 #[tauri::command(async)]
-pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), String> {
+pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), Plain> {
     let folder = state
         .settings
         .lock()
@@ -399,36 +402,35 @@ pub fn open_notes_folder(state: State<'_, AppState>) -> Result<(), String> {
     let dir = PathBuf::from(&folder);
     storage::preflight_no_network(&dir)?;
     if !dir.is_dir() {
-        return Err("That saved folder could not be found.".into());
+        return Err(plain!("That saved folder could not be found."));
     }
     open_folder_in_shell(&dir)
 }
 
 #[tauri::command(async)]
-pub fn open_windows_sound_settings() -> Result<(), String> {
+pub fn open_windows_sound_settings() -> Result<(), Plain> {
     open_windows_settings("ms-settings:sound")
 }
 
 /// The page with the switches that lift a blocked microphone. The sound page has none.
 #[tauri::command(async)]
-pub fn open_windows_microphone_settings() -> Result<(), String> {
+pub fn open_windows_microphone_settings() -> Result<(), Plain> {
     open_windows_settings("ms-settings:privacy-microphone")
 }
 
-fn open_windows_settings(page: &str) -> Result<(), String> {
+fn open_windows_settings(page: &str) -> Result<(), Plain> {
     #[cfg(windows)]
     {
         std::process::Command::new("cmd")
             .args(["/c", "start", "", page])
             .spawn()
-            .map_err(|e| format!("cannot open Windows Settings: {e}"))?;
+            .map_err(|_| plain!("Windows Settings did not open."))?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        Err(format!(
-            "cannot open {page}: Windows Settings is only on Windows"
-        ))
+        let _ = page;
+        Err(plain!("Windows Settings did not open."))
     }
 }
 
@@ -458,33 +460,35 @@ pub(super) fn web_page_url(page: WebPage) -> &'static str {
 }
 
 #[tauri::command(async)]
-pub fn open_web_page(page: WebPage) -> Result<(), String> {
+pub fn open_web_page(page: WebPage) -> Result<(), Plain> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
             .arg(web_page_url(page))
             .spawn()
-            .map_err(|e| format!("cannot open {}: {e}", web_page_url(page)))?;
+            .map_err(|_| plain!("The page did not open."))?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        Err(format!("open {} in a browser", web_page_url(page)))
+        // reason: only Windows opens the page itself
+        let _ = web_page_url(page);
+        Err(plain!("The page did not open."))
     }
 }
 
-pub fn open_folder_in_shell(dir: &Path) -> Result<(), String> {
+pub fn open_folder_in_shell(dir: &Path) -> Result<(), Plain> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
             .arg(crate::packaged::as_seen_outside(dir))
             .spawn()
-            .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+            .map_err(|_| plain!("The folder did not open."))?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
         let _ = dir;
-        Err("opening folders is only configured on Windows".into())
+        Err(plain!("The folder did not open."))
     }
 }

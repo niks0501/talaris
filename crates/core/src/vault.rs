@@ -553,7 +553,7 @@ pub(crate) fn unseal(path: &Path, bytes: Vec<u8>) -> Result<Vec<u8>> {
         return Ok(bytes);
     }
     let (secret, name) = key_for(path)?.ok_or(Error::Locked)?;
-    let damaged = || Error::Invalid(format!("{} is damaged", path.display()));
+    let damaged = || Error::Refused(crate::plain::Cause::Missing.words());
     let body = &bytes[SEALED_MAGIC.len()..];
     if body.len() < SALT_LEN + TAG_LEN {
         return Err(damaged());
@@ -596,7 +596,11 @@ fn format_key(secret: &[u8; SECRET_LEN]) -> Zeroizing<String> {
 
 /// The secret typed as a recovery key, however it was spaced or cased.
 fn parse_key(code: &str) -> Result<Zeroizing<[u8; SECRET_LEN]>> {
-    let wrong = || Error::Invalid("that recovery key is not right; check it and try again".into());
+    let wrong = || {
+        Error::Refused(crate::plain!(
+            "That recovery key is not right. Check it and try again."
+        ))
+    };
     let typed: Vec<u8> = code
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
@@ -720,7 +724,11 @@ fn recover_vault(root: &Path, secret: &[u8]) -> Option<(String, Key, Recovery)> 
 /// a Windows reset, and interview folders brought from another PC.
 pub fn unlock_with_recovery(root: &Path, code: &str) -> Result<()> {
     let secret = parse_key(code)?;
-    let wrong = || Error::Invalid("that recovery key does not open these interviews".into());
+    let wrong = || {
+        Error::Refused(crate::plain!(
+            "That recovery key does not open these interviews."
+        ))
+    };
     let mut reopened = false;
     if open_vault(root).is_err() {
         let (vault_id, vmk, recovery) = recover_vault(root, secret.as_ref()).ok_or_else(wrong)?;
@@ -830,7 +838,9 @@ fn set_aside_with(
     mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<PathBuf> {
     if open_vault(root).is_ok() {
-        return Err(Error::Invalid("these interviews are not locked".into()));
+        return Err(Error::Refused(crate::plain!(
+            "These interviews are not locked."
+        )));
     }
     let aside = (1..)
         .map(|n| match n {

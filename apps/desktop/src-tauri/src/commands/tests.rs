@@ -45,13 +45,15 @@ fn a_failed_save_is_not_blamed_on_the_microphone() {
         path: "audio".into(),
         source: std::io::ErrorKind::StorageFull.into(),
     };
-    let saving = stop_failure_message(&full_disk, 760_000, "Interview 02");
+    let tmp = tempfile::tempdir().unwrap();
+    let interview = Manifest::create(tmp.path(), "Interview 02").unwrap();
+    let saving = stop_failure_message(&full_disk, 760_000, Some(&interview));
     assert!(saving.starts_with("Saving stopped at 12:40."), "{saving}");
     assert!(!saving.contains("microphone"), "{saving}");
     assert!(saving.ends_with("The rest becomes Interview 02, part 2."));
 
     let unplugged = talaris_core::Error::Device("unplugged".into());
-    let lost = stop_failure_message(&unplugged, 760_000, "Interview 02");
+    let lost = stop_failure_message(&unplugged, 760_000, Some(&interview));
     assert!(
         lost.starts_with("The microphone stopped at 12:40."),
         "{lost}"
@@ -92,15 +94,16 @@ fn a_closed_panel_is_told_when_a_recording_stops_keeping_sound() {
 /// Talaris is recording and offers Stop, even while an error is showing.
 #[test]
 fn tray_shows_recording_over_an_error() {
-    let recording = tray_status(Some(None), Some("Mark failed: no recording"));
+    let reason = talaris_core::plain!("No recording is running.");
+    let recording = tray_status(Some(None), Some(&reason));
     assert_eq!(
         recording.tooltip,
         "Talaris is recording. Right-click to stop"
     );
     assert_eq!(recording.record_label, "Stop recording");
 
-    let idle = tray_status(None, Some("Mark failed: no recording"));
-    assert_eq!(idle.tooltip, "Talaris — Mark failed: no recording");
+    let idle = tray_status(None, Some(&reason));
+    assert_eq!(idle.tooltip, "Talaris — No recording is running.");
     assert_eq!(idle.record_label, "Start recording");
 }
 
@@ -176,7 +179,9 @@ fn starting_seals_saved_data_and_changes_nothing_when_it_cannot_open_it() {
 
     assert_eq!(
         *state.last_error.lock().unwrap(),
-        Some(talaris_core::Error::Locked.to_string())
+        Some(talaris_core::plain::Plain::from(
+            talaris_core::Error::Locked
+        ))
     );
     assert!(chosen.save(root).is_err());
     assert_eq!(fs::read(&settings).unwrap(), sealed);
@@ -192,7 +197,7 @@ fn starting_seals_saved_data_and_changes_nothing_when_it_cannot_open_it() {
 fn a_failed_tray_action_waits_for_one_panel() {
     let tmp = tempfile::tempdir().unwrap();
     let state = AppState::new(tmp.path().to_path_buf());
-    state.hold_tray_failure("No microphone was found.");
+    state.hold_tray_failure(&talaris_core::plain!("No microphone was found."));
     assert_eq!(
         state.snapshot().tray_failure.as_deref(),
         Some("No microphone was found.")
@@ -591,4 +596,33 @@ fn undo_restores_only_a_quote_that_was_really_taken_out() {
     restore_quote(Some(&taken), &mut review, "a", 0, &id).unwrap();
     assert!(review.highlights[0].checked);
     assert!(restore_quote(Some(&taken), &mut review, "a", 0, &id).is_err());
+}
+
+// Intent: a voice note that is left out is named by its file alone, with one thing to try.
+#[test]
+fn a_voice_note_that_cannot_be_read_says_why_without_its_path() {
+    use capture::VoiceNoteFault::{CutOff, Empty, NoSound, Unreadable};
+    for (said, fault, words) in [
+        ("file is empty (0 bytes)", Empty, "note.opus is empty."),
+        (
+            "unexpected EOF while reading packet",
+            CutOff,
+            "note.opus was cut off",
+        ),
+        (
+            "no audio track in file",
+            NoSound,
+            "note.opus has no sound in it.",
+        ),
+        (
+            "unknown format",
+            Unreadable,
+            "note.opus is a kind Talaris cannot read.",
+        ),
+    ] {
+        let error = talaris_core::Error::Audio(said.into());
+        let failure = capture::voice_note_failure(r"C:\tmp\note.opus".into(), &error);
+        assert_eq!(failure.reason, fault);
+        assert!(failure.message.starts_with(words), "{}", failure.message);
+    }
 }

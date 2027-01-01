@@ -23,6 +23,8 @@ use talaris_core::marks::{
 use talaris_core::migrate::{self, InstanceLock};
 use talaris_core::models::{self, MODELS, ModelSpec};
 use talaris_core::my_words::MyWordEntry;
+use talaris_core::plain;
+use talaris_core::plain::{ClockTime, FileName, InterviewName, Plain};
 use talaris_core::playback::{self, Playback};
 use talaris_core::recording::{
     AUDIO_FILE, InputDeviceInfo, MicRecorder, MicTest, MicTestResult, RecordingProblem,
@@ -130,12 +132,12 @@ pub struct AppState {
     pub heard_at: Mutex<Option<(String, usize, usize, Instant)>>,
     pub removed: Mutex<Option<RemovedQuote>>,
     pub desktop_glass: Mutex<Option<DesktopGlassController>>,
-    pub last_error: Mutex<Option<String>>,
+    pub last_error: Mutex<Option<Plain>>,
     /// Apart from `last_error`, which also holds failures the panel puts no
     /// notice up for.
-    pub tray_failure: Mutex<Option<String>>,
+    pub tray_failure: Mutex<Option<Plain>>,
     pub bundled_check: Arc<Mutex<Option<storage::BundledModelCheck>>>,
-    pub listening_notice: Mutex<Option<String>>,
+    pub listening_notice: Mutex<Option<Plain>>,
     pub asked_page: Mutex<Option<SpeechPage>>,
     pub timing: crate::first_timing::Timing,
     pub second_listen: crate::second_listen::Runner,
@@ -245,17 +247,19 @@ impl AppState {
         &self,
         job_id: &str,
         require_idle: bool,
-    ) -> Result<BusyExportGuard, String> {
+    ) -> Result<BusyExportGuard, Plain> {
         let (mut active, recording) = self.lock_ops_then_recording();
         let records_job = recording.as_ref().is_some_and(|r| r.job_id == job_id);
         drop(recording);
         if active.contains_key(job_id) {
-            return Err("wait for the current operation on this job to finish first".into());
+            return Err(plain!(
+                "Wait for the current work on this interview to finish first."
+            ));
         }
         if require_idle && (records_job || self.queue.is_job_busy(job_id)) {
-            return Err(
-                "stop recording, pause transcription, or wait for the current job operation".into(),
-            );
+            return Err(plain!(
+                "Stop recording, pause transcription, or wait for the current work on this interview first."
+            ));
         }
         active.insert(job_id.to_string(), Hold::Exclusive);
         Ok(BusyExportGuard {
@@ -274,7 +278,7 @@ impl AppState {
             .as_ref()
             .map(|active| active.recorder.problem());
         let error = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
-        tray_status(recording, error.as_deref())
+        tray_status(recording, error.as_ref())
     }
 
     /// Non-blocking check used before trimming tray memory when the last window closes.
@@ -295,14 +299,14 @@ impl AppState {
             && self.asks.try_is_idle()
     }
 
-    pub fn record_error(&self, app: &AppHandle, message: String) {
+    pub fn record_error(&self, app: &AppHandle, message: Plain) {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
         self.emit_state(app);
     }
 
     /// Held in state because the panel may not exist yet to be sent it.
-    pub fn hold_tray_failure(&self, message: &str) {
-        *self.tray_failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_string());
+    pub fn hold_tray_failure(&self, message: &Plain) {
+        *self.tray_failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.clone());
     }
 
     pub fn drop_tray_failure(&self) {
@@ -377,9 +381,12 @@ impl AppState {
         let listening_notice =
             runtime_notice
                 .or_else(|| check.and_then(|c| c.notice))
-                .map(|notice| match notice.split_once(" Using Fast") {
-                    Some((why, _)) if !has_small => why.to_string(),
-                    _ => notice,
+                .map(|notice| {
+                    if has_small {
+                        notice
+                    } else {
+                        capture::without_fast(notice)
+                    }
                 });
         let timing_in_progress = self
             .timing
@@ -481,17 +488,17 @@ pub fn play_range(
     job_id: String,
     start_ms: u64,
     end_ms: u64,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let clamped_end = end_ms.min(total_ms);
     let clamped_start = start_ms.min(clamped_end);
     let window = playback::Window {
         start_ms: clamped_start,
         end_ms: clamped_end,
     };
-    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let player = playback::play(&wav, window).map_err(Plain::from)?;
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(())
 }
@@ -512,16 +519,16 @@ pub fn play_passage(
     job_id: String,
     first: usize,
     last: usize,
-) -> Result<u64, String> {
+) -> Result<u64, Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let review = Review::load(&dir).map_err(Plain::from)?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let window = review
         .passage_window(first, last, total_ms)
-        .map_err(|e| e.to_string())?;
+        .map_err(Plain::from)?;
     let listened = talaris_core::study_cues::listening(&dir, &review, first, last).ok();
-    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let player = playback::play(&wav, window).map_err(Plain::from)?;
     let id = player.id();
     *state.passage.lock().unwrap_or_else(|e| e.into_inner()) = Some(PassagePlay {
         playback_id: id,
@@ -540,21 +547,21 @@ pub async fn await_passage(
     app: AppHandle,
     webview: tauri::Webview,
     id: u64,
-) -> Result<PassageResultDto, String> {
+) -> Result<PassageResultDto, Plain> {
     let cause = edits::Cause {
         window: webview.label().to_owned(),
         command: "await_passage".into(),
     };
     tauri::async_runtime::spawn_blocking(move || finish_passage(&app, id, cause))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|_| Plain::general())?
 }
 
 fn finish_passage(
     app: &AppHandle,
     id: u64,
     cause: edits::Cause,
-) -> Result<PassageResultDto, String> {
+) -> Result<PassageResultDto, Plain> {
     let state = app.state::<AppState>();
     let stopped = PassageResultDto {
         completed: false,
@@ -591,18 +598,18 @@ fn finish_passage(
         // reason: The window may close before it receives credit for the completed playback.
         let _ = done.send(edits::caused_by(Some(cause), credit));
     });
-    wait.recv().map_err(|e| e.to_string())?
+    wait.recv().map_err(|_| Plain::general())?
 }
 
 fn credit_passage(
     app: &AppHandle,
     play: PassagePlay,
     stopped: PassageResultDto,
-) -> Result<PassageResultDto, String> {
+) -> Result<PassageResultDto, Plain> {
     let state = app.state::<AppState>();
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &play.job_id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let mut review = Review::load(&dir).map_err(Plain::from)?;
     let unchanged = review
         .words
         .get(play.first..=play.last)
@@ -612,15 +619,15 @@ fn credit_passage(
     }
     review
         .mark_heard(play.first, play.last)
-        .map_err(|e| e.to_string())?;
-    review.save(&dir).map_err(|e| e.to_string())?;
+        .map_err(Plain::from)?;
+    review.save(&dir).map_err(Plain::from)?;
     {
         use talaris_core::second_listen::{hold, load_second_listen, save_second_listen};
         let _held = hold(&state.second_listen.file);
         if let Ok(Some(mut listen)) = load_second_listen(&dir)
             && listen.mark_heard(&review, play.first, play.last)
         {
-            save_second_listen(&dir, &listen).map_err(|e| e.to_string())?;
+            save_second_listen(&dir, &listen).map_err(Plain::from)?;
         }
     }
     let study_unsaved = match (
@@ -650,11 +657,11 @@ pub fn mark_unclear(
     first: usize,
     last: usize,
     words: Vec<usize>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         review
             .mark_unclear(first, last, &words)
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -667,7 +674,7 @@ pub fn check_passage(
     job_id: String,
     first: usize,
     last: usize,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let (review, ()) = edit(&state, &job_id, |r, dir| {
         check_and_lock(r, dir, first, last)
     })?;
@@ -695,7 +702,7 @@ pub async fn replace_job_audio(
     state: State<'_, AppState>,
     job_id: String,
     src_path: String,
-) -> Result<ReplaceAudioResultDto, String> {
+) -> Result<ReplaceAudioResultDto, Plain> {
     let _guard = state.try_reserve_job_op(&job_id, false)?;
     state.speaker_guess.stop(&job_id);
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
@@ -709,7 +716,7 @@ pub async fn replace_job_audio(
     let new_duration_ms =
         tauri::async_runtime::spawn_blocking(move || import_job_audio(&src, &dir_clone))
             .await
-            .map_err(|e| format!("failed to replace audio: {e}"))??;
+            .map_err(|_| Plain::general())??;
     let length_mismatch = old_duration_ms > 0 && new_duration_ms.abs_diff(old_duration_ms) > 2_000;
     state.refresh_row(&job_id, None);
     let detail = job_detail(&state, &j_root, &job_id);
@@ -728,12 +735,15 @@ pub async fn replace_job_audio(
     })
 }
 
-fn import_job_audio(src: &Path, dir: &Path) -> Result<u64, String> {
+fn import_job_audio(src: &Path, dir: &Path) -> Result<u64, Plain> {
     let existing = audio_path(dir);
     if existing.exists() {
-        return Err(format!("{} already exists", existing.display()));
+        return Err(plain!(
+            "This interview already has {}.",
+            FileName::of(&existing)
+        ));
     }
-    import_audio(src, &new_audio_path(dir)).map_err(|e| e.to_string())
+    import_audio(src, &new_audio_path(dir)).map_err(Plain::from)
 }
 
 #[tauri::command]
@@ -742,7 +752,7 @@ pub fn save_who_in_interview(
     state: State<'_, AppState>,
     job_id: String,
     entries: Vec<SpeakerCodeEntryDto>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_manifest(&state, &app, &job_id, |m| {
         for entry in entries {
             let label = entry.label.trim().to_string();
@@ -764,7 +774,7 @@ pub fn swap_voices(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let (review, changed) = edit_if_changed(&state, &job_id, core_swap_voices)?;
     if changed {
         saved_detail(&state, &app, &job_id, &review)
@@ -783,44 +793,44 @@ pub fn play_voice_sample(
     state: State<'_, AppState>,
     job_id: String,
     speaker: String,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
-    let review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let review = Review::load(&dir).map_err(Plain::from)?;
     let samples = speaker_samples(&review);
     let sample = samples
         .get(&speaker)
-        .ok_or_else(|| "no sample available for that voice".to_string())?;
+        .ok_or_else(|| plain!("There is no sample for that voice."))?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let clamped_end = sample.end_ms.min(total_ms);
     let clamped_start = sample.start_ms.min(clamped_end);
     let window = playback::Window {
         start_ms: clamped_start,
         end_ms: clamped_end,
     };
-    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let player = playback::play(&wav, window).map_err(Plain::from)?;
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(())
 }
 
 #[tauri::command]
-pub fn play_from(state: State<'_, AppState>, job_id: String, start_ms: u64) -> Result<(), String> {
+pub fn play_from(state: State<'_, AppState>, job_id: String, start_ms: u64) -> Result<(), Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let window = playback::full_window(start_ms, total_ms);
-    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let player = playback::play(&wav, window).map_err(Plain::from)?;
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(())
 }
 
 #[tauri::command]
-pub fn replay_mark(state: State<'_, AppState>, job_id: String, mark_ms: u64) -> Result<(), String> {
+pub fn replay_mark(state: State<'_, AppState>, job_id: String, mark_ms: u64) -> Result<(), Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let window = playback::mark_window(mark_ms, total_ms);
-    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let player = playback::play(&wav, window).map_err(Plain::from)?;
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(())
 }
@@ -830,16 +840,16 @@ pub fn replay_boundary(
     state: State<'_, AppState>,
     job_id: String,
     turn: usize,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     let dir = resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, &job_id)?;
     let wav = audio_path(&dir);
-    let total_ms = samples_to_ms(wav_len(&wav).map_err(|e| e.to_string())?);
+    let total_ms = samples_to_ms(wav_len(&wav).map_err(Plain::from)?);
     let at = Review::load(&dir)
-        .map_err(|e| e.to_string())?
+        .map_err(Plain::from)?
         .boundary_ms(turn)
-        .ok_or_else(|| "no speaker boundary follows this turn".to_string())?;
+        .ok_or_else(Plain::general)?;
     let window = playback::boundary_window(at, total_ms);
-    let player = playback::play(&wav, window).map_err(|e| e.to_string())?;
+    let player = playback::play(&wav, window).map_err(Plain::from)?;
     *state.playback.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
     Ok(())
 }

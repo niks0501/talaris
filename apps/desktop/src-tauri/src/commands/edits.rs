@@ -69,14 +69,16 @@ impl Fifo {
 }
 
 impl AppState {
-    pub(super) fn reserve_edit(&self, id: &str) -> Result<BusyExportGuard, String> {
+    pub(super) fn reserve_edit(&self, id: &str) -> Result<BusyExportGuard, Plain> {
         let mut active = self
             .active_exports
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         match active.entry(id.to_owned()).or_insert(Hold::Edits(0)) {
             Hold::Exclusive => {
-                return Err("wait for the current operation on this job to finish first".into());
+                return Err(plain!(
+                    "Wait for the current work on this interview to finish first."
+                ));
             }
             Hold::Edits(count) => *count += 1,
         }
@@ -195,8 +197,8 @@ pub fn dispatch(
 pub(super) fn edit<T>(
     state: &AppState,
     id: &str,
-    change: impl FnOnce(&mut Review, &Path) -> Result<T, String>,
-) -> Result<(Review, T), String> {
+    change: impl FnOnce(&mut Review, &Path) -> Result<T, Plain>,
+) -> Result<(Review, T), Plain> {
     let (review, result) = save_review(state, id, change)?;
     state.refresh_row(id, Some(&review));
     Ok((review, result))
@@ -205,12 +207,12 @@ pub(super) fn edit<T>(
 pub(super) fn save_review<T>(
     state: &AppState,
     id: &str,
-    change: impl FnOnce(&mut Review, &Path) -> Result<T, String>,
-) -> Result<(Review, T), String> {
+    change: impl FnOnce(&mut Review, &Path) -> Result<T, Plain>,
+) -> Result<(Review, T), Plain> {
     let dir = job_dir(state, id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let mut review = Review::load(&dir).map_err(Plain::from)?;
     let result = change(&mut review, &dir)?;
-    review.save(&dir).map_err(|e| e.to_string())?;
+    review.save(&dir).map_err(Plain::from)?;
 
     Ok((review, result))
 }
@@ -220,12 +222,12 @@ pub(super) fn edit_if_changed(
     state: &AppState,
     id: &str,
     change: impl FnOnce(&mut Review) -> bool,
-) -> Result<(Review, bool), String> {
+) -> Result<(Review, bool), Plain> {
     let dir = job_dir(state, id)?;
-    let mut review = Review::load(&dir).map_err(|e| e.to_string())?;
+    let mut review = Review::load(&dir).map_err(Plain::from)?;
     let changed = change(&mut review);
     if changed {
-        review.save(&dir).map_err(|e| e.to_string())?;
+        review.save(&dir).map_err(Plain::from)?;
         state.refresh_row(id, Some(&review));
     }
     Ok((review, changed))
@@ -235,8 +237,8 @@ pub(super) fn edit_detail(
     state: &AppState,
     app: &AppHandle,
     id: &str,
-    change: impl FnOnce(&mut Review, &Path) -> Result<(), String>,
-) -> Result<JobDetailDto, String> {
+    change: impl FnOnce(&mut Review, &Path) -> Result<(), Plain>,
+) -> Result<JobDetailDto, Plain> {
     let (review, ()) = edit(state, id, change)?;
     saved_detail(state, app, id, &review)
 }
@@ -246,7 +248,7 @@ pub(super) fn saved_detail(
     app: &AppHandle,
     id: &str,
     review: &Review,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let detail = review::detail_with_review(
         &jobs_root(&state.app_root),
         id,
@@ -276,9 +278,9 @@ pub(super) fn edit_manifest(
     app: &AppHandle,
     id: &str,
     change: impl FnOnce(&mut Manifest),
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let dir = job_dir(state, id)?;
-    Manifest::update(&dir, change).map_err(|e| e.to_string())?;
+    Manifest::update(&dir, change).map_err(Plain::from)?;
     state.refresh_row(id, None);
     let detail = job_detail(state, &jobs_root(&state.app_root), id);
     announce_answer(state, app, id, detail.is_ok());

@@ -405,7 +405,7 @@ test("a pressed quote opens its passage only if it is still the one that was che
   const pressed: unknown[] = [];
   let foundReply: typeof api.askFound = async (_job, shown) => {
     pressed.push(shown);
-    return Promise.reject("Those words changed. Read the results again.");
+    return Promise.reject({ plain: "Those words changed. Read the results again." });
   };
   t.mock.method(api, "askFound", (...args: Parameters<typeof api.askFound>) => foundReply(...args));
   await quote();
@@ -571,7 +571,7 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
   const checks: Array<{ pass: () => void; fail: () => void }> = [];
   t.mock.method(api, "askFound", () =>
     new Promise<AskStatusDto>((done, reject) =>
-      checks.push({ pass: () => done(answered), fail: () => reject("Those words changed.") }),
+      checks.push({ pass: () => done(answered), fail: () => reject({ plain: "Those words changed." }) }),
     ));
   const quote = (index: number) =>
     asking.action("ask-quote", { dataset: { finding: "0", quote: String(index) } } as unknown as HTMLElement);

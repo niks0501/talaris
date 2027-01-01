@@ -33,7 +33,7 @@ pub fn unify_label(existing: &[String], raw: &str) -> Result<(String, bool)> {
     let cleaned = clean_label(raw);
     let key = label_key(&cleaned);
     if key.is_empty() {
-        return Err(Error::Invalid("a label cannot be empty".into()));
+        return Err(Error::Refused(crate::plain!("A label cannot be empty.")));
     }
     if let Some(found) = existing.iter().find(|label| label_key(label) == key) {
         return Ok((found.clone(), true));
@@ -330,7 +330,9 @@ fn replace_theme_label(
     let cleaned_to = clean_label(to);
     let to_key = label_key(&cleaned_to);
     if from_key.is_empty() || to_key.is_empty() {
-        return Err(Error::Invalid("a theme name cannot be empty".into()));
+        return Err(Error::Refused(crate::plain!(
+            "A theme name cannot be empty."
+        )));
     }
 
     let mut entries = Vec::new();

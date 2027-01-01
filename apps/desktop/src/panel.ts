@@ -1,3 +1,4 @@
+import { plain, plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
@@ -91,7 +92,7 @@ async function init(): Promise<void> {
       ui.dropping = false;
       render();
       handleIncomingAudioPaths(event.payload.paths).catch((error) => {
-        ui.problemMessage = String(error);
+        ui.problemMessage = { heading: plain("The audio did not import"), message: plainError(error) };
         render();
       });
     }
@@ -215,12 +216,12 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
       const which = ui.capturingShortcut;
       const other = which === "wake" ? state.snapshot?.settings.mark_shortcut : state.snapshot?.settings.wake_shortcut;
       if (!event.ctrlKey && !event.altKey) {
-        ui.shortcutError = "Include Ctrl or Alt in the shortcut.";
+        ui.shortcutError = plain("Include Ctrl or Alt in the shortcut.");
         render();
         return;
       }
       if (combo === other) {
-        ui.shortcutError = "Another action uses that shortcut.";
+        ui.shortcutError = plain("Another action uses that shortcut.");
         render();
         return;
       }
@@ -281,7 +282,7 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
 
 applyAppearance();
 init().catch((err) => {
-  ui.problemMessage = String(err);
+  ui.problemMessage = { heading: plain("Talaris did not open"), message: plainError(err) };
   if (state.snapshot) render();
-  else root!.textContent = String(err);
+  else root!.textContent = plainError(err).plain;
 });

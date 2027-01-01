@@ -27,6 +27,8 @@ use std::sync::atomic::Ordering;
 use commands::AppState;
 use settings::QueueMode;
 use storage::{default_app_root, ensure_safe_jobs_root};
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -138,16 +140,16 @@ fn raise_without_focus(window: &WebviewWindow) {
     let _ = window.show();
 }
 
-pub fn show_panel_window(app: &AppHandle) -> Result<(), String> {
+pub fn show_panel_window(app: &AppHandle) -> Result<(), Plain> {
     open_panel(app, Opening::Focused)
 }
 
 /// Puts the panel in sight for a warning that cannot wait to be looked for.
-pub fn warn_with_panel(app: &AppHandle) -> Result<(), String> {
+pub fn warn_with_panel(app: &AppHandle) -> Result<(), Plain> {
     open_panel(app, Opening::Warning)
 }
 
-fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
+fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), Plain> {
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         // WHY: A minimized window reports a parking spot off screen instead of its frame. Restoring
         // it activates it, so a warning leaves that to the raise.
@@ -183,7 +185,7 @@ fn open_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
     build_frosted_or_solid_panel(app, opening, true)
 }
 
-pub fn reopen_panel_window(app: &AppHandle) -> Result<(), String> {
+pub fn reopen_panel_window(app: &AppHandle) -> Result<(), Plain> {
     destroy_panel_window(app);
     show_panel_window(app)
 }
@@ -209,7 +211,7 @@ fn apply_webview_args<'a, R: tauri::Runtime, M: Manager<R>>(
 }
 
 #[cfg(windows)]
-fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), String> {
+fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), Plain> {
     let builder = apply_webview_args(WebviewWindowBuilder::new(
         app,
         PANEL_LABEL,
@@ -225,15 +227,12 @@ fn build_desktop_glass_panel(app: &AppHandle, opening: Opening) -> Result<(), St
     .transparent(true)
     .visible(false)
     .initialization_script("window.__TALARIS_DESKTOP_GLASS__ = true;");
-    let window = builder
-        .build()
-        .map_err(|e| format!("cannot open desktop-glass panel: {e}"))?;
+    let window = builder.build().map_err(|_| Plain::general())?;
     panel_place::watch(&window);
     open_at_its_place(&window, opening);
-    let hwnd = window
-        .hwnd()
-        .map_err(|e| format!("cannot read panel HWND: {e}"))?;
-    let controller = desktop_glass::DesktopGlassController::start(hwnd.0 as isize)?;
+    let hwnd = window.hwnd().map_err(|_| Plain::general())?;
+    let controller = desktop_glass::DesktopGlassController::start(hwnd.0 as isize)
+        .map_err(|_| Plain::general())?;
     if let Some(state) = app.try_state::<AppState>() {
         let prev = state
             .desktop_glass
@@ -255,7 +254,7 @@ fn build_frosted_or_solid_panel(
     app: &AppHandle,
     opening: Opening,
     accelerated: bool,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     // WHY: Without decorations the window still has WS_CAPTION and WS_SIZEBOX; only the title bar
     // is hidden. DWM frosts no window that lacks those frame styles.
     let builder = apply_webview_args(WebviewWindowBuilder::new(
@@ -279,9 +278,7 @@ fn build_frosted_or_solid_panel(
     } else {
         builder.initialization_script(SOLID_SCRIPT)
     };
-    let window = builder
-        .build()
-        .map_err(|e| format!("cannot open compact panel: {e}"))?;
+    let window = builder.build().map_err(|_| Plain::general())?;
     panel_place::watch(&window);
     open_at_its_place(&window, opening);
     Ok(())
@@ -373,11 +370,7 @@ pub fn toggle_panel_window(app: &AppHandle) {
 }
 
 /// `ask` opens the interview's Ask AI sheet too.
-pub fn show_review_window(
-    app: &AppHandle,
-    job_id: Option<String>,
-    ask: bool,
-) -> Result<(), String> {
+pub fn show_review_window(app: &AppHandle, job_id: Option<String>, ask: bool) -> Result<(), Plain> {
     let state = app.state::<AppState>();
     state.rescan();
     if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
@@ -414,9 +407,7 @@ pub fn show_review_window(
     } else {
         builder.initialization_script(SOLID_SCRIPT)
     };
-    builder
-        .build()
-        .map_err(|e| format!("cannot open review window: {e}"))?;
+    builder.build().map_err(|_| Plain::general())?;
     Ok(())
 }
 
@@ -426,7 +417,8 @@ pub fn destroy_review_window(app: &AppHandle) {
     }
 }
 
-fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String> {
+fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), Plain> {
+    let taken = |_| plain!("Another app may be using that shortcut. Choose a different one.");
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     gs.on_shortcut(wake, |app, _shortcut, event| {
@@ -434,13 +426,13 @@ fn bind_shortcuts(app: &AppHandle, wake: &str, mark: &str) -> Result<(), String>
             toggle_panel_window(app);
         }
     })
-    .map_err(|e| format!("could not register wake shortcut '{wake}': {e}"))?;
+    .map_err(taken)?;
     gs.on_shortcut(mark, |app, _shortcut, event| {
         if event.state == ShortcutState::Pressed {
             queue_menu(app, "mark".into());
         }
     })
-    .map_err(|e| format!("could not register mark shortcut '{mark}': {e}"))?;
+    .map_err(taken)?;
     Ok(())
 }
 
@@ -449,14 +441,13 @@ pub fn register_shortcuts_with_rollback(
     wake: &str,
     mark: &str,
     rollback: Option<(&str, &str)>,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     match bind_shortcuts(app, wake, mark) {
         Ok(()) => Ok(()),
         Err(err) => {
-            if let Some((old_wake, old_mark)) = rollback
-                && let Err(rb_err) = bind_shortcuts(app, old_wake, old_mark)
-            {
-                return Err(format!("{err} (shortcut rollback failed: {rb_err})"));
+            if let Some((old_wake, old_mark)) = rollback {
+                // reason: The refusal of the new shortcut is what the person can act on.
+                let _ = bind_shortcuts(app, old_wake, old_mark);
             }
             Err(err)
         }
@@ -508,7 +499,7 @@ fn run_menu(app: &AppHandle, id: &str) {
                         state.clear_error(app);
                         state.emit_state(app);
                     }
-                    Err(err) => state.record_error(app, format!("Mark failed: {err}")),
+                    Err(err) => state.record_error(app, err),
                 }
             }
         }
@@ -526,9 +517,10 @@ fn run_menu(app: &AppHandle, id: &str) {
                     s.save(&state.app_root)
                 };
                 if saved.is_err() {
-                    let message = "The speed changed. Talaris could not save it for next time.";
-                    state.hold_tray_failure(message);
-                    state.record_error(app, message.into());
+                    let message =
+                        plain!("The speed changed. Talaris could not save it for next time.");
+                    state.hold_tray_failure(&message);
+                    state.record_error(app, message);
                 } else {
                     state.emit_state(app);
                 }

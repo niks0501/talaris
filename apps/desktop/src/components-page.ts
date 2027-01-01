@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import { chooseApp, createAskState, forInterview, markRow, renderAskSheet, type AskState } from "./ask-ai.ts";
@@ -68,9 +69,9 @@ function studyStates(): string {
   const passage = `<p class="rev-text answer">${turn.text}</p>`;
   return [
     renderStudyList(ui, study, detail, turn, passage, options),
-    renderStudyList(ui, { ...study, contexts: [], cues: [], error: "unreadable" }, detail, turn, passage, options),
+    renderStudyList(ui, { ...study, contexts: [], cues: [], error: plain("Study cues could not be opened.") }, detail, turn, passage, options),
     renderStudyList(ui, { ...study, contexts: [], stale: true }, detail, turn, passage, options),
-    renderStudyPreview({ ...ui, mode: "preview", copyFailed: "Copy did not work." }, study, detail, ["Maria"]),
+    renderStudyPreview({ ...ui, mode: "preview", copyFailed: plain("Copy did not work.") }, study, detail, ["Maria"]),
     renderStudyPreview({ ...ui, mode: "times", shown: "older", textReady: true }, study, detail, []),
     renderWaitingMarks(study, detail),
     renderWaitingMarks({ ...study, contexts: [{ mark_ms: 1_122_000, start_ms: 900_000, end_ms: 900_000, past_sound: true }] }, detail),
@@ -442,7 +443,7 @@ function page(theme: "light" | "dark"): string {
         ),
         renderRecoveryKey(
           { ...NO_PROTECTION, set_aside_interviews: 2 },
-          { ...createProtectionUi(), code: "0000", error: "That recovery key is not right; check it and try again." },
+          { ...createProtectionUi(), code: "0000", error: plain("That recovery key is not right; check it and try again.") },
         ),
       ]
         .map((page) => `<div class="glass sheet"><div class="sheet-inner">${page}</div></div>`)

@@ -1,3 +1,4 @@
+import { plain, plainError } from "./plain.ts";
 import type { PanelAction } from "./panel-actions";
 import { api, formatClock } from "./api";
 import { refreshInputDevices, render, setSnapshot, showToast } from "./panel-screen";
@@ -18,7 +19,7 @@ export async function onStartRecord(state: PanelState, el: HTMLElement, action: 
     const next = await api.startRecording(partName);
     setSnapshot(next);
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("Recording did not start"), message: plainError(e) };
     render();
   } finally {
     ui.recordTransitionInFlight = false;
@@ -36,12 +37,12 @@ export async function onStopRecord(state: PanelState): Promise<void> {
     ui.stoppedPart = null;
     setSnapshot(next);
   } catch (e) {
-    const msg = String(e);
-    const stopped = parseStoppedPart(msg);
+    const message = plainError(e);
+    const stopped = parseStoppedPart(message.plain);
     if (stopped) {
       ui.stoppedPart = stopped;
     } else {
-      ui.problemMessage = msg;
+      ui.problemMessage = { heading: plain("Recording did not stop"), message };
     }
     render();
   } finally {
@@ -68,7 +69,7 @@ export async function onMarkMoment(state: PanelState): Promise<void> {
     setSnapshot(next);
     showToast({ message: `Moment marked at ${formatClock(next.recording.duration_ms)}`, iconName: "bookmark" });
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The moment was not marked"), message: plainError(e) };
     render();
   }
 }
@@ -94,7 +95,7 @@ export async function onRecoverJob(state: PanelState, el: HTMLElement): Promise<
       setSnapshot(await api.enqueueTranscription(jobId));
       showToast({ message: importedMessage(state.snapshot!, "Recovered"), iconName: "circle-check" });
     } catch (e) {
-      ui.problemMessage = String(e);
+      ui.problemMessage = { heading: plain("The recording was not recovered"), message: plainError(e) };
       render();
     }
   }

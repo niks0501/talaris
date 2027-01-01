@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import { api } from "./api";
 import { handleProtectionAction } from "./protection-actions";
 import {
@@ -134,7 +135,7 @@ async function onProtection(state: ReviewState, _el: HTMLElement, action: Review
   await handleProtectionAction(action, ui.protection!, {
     render,
     toast: (message) => showToast({ message, iconName: "circle-check" }),
-    fail: showError,
+    fail: (message) => showError("The recovery key step did not finish", message),
   });
 }
 
@@ -145,7 +146,7 @@ function onSeek(state: ReviewState, seekBtn: HTMLElement, _action: ReviewAction,
   const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
   const targetMs = Math.round(pct * ui.detail.duration_ms);
   playPositions.set(ui.detail.job_id, targetMs);
-  api.playFrom(ui.detail.job_id, targetMs).catch((e) => showError(String(e)));
+  api.playFrom(ui.detail.job_id, targetMs).catch((e) => showError("The recording did not play", plainError(e)));
   startPlaybackTicker(targetMs);
 }
 

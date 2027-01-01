@@ -1,3 +1,4 @@
+import type { Plain } from "./plain.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -233,7 +234,7 @@ export const api = {
   stopPlayback: () => invoke<void>("stop_playback"),
 
   exportJob: (jobId: string, format: ExportFormat, destPath: string) =>
-    invoke<string>("export_job", { jobId, format, destPath }),
+    invoke<Plain>("export_job", { jobId, format, destPath }),
   getJobTextPreview: (jobId: string, format: ExportFormat) =>
     invoke<string>("get_job_text_preview", { jobId, format }),
   getCodedQuote: (jobId: string, highlightIndex: number) =>
@@ -287,7 +288,7 @@ export const api = {
   importModel: (srcPath: string) => invoke<ModelInfoDto>("import_local_model", { srcPath }),
 
   exportPortableJob: (jobId: string, destDir: string) =>
-    invoke<string>("export_portable_job", { jobId, destDir }),
+    invoke<Plain>("export_portable_job", { jobId, destDir }),
   deleteJob: (jobId: string) => invoke<AppSnapshotDto>("delete_job", { jobId }),
 
   onPageAsked: (handler: () => void): Promise<UnlistenFn> => listen("talaris://open-page", () => handler()),

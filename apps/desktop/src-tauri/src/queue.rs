@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 
 use serde::Serialize;
 use talaris_core::engine::{Control, Stop, TranscriptionEngine};
@@ -36,8 +38,7 @@ pub struct QueueSnapshotDto {
     pub total_chunks: usize,
     pub estimated_minutes_left: Option<u32>,
     pub queued_job_ids: Vec<String>,
-    pub last_error: Option<String>,
-    pub last_error_message: Option<String>,
+    pub last_error_message: Option<Plain>,
 }
 
 mod failure;
@@ -136,7 +137,6 @@ impl TranscriptionQueue {
             estimated_minutes_left: g.estimated_minutes_left,
             queued_job_ids: g.pending.iter().map(|q| q.job_id.clone()).collect(),
             last_error_message: g.last_error.as_ref().map(Failure::message),
-            last_error: g.last_error.as_ref().map(|e| e.raw.clone()),
         }
     }
 
@@ -204,11 +204,13 @@ impl TranscriptionQueue {
         job_id: String,
         factory: EngineFactory,
         on_change: Arc<dyn Fn() + Send + Sync>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Plain> {
         let should_spawn = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.paused_job_id.as_deref() == Some(job_id.as_str()) {
-                return Err("this job is paused or stopped; use Resume instead".into());
+                return Err(plain!(
+                    "This interview is paused or stopped. Use Resume instead."
+                ));
             }
             if g.active_job_id.as_deref() == Some(job_id.as_str())
                 || g.pending.iter().any(|q| q.job_id == job_id)
@@ -322,7 +324,7 @@ impl TranscriptionQueue {
                     Ok(d) => d,
                     Err(e) => {
                         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        g.last_error = Some(Failure::other(e));
+                        g.last_error = Some(Failure::other(e.to_string()));
                         g.status = QueueStatus::Failed;
                         g.paused_job_id = Some(queued.job_id);
                         g.paused_factory = None;

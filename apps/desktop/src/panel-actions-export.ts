@@ -1,3 +1,4 @@
+import { plain, plainError } from "./plain.ts";
 import { api } from "./api";
 import { exportWithFormat, handlePrivateCopy, loadSelectedDetail, render } from "./panel-screen";
 import { type PanelState } from "./panel-state";
@@ -32,7 +33,7 @@ export async function onGoQuotes(state: PanelState): Promise<void> {
   ui.sub.push("quotes");
   render();
   await loadSelectedDetail(ui.selectedJobId).catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("This interview did not open"), message: plainError(e) };
   });
   render();
 }
@@ -45,7 +46,7 @@ export async function onCopyQuote(state: PanelState, el: HTMLElement): Promise<v
     const quote = await api.getCodedQuote(ui.selectedJobId, index);
     await handlePrivateCopy(quote, index);
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The quote was not copied"), message: plainError(e) };
     render();
   }
 }
@@ -64,7 +65,7 @@ export async function onCopyAll(state: PanelState): Promise<void> {
     const text = await api.getJobTextPreview(ui.selectedJobId, "txt");
     await handlePrivateCopy(text, null);
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The quotes were not copied"), message: plainError(e) };
     render();
   }
 }

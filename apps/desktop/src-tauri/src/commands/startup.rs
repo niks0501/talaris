@@ -21,7 +21,7 @@ fn recover_recordings(safe_root: &Path) -> Vec<RecoveryItemDto> {
         let (duration_ms, error) = match recover_job(&dir) {
             Ok(None) => continue,
             Ok(Some(ms)) => (Some(ms), None),
-            Err(_) => (None, Some("recording could not be recovered".into())),
+            Err(_) => (None, Some(plain!("This recording could not be recovered."))),
         };
         let interview_id = Manifest::load(&dir)
             .map(|m| m.interview_id)
@@ -39,7 +39,7 @@ fn recover_recordings(safe_root: &Path) -> Vec<RecoveryItemDto> {
 /// What opening the saved interviews found.
 #[derive(Default)]
 pub(super) struct Startup {
-    pub(super) error: Option<String>,
+    pub(super) error: Option<Plain>,
     pub(super) recovery: Vec<RecoveryItemDto>,
     pub(super) instance: Option<InstanceLock>,
 }
@@ -57,11 +57,11 @@ pub(super) fn open_interviews(app_root: &Path) -> Startup {
     match vault::open(app_root) {
         Ok(vault::Status::Ready) => {}
         Ok(vault::Status::Locked) => {
-            startup.error = Some(talaris_core::Error::Locked.to_string());
+            startup.error = Some(talaris_core::Error::Locked.into());
             return startup;
         }
         Err(err) => {
-            startup.error = Some(err.to_string());
+            startup.error = Some(err.into());
             return startup;
         }
     }

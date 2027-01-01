@@ -1,10 +1,12 @@
 use serde::Serialize;
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct CopyResultDto {
     pub ok: bool,
-    pub message: String,
+    pub message: Plain,
     pub text: String,
 }
 
@@ -38,12 +40,14 @@ where
     match writer(text, PrivacyOptions::PRIVATE).and_then(check_set_content_result) {
         Ok(()) => CopyResultDto {
             ok: true,
-            message: "Copied privately (excluded from clipboard history and cloud roaming).".into(),
+            message: plain!(
+                "Copied privately (excluded from clipboard history and cloud roaming)."
+            ),
             text: text.to_string(),
         },
-        Err(err) => CopyResultDto {
+        Err(_) => CopyResultDto {
             ok: false,
-            message: err,
+            message: plain!("Windows did not place the text on the clipboard. Try again."),
             text: text.to_string(),
         },
     }
@@ -134,11 +138,12 @@ mod tests {
         let refused = copy_privately_with(sample, |_text, _opts| Ok(false));
         assert!(!refused.ok);
         assert_eq!(refused.text, sample);
-        assert!(refused.message.contains("refused"));
+        let words = plain!("Windows did not place the text on the clipboard. Try again.");
+        assert_eq!(refused.message, words);
 
         let failed = copy_privately_with(sample, |_text, _opts| Err("clipboard locked".into()));
         assert!(!failed.ok);
         assert_eq!(failed.text, sample);
-        assert_eq!(failed.message, "clipboard locked");
+        assert_eq!(failed.message, words);
     }
 }

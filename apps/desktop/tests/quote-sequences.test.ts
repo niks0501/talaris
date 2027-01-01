@@ -131,7 +131,7 @@ test("switching interviews during hide keeps hidden words and stop calls bound t
   activeDetail = makeDetail("interview-b");
   forInterview(ask, activeDetail.job_id);
   ask.screen = "share";
-  ask.error = "";
+  ask.error = null;
 
   stopWait.resolve(makeStatus({ active: null }));
   await hidePromise;
@@ -139,7 +139,7 @@ test("switching interviews during hide keeps hidden words and stop calls bound t
 
   assert.deepEqual(stoppedJobs, ["interview-a"]);
   assert.deepEqual(ask.hidden, [], "interview-b must not inherit interview-a's hidden word");
-  assert.equal(ask.error, "", "interview-a's stop notice must not land on interview-b");
+  assert.equal(ask.error, null, "interview-a's stop notice must not land on interview-b");
 
   forInterview(ask, "interview-a");
   assert.deepEqual(ask.hidden, ["Ate Liza"]);

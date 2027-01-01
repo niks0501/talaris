@@ -62,7 +62,6 @@ function baseSnapshot(settings: SettingsDto, bundledBothReady = true): AppSnapsh
       done_chunks: 0,
       total_chunks: 0,
       queued_job_ids: [],
-      last_error: null,
     },
     recovery: [],
     jobs: [],

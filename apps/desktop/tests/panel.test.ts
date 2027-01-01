@@ -1,3 +1,5 @@
+import { plain } from "../src/plain.ts";
+import { failure } from "./panel-fixtures.ts";
 import { assertBarFits, assertGlassLayers, assertViewContrast, desktopPage, renderView } from "./rendered-page.ts";
 import { checkControls } from "./design-controls.ts";
 import assert from "node:assert/strict";
@@ -6,7 +8,6 @@ import { createServer } from "vite";
 import { api } from "../src/api.ts";
 import { clampCornerRadius, placeMenu } from "../src/panel-geometry.ts";
 import {
-  describeSpeechFileError,
   importedMessage,
   revealSpeechFileError,
   sameControl,
@@ -15,7 +16,6 @@ import {
   renderPanelHtml,
 } from "../src/panel-view.ts";
 import {
-  describeTranscriptionError,
   formatMeasuredDuration,
   listeningSummaryText,
   problemHeading,
@@ -75,7 +75,7 @@ test("a recording that stops keeping sound says so and offers to stop and save",
     saved_banner: null,
   };
   const render = (problem: "microphone_lost" | "not_saved") =>
-    renderPanelHtml(makeSnapshot({ recording: { ...recording, problem } }), makeUi({ problemMessage: "Mark failed" }));
+    renderPanelHtml(makeSnapshot({ recording: { ...recording, problem } }), makeUi({ problemMessage: failure("Mark failed") }));
 
   const lost = render("microphone_lost");
   assert.match(lost, /role="alert"/);
@@ -105,7 +105,7 @@ test("a missing microphone is said once as the heading, then what to do", () => 
         problem: null,
       },
     }),
-    makeUi({ problemMessage: exact }),
+    makeUi({ problemMessage: failure(exact) }),
   );
   assert.match(html, /No microphone was found/);
   assert.match(html, /<p class="notice-copy">Plug one in, then try again\.<\/p>/);
@@ -254,7 +254,7 @@ test("a missing speech file leads to the page that adds it, then to Go on", () =
 // Intent: when memory, not the person, chose Fast and Fast is not added, the
 // failure says how to go on instead of calling everything ready.
 test("a transcription short of memory for More accurate says so until Fast is added", () => {
-  const queue = { ...MISSING_FAST, last_error: "Not enough free memory for More accurate. Model Small is not installed." };
+  const queue = { ...MISSING_FAST, last_error_message: { plain: "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings." } };
   const short = makeSnapshot({ queue, fast_file_added: false, selected_model: "Large v3 Turbo" });
   const html = renderPanelHtml(short, makeUi({ tab: "list" }));
   assert.match(html, /Not enough memory for More accurate/);
@@ -263,7 +263,7 @@ test("a transcription short of memory for More accurate says so until Fast is ad
   assert.match(html, /data-action="queue-resume">Go on</);
 
   const damaged = makeSnapshot({
-    queue: { ...queue, last_error: "Not enough free memory for More accurate. Model Small did not pass verification." },
+    queue: { ...queue, last_error_message: { plain: "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings." } },
     fast_file_added: false,
     selected_model: "Large v3 Turbo",
   });
@@ -340,7 +340,7 @@ test("a refused speech file's reason is brought into sight", async (t) => {
   const page = await desktopPage(t);
   await page.setViewportSize({ width: 339, height: 565 });
   const none = makeSnapshot({ jobs: [], fast_file_added: false, accurate_file_added: false, selected_speech_ready: false });
-  const refused = describeSpeechFileError("small.bin is not a multilingual model, or it is incomplete");
+  const refused = plain("That is not a speech file Talaris knows, or it did not finish downloading. Nothing changed. Download it again, then add it.");
   await renderView(page, renderPanelHtml(none, makeUi({ tab: "set", sub: ["speech-files"], speechFileError: refused })), "panel-body");
   await page.evaluate(revealSpeechFileError);
   assert.equal(await page.locator('.sheet-inner [role="alert"]').evaluate((alert) => {
@@ -375,19 +375,6 @@ test("Record with no speech file records and links to Speech files", () => {
   assert.match(html, /Recordings are kept/);
   assert.match(html, /data-action="go-speech-files"/);
   assert.doesNotMatch(renderPanelHtml(makeSnapshot(), makeUi({ modelsLoaded: true })), /Recordings are kept/);
-});
-
-// Intent: a refused file says what happened and what to do, in plain words.
-test("a refused speech file is explained without the path or system code", () => {
-  const cut = describeSpeechFileError(
-    "C:\\Users\\mara\\Downloads\\ggml-small.bin is not a multilingual Whisper Tiny, Base, Small, Large v3 Turbo or Medium model, or it is incomplete",
-  );
-  assert.match(cut, /did not finish downloading\. Nothing changed/);
-  const full = describeSpeechFileError("C:\\x\\ggml-small.bin: There is not enough space on the disk. (os error 112)");
-  assert.match(full, /not enough free space/);
-  for (const words of [cut, full, describeSpeechFileError("C:\\x: Access is denied. (os error 5)")]) {
-    assert.doesNotMatch(words, /C:|os error/);
-  }
 });
 
 test("all panel pages keep at most one filled button and report glass pieces", async (t) => {
@@ -520,24 +507,6 @@ test("Settings shows the Liquid glass switch reflecting the saved setting", () =
   assert.doesNotMatch(solidHtml, /Bend the desktop behind the panel/);
 });
 
-test("describeTranscriptionError maps each failure to plain words saying the recording is safe", () => {
-  const cases: [string, string][] = [
-    ["Set the path to local whisper-cli.exe in Settings", "speech engine is missing"],
-    ["Model Small is not installed.", "The Fast speech file is missing or damaged"],
-    ["Model Large v3 Turbo is not installed.", "The More accurate speech file is missing or damaged"],
-    ["Model Base is not installed.", "Add it under Speech model in Settings"],
-    ["out of memory allocating tensor", "out of memory"],
-    ["write error: no space left on device", "out of disk space"],
-    ["corrupt audio.wav header", "audio file could not be read"],
-    ["something unexpected happened", "Turning this interview into text stopped"],
-  ];
-  for (const [raw, expected] of cases) {
-    const msg = describeTranscriptionError(raw);
-    assert.ok(msg.includes(expected), `raw=${raw} got=${msg}`);
-    assert.ok(msg.includes("recording is safe"), `must reassure sound is safe: ${msg}`);
-  }
-});
-
 test("problemHeading gives each panel problem its own heading", () => {
   assert.equal(problemHeading("No microphone was found. Plug one in, then try again."), "No microphone was found");
   assert.equal(problemHeading("The microphone stopped at 12:40. Everything up to then is saved."), "The microphone stopped at 12:40");
@@ -560,8 +529,7 @@ test("failed queue notice shows reason, says recording is safe, and offers Go on
         done_chunks: 1,
         total_chunks: 4,
         queued_job_ids: [],
-        last_error: "out of memory allocating buffer",
-        last_error_message: null,
+        last_error_message: { plain: "This PC ran out of memory. The recording is safe. Close other apps, then go on." },
       },
     }),
     makeUi({ tab: "rec" }),
@@ -579,7 +547,7 @@ test("microphone test distinguishes silence from voice and offers other devices 
     makeUi({
       tab: "set",
       micTestState: "silent",
-      micTestMessage: "No sound yet",
+      micTestMessage: plain("No sound yet"),
       inputDevices: [
         { name: "Laptop Mic", is_default: true },
         { name: "USB Headset", is_default: false },
@@ -596,7 +564,7 @@ test("microphone test distinguishes silence from voice and offers other devices 
       micTested: true,
       micTestState: "heard",
       micTestPeak: 0.65,
-      micTestMessage: "Talaris hears you",
+      micTestMessage: plain("Talaris hears you"),
     }),
   );
   assert.match(heardHtml, /Talaris hears you/);
@@ -796,7 +764,7 @@ test("Settings shows Listening row and Listening subpage displays verification o
   const snap = makeSnapshot({
     bundled_speech_ready: true,
     bundled_both_ready: true,
-    listening_notice: "Not enough free memory for More accurate right now. Using Fast for this interview.",
+    listening_notice: plain("Not enough free memory for More accurate right now. Using Fast for this interview."),
     settings: {
       ...makeSnapshot().settings,
       listening_choice: "fast",
@@ -840,7 +808,7 @@ test("the recovery key reminder waits for other notices and for the task in hand
   const owed = makeSnapshot({ protection: NO_PROTECTION });
   const reminder = /data-action="remind-make-key"/;
 
-  assert.doesNotMatch(renderPanelHtml(owed, makeUi({ problemMessage: "The microphone stopped." })), reminder);
+  assert.doesNotMatch(renderPanelHtml(owed, makeUi({ problemMessage: failure("The microphone stopped.") })), reminder);
   const saved = { ...owed, recording: { ...owed.recording, saved_banner: "INT-Market-02" } };
   assert.doesNotMatch(renderPanelHtml(saved, makeUi()), reminder);
   assert.match(renderPanelHtml(saved, makeUi({ savedDismissed: true })), reminder);
@@ -891,13 +859,13 @@ test("a panel menu wider than the room left of its button moves right to stay in
 // Intent: a microphone that cannot start says what happened once, then what to do.
 test("a microphone that cannot start is headed by what happened, on Record and on first open", () => {
   const message = "The microphone did not start. Another app is using it. Close that app, then try again.";
-  const notice = renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: message }));
+  const notice = renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: failure(message) }));
   assert.match(notice, /<\/svg>The microphone did not start<\/div>/);
   assert.match(notice, /<p class="notice-copy">Another app is using it\. Close that app, then try again\.<\/p>/);
 
   const firstOpen = renderPanelHtml(
     makeSnapshot({ jobs: [] }),
-    makeUi({ micTestState: "failed", micTestMessage: message }),
+    makeUi({ micTestState: "failed", micTestMessage: plain(message) }),
   );
   assert.match(firstOpen, /<h1>The microphone did not start<\/h1>/);
   assert.match(firstOpen, /Another app is using it\. Close that app, then try again\.<\/p>/);
@@ -910,13 +878,13 @@ test("a blocked microphone offers the Windows microphone privacy page", () => {
   const message = "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again.";
   const open = /data-action="open-microphone-settings">Open microphone settings</;
 
-  const notice = renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: message }));
+  const notice = renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: failure(message) }));
   assert.match(notice, open);
   assert.match(notice, /data-action="dismiss-problem"/);
   assert.doesNotMatch(notice, /Record again/);
   assert.equal(countPrimaryButtons(notice), 1);
 
-  const failed = makeUi({ micTestState: "failed", micTestMessage: message });
+  const failed = makeUi({ micTestState: "failed", micTestMessage: plain(message) });
   const firstOpen = renderPanelHtml(makeSnapshot({ jobs: [] }), failed);
   assert.match(firstOpen, open);
   assert.doesNotMatch(firstOpen, /open-sound-settings/);
@@ -925,9 +893,9 @@ test("a blocked microphone offers the Windows microphone privacy page", () => {
 
   const busy = "The microphone did not start. Another app is using it. Close that app, then try again.";
   for (const html of [
-    renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: busy })),
-    renderPanelHtml(makeSnapshot({ jobs: [] }), makeUi({ micTestState: "failed", micTestMessage: busy })),
-    renderPanelHtml(makeSnapshot(), makeUi({ tab: "set", micTestState: "failed", micTestMessage: busy })),
+    renderPanelHtml(makeSnapshot(), makeUi({ firstRunDismissed: true, problemMessage: failure(busy) })),
+    renderPanelHtml(makeSnapshot({ jobs: [] }), makeUi({ micTestState: "failed", micTestMessage: plain(busy) })),
+    renderPanelHtml(makeSnapshot(), makeUi({ tab: "set", micTestState: "failed", micTestMessage: plain(busy) })),
   ]) {
     assert.doesNotMatch(html, /open-microphone-settings/);
   }
@@ -936,7 +904,7 @@ test("a blocked microphone offers the Windows microphone privacy page", () => {
 test("a refused tray start raises the reason, and a later start takes it down", () => {
   const ui = makeUi({ stoppedPart: parseStoppedPart("Saving stopped at 0:05. The rest becomes INT-1 part 2.") });
   const reason = "No microphone was found. Plug one in, then try again.";
-  const refused = makeSnapshot({ tray_failure: reason });
+  const refused = makeSnapshot({ tray_failure: plain(reason) });
 
   assert.equal(noticesAfter(ui, refused, false), true);
   const html = renderPanelHtml(refused, ui);
@@ -945,7 +913,7 @@ test("a refused tray start raises the reason, and a later start takes it down", 
   assert.doesNotMatch(html, /Record part 2/);
 
   assert.equal(noticesAfter(ui, makeSnapshot(), false), false);
-  assert.equal(ui.problemMessage, reason);
+  assert.equal(ui.problemMessage?.message.plain, reason);
 
   const recording = makeSnapshot({ recording: { ...makeSnapshot().recording, active: true } });
   noticesAfter(ui, recording, false);
@@ -955,8 +923,8 @@ test("a refused tray start raises the reason, and a later start takes it down", 
 test("a tray stop that cannot save raises the notice the panel's Stop gives", () => {
   const message =
     "Saving stopped at 12:40. What was saved before then is kept. Check the free space on this PC. The rest becomes INT-1 part 2.";
-  const ui = makeUi({ problemMessage: "An older problem." });
-  const failed = makeSnapshot({ tray_failure: message });
+  const ui = makeUi({ problemMessage: failure("An older problem.") });
+  const failed = makeSnapshot({ tray_failure: plain(message) });
 
   assert.equal(noticesAfter(ui, failed, false), true);
   assert.equal(

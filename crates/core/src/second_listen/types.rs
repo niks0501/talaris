@@ -63,6 +63,18 @@ pub struct WordDiff {
     pub heard: bool,
 }
 
+/// What stopped a second read, kept in the saved file and never shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Diagnostic(pub String);
+
+impl std::ops::Deref for Diagnostic {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg_attr(
     feature = "typescript",
     derive(ts_rs::TS),
@@ -102,9 +114,9 @@ pub struct SecondListenWindow {
     pub heard_first: bool,
     #[serde(default)]
     pub heard_second: bool,
-    #[cfg_attr(feature = "typescript", ts(optional))]
+    #[cfg_attr(feature = "typescript", ts(skip))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub error: Option<Diagnostic>,
 }
 
 #[cfg_attr(

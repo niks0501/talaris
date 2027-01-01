@@ -1,3 +1,4 @@
+import { plain, plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { TIP_IDS, withTipSeen } from "./practice";
@@ -130,7 +131,7 @@ export async function openThemeTableView(): Promise<void> {
     ts.table = table;
     ts.frozenOrder = table.rows.map((r) => r.key);
   } catch (e) {
-    showError(String(e));
+    showError("The theme table did not open", plainError(e));
   } finally {
     ts.loading = false;
     render();
@@ -175,7 +176,7 @@ export async function runThemeSave(
         destPath,
         wordsMode,
         fileName: result.file_name,
-        message: result.error_message ?? `Could not save ${result.file_name}. Nothing in Talaris changed.`,
+        message: result.error_message ?? plain("Could not save the file. Nothing in Talaris changed."),
       };
     }
   } catch (e) {
@@ -185,7 +186,7 @@ export async function runThemeSave(
       destPath,
       wordsMode,
       fileName: format === "docx" ? "Theme table.docx" : format === "csv" ? "Theme table.csv" : "Defense proof pack",
-      message: String(e),
+      message: plainError(e),
     };
   } finally {
     ts.saveBusy = false;

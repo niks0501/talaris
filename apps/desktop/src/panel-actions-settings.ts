@@ -1,10 +1,11 @@
+import { plain, plainError } from "./plain.ts";
 import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
 import { myWordsToText, parseMyWordsText } from "./my-words";
 import { chooseMicrophone, stopMicrophoneTest, toggleMicrophoneTest } from "./panel-microphone";
 import { refreshModels, render, saveSettingsNow, setSnapshot, showToast } from "./panel-screen";
 import { protectionUi, type PanelState } from "./panel-state";
-import { describeSpeechFileError, needsSpeechFilesStep, revealSpeechFileError, type PanelSubpage } from "./panel-view";
+import { needsSpeechFilesStep, revealSpeechFileError, type PanelSubpage } from "./panel-view";
 import { PRACTICE_JOB_ID } from "./practice";
 import { handleProtectionAction } from "./protection-actions";
 import { type QueueMode, type WebPage } from "./types";
@@ -44,7 +45,7 @@ export async function onRemindMakeKey(state: PanelState): Promise<void> {
     render,
     toast: (message) => showToast({ message, iconName: "circle-check" }),
     fail: (message) => {
-      ui.problemMessage = message;
+      ui.problemMessage = { heading: plain("The recovery key step did not finish"), message };
     },
   });
 }
@@ -207,7 +208,7 @@ export async function onFinishFirstRun(state: PanelState, _el: HTMLElement, acti
 export async function onOpenSoundSettings(state: PanelState): Promise<void> {
   const { ui } = state;
   await api.openWindowsSoundSettings().catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("Sound settings did not open"), message: plainError(e) };
     render();
   });
 }
@@ -215,7 +216,7 @@ export async function onOpenSoundSettings(state: PanelState): Promise<void> {
 export async function onOpenMicrophoneSettings(state: PanelState): Promise<void> {
   const { ui } = state;
   await api.openWindowsMicrophoneSettings().catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("Microphone settings did not open"), message: plainError(e) };
     render();
   });
 }
@@ -227,7 +228,7 @@ export async function onOpenPractice(state: PanelState): Promise<void> {
     render();
   }
   await api.openReviewWindow(PRACTICE_JOB_ID).catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The practice interview did not open"), message: plainError(e) };
     render();
   });
 }
@@ -235,7 +236,7 @@ export async function onOpenPractice(state: PanelState): Promise<void> {
 export async function onOpenNotesFolder(state: PanelState): Promise<void> {
   const { ui } = state;
   await api.openNotesFolder().catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The folder did not open"), message: plainError(e) };
     render();
   });
 }
@@ -265,7 +266,7 @@ export async function onImportModel(state: PanelState): Promise<void> {
     setSnapshot(await api.getSnapshot());
     showToast({ message: "Speech file added", iconName: "circle-check" });
   } catch (e) {
-    ui.speechFileError = describeSpeechFileError(String(e));
+    ui.speechFileError = plainError(e);
   } finally {
     ui.speechFileBusy = false;
     render();
@@ -290,7 +291,7 @@ export async function onPickEngine(): Promise<void> {
 export async function onOpenWebPage(state: PanelState, el: HTMLElement): Promise<void> {
   const { ui } = state;
   await api.openWebPage(el.dataset.page as WebPage).catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The page did not open"), message: plainError(e) };
     render();
   });
 }
@@ -298,7 +299,7 @@ export async function onOpenWebPage(state: PanelState, el: HTMLElement): Promise
 export async function onOpenFolder(state: PanelState): Promise<void> {
   const { ui } = state;
   await api.openJobFolder().catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("The folder did not open"), message: plainError(e) };
     render();
   });
 }

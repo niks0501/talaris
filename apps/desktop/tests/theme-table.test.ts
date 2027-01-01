@@ -1,3 +1,4 @@
+import { plain } from "../src/plain.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -67,7 +68,6 @@ function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
       done_chunks: 0,
       total_chunks: 0,
       queued_job_ids: [],
-      last_error: null,
     },
     recovery: [],
     jobs: [],
@@ -477,7 +477,7 @@ test("Save error notice for file open in Word offers Try again and Save a copy",
     destPath: "C:\\Thesis\\Theme table.docx",
     wordsMode: "spoken",
     fileName: "Theme table.docx",
-    message: "Theme table.docx is open in Word. Close it there, then try again.",
+    message: plain("Theme table.docx is open in Word. Close it there, then try again."),
   };
 
   const html = renderThemeTablePage(snap, ts);

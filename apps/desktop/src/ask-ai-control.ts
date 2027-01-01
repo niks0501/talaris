@@ -1,3 +1,5 @@
+import { plain } from "./plain.ts";
+import { plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api.ts";
 import {
@@ -56,7 +58,7 @@ export function askController(host: AskHost) {
     try {
       share = await api.askPreview(job, ask.app, askRequest(ask));
     } catch (e) {
-      error = String(e);
+      error = plainError(e).plain;
     }
     if (mine !== seq || ask.jobId !== job) return;
     if (share?.text !== ask.share?.text) ask.readToEnd = false;
@@ -70,22 +72,22 @@ export function askController(host: AskHost) {
     ask.screen = screen;
     ask.problem = null;
     ask.reporting = false;
-    ask.error = "";
+    ask.error = null;
     render();
     host.focusStep();
     void preview();
   }
 
   function failed(error: unknown): void {
-    const words = String(error);
-    ask.problem = words === "no_app" || words === "offline" || words === "busy" ? words : null;
-    ask.error = ask.problem ? "" : words;
+    const words = plainError(error);
+    ask.problem = words.code === "no_app" || words.code === "offline" || words.code === "busy" ? words.code : null;
+    ask.error = ask.problem ? null : words;
     render();
     host.showProblem();
   }
 
   const sharingHere = () => ask.status?.active?.job_id === ask.jobId;
-  const stopped = "You hid more words, so sharing stopped. Share the text again.";
+  const stopped = plain("You hid more words, so sharing stopped. Share the text again.");
   /** The newest request of any kind; an older one's status is out of date. */
   let latest = 0;
   /** The newest command, which makes what an older one would do next unwanted. */
@@ -125,7 +127,7 @@ export function askController(host: AskHost) {
     }
     waiting = status.sign_in && !status.sign_in.failed ? status.sign_in.app : null;
     ask.problem = null;
-    ask.error = "";
+    ask.error = null;
     const why = !sharingHere() && status.unanswered?.app === appName(ask.app) ? status.unanswered : null;
     const answer = status.record.answer?.share_id;
     if (status.active?.job_id === ask.jobId && answer !== status.active.record_id) earlier.set(job, answer);
@@ -164,7 +166,7 @@ export function askController(host: AskHost) {
       if (mine === latest) apply(status, reading);
       return wanted();
     } catch (e) {
-      if (ask.jobId === job && wanted()) failed(e);
+      if (ask.jobId === job && wanted()) failed(plainError(e));
       return false;
     }
   }
@@ -223,7 +225,7 @@ export function askController(host: AskHost) {
       forInterview(ask, job);
       ask.problem = null;
       ask.reporting = false;
-      ask.error = "";
+      ask.error = null;
       ask.viewing = null;
       if (!(await run(read))) return;
       arrive(mark);
@@ -268,7 +270,7 @@ export function askController(host: AskHost) {
         try {
           await api.askUse(ask.app);
         } catch (e) {
-          return failed(e);
+          return failed(plainError(e));
         }
         if (await run(read)) show("share");
         return;
@@ -281,7 +283,7 @@ export function askController(host: AskHost) {
         try {
           await api.askSignIn(ask.jobId!, ask.app);
         } catch (e) {
-          return failed(e);
+          return failed(plainError(e));
         }
         waiting = ask.app;
         return refresh();
@@ -310,8 +312,8 @@ export function askController(host: AskHost) {
         } catch (e) {
           sent.delete(job);
           if (ask.jobId !== job) return;
-          if (String(e) === "changed") return refresh();
-          return failed(e);
+          if (plainError(e).code === "changed") return refresh();
+          return failed(plainError(e));
         }
         if (ask.jobId !== job) return;
         show("wait");
@@ -345,7 +347,7 @@ export function askController(host: AskHost) {
       if (action === "ask-record") return show("record");
       if (action === "ask-report" || action === "ask-report-cancel") {
         ask.reporting = action === "ask-report" && !ask.reporting;
-        ask.error = "";
+        ask.error = null;
         render();
         globalThis.document?.getElementById(ask.reporting ? "ask-report-cancel" : "ask-report")?.focus();
         return;
@@ -356,7 +358,7 @@ export function askController(host: AskHost) {
         try {
           await api.askReport(appNamed(answer.app) ?? "other");
         } catch (e) {
-          return failed(e);
+          return failed(plainError(e));
         }
         ask.reporting = false;
         render();
@@ -413,7 +415,7 @@ export function askController(host: AskHost) {
         } catch (e) {
           if (live) sent.delete(job);
           if (ask.jobId !== job) return;
-          failed(e);
+          failed(plainError(e));
           return preview();
         }
         if (ask.jobId !== job) return;

@@ -49,7 +49,8 @@ fn a_save_reads_only_the_changed_interview() {
     storage::JOB_READS.with(|reads| reads.borrow_mut().clear());
     storage::ROW_READS.with(|reads| reads.borrow_mut().clear());
     let (review, _) = edit(&state, &id, |r, _| {
-        r.add_highlight(0, 2).map_err(|e| e.to_string())
+        r.add_highlight(0, 2)
+            .map_err(talaris_core::plain::Plain::from)
     })
     .unwrap();
     let detail =
@@ -78,7 +79,8 @@ fn queued_edits_keep_arrival_order() {
         let sender = reply.clone();
         state.writes.submit(move || {
             let (review, ()) = edit(&editor, &job, |r, _| {
-                r.set_last_word(Some(index)).map_err(|e| e.to_string())
+                r.set_last_word(Some(index))
+                    .map_err(talaris_core::plain::Plain::from)
             })
             .unwrap();
             drop(guard);
@@ -164,7 +166,9 @@ fn moving_a_quote_uses_the_saved_theme_projection() {
         })
         .unwrap();
         edit(&state, &job, |review, _| {
-            let index = review.add_highlight(0, 2).map_err(|e| e.to_string())?;
+            let index = review
+                .add_highlight(0, 2)
+                .map_err(talaris_core::plain::Plain::from)?;
             review.highlights[index].checked = true;
             review.highlights[index]
                 .labels
@@ -183,7 +187,7 @@ fn moving_a_quote_uses_the_saved_theme_projection() {
             Some("costs"),
             &state.known_labels(),
         )
-        .map_err(|e| e.to_string())
+        .map_err(talaris_core::plain::Plain::from)
     })
     .unwrap();
     let table = state.cached_themes();
