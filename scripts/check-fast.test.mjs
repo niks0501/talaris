@@ -1,5 +1,5 @@
 // Intent: the approved three check tiers. The plain local check may leave a check out only when a
-// workflow runs it, and CI and --full keep every check.
+/** workflow runs it, and CI and --full keep every check. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -21,14 +21,14 @@ function run(changed, { ci = false, full = false } = {}) {
   return runPlan({ ...plan, changed }, { ...inputs, routes, owners: verifierTestFiles, preview: true, planOnly: true });
 }
 
-// The plan before the fast command narrows it, which is what the local check used to run.
+/** The plan before the fast command narrows it, which is what the local check used to run. */
 function affected(changed) {
   const inputs = { changed, files, integrations, windows };
   const plan = routes.select(planChecks(changed, inputs), inputs);
   return runPlan({ ...plan, changed }, { ...inputs, routes, owners: verifierTestFiles, preview: true, planOnly: true });
 }
 
-// Test files by id; other commands without the parts that name files, threads or a compiler build.
+/** Test files by id; other commands without the parts that name files, threads or a compiler build. */
 function checks(report) {
   const commands = report.commands.filter(({ args }) => !args.includes("--test") && args[0] !== "test" && args[0] !== "--check")
     .map(({ command, args, dir }) => {

@@ -1,5 +1,7 @@
-// The edit hook for an event that names its files: rules one file can answer, and nothing else. It
-// takes no lock and compares no branch; the Stop hook and CI do.
+/**
+ * The edit hook for an event that names its files: rules one file can answer, and nothing else. It
+ * takes no lock and compares no branch; the Stop hook and CI do.
+ */
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";

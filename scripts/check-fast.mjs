@@ -1,5 +1,7 @@
-// The plain local check: select()'s affected plan with the slow checks taken out. CI, --full and
-// hooks get the plan back unchanged.
+/**
+ * The plain local check: select()'s affected plan with the slow checks taken out. CI, --full and
+ * hooks get the plan back unchanged.
+ */
 
 // WHY: Dropping a check here is safe only while a workflow runs it; check-fast.test.mjs holds that.
 export function fast(plan, { ci, full, hook, changed, routes }) {
