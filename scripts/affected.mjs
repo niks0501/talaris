@@ -30,6 +30,7 @@ export const rustMentions = {
   "apps/desktop/tests/alpha.test.ts": false,
   "apps/desktop/tests/connection-policy.test.ts": false,
   "apps/desktop/tests/design.test.ts": true,
+  "apps/desktop/tests/msix-icons.test.ts": false,
   "apps/desktop/tests/msix.test.ts": false,
   "apps/desktop/tests/release-safeguards.test.ts": false,
   "apps/desktop/tests/stable.test.ts": false,
