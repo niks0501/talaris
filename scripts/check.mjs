@@ -521,6 +521,7 @@ export const verifierTestFiles = [
   "scripts/ci.test.mjs",
   "scripts/check.test.mjs",
   "scripts/branch-guard.test.mjs",
+  "scripts/stale-branch.test.mjs",
   "scripts/check-routes.test.mjs",
   "scripts/oxlint.test.mjs",
   "scripts/desktop-types.test.mjs",
@@ -702,6 +703,7 @@ function verify(options) {
     && !gitObjectExists(root, "HEAD:scripts/affected.mjs") && !gitObjectExists(root, `${base}:scripts/affected.mjs`);
   const routes = standalone ? null : require("./affected.mjs");
   if (standalone && preview) throw new Error("Missing verifier modules; restore scripts/affected.mjs and scripts/check-runner.mjs");
+  if (routes && !hook && !preview && !ci && !explicitBase) require("./stale-branch.mjs").requireCurrentChecks(root);
   const limits = ci || !routes ? null : routes.limits(process.env);
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
     RAYON_NUM_THREADS: String(limits.oxlint) });

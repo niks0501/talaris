@@ -15,7 +15,7 @@ Hooks are scoped feedback, not a substitute for the final command: edit hooks ju
 - Never weaken or change existing tests or assertions without explicit instruction. Add new tests for new behavior.
 - Only for an authorized test edit, set `ALLOW_TEST_EDITS=1` for the local check and use the `allow-test-edits` pull request label for CI.
 - Adding or removing the label reruns CI. Pushes to `main` permit merged test edits. Neither exception waives other checks.
-- Before a push, `node scripts/check.mjs` guards the branch's commits since `origin/main` (or local `main`) and uncommitted changes, including untracked sources. Edit hooks guard uncommitted changes only. CI compares against the pull request base or previous main revision.
+- Before a push, `node scripts/check.mjs` guards the branch's commits since `origin/main` (or local `main`) and uncommitted changes, including untracked sources. It fails when the local `origin/main` or `main` has check script changes the branch lacks: rebase, then rerun it. Edit hooks guard uncommitted changes only. CI compares against the pull request base or previous main revision.
 
 ## Architecture
 
