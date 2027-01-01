@@ -26,7 +26,7 @@ function compare(actual, expected) {
 export function inventory(files, integrations, verifier, cwd = root) {
   const rust = integrations.map(name => `crates/core/tests/${name}.rs`);
   const owned = [...verifier, ...rust, ...desktopTests.map(path => desktop + path),
-    ...[...specs, "tests/app-source.test.ts", "tests/claims.test.ts"].map(path => `apps/site/${path}`)];
+    ...[...specs, "tests/app-source.test.ts", "tests/claims.test.ts", "tests/site-servers.test.ts"].map(path => `apps/site/${path}`)];
   compare(files.filter(path => /(?:^|[./-])(?:test|spec)\.[cm]?[jt]sx?$|^crates\/core\/tests\/[^/]+\.rs$/i.test(path)
     && path !== "apps/site/tests/test.ts"), owned);
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--locked", "--format-version", "1"],
@@ -126,6 +126,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   result.claims = site || core || ui || release;
   result.siteAppSourceTest = site || plan.siteAppSourceTest;
   result.siteSpecs = windows && site ? specs : [];
+  result.siteServers = result.siteSpecs.length > 0 && (broad || hits(/^apps\/site\/(?:scripts\/site-(?:servers|worker)\.|tests\/site-servers\.)/));
   result.siteLabelBrowser = windows && (site || plan.siteLabelBrowser);
   result.siteShortcutBrowser = windows && (site || plan.siteShortcutBrowser);
   if (!windows && (site || plan.siteAppSourceTest)) result.skippedPlatforms.push("Skipping website browser tests on non-Windows; Website CI runs them in Edge.");

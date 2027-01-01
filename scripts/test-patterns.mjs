@@ -673,6 +673,71 @@ function scanRustSleeps(file, text) {
   return findings;
 }
 
+export function siteOwnerError(file, text, ts = loadTs()) {
+  if (!ts) throw new Error("Install desktop TypeScript to guard the website Playwright config");
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const exported = sf.statements.find(stmt => ts.isExportAssignment(stmt) && !stmt.isExportEquals);
+  const call = exported?.expression;
+  const binding = call && ts.isCallExpression(call) && ts.isIdentifier(call.expression)
+    ? collectImports(ts, sf).imports.get(call.expression.text) : null;
+  let problem;
+  function reject(node) {
+    problem ??= node ?? sf;
+  }
+  function options(node) {
+    const fields = new Map();
+    if (!node || !ts.isObjectLiteralExpression(node)) {
+      reject(node);
+      return fields;
+    }
+    for (const prop of node.properties) {
+      if (!ts.isPropertyAssignment(prop) || !(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) {
+        reject(prop);
+        continue;
+      }
+      const key = prop.name.text;
+      if (fields.has(key) || key === "webServer" || key === "reuseExistingServer") reject(prop);
+      fields.set(key, prop.initializer);
+    }
+    return fields;
+  }
+  function endpoint(use, name) {
+    const url = options(use).get("baseURL");
+    if (!url || getMemberChain(ts, url)?.join(".") !== `process.env.${name}`) reject(url ?? use);
+  }
+  function checkAssignment(node) {
+    if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) {
+      const target = getMemberChain(ts, node.left)?.join(".");
+      if (["process.env", "process.env.TALARIS_PREVIEW", "process.env.TALARIS_UNAVAILABLE"].includes(target)) reject(node);
+    }
+    ts.forEachChild(node, checkAssignment);
+  }
+  checkAssignment(sf);
+  if (collectScopeBindings(ts, sf, true).has("process")) reject(sf);
+  if (binding?.module !== "@playwright/test" || binding.imported !== "defineConfig" || call.arguments.length !== 1) {
+    reject(exported);
+  } else {
+    const config = options(call.arguments[0]);
+    const setup = config.get("globalSetup");
+    if (!setup || !ts.isStringLiteral(setup) || setup.text !== "./scripts/site-servers.ts") reject(setup ?? call);
+    endpoint(config.get("use"), "TALARIS_PREVIEW");
+    const projects = config.get("projects");
+    const expected = new Set(["published", "unavailable"]);
+    if (!projects || !ts.isArrayLiteralExpression(projects)) reject(projects ?? call);
+    else for (const project of projects.elements) {
+      const fields = options(project);
+      const name = fields.get("name");
+      if (!name || !ts.isStringLiteral(name) || !expected.delete(name.text)) reject(project);
+      else if (name.text === "unavailable") endpoint(fields.get("use"), "TALARIS_UNAVAILABLE");
+      else if (fields.has("use")) reject(project);
+    }
+    if (expected.size) reject(projects);
+  }
+  if (!problem) return null;
+  const line = sf.getLineAndCharacterOfPosition(problem.getStart(sf)).line + 1;
+  return `${file}:${line}: [site-server-owner] Use ./scripts/site-servers.ts as globalSetup and its preview and unavailable URLs without server overrides.`;
+}
+
 export function checkTestPatterns(cwd, base = "HEAD", delta = { touched: new Set(), staged: [] }) {
   const ts = loadTs();
   const errors = [];
@@ -697,6 +762,14 @@ export function checkTestPatterns(cwd, base = "HEAD", delta = { touched: new Set
       versions.push({ label: file, text: readFileSync(fullPath, "utf8") });
     }
 
+    if (/^apps\/site\/playwright\.config\./i.test(file)) {
+      if (hasBase && !gitObjectExists(cwd, `:${file}`)) versions.push({ label: `${file} (staged)`, text: "" });
+      if (!versions.some(version => version.label === file)) versions.push({ label: file, text: "" });
+      for (const version of versions) {
+        const error = siteOwnerError(version.label, version.text, ts);
+        if (error) errors.push(error);
+      }
+    }
     if (isJsTs && ts) {
       const baseFindings = hasBase ? scanTestPatterns(file, baseText, ts) : [];
       for (const version of versions) {

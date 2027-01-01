@@ -17,6 +17,7 @@ export function describe(plan, commands, { base, ci, full, hook, owners, limits,
   for (const file of plan.desktopTests) add(`apps/desktop/${file}`, plan.reasons[file] || reason || "Desktop dependency or shared file input");
   if (plan.siteAppSourceTest) add("apps/site/tests/app-source.test.ts", reason || "Application labels");
   if (plan.claims) add("apps/site/tests/claims.test.ts", reason || "Website content or implementation evidence");
+  if (plan.siteServers) add("apps/site/tests/site-servers.test.ts", "Website server isolation");
   for (const file of plan.siteSpecs) add(`apps/site/${file}`, reason || "Website or shared content");
   if (!plan.siteSpecs.length) {
     if (plan.siteLabelBrowser) add(`apps/site/tests/pages.spec.ts#${label}`, "Application labels");
