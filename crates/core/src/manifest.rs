@@ -1,5 +1,6 @@
 //! `run_manifest.json`: what a job is, and how far its transcription got.
 
+use crate::plain::Plain;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -51,26 +52,24 @@ pub struct Manifest {
 fn check_display_name(value: &str) -> Result<()> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.chars().count() > 80 {
-        return Err(Error::Invalid(
-            "An interview name must be 1 to 80 characters".into(),
-        ));
+        return Err(Error::Refused(crate::plain!(
+            "An interview name must be 1 to 80 characters."
+        )));
     }
     if trimmed.chars().any(char::is_control) {
-        return Err(Error::Invalid(
-            "An interview name cannot contain control characters".into(),
-        ));
+        return Err(Error::Refused(crate::plain!(
+            "An interview name cannot contain control characters."
+        )));
     }
     Ok(())
 }
 
 /// Codes leave the computer in quotes, so they are short and have no spaces,
 /// which refuses a full name. A single first name would still pass.
-fn check_code(what: &str, value: &str, max: usize, extra: &str) -> Result<()> {
+fn check_code(refusal: Plain, value: &str, max: usize, extra: &str) -> Result<()> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || extra.contains(c);
     if value.trim().is_empty() || value.len() > max || !value.chars().all(allowed) {
-        return Err(Error::Invalid(format!(
-            "{what} must be 1 to {max} letters, digits or \"{extra}\""
-        )));
+        return Err(Error::Refused(refusal));
     }
     Ok(())
 }
@@ -117,21 +116,27 @@ impl Manifest {
     /// Validates interview ID (single safe path component), display name, and
     /// participant codes before saving or importing.
     pub fn validate(&self) -> Result<()> {
-        check_code("The interview ID", &self.interview_id, 40, " -_")?;
+        let id_rule = crate::plain!(
+            "The interview ID must be 1 to 40 letters, digits, spaces, hyphens or underscores."
+        );
+        check_code(id_rule, &self.interview_id, 40, " -_")?;
         let mut comps = Path::new(&self.interview_id).components();
         match (comps.next(), comps.next()) {
             (Some(std::path::Component::Normal(_)), None) => {}
             _ => {
-                return Err(Error::Invalid(
-                    "The interview ID must be a single folder name".into(),
-                ));
+                return Err(Error::Refused(crate::plain!(
+                    "The interview ID must be a single folder name."
+                )));
             }
         }
         if let Some(name) = &self.display_name {
             check_display_name(name)?;
         }
         for code in self.participant_codes.values() {
-            check_code("A participant code", code, 12, "-_")?;
+            let code_rule = crate::plain!(
+                "A participant code must be 1 to 12 letters, digits, hyphens or underscores."
+            );
+            check_code(code_rule, code, 12, "-_")?;
         }
         Ok(())
     }

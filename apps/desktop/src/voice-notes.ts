@@ -1,4 +1,5 @@
-import type { VoiceNoteSender } from "./types.ts";
+import type { Plain } from "./plain.ts";
+import type { VoiceNoteFault, VoiceNoteSender } from "./types.ts";
 export type { VoiceNoteSender } from "./types.ts";
 
 export const SUPPORTED_AUDIO_EXTENSIONS = [
@@ -38,8 +39,8 @@ export interface VoiceNoteDraft {
 export interface VoiceNoteFailure {
   path: string;
   fileName: string;
-  reason: "empty" | "cut-off" | "no-sound" | "unreadable";
-  message: string;
+  reason: VoiceNoteFault;
+  message: Plain;
 }
 
 export function fileBaseName(path: string): string {
@@ -225,46 +226,13 @@ export function moveVoiceNote(
   return next;
 }
 
-export function describeVoiceNoteFailure(fileName: string, rawReason: string): VoiceNoteFailure {
-  const cleanName = fileBaseName(fileName);
-  const lower = rawReason.toLowerCase();
-  if (lower.includes("empty") || lower.includes("0 bytes") || lower.includes("zero byte")) {
-    return {
-      path: fileName,
-      fileName: cleanName,
-      reason: "empty",
-      message: `${cleanName} is empty. Play it once in the chat app, save it again, then drop it here.`,
-    };
-  }
-  if (
-    lower.includes("cut-off") ||
-    lower.includes("cut off") ||
-    lower.includes("truncat") ||
-    lower.includes("unexpected eof") ||
-    lower.includes("incomplete") ||
-    lower.includes("premature")
-  ) {
-    return {
-      path: fileName,
-      fileName: cleanName,
-      reason: "cut-off",
-      message: `${cleanName} was cut off before it finished saving. Download it again, then drop it here.`,
-    };
-  }
-  if (lower.includes("no audio") || lower.includes("no sound") || lower.includes("no track")) {
-    return {
-      path: fileName,
-      fileName: cleanName,
-      reason: "no-sound",
-      message: `${cleanName} has no sound in it. Check the original file in the chat app before trying again.`,
-    };
-  }
-  return {
-    path: fileName,
-    fileName: cleanName,
-    reason: "unreadable",
-    message: `${cleanName} is a kind Talaris cannot read. Save it again as MP4, M4A, or Opus, then drop it here.`,
-  };
+/** A note the import command refused whole, under the words it answered with. */
+export function unreadVoiceNote(
+  path: string,
+  message: Plain,
+  reason: VoiceNoteFault = "unreadable",
+): VoiceNoteFailure {
+  return { path, fileName: fileBaseName(path), reason, message };
 }
 
 export function totalVoiceNotesDurationMs(notes: readonly VoiceNoteDraft[]): number | null {

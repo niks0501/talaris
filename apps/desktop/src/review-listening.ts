@@ -1,3 +1,5 @@
+import { plain } from "./plain.ts";
+import { plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import {
@@ -261,14 +263,14 @@ export async function playPassage(): Promise<void> {
     render();
     if (result.study_unsaved) {
       showStudyError(
-        "Study cues could not save this replay. Check that the interview folder can be read and written, then play it again.",
+        plain("Study cues could not save this replay. Check that the interview folder can be read and written, then play it again."),
       );
     }
   } catch (e) {
     if (!current()) return;
     stopPlaybackTicker();
     if (ui.study) showStudyError(STUDY_PLAY_FAILED);
-    else showError(String(e));
+    else showError("The recording did not play", plainError(e));
   }
 }
 

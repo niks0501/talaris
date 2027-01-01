@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { passageInHand } from "./check-quotes";
@@ -24,7 +25,7 @@ export async function onSwapVoices(state: ReviewState): Promise<void> {
     ui.detail = await api.swapVoices(ui.detail.job_id);
     showToast({ message: "Swapped the voices.", iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The voices were not swapped", plainError(e));
   }
 }
 
@@ -54,7 +55,7 @@ export async function onSaveWho(state: ReviewState): Promise<void> {
     ui.whoOpen = false;
     showToast({ message: "Saved speaker codes.", iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The speaker codes were not saved", plainError(e));
   }
 }
 
@@ -92,7 +93,7 @@ export async function onAssignSpeaker(state: ReviewState, el: HTMLElement): Prom
       },
     );
   } catch (e) {
-    showError(String(e));
+    showError("The speaker was not changed", plainError(e));
   }
 }
 
@@ -107,6 +108,6 @@ export async function onSaveSpeakerCode(state: ReviewState, el: HTMLElement): Pr
     ui.detail = await api.setParticipantCode(ui.detail.job_id, label, input.value.trim());
     showToast({ message: `Saved code for ${label}.`, iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The speaker code was not saved", plainError(e));
   }
 }

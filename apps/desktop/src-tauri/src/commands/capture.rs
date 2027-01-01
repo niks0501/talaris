@@ -68,12 +68,28 @@ pub fn start_watched_recording(
     app: &AppHandle,
     state: &AppState,
     interview_id: Option<String>,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     let snap = start_recording_inner(state, interview_id)?;
     if let Some(job_id) = snap.recording.job_id.clone() {
         watch_recording(app.clone(), job_id);
     }
     Ok(snap)
+}
+
+const DAMAGED_USING_FAST: Plain =
+    plain!("More accurate did not pass verification. Using Fast so you can still transcribe.");
+const SHORT_USING_FAST: Plain =
+    plain!("Not enough free memory for More accurate right now. Using Fast for this interview.");
+
+/// The same notice for a PC that has no Fast file to fall back on.
+pub(super) fn without_fast(notice: Plain) -> Plain {
+    if notice == DAMAGED_USING_FAST {
+        plain!("More accurate did not pass verification.")
+    } else if notice == SHORT_USING_FAST {
+        plain!("Not enough free memory for More accurate right now.")
+    } else {
+        notice
+    }
 }
 
 /// Selects the Whisper model for a new transcription job. Honors
@@ -84,7 +100,7 @@ pub fn select_model_for_settings(
     settings: &Settings,
     accurate_damaged: bool,
     free_memory_bytes: Option<u64>,
-) -> (&'static ModelSpec, Option<String>) {
+) -> (&'static ModelSpec, Option<Plain>) {
     let explicit = find_model(&settings.model_name).unwrap_or(&models::SMALL);
     let is_listening_pair =
         explicit.file == models::SMALL.file || explicit.file == models::LARGE_V3_TURBO_Q5_0.file;
@@ -95,25 +111,13 @@ pub fn select_model_for_settings(
         ListeningChoice::Fast => (&models::SMALL, None),
         ListeningChoice::Accurate => {
             if accurate_damaged {
-                return (
-                    &models::SMALL,
-                    Some(
-                        "More accurate did not pass verification. Using Fast so you can still transcribe."
-                            .into(),
-                    ),
-                );
+                return (&models::SMALL, Some(DAMAGED_USING_FAST));
             }
             if !storage::has_memory_for_accurate(
                 free_memory_bytes,
                 storage::ACCURATE_MODEL_MIN_FREE_MEMORY_BYTES,
             ) {
-                return (
-                    &models::SMALL,
-                    Some(
-                        "Not enough free memory for More accurate right now. Using Fast for this interview."
-                            .into(),
-                    ),
-                );
+                return (&models::SMALL, Some(SHORT_USING_FAST));
             }
             (&models::LARGE_V3_TURBO_Q5_0, None)
         }
@@ -234,11 +238,11 @@ fn send_windows_ready_notification() {
 pub fn start_recording_inner(
     state: &AppState,
     interview_id: Option<String>,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     {
         let g = state.recording.lock().unwrap_or_else(|e| e.into_inner());
         if g.is_some() {
-            return Err("a recording is already in progress".into());
+            return Err(plain!("A recording is already in progress."));
         }
     }
     drop(state.mic_test.end());
@@ -254,7 +258,7 @@ pub fn start_recording_inner(
         Ok(r) => r,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&job_dir);
-            return Err(e.to_string());
+            return Err(e.into());
         }
     };
     *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -279,18 +283,27 @@ pub fn start_recording_inner(
 pub(super) fn stop_failure_message(
     error: &talaris_core::Error,
     stopped_at_ms: u64,
-    interview_id: &str,
-) -> String {
-    let at = export::clock(stopped_at_ms);
-    let next = talaris_core::recording::next_part_name(interview_id);
-    if matches!(error, talaris_core::Error::Device(_)) {
-        format!(
-            "The microphone stopped at {at}. Everything up to then is saved. The rest becomes {next}."
+    manifest: Option<&Manifest>,
+) -> Plain {
+    let at = ClockTime(stopped_at_ms);
+    let stopped = if matches!(error, talaris_core::Error::Device(_)) {
+        plain!(
+            "The microphone stopped at {}. Everything up to then is saved.",
+            at
         )
     } else {
-        format!(
-            "Saving stopped at {at}. What was saved before then is kept. Check the free space on this PC. The rest becomes {next}."
+        plain!(
+            "Saving stopped at {}. What was saved before then is kept. Check the free space on this PC.",
+            at
         )
+    };
+    match manifest {
+        Some(manifest) => plain!(
+            "{} The rest becomes {}.",
+            stopped,
+            InterviewName::next_part(manifest)
+        ),
+        None => stopped,
     }
 }
 
@@ -304,35 +317,39 @@ pub(super) fn is_unfinished(job_dir: &Path) -> bool {
 /// Makes the repair a restart would make, so a stop that could not save does not
 /// leave its interview waiting for one. A job still being recorded holds its
 /// lock and is refused untouched.
-pub(super) fn repair_unfinished(job_dir: &Path) -> Result<(), String> {
+pub(super) fn repair_unfinished(job_dir: &Path) -> Result<(), Plain> {
     if !is_unfinished(job_dir) {
         return Ok(());
     }
     recover_job(job_dir).map_err(|_| {
-        "This recording could not be repaired yet. If this PC is low on space, free some and try again."
+        plain!(
+            "This recording could not be repaired yet. If this PC is low on space, free some and try again."
+        )
     })?;
     if is_unfinished(job_dir) {
-        return Err("the recording is still active; stop or recover it first".into());
+        return Err(plain!(
+            "The recording is still active. Stop or recover it first."
+        ));
     }
     Ok(())
 }
 
-fn enqueue_saved(state: &AppState, app: &AppHandle, job_id: String) -> Result<(), String> {
-    let root = ensure_safe_jobs_root(&state.app_root)
-        .map_err(|_| "The recording was saved. Talaris could not reopen the interviews folder.")?;
+fn enqueue_saved(state: &AppState, app: &AppHandle, job_id: String) -> Result<(), Plain> {
+    let root = ensure_safe_jobs_root(&state.app_root).map_err(|_| {
+        plain!("The recording was saved. Talaris could not reopen the interviews folder.")
+    })?;
     state
         .queue
         .enqueue(root, job_id, state.engine_factory(), notify_cb(app.clone()))
         .map_err(|_| {
-            "The recording was saved. Transcription is paused or stopped. Choose Go on to resume."
-                .into()
+            plain!("The recording was saved. Transcription is paused or stopped. Choose Go on to resume.")
         })
 }
 
 pub fn stop_recording_inner(
     state: &AppState,
     app: Option<&AppHandle>,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     let taken = {
         let (mut ops, mut rec) = state.lock_ops_then_recording();
         rec.take().map(|active| {
@@ -368,18 +385,19 @@ pub fn stop_recording_inner(
         Err(e) => {
             let _ = repair_unfinished(&active.job_dir);
             state.rescan();
-            let msg = stop_failure_message(&e, stopped_at_ms, &active.interview_id);
+            let manifest = Manifest::load(&active.job_dir).ok();
+            let msg = stop_failure_message(&e, stopped_at_ms, manifest.as_ref());
             *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Err(msg)
         }
     }
 }
 
-pub fn mark_moment_inner(state: &AppState) -> Result<AppSnapshotDto, String> {
+pub fn mark_moment_inner(state: &AppState) -> Result<AppSnapshotDto, Plain> {
     let (id, job_dir, offset_ms) = {
         let g = state.recording.lock().unwrap_or_else(|e| e.into_inner());
         let Some(active) = g.as_ref() else {
-            return Err("no recording is active to mark".into());
+            return Err(plain!("There is no recording to mark."));
         };
         (
             active.job_id.clone(),
@@ -387,7 +405,7 @@ pub fn mark_moment_inner(state: &AppState) -> Result<AppSnapshotDto, String> {
             active.recorder.duration_ms(),
         )
     };
-    append_mark(&job_dir, offset_ms).map_err(|e| e.to_string())?;
+    append_mark(&job_dir, offset_ms).map_err(Plain::from)?;
     state.refresh_row(&id, None);
     Ok(state.snapshot())
 }
@@ -451,7 +469,7 @@ pub async fn open_review_window(
     app: AppHandle,
     job_id: Option<String>,
     ask: Option<bool>,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     crate::show_review_window(&app, job_id, ask.unwrap_or(false))
 }
 
@@ -461,7 +479,7 @@ pub async fn open_speech_page(
     app: AppHandle,
     state: State<'_, AppState>,
     page: SpeechPage,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     *state.asked_page.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
     crate::show_panel_window(&app)?;
     let _ = app.emit_to(crate::PANEL_LABEL, "talaris://open-page", ());
@@ -482,7 +500,7 @@ pub fn start_recording(
     app: AppHandle,
     state: State<'_, AppState>,
     interview_id: Option<String>,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     state.clear_error(&app);
     let snap = start_watched_recording(&app, &state, interview_id)?;
     state.emit_snapshot(&app, &snap);
@@ -496,17 +514,14 @@ pub fn tray_failure_taken(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn stop_recording(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<AppSnapshotDto, String> {
+pub fn stop_recording(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, Plain> {
     let snap = stop_recording_inner(&state, Some(&app)).inspect_err(|_| state.emit_state(&app))?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
 }
 
 #[tauri::command]
-pub fn mark_moment(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, String> {
+pub fn mark_moment(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, Plain> {
     let snap = mark_moment_inner(&state)?;
     state.emit_snapshot(&app, &snap);
     Ok(snap)
@@ -518,23 +533,26 @@ pub async fn import_audio_file(
     state: State<'_, AppState>,
     path: String,
     enqueue: bool,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    vault::check_writable(&j_root).map_err(|e| e.to_string())?;
+    vault::check_writable(&j_root).map_err(Plain::from)?;
     let final_id = storage::next_job_id();
     let guard = state.try_reserve_job_op(&final_id, false)?;
     let task_id = final_id.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), Plain> {
         let src = PathBuf::from(&path);
         let stage_id = format!(".importing-{}", storage::next_job_id());
         let stage_dir = j_root.join(&stage_id);
-        fs::create_dir(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
+        fs::create_dir(&stage_dir).map_err(Plain::from)?;
         let final_dir = j_root.join(&task_id);
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> Result<(), Plain> {
             let neutral = storage::neutral_interview_id_for(&task_id);
-            Manifest::create(&stage_dir, &neutral).map_err(|e| e.to_string())?;
-            import_audio(&src, &new_audio_path(&stage_dir)).map_err(|e| e.to_string())?;
-            fs::rename(&stage_dir, &final_dir).map_err(|e| e.to_string())?;
+            Manifest::create(&stage_dir, &neutral).map_err(Plain::from)?;
+            import_audio(&src, &new_audio_path(&stage_dir)).map_err(|error| match error {
+                talaris_core::Error::Audio(_) => voice_note_failure(path.clone(), &error).message,
+                other => Plain::from(other),
+            })?;
+            fs::rename(&stage_dir, &final_dir).map_err(Plain::from)?;
             Ok(())
         })();
         if let Err(err) = result {
@@ -544,7 +562,7 @@ pub async fn import_audio_file(
         Ok(())
     })
     .await
-    .map_err(|e| format!("import task failed: {e}"))??;
+    .map_err(|_| Plain::general())??;
     state.rescan();
     if enqueue {
         enqueue_saved(&state, &app, final_id).inspect_err(|_| state.emit_state(&app))?;
@@ -566,7 +584,65 @@ pub struct VoiceNoteInputDto {
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceNoteFailureDto {
     pub file_name: String,
-    pub reason: String,
+    pub reason: VoiceNoteFault,
+    pub message: Plain,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VoiceNoteFault {
+    Empty,
+    CutOff,
+    NoSound,
+    Unreadable,
+}
+
+/// Why a voice note was left out, in words that name it.
+pub(super) fn voice_note_failure(
+    file_name: String,
+    error: &talaris_core::Error,
+) -> VoiceNoteFailureDto {
+    let said = error.to_string().to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    let name = FileName::of(Path::new(&file_name));
+    let (reason, message) = if any(&["empty", "0 bytes", "zero byte"]) {
+        let message = plain!(
+            "{} is empty. Play it once in the chat app, save it again, then drop it here.",
+            name
+        );
+        (VoiceNoteFault::Empty, message)
+    } else if any(&[
+        "cut-off",
+        "cut off",
+        "truncat",
+        "unexpected eof",
+        "incomplete",
+        "premature",
+    ]) {
+        let message = plain!(
+            "{} was cut off before it finished saving. Download it again, then drop it here.",
+            name
+        );
+        (VoiceNoteFault::CutOff, message)
+    } else if any(&["no audio", "no sound", "no track"]) {
+        let message = plain!(
+            "{} has no sound in it. Check the original file in the chat app before trying again.",
+            name
+        );
+        (VoiceNoteFault::NoSound, message)
+    } else {
+        let message = plain!(
+            "{} is a kind Talaris cannot read. Save it again as MP4, M4A, or Opus, then drop it here.",
+            name
+        );
+        (VoiceNoteFault::Unreadable, message)
+    };
+    VoiceNoteFailureDto {
+        file_name,
+        reason,
+        message,
+    }
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -583,21 +659,21 @@ pub async fn import_voice_notes(
     state: State<'_, AppState>,
     notes: Vec<VoiceNoteInputDto>,
     enqueue: bool,
-) -> Result<VoiceNotesImportResultDto, String> {
+) -> Result<VoiceNotesImportResultDto, Plain> {
     if notes.is_empty() {
-        return Err("no voice notes selected".into());
+        return Err(plain!("Choose at least one voice note."));
     }
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    vault::check_writable(&j_root).map_err(|e| e.to_string())?;
+    vault::check_writable(&j_root).map_err(Plain::from)?;
     let final_id = storage::next_job_id();
     let guard = state.try_reserve_job_op(&final_id, false)?;
     let task_id = final_id.clone();
 
     let (joined_count, failures) = tauri::async_runtime::spawn_blocking(
-        move || -> Result<(usize, Vec<VoiceNoteFailureDto>), String> {
+        move || -> Result<(usize, Vec<VoiceNoteFailureDto>), Plain> {
             let stage_id = format!(".importing-{}", storage::next_job_id());
             let stage_dir = j_root.join(&stage_id);
-            fs::create_dir(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
+            fs::create_dir(&stage_dir).map_err(Plain::from)?;
             let final_dir = j_root.join(&task_id);
 
             let mut valid: Vec<(PathBuf, VoiceNoteSender)> = Vec::new();
@@ -613,10 +689,7 @@ pub async fn import_voice_notes(
                 match probe_audio(&src) {
                     Ok(_) => valid.push((src, item.sender)),
                     Err(err) => {
-                        failures.push(VoiceNoteFailureDto {
-                            file_name,
-                            reason: err.to_string(),
-                        });
+                        failures.push(voice_note_failure(file_name, &err));
                     }
                 }
             }
@@ -626,14 +699,14 @@ pub async fn import_voice_notes(
                 return Ok((0, failures));
             }
 
-            let result = (|| -> Result<usize, String> {
+            let result = (|| -> Result<usize, Plain> {
                 let neutral = storage::neutral_interview_id_for(&task_id);
-                Manifest::create(&stage_dir, &neutral).map_err(|e| e.to_string())?;
-                let entries = join_voice_notes(&valid, &new_audio_path(&stage_dir))
-                    .map_err(|e| e.to_string())?;
-                save_voice_notes(&stage_dir, &entries).map_err(|e| e.to_string())?;
+                Manifest::create(&stage_dir, &neutral).map_err(Plain::from)?;
+                let entries =
+                    join_voice_notes(&valid, &new_audio_path(&stage_dir)).map_err(Plain::from)?;
+                save_voice_notes(&stage_dir, &entries).map_err(Plain::from)?;
                 let count = entries.len();
-                fs::rename(&stage_dir, &final_dir).map_err(|e| e.to_string())?;
+                fs::rename(&stage_dir, &final_dir).map_err(Plain::from)?;
                 Ok(count)
             })();
             match result {
@@ -646,7 +719,7 @@ pub async fn import_voice_notes(
         },
     )
     .await
-    .map_err(|e| format!("voice note import failed: {e}"))??;
+    .map_err(|_| Plain::general())??;
 
     if joined_count > 0 {
         state.rescan();
@@ -669,7 +742,7 @@ pub fn enqueue_transcription(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     let _guard = state.try_reserve_job_op(&job_id, false)?;
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
@@ -680,14 +753,14 @@ pub fn enqueue_transcription(
         .as_ref()
         .is_some_and(|r| r.job_id == job_id)
     {
-        return Err("stop recording before transcribing this job".into());
+        return Err(plain!("Stop recording before transcribing this interview."));
     }
     if is_unfinished(&dir) {
         repair_unfinished(&dir)?;
         state.rescan();
     }
     if !audio_path(&dir).is_file() {
-        return Err("this job has no audio file to transcribe".into());
+        return Err(plain!("This interview has no sound to transcribe."));
     }
     state.queue.enqueue(
         j_root,
@@ -705,7 +778,7 @@ pub fn set_queue_mode(
     app: AppHandle,
     state: State<'_, AppState>,
     mode: QueueMode,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     {
         let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         s.mode = mode;
@@ -725,7 +798,7 @@ pub fn pause_queue(app: AppHandle, state: State<'_, AppState>) -> AppSnapshotDto
     snap
 }
 
-pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapshotDto, String> {
+pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapshotDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let _resume_guard = if let Some(paused_id) = state.queue.snapshot().paused_job_id {
         let guard = state.try_reserve_job_op(&paused_id, false)?;
@@ -741,7 +814,9 @@ pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapsh
                 .detach_deleted(&paused_id, j_root, notify_cb(app.clone()));
             let snap = state.snapshot();
             state.emit_snapshot(app, &snap);
-            return Err("the paused job was deleted; remaining jobs can now run".into());
+            return Err(plain!(
+                "The paused interview was deleted. The others can now run."
+            ));
         }
         Some(guard)
     } else {
@@ -757,7 +832,7 @@ pub fn resume_queue_inner(app: &AppHandle, state: &AppState) -> Result<AppSnapsh
 }
 
 #[tauri::command]
-pub fn resume_queue(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, String> {
+pub fn resume_queue(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshotDto, Plain> {
     resume_queue_inner(&app, &state)
 }
 
@@ -774,7 +849,7 @@ pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
     mut settings: Settings,
-) -> Result<AppSnapshotDto, String> {
+) -> Result<AppSnapshotDto, Plain> {
     settings.normalize();
     settings.validate()?;
     let (prev_wake, prev_mark, prev_glass) = {
@@ -803,11 +878,9 @@ pub fn save_settings(
         saved
     };
     if let Err(save_err) = saved {
-        let rollback = crate::register_shortcuts_with_rollback(&app, &prev_wake, &prev_mark, None);
-        return match rollback {
-            Ok(()) => Err(save_err),
-            Err(rb_err) => Err(format!("{save_err} (shortcut rollback failed: {rb_err})")),
-        };
+        // reason: The person is told the save failed; a failed rollback adds nothing they can act on.
+        let _ = crate::register_shortcuts_with_rollback(&app, &prev_wake, &prev_mark, None);
+        return Err(save_err);
     }
     state.queue.set_mode(settings.mode);
     if words_changed {

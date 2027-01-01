@@ -497,6 +497,7 @@ export const coreIntegrationMap = [
   ["my_words_names", /^crates\/core\/(?:tests\/my_words_names\.rs|src\/(?:ask|audio|export|manifest|my_words|names|recording|theme_export|themes|transcript)\.rs|src\/(?:theme_export|transcript)\/)/],
   ["offline", /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|apps\/desktop\/src-tauri\/Cargo\.toml|crates\/core\/tests\/offline\.rs)$/],
   ["pipeline", /^crates\/core\/(?:tests\/pipeline\.rs|src\/(?:ask|audio|engine|export|fsutil|job|manifest|marks|recording|scratch|soundpipe|transcript)\.rs|src\/transcript\/)/],
+  ["plain_errors", /^crates\/core\/(?:tests\/plain_errors\.rs|src\/(?:error|models|plain)\.rs)$/],
   ["properties", /^crates\/core\/(?:tests\/properties\.rs|src\/(?:ask|manifest|transcript)\.rs|src\/transcript\/)/],
   ["quote_sequences", /^crates\/core\/(?:tests\/quote_sequences\.rs|src\/(?:ask|audio|engine|export|manifest|my_words|recording|study_cues|theme_export|themes|transcript)(?:\.rs|\/))/],
   ["sidecar", /^crates\/core\/(?:tests\/sidecar\.rs|src\/(?:engine|framed|scratch|soundpipe|winjob)\.rs)$/],
@@ -598,7 +599,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
       .map(file => file.slice("apps/desktop/".length));
     for (const file of unitFiles) {
-      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/panel-controls.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts" || file === "tests/review-redraw.test.ts" || file === "tests/delete-interview.test.ts" || file === "tests/mic-test.test.ts")) {
+      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/panel-controls.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts" || file === "tests/review-redraw.test.ts" || file === "tests/delete-interview.test.ts" || file === "tests/mic-test.test.ts" || file === "tests/plain-errors.test.ts")) {
         skippedPlatforms.push(`Skipping ${file} browser test on non-Windows; Windows CI runs it in Edge.`);
         continue;
       }

@@ -1,13 +1,14 @@
 /** What the recovery key and locked screen buttons do, in either window. */
 
+import { plainError, plain, type Plain } from "./plain.ts";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "./api.ts";
-import { sentence, type ProtectionUi } from "./protection-view.ts";
+import type { ProtectionUi } from "./protection-view.ts";
 
 export interface ProtectionHost {
   render(): void;
   toast(message: string): void;
-  fail(message: string): void;
+  fail(message: Plain): void;
 }
 
 export async function handleProtectionAction(
@@ -15,7 +16,7 @@ export async function handleProtectionAction(
   ui: ProtectionUi,
   host: ProtectionHost,
 ): Promise<boolean> {
-  const run = async (work: () => Promise<void>, failed: (message: string) => void) => {
+  const run = async (work: () => Promise<void>, failed: (message: Plain) => void) => {
     if (ui.busy) return;
     ui.busy = true;
     ui.error = null;
@@ -23,13 +24,13 @@ export async function handleProtectionAction(
     try {
       await work();
     } catch (e) {
-      failed(sentence(String(e)));
+      failed(plainError(e));
     } finally {
       ui.busy = false;
       host.render();
     }
   };
-  const here = (message: string) => {
+  const here = (message: Plain) => {
     ui.error = message;
   };
 
@@ -74,9 +75,9 @@ export async function handleProtectionAction(
       try {
         const copied = await api.copyPrivately(ui.shownKey);
         if (copied.ok) host.toast("Copied. Paste it somewhere that is not this PC");
-        else host.fail("Windows did not accept the copy. Select the key and press Ctrl+C.");
+        else host.fail(plain("Windows did not accept the copy. Select the key and press Ctrl+C."));
       } catch (e) {
-        host.fail(sentence(String(e)));
+        host.fail(plainError(e));
       }
       return true;
     }
@@ -90,7 +91,7 @@ export async function handleProtectionAction(
         await api.saveRecoveryKey(dest);
         host.toast("Saved");
       } catch (e) {
-        host.fail(sentence(String(e)));
+        host.fail(plainError(e));
       }
       return true;
     }

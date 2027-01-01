@@ -1,3 +1,4 @@
+import { plain, plainError, type Literal, type Plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
@@ -36,19 +37,19 @@ export function showToast(toast: ReviewToast, undo?: () => Promise<void>, ms = 5
   render();
 }
 
-export function showError(msg: string | null): void {
-  ui.errorMessage = msg;
+export function showError<H extends string>(heading: Literal<H>, message: Plain): void {
+  ui.errorMessage = { heading: plain(heading), message };
   render();
 }
 
-export function showStudyError(message: string, after = message): void {
+export function showStudyError(message: Plain, after = message): void {
   const undo = state.undoAction;
   const left = ui.toast?.actionId === "toast-undo" ? state.toastUntil - Date.now() : 0;
   if (!undo || left <= 0) {
-    showToast({ message: after, isError: true }, undefined, 10_000);
+    showToast({ message: after.plain, isError: true }, undefined, 10_000);
     return;
   }
-  showToast({ message, isError: true, actionLabel: "Undo", actionId: "toast-undo" }, undo, left, () => showStudyError(after));
+  showToast({ message: message.plain, isError: true, actionLabel: "Undo", actionId: "toast-undo" }, undo, left, () => showStudyError(after));
 }
 
 /** Which screen is in view; a guide or its hint belongs to one. */
@@ -250,7 +251,7 @@ export const asking = askController({
     if (!turn) return;
     showTranscript()
       .then(() => goToTurn(turn.index, { first, last: Math.min(last, turn.last_word) }))
-      .catch((e) => showError(String(e)));
+      .catch((e) => showError("The passage did not open", plainError(e)));
   },
 });
 

@@ -1,3 +1,4 @@
+import { plain, plainError } from "./plain.ts";
 import type { PanelAction } from "./panel-actions";
 import { api } from "./api";
 import { bestEffort } from "./best-effort";
@@ -12,7 +13,7 @@ export async function onClosePanel(state: PanelState): Promise<void> {
     await api.hidePanel();
   } catch (error) {
     state.closing = false;
-    await bestEffort(Promise.reject(error), "The panel may already be closing.");
+    await bestEffort(Promise.reject(plainError(error)), "The panel may already be closing.");
   }
 }
 
@@ -47,7 +48,7 @@ export async function onOpenReview(state: PanelState, el: HTMLElement): Promise<
   const { ui } = state;
   const jobId = el.dataset.jobId ?? ui.selectedJobId ?? undefined;
   await api.openReviewWindow(jobId).catch((e) => {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("Review did not open"), message: plainError(e) };
     render();
   });
 }
@@ -56,6 +57,6 @@ export async function onGoAi(state: PanelState): Promise<void> {
   const { ui } = state;
   if (!ui.selectedJobId) return;
   await api.openReviewWindow(ui.selectedJobId, true).catch((e) => {
-    showToast({ message: String(e) });
+    showToast({ message: plainError(e).plain });
   });
 }

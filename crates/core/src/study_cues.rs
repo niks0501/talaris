@@ -140,7 +140,7 @@ fn present(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e).at(path),
         Ok(_) if is_link_or_reparse(path)? => {
-            Err(Error::Invalid("the study cue list cannot be read".into()))
+            Err(Error::Refused(crate::plain::Cause::Missing.words()))
         }
         Ok(_) => Ok(true),
     }
@@ -159,7 +159,7 @@ fn load(job_dir: &Path) -> Result<CuesFile> {
     let file: CuesFile = read_json(&path)?;
     let mut seen = HashSet::new();
     if file.version != VERSION || !file.cues.iter().all(|c| seen.insert(&c.highlight)) {
-        return Err(Error::Invalid("the study cue list cannot be read".into()));
+        return Err(Error::Refused(crate::plain::Cause::Missing.words()));
     }
     Ok(file)
 }
@@ -465,14 +465,14 @@ pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
     let passage = source
         .passage(job_dir, highlight)
         .filter(|p| p.checked)
-        .ok_or_else(|| Error::Invalid("lock this passage first".into()))?;
+        .ok_or_else(|| Error::Refused(crate::plain!("Lock this passage first.")))?;
     source
         .review
         .passage_window(passage.first, passage.last, total)?;
     if passage.disputed {
-        return Err(Error::Invalid(
-            "settle who spoke and which listen is right first".into(),
-        ));
+        return Err(Error::Refused(crate::plain!(
+            "Settle who spoke and which listen is right first."
+        )));
     }
     let mut file = load(job_dir)?;
     let heard = file.played.iter().any(|p| {
@@ -489,7 +489,9 @@ pub fn include(job_dir: &Path, highlight: &str, kind: CueKind) -> Result<()> {
             .is_ok_and(|now| now == *p)
     });
     if !heard {
-        return Err(Error::Invalid("listen to this passage again first".into()));
+        return Err(Error::Refused(crate::plain!(
+            "Play this passage to the end, then choose again."
+        )));
     }
     file.cues = others(job_dir, std::mem::take(&mut file.cues), highlight)?;
     file.cues.push(Cue {

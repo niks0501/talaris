@@ -11,6 +11,8 @@ use talaris_core::ask::{
 };
 use talaris_core::manifest::Manifest;
 use talaris_core::my_words::MyWordEntry;
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 use talaris_core::transcript::{HidingReview, Review};
 use tauri::{AppHandle, Manager, State};
 
@@ -19,7 +21,9 @@ use crate::commands::{AppState, current_my_words};
 use crate::inside::{self, Company, Failed, Program, Watch};
 use crate::storage::{ensure_safe_jobs_root, resolve_job_dir};
 
+mod refusal;
 mod setup;
+pub use refusal::AskError;
 pub use setup::*;
 
 /// The app last asked on this PC, where the sheet opens next.
@@ -124,22 +128,22 @@ pub struct AskStatusDto {
     online: bool,
 }
 
-fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, String> {
+fn job_dir(state: &AppState, job_id: &str) -> Result<PathBuf, Plain> {
     resolve_job_dir(&ensure_safe_jobs_root(&state.app_root)?, job_id)
 }
 
-fn load_review(state: &AppState, dir: &Path) -> Result<HidingReview, String> {
-    Review::load_hiding(dir, &current_my_words(state)).map_err(|e| e.to_string())
+fn load_review(state: &AppState, dir: &Path) -> Result<HidingReview, Plain> {
+    Review::load_hiding(dir, &current_my_words(state)).map_err(Plain::from)
 }
 
 fn checked(
     review: &Review,
     words: &[MyWordEntry],
     answer: &Answer,
-) -> Result<Vec<CheckedFinding>, String> {
+) -> Result<Vec<CheckedFinding>, Plain> {
     let mut hasher = DefaultHasher::new();
     serde_json::to_vec(&(review, words, answer))
-        .map_err(|e| e.to_string())?
+        .map_err(|_| Plain::general())?
         .hash(&mut hasher);
     let key = hasher.finish();
     if let Some((seen, findings)) = &*CHECKED.lock().unwrap_or_else(|e| e.into_inner())
@@ -152,10 +156,10 @@ fn checked(
     Ok(findings)
 }
 
-fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskStatusDto, String> {
+fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskStatusDto, AskError> {
     let dir = job_dir(state, job_id)?;
     let (active, unanswered, record) = state.asks.current_then(job_id, || AskRecord::load(&dir));
-    let mut record = record.map_err(|e| e.to_string())?;
+    let mut record = record.map_err(Plain::from)?;
     let draft = match record.draft.take() {
         Some(draft) => Some(DraftDto {
             changed: draft_now(
@@ -168,7 +172,7 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
             )
             .is_err(),
             outdated: outdated(&draft),
-            app: AiApp::from_slug(&draft.app).ok_or("Unknown AI app in saved draft")?,
+            app: AiApp::from_slug(&draft.app).ok_or_else(Plain::general)?,
             at_unix_ms: draft.at_unix_ms,
             text: draft.text,
             hidden: draft.request.hidden,
@@ -181,7 +185,7 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
     let findings = match shown {
         Some(answer) => {
             let words = current_my_words(state);
-            let review = Review::load_hiding(&dir, &words).map_err(|e| e.to_string())?;
+            let review = Review::load_hiding(&dir, &words).map_err(Plain::from)?;
             checked(&review, &words, answer)?
         }
         None => Vec::new(),
@@ -220,13 +224,12 @@ fn outdated(draft: &Draft) -> bool {
 
 /// What sending this draft would put out, only while it is still what the
 /// student saw when it was saved.
-fn draft_now(state: &AppState, dir: &Path, draft: &Draft) -> Result<(AiApp, Share), String> {
-    let changed = "changed".to_string();
-    let app = AiApp::from_slug(&draft.app).ok_or_else(|| changed.clone())?;
-    let hiding = Hiding::now(dir, &current_my_words(state)).map_err(|e| e.to_string())?;
-    let out = outgoing(state, dir, app, &draft.request).map_err(|_| changed.clone())?;
+fn draft_now(state: &AppState, dir: &Path, draft: &Draft) -> Result<(AiApp, Share), AskError> {
+    let app = AiApp::from_slug(&draft.app).ok_or(AskError::Changed)?;
+    let hiding = Hiding::now(dir, &current_my_words(state))?;
+    let out = outgoing(state, dir, app, &draft.request).map_err(|_| AskError::Changed)?;
     if outdated(draft) || out.text != draft.text || hiding.adds_to(&draft.hiding) {
-        return Err(changed);
+        return Err(AskError::Changed);
     }
     Ok((app, out))
 }
@@ -237,14 +240,14 @@ fn outgoing(
     dir: &Path,
     app: AiApp,
     request: &ShareRequest,
-) -> Result<Share, String> {
-    let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
+) -> Result<Share, Plain> {
+    let manifest = Manifest::load(dir).map_err(Plain::from)?;
     // WHY: Google asks for nothing confidential, so Antigravity reads locked quotes only.
     let build = match app {
         AiApp::Antigravity => ask::build_locked_share,
         _ => ask::build_share,
     };
-    build(&load_review(state, dir)?, &manifest, request).map_err(|e| e.to_string())
+    build(&load_review(state, dir)?, &manifest, request).map_err(Plain::from)
 }
 
 #[tauri::command]
@@ -252,7 +255,7 @@ pub async fn ask_status(
     state: State<'_, AppState>,
     job_id: String,
     viewing: Option<u64>,
-) -> Result<AskStatusDto, String> {
+) -> Result<AskStatusDto, AskError> {
     status(&state, &job_id, viewing)
 }
 
@@ -262,8 +265,8 @@ pub async fn ask_preview(
     job_id: String,
     app: AiApp,
     request: ShareRequest,
-) -> Result<Share, String> {
-    outgoing(&state, &job_dir(&state, &job_id)?, app, &request)
+) -> Result<Share, AskError> {
+    Ok(outgoing(&state, &job_dir(&state, &job_id)?, app, &request)?)
 }
 
 /// What the student ticked before the button came on.
@@ -284,17 +287,17 @@ pub fn ask_start(
     request: ShareRequest,
     shown: String,
     agreed: Agreed,
-) -> Result<(), String> {
+) -> Result<(), AskError> {
     if !agreed.consent || !agreed.training_off {
-        return Err("Tick what this person agreed to and the training setting".into());
+        return Err(plain!("Tick what this person agreed to and the training setting.").into());
     }
     if request.scope == Scope::Whole && !agreed.read_to_end {
-        return Err("Read the text to its end".into());
+        return Err(plain!("Read the text to its end.").into());
     }
     let dir = job_dir(&state, &job_id)?;
     let (hiding, out) = ask_snapshot(&state, &dir, app, &request)?;
     if out.text != shown {
-        return Err("The text changed. Read it again.".into());
+        return Err(plain!("The text changed. Read it again.").into());
     }
     send(&handle, &state, job_id, app, request, out, hiding)
 }
@@ -305,16 +308,16 @@ pub fn ask_send_draft(
     handle: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<(), String> {
+) -> Result<(), AskError> {
     let dir = job_dir(&state, &job_id)?;
     let draft = AskRecord::load(&dir)
-        .map_err(|e| e.to_string())?
+        .map_err(Plain::from)?
         .draft
-        .ok_or("Nothing is saved to send")?;
+        .ok_or_else(|| plain!("Nothing is saved to send."))?;
     if !online() {
-        return Err("offline".into());
+        return Err(AskError::Offline);
     }
-    let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
+    let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(Plain::from)?;
     let (app, out) = draft_now(&state, &dir, &draft)?;
     send(&handle, &state, job_id, app, draft.request, out, hiding)
 }
@@ -323,9 +326,9 @@ pub fn ask_send_draft(
 pub async fn ask_discard_draft(
     state: State<'_, AppState>,
     job_id: String,
-) -> Result<AskStatusDto, String> {
+) -> Result<AskStatusDto, AskError> {
     let dir = job_dir(&state, &job_id)?;
-    AskRecord::update(&dir, |record| record.draft = None).map_err(|e| e.to_string())?;
+    AskRecord::update(&dir, |record| record.draft = None).map_err(Plain::from)?;
     state.refresh_row(&job_id, None);
     status(&state, &job_id, None)
 }
@@ -335,9 +338,9 @@ fn ask_snapshot(
     dir: &Path,
     app: AiApp,
     request: &ShareRequest,
-) -> Result<(Hiding, Share), String> {
+) -> Result<(Hiding, Share), Plain> {
     snapshot_then_build(
-        || Hiding::now(dir, &current_my_words(state)).map_err(|e| e.to_string()),
+        || Hiding::now(dir, &current_my_words(state)).map_err(Plain::from),
         || outgoing(state, dir, app, request),
     )
 }
@@ -361,13 +364,13 @@ fn send(
     request: ShareRequest,
     out: Share,
     hiding: Hiding,
-) -> Result<(), String> {
+) -> Result<(), AskError> {
     let dir = job_dir(state, &job_id)?;
-    if AskRecord::load(&dir).map_err(|e| e.to_string())?.keep_on_pc {
-        return Err("This interview stays on this PC".into());
+    if AskRecord::load(&dir).map_err(Plain::from)?.keep_on_pc {
+        return Err(plain!("This interview stays on this PC.").into());
     }
     let program = match app.company() {
-        Some(company) => Some((company, inside::find(company).ok_or("no_app")?)),
+        Some(company) => Some((company, inside::find(company).ok_or(AskError::NoApp)?)),
         None => None,
     };
     state.asks.sign_in.forget_failed();
@@ -383,14 +386,14 @@ fn send(
             hiding,
             at_unix_ms: unix_ms(),
         };
-        AskRecord::update(&dir, |record| record.draft = Some(draft)).map_err(|e| e.to_string())?;
+        AskRecord::update(&dir, |record| record.draft = Some(draft)).map_err(Plain::from)?;
         state.asks.stop_job(&job_id);
         remember();
         state.asks.notify(&job_id);
         return Ok(());
     }
     if program.is_some() && !state.asks.has_room(&job_id) {
-        return Err("busy".into());
+        return Err(AskError::Busy);
     }
 
     let at = next_id();
@@ -410,12 +413,12 @@ fn send(
         record.shares.push(share.clone());
         record.draft = None;
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(Plain::from)?;
 
     if let Some((company, program)) = program {
         if !state.asks.start(Active::new(&job_id, &dir, &share, hiding)) {
             let _ = AskRecord::update(&dir, |record| record.shares.retain(|s| s.id != share.id));
-            return Err("busy".into());
+            return Err(AskError::Busy);
         }
         let (handle, job_id) = (handle.clone(), job_id.clone());
         std::thread::spawn(move || {
@@ -424,7 +427,7 @@ fn send(
     } else {
         let copied = crate::clipboard::copy_privately(&share.text);
         if !copied.ok {
-            return Err(copied.message);
+            return Err(copied.message.into());
         }
     }
     remember();
@@ -446,7 +449,7 @@ fn answer_to(share: &ShareRecord, findings: Vec<ask::Finding>) -> Answer {
 /// An answer whose quotes cannot be checked is no answer.
 fn quotes_checked(dir: &Path, words: &[MyWordEntry], answer: Answer) -> Result<Answer, Failed> {
     Review::load_hiding(dir, words)
-        .map_err(|e| e.to_string())
+        .map_err(Plain::from)
         .and_then(|review| checked(&review, words, &answer))
         .map(|_| answer)
         .map_err(|_| Failed::Other)
@@ -536,7 +539,10 @@ fn answer_inside(
 }
 
 #[tauri::command]
-pub async fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskStatusDto, String> {
+pub async fn ask_stop(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<AskStatusDto, AskError> {
     state.asks.stop_job(&job_id);
     state.asks.notify(&job_id);
     status(&state, &job_id, None)
@@ -553,8 +559,8 @@ pub fn ask_seen(state: State<'_, AppState>, job_id: String) {
 /// A new public issue for the student to finish and send. It takes only which
 /// app answered, so nothing from an interview can reach the address.
 #[tauri::command(async)]
-pub fn ask_report(app: AiApp) -> Result<(), String> {
-    open(&report_page(app)).map_err(|_| "The page did not open".into())
+pub fn ask_report(app: AiApp) -> Result<(), AskError> {
+    open(&report_page(app)).map_err(|_| plain!("The page did not open.").into())
 }
 
 fn report_page(app: AiApp) -> String {
@@ -587,7 +593,7 @@ pub async fn ask_keep(
     state: State<'_, AppState>,
     job_id: String,
     keep: bool,
-) -> Result<AskStatusDto, String> {
+) -> Result<AskStatusDto, AskError> {
     let dir = job_dir(&state, &job_id)?;
     record_keep(&dir, keep)?;
     if keep {
@@ -600,7 +606,7 @@ pub async fn ask_keep(
 }
 
 /// An interview kept on this PC has no question waiting to leave it.
-fn record_keep(dir: &Path, keep: bool) -> Result<(), String> {
+fn record_keep(dir: &Path, keep: bool) -> Result<(), Plain> {
     AskRecord::update(dir, |record| {
         record.keep_on_pc = keep;
         if keep {
@@ -608,7 +614,7 @@ fn record_keep(dir: &Path, keep: bool) -> Result<(), String> {
         }
     })
     .map(|_| ())
-    .map_err(|e| e.to_string())
+    .map_err(Plain::from)
 }
 
 /// An answer copied back from any AI.
@@ -617,11 +623,13 @@ pub async fn ask_paste(
     state: State<'_, AppState>,
     job_id: String,
     answer: String,
-) -> Result<AskStatusDto, String> {
+) -> Result<AskStatusDto, AskError> {
     let dir = job_dir(&state, &job_id)?;
-    let findings = ask::parse_answer(&answer).map_err(|e| e.to_string())?;
+    let findings = ask::parse_answer(&answer).map_err(Plain::from)?;
     if findings.is_empty() {
-        return Err("No quotes found. Copy the whole answer, with its quotation marks.".into());
+        return Err(
+            plain!("No quotes found. Copy the whole answer, with its quotation marks.").into(),
+        );
     }
     AskRecord::update(&dir, |record| {
         let mut question = String::new();
@@ -644,7 +652,7 @@ pub async fn ask_paste(
             question,
         });
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(Plain::from)?;
     state.refresh_row(&job_id, None);
     status(&state, &job_id, None)
 }
@@ -663,14 +671,14 @@ pub struct Pressed {
 
 /// Credits the pressed quote's passage to the AI app, only while the answer and
 /// the words are still the ones the student pressed.
-fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Result<(), String> {
-    let gone = "Those words changed. Read the results again.";
+fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Result<(), Plain> {
+    let gone = plain!("Those words changed. Read the results again.");
     let answer = AskRecord::load(dir)
-        .map_err(|e| e.to_string())?
+        .map_err(Plain::from)?
         .answered_at(pressed.answered_at_unix_ms)
         .cloned()
-        .ok_or(gone)?;
-    let review = Review::load_hiding(dir, words).map_err(|e| e.to_string())?;
+        .ok_or_else(|| gone.clone())?;
+    let review = Review::load_hiding(dir, words).map_err(Plain::from)?;
     let findings = checked(&review, words, &answer)?;
     let still = findings
         .get(pressed.finding)
@@ -681,7 +689,7 @@ fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Resul
                     if first == pressed.first && last == pressed.last)
         });
     if !still {
-        return Err(gone.into());
+        return Err(gone);
     }
     let start_ms = review.words[pressed.first].start_ms;
     let end_ms = review.words[pressed.last].end_ms;
@@ -703,8 +711,8 @@ fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Resul
             });
         }
     })
-    .map_err(|e| e.to_string())?;
-    if replaced { Err(gone.into()) } else { Ok(()) }
+    .map_err(Plain::from)?;
+    if replaced { Err(gone) } else { Ok(()) }
 }
 
 #[tauri::command]
@@ -712,7 +720,7 @@ pub async fn ask_found(
     state: State<'_, AppState>,
     job_id: String,
     pressed: Pressed,
-) -> Result<AskStatusDto, String> {
+) -> Result<AskStatusDto, AskError> {
     let dir = job_dir(&state, &job_id)?;
     remember_found(&dir, &current_my_words(&state), &pressed)?;
     state.refresh_row(&job_id, None);
@@ -833,7 +841,7 @@ mod tests {
             };
             draft_now(&state, &dir, &draft).map(|_| ())
         };
-        assert_eq!(for_claude(0), Err("changed".into()));
+        assert_eq!(for_claude(0), Err(AskError::Changed));
         assert_eq!(for_claude(DRAFT_VERSION), Ok(()));
         AskRecord::update(&dir, |r| {
             r.draft = Some(Draft {
@@ -850,18 +858,18 @@ mod tests {
         let mut corrected = words.clone();
         corrected[4].text = "loud".into();
         save_review(&corrected);
-        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        assert_eq!(sends().map(|_| ()), Err(AskError::Changed));
         save_review(&words);
         assert_eq!(sends(), as_saved);
 
         state.settings.lock().unwrap().my_words =
             serde_json::from_value(json!([{"text": "Ana", "hidden": true}])).unwrap();
-        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        assert_eq!(sends().map(|_| ()), Err(AskError::Changed));
         state.settings.lock().unwrap().my_words.clear();
 
         state.settings.lock().unwrap().my_words =
             serde_json::from_value(json!([{"text": "Bea", "hidden": true}])).unwrap();
-        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        assert_eq!(sends().map(|_| ()), Err(AskError::Changed));
         state.settings.lock().unwrap().my_words.clear();
 
         let mut review = Review {
@@ -873,7 +881,7 @@ mod tests {
                 .unwrap(),
         );
         write("transcript.json", serde_json::to_value(&review).unwrap());
-        assert_eq!(sends().map(|_| ()), Err("changed".into()));
+        assert_eq!(sends().map(|_| ()), Err(AskError::Changed));
 
         AskRecord::update(&dir, |r| r.draft = Some(draft.clone())).unwrap();
         record_keep(&dir, false).unwrap();
@@ -970,7 +978,7 @@ mod tests {
         ] {
             assert_eq!(
                 remember_found(dir.path(), &[], &stale),
-                Err("Those words changed. Read the results again.".into())
+                Err(plain!("Those words changed. Read the results again."))
             );
         }
         assert!(found().is_empty());

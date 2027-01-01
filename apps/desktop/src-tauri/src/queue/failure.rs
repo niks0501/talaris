@@ -1,5 +1,5 @@
-use std::io::ErrorKind;
-use talaris_core::Error;
+use talaris_core::plain::{Cause as IoCause, Plain};
+use talaris_core::{Error, plain};
 
 #[derive(Debug)]
 pub struct Failure {
@@ -51,37 +51,55 @@ impl Failure {
         }
     }
 
-    pub fn message(&self) -> String {
+    pub fn message(&self) -> Plain {
         self.kind.message()
     }
 }
 
 impl Cause {
-    fn message(&self) -> String {
+    fn message(&self) -> Plain {
         match self {
-            Cause::EngineMissing => "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on.",
-            Cause::Model(name) => return model_advice(name),
-            Cause::AccurateMemory => "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings.",
-            Cause::Audio => "The audio file could not be read. The recording is safe on this PC. Try again, or import another copy.",
-            Cause::DiskFull => "This PC ran out of disk space. The recording is safe. Free some space, then go on.",
-            Cause::InUse => "Another app is using the file. The recording is safe. Close the file, then go on.",
-            Cause::Denied => "Windows denied access to the file. The recording is safe. Check the file permissions, then go on.",
-            Cause::ReadFault => "Windows could not read the file from disk. Check the drive, then try again.",
-            Cause::Memory => "This PC ran out of memory. The recording is safe. Close other apps, then go on.",
-            Cause::Locked => return Error::Locked.to_string(),
-            Cause::Other => "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on.",
-        }.into()
+            Cause::EngineMissing => plain!(
+                "The speech engine is missing. The recording is safe. Pick whisper-cli.exe in Settings, then go on."
+            ),
+            Cause::Model(name) => model_advice(name),
+            Cause::AccurateMemory => plain!(
+                "Not enough free memory for More accurate, and the Fast speech file is not added or is damaged. The recording is safe. Close other apps and go on, or add Fast under Speech files in Settings."
+            ),
+            Cause::Audio => plain!(
+                "The audio file could not be read. The recording is safe on this PC. Try again, or import another copy."
+            ),
+            Cause::DiskFull => plain!(
+                "This PC ran out of disk space. The recording is safe. Free some space, then go on."
+            ),
+            Cause::InUse => plain!(
+                "Another app is using the file. The recording is safe. Close the file, then go on."
+            ),
+            Cause::Denied => plain!(
+                "Windows denied access to the file. The recording is safe. Check the file permissions, then go on."
+            ),
+            Cause::ReadFault => plain!(
+                "Windows could not read the file from disk. Check the drive, then try again."
+            ),
+            Cause::Memory => plain!(
+                "This PC ran out of memory. The recording is safe. Close other apps, then go on."
+            ),
+            Cause::Locked => Plain::from(Error::Locked),
+            Cause::Other => plain!(
+                "Turning this interview into text stopped. The recording is safe on this PC. Try again to go on."
+            ),
+        }
     }
 }
 
 fn io_cause(source: &std::io::Error) -> Cause {
-    match (source.raw_os_error(), source.kind()) {
-        (Some(112 | 39), _) | (_, ErrorKind::StorageFull) => Cause::DiskFull,
-        (Some(32 | 33), _) => Cause::InUse,
-        (Some(5), _) | (_, ErrorKind::PermissionDenied) => Cause::Denied,
-        (Some(23 | 30), _) => Cause::ReadFault,
-        (_, ErrorKind::OutOfMemory) => Cause::Memory,
-        _ => Cause::Other,
+    match IoCause::of_io(source) {
+        IoCause::DiskFull => Cause::DiskFull,
+        IoCause::InUse => Cause::InUse,
+        IoCause::Denied => Cause::Denied,
+        IoCause::ReadFault => Cause::ReadFault,
+        IoCause::Memory => Cause::Memory,
+        IoCause::Missing | IoCause::Other => Cause::Other,
     }
 }
 
@@ -129,28 +147,32 @@ impl std::ops::Deref for Failure {
     }
 }
 
-fn model_advice(name: &str) -> String {
-    let (what, page) = if name == "Large v3 Turbo" {
-        ("The More accurate speech file", "Speech files")
-    } else if name == "Small" {
-        ("The Fast speech file", "Speech files")
-    } else if name == "Tiny" {
-        ("The Tiny speech model", "Speech model")
-    } else if name == "Base" {
-        ("The Base speech model", "Speech model")
-    } else if name == "Medium" {
-        ("The Medium speech model", "Speech model")
-    } else {
-        ("The speech model", "Speech files")
-    };
-    format!(
-        "{what} is missing or damaged. The recording is safe. Add it under {page} in Settings, then go on."
-    )
+fn model_advice(name: &str) -> Plain {
+    match name {
+        "Large v3 Turbo" => plain!(
+            "The More accurate speech file is missing or damaged. The recording is safe. Add it under Speech files in Settings, then go on."
+        ),
+        "Small" => plain!(
+            "The Fast speech file is missing or damaged. The recording is safe. Add it under Speech files in Settings, then go on."
+        ),
+        "Tiny" => plain!(
+            "The Tiny speech model is missing or damaged. The recording is safe. Add it under Speech model in Settings, then go on."
+        ),
+        "Base" => plain!(
+            "The Base speech model is missing or damaged. The recording is safe. Add it under Speech model in Settings, then go on."
+        ),
+        "Medium" => plain!(
+            "The Medium speech model is missing or damaged. The recording is safe. Add it under Speech model in Settings, then go on."
+        ),
+        _ => plain!(
+            "The speech model is missing or damaged. The recording is safe. Add it under Speech files in Settings, then go on."
+        ),
+    }
 }
 
 /// Only for saved failures that predate typed causes.
 #[cfg(test)]
-pub fn describe_transcription_error(raw: &str) -> String {
+pub fn describe_transcription_error(raw: &str) -> Plain {
     legacy_cause(raw).message()
 }
 

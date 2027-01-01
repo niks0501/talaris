@@ -121,10 +121,10 @@ impl Review {
     /// not making a word out is what listening to it found.
     pub fn mark_unclear(&mut self, first: usize, last: usize, words: &[usize]) -> Result<()> {
         if !self.is_heard(first, last) {
-            return Err(Error::Invalid("Listen to the end first".into()));
+            return Err(Error::Refused(crate::plain!("Listen to the end first.")));
         }
         let (Some(&from), Some(&to)) = (words.iter().min(), words.iter().max()) else {
-            return Err(Error::Invalid("choose a word".into()));
+            return Err(Error::Refused(crate::plain!("Choose a word first.")));
         };
         if from < first || to > last || last >= self.words.len() {
             return Err(Error::Invalid("that word is not in the passage".into()));
@@ -178,7 +178,7 @@ impl Review {
     pub fn add_check(&mut self, first: usize, last: usize) -> Result<()> {
         let passage = self.passage(first, last)?;
         if !self.is_heard(first, last) {
-            return Err(Error::Invalid("Listen to the end first".into()));
+            return Err(Error::Refused(crate::plain!("Listen to the end first.")));
         }
         if !self.checks.contains(&passage) {
             self.checks.push(passage);

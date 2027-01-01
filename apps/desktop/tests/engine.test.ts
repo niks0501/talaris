@@ -36,10 +36,11 @@ test("Settings shows a bundled engine and asks for a replacement for a stale cho
       queue: {
         estimated_minutes_left: null, last_error_message: null,
         active_job_id: null, active_interview_id: null, paused_job_id: null, status: "idle",
-        mode: "quiet", done_chunks: 0, total_chunks: 0, queued_job_ids: [], last_error: null,
+        mode: "quiet", done_chunks: 0, total_chunks: 0, queued_job_ids: [],
       },
       jobs: [], recovery: [], jobs_root: "C:\\Talaris\\jobs", models_root: "C:\\Talaris\\models",
-      jobs_root_sync_warning: null, last_error: null,
+      jobs_root_sync_warning: null,
+    last_error: null,
     };
     const row = renderPanelHtml(snapshot, ui).match(/data-action="pick-engine">([\s\S]*?)<\/button>/)?.[1];
     assert.ok(row);

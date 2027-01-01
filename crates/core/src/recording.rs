@@ -1,6 +1,7 @@
 //! Crash-safe recording: audio reaches disk about once a second, and a job left
 //! in the `recording` state is repaired on the next start.
 
+use crate::plain::Plain;
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -63,14 +64,14 @@ pub struct InputDeviceInfo {
     derive(ts_rs::TS),
     ts(rename = "MicTestResultDto")
 )]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MicTestResult {
     /// Loudest sample since the last reading, in `0.0..=1.0`.
     pub level: f32,
     /// A voice level was reached at some point in this test.
     pub heard: bool,
     /// Why the microphone can no longer be tested.
-    pub failure: Option<String>,
+    pub failure: Option<Plain>,
 }
 
 /// True when a microphone peak amplitude counts as a spoken voice during Test.
@@ -162,8 +163,12 @@ const ACCESS_DENIED: &str = "(os error -2147024891)";
 /// Windows lists an installed package under its own name on the Microphone
 /// privacy page, with its own switch. Any other build falls under the one switch
 /// for desktop apps.
-const BLOCKED_PACKAGE: &str = "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let apps use it and turn on Talaris, then try again.";
-const BLOCKED_DESKTOP: &str = "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again.";
+const BLOCKED_PACKAGE: Plain = crate::plain!(
+    "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let apps use it and turn on Talaris, then try again."
+);
+const BLOCKED_DESKTOP: Plain = crate::plain!(
+    "The microphone did not start. Windows is blocking it. In Windows Settings, open Privacy & security, then Microphone, let desktop apps use it, then try again."
+);
 
 #[cfg(windows)]
 fn in_package() -> bool {
@@ -179,8 +184,10 @@ fn in_package() -> bool {
     false
 }
 
-const UNSUPPORTED: &str = "The microphone did not start. Talaris cannot record from this one. Choose another microphone, then try again.";
-const NO_MICROPHONE: &str = "No microphone was found. Plug one in, then try again.";
+const UNSUPPORTED: Plain = crate::plain!(
+    "The microphone did not start. Talaris cannot record from this one. Choose another microphone, then try again."
+);
+const NO_MICROPHONE: Plain = crate::plain!("No microphone was found. Plug one in, then try again.");
 
 /// Puts the audio library's refusal into words. The panel takes the first
 /// sentence as the notice's heading (`problemHeading`).
@@ -195,17 +202,25 @@ fn start_failure_for(error: &cpal::Error, packaged: bool) -> Error {
         _ if denied && packaged => BLOCKED_PACKAGE,
         _ if denied => BLOCKED_DESKTOP,
         ErrorKind::DeviceBusy => {
-            "The microphone did not start. Another app is using it. Close that app, then try again."
+            crate::plain!(
+                "The microphone did not start. Another app is using it. Close that app, then try again."
+            )
         }
         ErrorKind::DeviceNotAvailable => {
-            "The microphone did not start. It is not connected or is turned off. Plug it in or choose another microphone, then try again."
+            crate::plain!(
+                "The microphone did not start. It is not connected or is turned off. Plug it in or choose another microphone, then try again."
+            )
         }
         ErrorKind::HostUnavailable => {
-            "The microphone did not start. Windows sound is not running. Restart this PC, then try again."
+            crate::plain!(
+                "The microphone did not start. Windows sound is not running. Restart this PC, then try again."
+            )
         }
         ErrorKind::UnsupportedConfig => UNSUPPORTED,
         _ => {
-            "The microphone did not start. Unplug it and plug it back in, or choose another microphone. If it still fails, restart this PC."
+            crate::plain!(
+                "The microphone did not start. Unplug it and plug it back in, or choose another microphone. If it still fails, restart this PC."
+            )
         }
     })
 }
@@ -273,8 +288,9 @@ fn start_stream(device: &cpal::Device, send: Option<mpsc::Sender<Vec<f32>>>) -> 
     })
 }
 
-const TEST_STALLED: &str =
-    "The microphone stopped. Check the cable or choose another microphone, then test again.";
+const TEST_STALLED: Plain = crate::plain!(
+    "The microphone stopped. Check the cable or choose another microphone, then test again."
+);
 
 /// An open microphone being tried out. Nothing is kept; dropping it closes the
 /// microphone.
@@ -306,7 +322,7 @@ impl MicTest {
             .stream_error
             .lock()
             .ok()
-            .and_then(|slot| slot.as_ref().map(|e| start_failure(e).to_string()));
+            .and_then(|slot| slot.as_ref().map(|e| Plain::from(start_failure(e))));
         self.meter.read(refused, self.heartbeat.silent_for())
     }
 }
@@ -317,10 +333,10 @@ struct TestMeter {
 }
 
 impl TestMeter {
-    fn read(&mut self, refused: Option<String>, silent_for: Duration) -> MicTestResult {
+    fn read(&mut self, refused: Option<Plain>, silent_for: Duration) -> MicTestResult {
         let level = f32::from_bits(self.peak_bits.swap(0, Ordering::Relaxed));
         self.heard |= mic_test_heard(level);
-        let stalled = || (silent_for > STALLED_AFTER).then(|| TEST_STALLED.to_string());
+        let stalled = || (silent_for > STALLED_AFTER).then_some(TEST_STALLED);
         MicTestResult {
             level,
             heard: self.heard,
@@ -917,9 +933,9 @@ mod tests {
         let quiet = meter.read(None, STALLED_AFTER);
         assert_eq!((quiet.level, quiet.heard, quiet.failure), (0.0, true, None));
         let lost = meter.read(None, STALLED_AFTER + Duration::from_millis(1));
-        assert_eq!(lost.failure.as_deref(), Some(TEST_STALLED));
-        let refused = meter.read(Some("refused".into()), Duration::ZERO);
-        assert_eq!(refused.failure.as_deref(), Some("refused"));
+        assert_eq!(lost.failure, Some(TEST_STALLED));
+        let refused = meter.read(Some(crate::plain!("Refused.")), Duration::ZERO);
+        assert_eq!(refused.failure, Some(crate::plain!("Refused.")));
     }
 
     /// Intent: the 4-second microphone test distinguishes silence from a spoken level.

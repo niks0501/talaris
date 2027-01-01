@@ -18,6 +18,7 @@ use crate::audio::{WAV_SPEC, is_sealed_audio, read_samples, wav_len};
 use crate::error::{Error, IoContext, Result};
 use crate::export::{checked_passage, clock};
 use crate::fsutil::{publish, temp_sibling, write_atomic};
+use crate::plain::{FileName, Plain};
 use crate::themes::{InterviewData, build_themes};
 use crate::transcript::{FixMode, Review};
 
@@ -467,11 +468,11 @@ pub enum SaveErrorKind {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SaveErrorInfo {
     pub kind: SaveErrorKind,
     pub file_name: String,
-    pub message: String,
+    pub message: Plain,
 }
 
 /// Maps a save error into a plain message naming only the file (never a full path
@@ -491,23 +492,28 @@ pub fn classify_save_error(err: &Error, dest: &Path) -> SaveErrorInfo {
         if matches!(raw, Some(32 | 33)) || kind == std::io::ErrorKind::PermissionDenied {
             return SaveErrorInfo {
                 kind: SaveErrorKind::FileOpen,
-                message: format!("{file_name} is open in Word. Close it there, then try again."),
+                message: crate::plain!(
+                    "{} is open in Word. Close it there, then try again.",
+                    FileName::of(dest)
+                ),
                 file_name,
             };
         }
         if matches!(raw, Some(39 | 112)) || kind == std::io::ErrorKind::StorageFull {
             return SaveErrorInfo {
                 kind: SaveErrorKind::DiskFull,
-                message: "There is not enough space on this disk. Free some space, then try again."
-                    .to_string(),
+                message: crate::plain!(
+                    "There is not enough space on this disk. Free some space, then try again."
+                ),
                 file_name,
             };
         }
         if kind == std::io::ErrorKind::NotFound {
             return SaveErrorInfo {
                 kind: SaveErrorKind::FolderGone,
-                message: "The folder could not be found. Choose another folder, then try again."
-                    .to_string(),
+                message: crate::plain!(
+                    "The folder could not be found. Choose another folder, then try again."
+                ),
                 file_name,
             };
         }
@@ -515,7 +521,10 @@ pub fn classify_save_error(err: &Error, dest: &Path) -> SaveErrorInfo {
 
     SaveErrorInfo {
         kind: SaveErrorKind::Other,
-        message: format!("Could not save {file_name}. Nothing in Talaris changed."),
+        message: crate::plain!(
+            "Could not save {}. Nothing in Talaris changed.",
+            FileName::of(dest)
+        ),
         file_name,
     }
 }

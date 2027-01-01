@@ -49,7 +49,73 @@ fn command_keys(sig: &syn::Signature) -> Vec<String> {
         .collect()
 }
 
+/// A command's error reaches a page, so only types that hold plain words may be one.
+fn raw_command_error(output: &syn::ReturnType) -> bool {
+    let syn::ReturnType::Type(_, ty) = output else {
+        return false;
+    };
+    let syn::Type::Path(path) = ty.as_ref() else {
+        return false;
+    };
+    let Some(result) = path.path.segments.last().filter(|s| s.ident == "Result") else {
+        return false;
+    };
+    let syn::PathArguments::AngleBracketed(args) = &result.arguments else {
+        return true;
+    };
+    !matches!(
+        args.args.iter().nth(1),
+        Some(syn::GenericArgument::Type(syn::Type::Path(error)))
+            if error.path.segments.last().is_some_and(|s| s.ident == "Plain" || s.ident == "AskError")
+    )
+}
+
+/// Field names that a page shows as words.
+fn names_words(name: &str) -> bool {
+    ["error", "message", "reason", "notice", "warning", "failure"].contains(&name)
+        || ["_error", "_message", "_notice", "_warning", "_failure"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
+fn serialized(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("derive") && mentions(attr.meta.to_token_stream(), &["Serialize"])
+    })
+}
+
+fn skipped(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("serde")
+            && mentions(attr.meta.to_token_stream(), &["skip", "skip_serializing"])
+    })
+}
+
+fn mentions(tokens: proc_macro2::TokenStream, names: &[&str]) -> bool {
+    tokens.into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => names.iter().any(|name| ident == name),
+        proc_macro2::TokenTree::Group(group) => mentions(group.stream(), names),
+        _ => false,
+    })
+}
+
 impl Scan<'_> {
+    fn words(&mut self, owner: &str, fields: &syn::Fields) {
+        for field in fields {
+            let Some(name) = &field.ident else {
+                continue;
+            };
+            let text = mentions(field.ty.to_token_stream(), &["String", "str"]);
+            if text && names_words(&name.to_string()) && !skipped(&field.attrs) {
+                self.entries.push(json!({
+                    "kind": "raw_words",
+                    "id": format!("{owner}.{name}"),
+                    "line": name.span().start().line,
+                }));
+            }
+        }
+    }
+
     fn function(&mut self, sig: &syn::Signature, block: &syn::Block, attrs: &[Attribute]) {
         self.scope.push(sig.ident.to_string());
         let line = sig.span().start().line;
@@ -67,6 +133,10 @@ impl Scan<'_> {
                 .to_string()
                 .contains("\"snake_case\"");
             self.entries.push(json!({"kind":"signature", "id":sig.ident.to_string(), "keys":command_keys(sig), "snake":snake}));
+            if raw_command_error(&sig.output) {
+                self.entries
+                    .push(json!({"kind":"command_error", "id":id, "line":line}));
+            }
             if sig.asyncness.is_none()
                 && !matches!(&attr.meta, syn::Meta::List(list) if list.tokens.clone().into_iter().any(|token| matches!(token, proc_macro2::TokenTree::Ident(i) if i == "async")))
             {
@@ -85,6 +155,21 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             self.scope.push(item.ident.to_string());
             visit::visit_item_mod(self, item);
             self.scope.pop();
+        }
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if production(&item.attrs) && serialized(&item.attrs) {
+            self.words(&item.ident.to_string(), &item.fields);
+        }
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        if production(&item.attrs) && serialized(&item.attrs) {
+            for variant in &item.variants {
+                let owner = format!("{}::{}", item.ident, variant.ident);
+                self.words(&owner, &variant.fields);
+            }
         }
     }
 

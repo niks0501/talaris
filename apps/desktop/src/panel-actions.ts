@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import {
   onCopyAll,
   onCopyQuote,
@@ -70,7 +71,7 @@ async function onProtection(state: PanelState, _el: HTMLElement, action: PanelAc
     render,
     toast: (message) => showToast({ message, iconName: "circle-check" }),
     fail: (message) => {
-      ui.problemMessage = message;
+      ui.problemMessage = { heading: plain("The recovery key step did not finish"), message };
     },
   });
 }

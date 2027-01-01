@@ -67,8 +67,9 @@ fn tray_status_and_warning_reveal_follow_live_state() {
         Some("Start recording")
     );
 
-    *state.last_error.lock().unwrap() = Some("No microphone was found.".into());
-    state.hold_tray_failure("No microphone was found.");
+    let no_microphone = talaris_core::plain!("No microphone was found.");
+    *state.last_error.lock().unwrap() = Some(no_microphone.clone());
+    state.hold_tray_failure(&no_microphone);
     let refused = apply_tray_update(&mut shown, state.tray_status());
     assert_eq!(
         refused.as_ref().map(|s| s.tooltip.as_str()),
@@ -112,9 +113,9 @@ fn last_window_close_and_wake_decisions_match_live_state() {
         }
     );
     assert_eq!(
-        tray_record_outcome(Err("Saving stopped".into())),
+        tray_record_outcome(Err(talaris_core::plain!("Saving stopped."))),
         TrayRecordOutcome::ReportAndReveal {
-            error: "Saving stopped".into(),
+            error: talaris_core::plain!("Saving stopped."),
         }
     );
     let fault = crate::tray::tray_status(Some(Some(RecordingProblem::MicrophoneLost)), None);

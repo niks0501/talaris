@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::plain::Plain;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{path}: {source}")]
@@ -18,7 +20,10 @@ pub enum Error {
     Device(String),
     /// Already in words for the person: what happened, then what to do.
     #[error("{0}")]
-    Microphone(&'static str),
+    Microphone(Plain),
+    /// A refusal a person can meet, in words for them.
+    #[error("{0}")]
+    Refused(Plain),
     #[error("transcription engine: {0}")]
     Engine(String),
     #[error("{0}")]

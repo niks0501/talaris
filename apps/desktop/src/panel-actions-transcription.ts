@@ -1,3 +1,4 @@
+import { plain, plainError } from "./plain.ts";
 import { api } from "./api";
 import { render, setSnapshot, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
@@ -21,7 +22,7 @@ export async function onEnqueueJob(state: PanelState, el: HTMLElement): Promise<
   try {
     setSnapshot(await api.enqueueTranscription(jobId));
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("Transcription did not start"), message: plainError(e) };
     render();
   }
 }
@@ -35,7 +36,7 @@ export async function onQueueResume(state: PanelState): Promise<void> {
   try {
     setSnapshot(await api.resumeQueue());
   } catch (e) {
-    ui.problemMessage = String(e);
+    ui.problemMessage = { heading: plain("Transcription did not resume"), message: plainError(e) };
     render();
   }
 }

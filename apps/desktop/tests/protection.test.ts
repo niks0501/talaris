@@ -73,7 +73,7 @@ test("a wrong recovery key stays in the field with the reason", async () => {
     __TAURI_INTERNALS__: {
       invoke: async (command: string, args: unknown) => {
         sent.push([command, args]);
-        throw "that recovery key does not open these interviews";
+        throw { plain: "That recovery key does not open these interviews." };
       },
     },
   };
@@ -84,7 +84,7 @@ test("a wrong recovery key stays in the field with the reason", async () => {
     await handleProtectionAction("unlock-interviews", ui, {
       render: () => {},
       toast: (message) => said.push(message),
-      fail: (message) => said.push(message),
+      fail: (message) => said.push(message.plain),
     });
   } finally {
     (globalThis as Record<string, unknown>).window = previous;

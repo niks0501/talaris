@@ -1,3 +1,4 @@
+import type { Plain } from "./plain.ts";
 import { formatClock } from "./api.ts";
 import { isSettled, momentsFromMarks, studyTarget, turnNeedsSpeaker, type StudyTarget } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
@@ -16,7 +17,7 @@ export interface StudyUiState {
   shown: string;
   /** What those lines were made from. */
   stamp: string;
-  copyFailed: string | null;
+  copyFailed: Plain | null;
   /** The transcript arrived while the times preview was open. */
   textReady: boolean;
   /** The cue's own quote, for a passage that holds more than one. */
@@ -113,7 +114,7 @@ export function renderStudyPreview(
     ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${unread ? "These lines need checking again. Refresh the preview before you copy." : `${times ? "Your marks changed." : "A passage changed or was taken out."} Refresh the preview to see the current lines.`}</span></p>`
     : "";
   const failed = ui.copyFailed && !stale
-    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.copyFailed)} Select the lines above to copy them yourself.</span></p>`
+    ? `<p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(ui.copyFailed.plain)} Select the lines above to copy them yourself.</span></p>`
     : "";
   const primary = stale
     ? `<button class="btn btn-primary" data-action="study-refresh">Refresh preview</button>`

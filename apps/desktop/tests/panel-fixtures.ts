@@ -1,6 +1,12 @@
+import { plain, type Literal } from "../src/plain.ts";
 import type { PanelUiState } from "../src/panel-view.ts";
 import { NO_PROTECTION, createProtectionUi } from "../src/protection-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
+
+/** A panel notice under the fallback heading, so the words name their own. */
+export function failure<T extends string>(words: Literal<T>) {
+  return { heading: plain("Something went wrong"), message: plain<T>(words) };
+}
 
 export function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto {
   return {
@@ -43,7 +49,6 @@ export function makeSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapsh
       done_chunks: 0,
       total_chunks: 0,
       queued_job_ids: [],
-      last_error: null,
     },
     recovery: [],
     jobs: [
@@ -161,8 +166,7 @@ export const MISSING_FAST = {
   done_chunks: 0,
   total_chunks: 4,
   queued_job_ids: [],
-  last_error: "Model Small is not installed.",
-  last_error_message: null,
+  last_error_message: { plain: "The Fast speech file is missing or damaged. The recording is safe. Add it under Speech files in Settings, then go on." },
 };
 
 export function transcribing(doneChunks: number): AppSnapshotDto {
@@ -178,7 +182,6 @@ export function transcribing(doneChunks: number): AppSnapshotDto {
       total_chunks: 4,
       estimated_minutes_left: 9,
       queued_job_ids: [],
-      last_error: null,
     },
   });
 }
@@ -191,7 +194,7 @@ export function panelCases(): [string, AppSnapshotDto, PanelUiState][] {
   });
   return [
     ["ready", makeSnapshot(), makeUi({ tab: "rec" })],
-    ["speech files", noFiles, makeUi({ tab: "set", sub: ["speech-files"], speechFileError: "Talaris could not add that file." })],
+    ["speech files", noFiles, makeUi({ tab: "set", sub: ["speech-files"], speechFileError: plain("Talaris could not add that file.") })],
     ["record with no speech file", noFiles, makeUi({ modelsLoaded: true, models: [] })],
     ["listening with a file missing", noFiles, makeUi({ tab: "set", sub: ["listening"] })],
     [
@@ -222,7 +225,6 @@ export function panelCases(): [string, AppSnapshotDto, PanelUiState][] {
           done_chunks: 3,
           total_chunks: 10,
           queued_job_ids: [],
-          last_error: null,
         },
       }),
       makeUi({ tab: "rec" }),
@@ -236,7 +238,7 @@ export function panelCases(): [string, AppSnapshotDto, PanelUiState][] {
       makeUi({
         tab: "list",
         sub: ["item", "quotes"],
-        copyFailedMessage: "Clipboard busy",
+        copyFailedMessage: plain("Clipboard busy"),
         copyFailedText: "Kept text",
       }),
     ],
@@ -265,17 +267,17 @@ export function panelCases(): [string, AppSnapshotDto, PanelUiState][] {
     ["listening", makeSnapshot(), makeUi({ tab: "set", sub: ["listening"] })],
     ["listening suggested", makeSnapshot({ settings: { ...makeSnapshot().settings, measured_fast_seconds_per_hour: 600, measured_accurate_seconds_per_hour: 1800 } }), makeUi({ tab: "set", sub: ["listening"] })],
     ["help", makeSnapshot(), makeUi({ tab: "set", sub: ["help"] })],
-    ["refused shortcut", makeSnapshot(), makeUi({ tab: "set", capturingShortcut: "mark", shortcutError: "Another action uses that shortcut." })],
+    ["refused shortcut", makeSnapshot(), makeUi({ tab: "set", capturingShortcut: "mark", shortcutError: plain("Another action uses that shortcut.") })],
     ["welcome", makeSnapshot({ jobs: [] }), makeUi()],
     ["first listening", makeSnapshot({ jobs: [], bundled_both_ready: true, settings: { ...makeSnapshot().settings, mic_setup_done: true, listening_setup_done: false } }), makeUi()],
     ["first my words", makeSnapshot({ jobs: [], settings: { ...makeSnapshot().settings, mic_setup_done: true, listening_setup_done: true, my_words_setup_done: false } }), makeUi()],
     ["recovery key shown", makeSnapshot(), makeUi({ tab: "set", sub: ["storage", "recovery-key"], protection: { ...createProtectionUi(), shownKey: "ABCD-EFGH-JKLM-NPQR" } })],
-    ["recovery key refused", makeSnapshot({ protection: { ...NO_PROTECTION, set_aside_interviews: 2 } }), makeUi({ tab: "set", sub: ["storage", "recovery-key"], protection: { ...createProtectionUi(), error: "That recovery key is not right." } })],
-    ["locked", makeSnapshot({ protection: { ...NO_PROTECTION, locked: true, can_unlock: true } }), makeUi({ protection: { ...createProtectionUi(), error: "That recovery key is not right." } })],
+    ["recovery key refused", makeSnapshot({ protection: { ...NO_PROTECTION, set_aside_interviews: 2 } }), makeUi({ tab: "set", sub: ["storage", "recovery-key"], protection: { ...createProtectionUi(), error: plain("That recovery key is not right.") } })],
+    ["locked", makeSnapshot({ protection: { ...NO_PROTECTION, locked: true, can_unlock: true } }), makeUi({ protection: { ...createProtectionUi(), error: plain("That recovery key is not right.") } })],
     ["locked, start fresh", makeSnapshot({ protection: { ...NO_PROTECTION, locked: true } }), makeUi({ protection: { ...createProtectionUi(), confirmFresh: true } })],
     ["preparing", makeSnapshot({ protection: { ...NO_PROTECTION, preparing: { done: 3, total: 8, percent: 40 } } }), makeUi()],
     ["stopped recording", makeSnapshot({ recording: { active: true, job_id: "job-1", interview_id: "INT-Market-02", duration_ms: 15_000, input_level: 0, saved_banner: null, problem: "microphone_lost" } }), makeUi()],
-    ["failed notice", makeSnapshot(), makeUi({ problemMessage: "Mark failed" })],
+    ["failed notice", makeSnapshot(), makeUi({ problemMessage: failure("Mark failed") })],
     ...(["fmt", "job", "lang", "mic"] as const).map((menu): [string, AppSnapshotDto, PanelUiState] => [
       `${menu} menu`, makeSnapshot(), makeUi({ tab: "set", menu }),
     ]),

@@ -1,3 +1,4 @@
+import { plain, plainError, GENERAL, type Plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { hiddenFor } from "./ask-ai";
@@ -10,7 +11,7 @@ import { studyMasks, studyRedactions } from "./review-view";
 import { type StudyUiState } from "./study-view";
 import { type CueKind } from "./types";
 
-export const STUDY_PLAY_FAILED = "This part could not be played. Check the sound file, then try again.";
+export const STUDY_PLAY_FAILED = plain("This part could not be played. Check the sound file, then try again.");
 /** Reloads mark times and cues. A newer call or another interview wins. */
 export async function refreshStudy(): Promise<boolean> {
   const jobId = ui.detail?.job_id;
@@ -38,7 +39,7 @@ function studyMasksChanged(): void {
   ui.study.unchecked = true;
   refreshStudy()
     .then(render)
-    .catch(() => showError(STUDY_READ_FAILED));
+    .catch(() => showError("Study cues did not open", STUDY_READ_FAILED));
 }
 
 /**
@@ -153,22 +154,23 @@ export async function hideStudyWord(term: string | null, removeIndex?: number): 
 }
 
 /** What the reader is told when an action fails; the raw error names paths. */
-const STUDY_FAILED: Record<string, string> = {
+const STUDY_FAILED: Record<string, Plain> = {
   "study-context": STUDY_PLAY_FAILED,
-  "study-choose": "The cue was not saved. Your transcript is unchanged. Try again.",
-  "study-remove": "The cue was not removed. Try again.",
-  "study-copy": "Copy did not work.",
+  "study-choose": plain("The cue was not saved. Your transcript is unchanged. Try again."),
+  "study-remove": plain("The cue was not removed. Try again."),
+  "study-copy": plain("Copy did not work."),
 };
-export const STUDY_HIDE_FAILED = "The preview could not be updated. Refresh it before you copy.";
-export const STUDY_READ_FAILED = "Study cues could not be opened. Your recording and transcript are safe. Try again.";
+export const STUDY_HIDE_FAILED = plain("The preview could not be updated. Refresh it before you copy.");
+export const STUDY_READ_FAILED = plain(
+  "Study cues could not be opened. Your recording and transcript are safe. Try again.",
+);
 
 export async function runStudyAction(action: string, el: HTMLElement): Promise<void> {
   try {
     await handleStudyAction(action, el);
   } catch (e) {
-    const message = String(e).includes("listen to this passage again")
-      ? "Play this passage to the end, then choose again."
-      : (STUDY_FAILED[action] ?? STUDY_READ_FAILED);
+    const refusal = plainError(e);
+    const message = refusal === GENERAL ? (STUDY_FAILED[action] ?? STUDY_READ_FAILED) : refusal;
     if (action === "study-copy" && ui.study) {
       ui.study.unchecked = true;
       render();
@@ -240,7 +242,10 @@ async function handleStudyAction(action: string, el: HTMLElement): Promise<void>
         try {
           await api.restoreStudyCue(jobId, removed);
         } catch {
-          showStudyError("The cue was not put back. Try again.", "The cue was not put back. Add it again from its passage.");
+          showStudyError(
+            plain("The cue was not put back. Try again."),
+            plain("The cue was not put back. Add it again from its passage."),
+          );
           return;
         }
         clearToast();

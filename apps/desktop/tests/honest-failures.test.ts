@@ -1,3 +1,4 @@
+import { plain } from "../src/plain.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAskState } from "../src/ask-ai.ts";
@@ -19,7 +20,7 @@ function reviewUi(): ReviewUiState {
 test("an unreadable interview has no quote or ready status", () => {
   const snapshot = makeSnapshot();
   const job = snapshot.jobs[0];
-  job.unreadable = "Not readable";
+  job.unreadable = plain("Not readable.");
   job.checked_highlight_count = 0;
   const ui = reviewUi();
   for (const html of [renderReviewHtml(snapshot, ui), renderPanelHtml(snapshot, makeUi({ tab: "list" }))]) {
@@ -30,7 +31,7 @@ test("an unreadable interview has no quote or ready status", () => {
 
 // Intent: the approved audit keeps missing interviews visible even without a usable quote.
 test("the empty table and Chapter 3 sheet each name the omitted interview", () => {
-  const unreadable = [{ name: "Market & travel", reason: "Not readable" }];
+  const unreadable = [{ name: "Market & travel", reason: plain("Not readable") }];
   const html = renderReviewHtml(makeSnapshot(), {
     ...reviewUi(),
     view: "themes",
@@ -51,7 +52,7 @@ test("the empty table and Chapter 3 sheet each name the omitted interview", () =
 test("the panel understands a saved Windows sharing violation", () => {
   const snapshot = makeSnapshot();
   snapshot.queue.status = "failed";
-  snapshot.queue.last_error = "audio.wav: The process cannot access the file (os error 32)";
+  snapshot.queue.last_error_message = { plain: "Another app is using the file. The recording is safe. Close the file, then go on." };
   assert.match(failedTranscription(snapshot).reason, /Another app is using the file/);
 });
 
@@ -59,7 +60,7 @@ test("the panel understands a saved Windows sharing violation", () => {
 test("the second-listen warning appears with the saved quote", () => {
   const detail = makeUi().selectedDetail;
   assert.ok(detail);
-  detail.second_listen_warning = "The quote change was saved, but Talaris could not update the second listen.";
+  detail.second_listen_warning = plain("The quote change was saved, but Talaris could not update the second listen.");
   const html = renderReviewHtml(makeSnapshot(), {
     ...reviewUi(), view: "detail", detail, selectedJobId: detail.job_id,
   });

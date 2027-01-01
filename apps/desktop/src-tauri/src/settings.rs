@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 
 use serde::{Deserialize, Serialize};
 use talaris_core::engine::Mode;
@@ -166,38 +168,35 @@ impl Settings {
         self.measured_accurate_seconds_per_hour = current.measured_accurate_seconds_per_hour;
     }
 
-    pub fn save(&self, app_root: &Path) -> Result<(), String> {
+    pub fn save(&self, app_root: &Path) -> Result<(), Plain> {
         self.validate()?;
         preflight_no_network(app_root)?;
-        std::fs::create_dir_all(app_root).map_err(|e| format!("{}: {e}", app_root.display()))?;
+        std::fs::create_dir_all(app_root)?;
         let path = Self::path(app_root);
         if path.exists() {
-            read_plain(&path).map_err(|e| e.to_string())?;
+            read_plain(&path).map_err(Plain::from)?;
         }
-        write_json(&path, self).map_err(|e| e.to_string())
+        write_json(&path, self).map_err(Plain::from)
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), Plain> {
         if self.wake_shortcut.trim().is_empty() {
-            return Err("wake shortcut cannot be empty".into());
+            return Err(plain!("Choose a shortcut to open Talaris."));
         }
         if self.mark_shortcut.trim().is_empty() {
-            return Err("mark shortcut cannot be empty".into());
+            return Err(plain!("Choose a shortcut to mark a moment."));
         }
         if self
             .wake_shortcut
             .eq_ignore_ascii_case(self.mark_shortcut.trim())
         {
-            return Err("wake and mark shortcuts must be different".into());
+            return Err(plain!("Choose two different shortcuts."));
         }
         if self.language.trim().is_empty() {
-            return Err("language code cannot be empty".into());
+            return Err(plain!("Choose a language."));
         }
         if self.my_words.len() > talaris_core::my_words::MAX_MY_WORDS {
-            return Err(format!(
-                "My words can hold at most {} entries",
-                talaris_core::my_words::MAX_MY_WORDS
-            ));
+            return Err(plain!("Choose a language from the list."));
         }
         Ok(())
     }

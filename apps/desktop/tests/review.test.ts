@@ -55,7 +55,6 @@ function sampleSnapshot(overrides: Partial<AppSnapshotDto> = {}): AppSnapshotDto
       done_chunks: 5,
       total_chunks: 8,
       queued_job_ids: [],
-      last_error: null,
     },
     recovery: [],
     jobs: [
@@ -291,7 +290,7 @@ test("A Copy that cannot copy says why in the quote's card, and its icons keep 3
         view: "detail",
         selectedJobId: "int-market-02",
         detail: sampleDetail(),
-        copyRefusal: { jobId, highlightIndex: 0, message, text },
+        copyRefusal: { jobId, highlightIndex: 0, message: { plain: message }, text },
       }),
     );
   const card = page.locator(".rev-card", { has: page.locator('[data-action="copy-quote"]') });
@@ -466,8 +465,7 @@ test("Failed interview in Review waiting screen shows plain reason, says sound i
       done_chunks: 2,
       total_chunks: 8,
       queued_job_ids: [],
-      last_error: "disk full",
-      last_error_message: null,
+      last_error_message: { plain: "This PC ran out of disk space. The recording is safe. Free some space, then go on." },
     },
   });
   const pendingDetail = sampleDetail({
@@ -504,8 +502,7 @@ test("Review offers the speech file page, not a retry, until the file is added",
         done_chunks: 0,
         total_chunks: 8,
         queued_job_ids: [],
-        last_error: "Model Small is not installed.",
-        last_error_message: null,
+        last_error_message: { plain: "The Fast speech file is missing or damaged. The recording is safe. Add it under Speech files in Settings, then go on." },
       },
     });
   const detail = sampleDetail({ job_id: "int-clinic-04", has_raw_transcript: false, turns: [], highlights: [] });

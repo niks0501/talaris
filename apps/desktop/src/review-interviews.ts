@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { resumeTurnIndex, withPracticeQueue } from "./check-quotes";
@@ -77,7 +78,7 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
     ui.matchPlaying = false;
     ui.matchResults = [];
     if (detail.has_raw_transcript) ui.studyData = null;
-    else await refreshStudy().catch(() => showError(STUDY_READ_FAILED));
+    else await refreshStudy().catch(() => showError("Study cues did not open", STUDY_READ_FAILED));
     if (jumpToResume) {
       const targetTurn = resumeTurnIndex(detail);
       if (targetTurn !== null) {
@@ -99,7 +100,7 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
     if (state.landed) (document.activeElement as HTMLElement | null)?.blur();
     if (ui.selectedTurnIndex !== null) showTurn(ui.selectedTurnIndex);
   } catch (e) {
-    showError(String(e));
+    showError("This interview did not open", plainError(e));
   }
 }
 
@@ -128,9 +129,9 @@ export async function exportJobFormat(format: ExportFormat): Promise<void> {
     const msg = await api.exportJob(ui.detail.job_id, format, dest);
     ui.detail.last_export_format = format;
     state.snapshot = await api.getSnapshot();
-    showToast({ message: msg, iconName: "circle-check" });
+    showToast({ message: msg.plain, iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The file was not saved", plainError(e));
   }
 }
 
@@ -142,7 +143,7 @@ export async function pickNotesFolder(): Promise<void> {
     state.snapshot = await api.saveSettings({ ...state.snapshot.settings, notes_folder: picked });
     showToast({ message: "Notes folder updated.", iconName: "folder" });
   } catch (e) {
-    showError(String(e));
+    showError("The notes folder was not changed", plainError(e));
   }
 }
 

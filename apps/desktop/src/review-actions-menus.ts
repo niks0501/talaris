@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import type { ReviewAction } from "./review-actions";
 import { forInterview } from "./ask-ai";
 import { focusAskButton, openAsk } from "./review-interviews";
@@ -90,7 +91,7 @@ export async function onToastUndo(state: ReviewState): Promise<void> {
     try {
       await fn();
     } catch (e) {
-      showError(String(e));
+      showError("Undo did not finish", plainError(e));
     }
   }
 }

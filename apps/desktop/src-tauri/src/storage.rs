@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use talaris_core::plain;
+use talaris_core::plain::{FileName, Plain};
 
 use serde::Serialize;
 use talaris_core::audio::{samples_to_ms, wav_len};
@@ -26,7 +28,7 @@ pub struct RecoveryItemDto {
     pub job_id: String,
     pub interview_id: String,
     pub duration_ms: Option<u64>,
-    pub error: Option<String>,
+    pub error: Option<Plain>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -42,7 +44,7 @@ pub enum RowRecordingStatus {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct JobSummaryDto {
-    pub unreadable: Option<String>,
+    pub unreadable: Option<Plain>,
     pub job_id: String,
     pub interview_id: String,
     pub display_name: Option<String>,
@@ -109,7 +111,7 @@ pub struct BundledModelCheck {
     pub small_ok: bool,
     pub accurate_ok: bool,
     pub damaged_files: Vec<String>,
-    pub notice: Option<String>,
+    pub notice: Option<Plain>,
     /// False until every speech file present at startup has been read.
     pub complete: bool,
 }
@@ -188,24 +190,28 @@ pub fn usable_model_path(
     Some(path)
 }
 
-fn damaged_notice(check: &BundledModelCheck) -> Option<String> {
+fn damaged_notice(check: &BundledModelCheck) -> Option<Plain> {
     if check.damaged_files.is_empty() {
         return None;
     }
-    let joined = check.damaged_files.join(", ");
+    let joined = FileName::all(check.damaged_files.iter().map(Path::new));
     let speech_files_only = check.damaged_files.iter().all(|f| {
         f == talaris_core::models::SMALL.file || f == talaris_core::models::LARGE_V3_TURBO_Q5_0.file
     });
-    let page = if speech_files_only {
-        "Speech files"
-    } else {
-        "Speech model"
-    };
     Some(if check.small_ok {
-        format!("A speech file did not pass verification ({joined}). Fast is still ready to use.")
+        plain!(
+            "A speech file did not pass verification ({}). Fast is still ready to use.",
+            joined
+        )
+    } else if speech_files_only {
+        plain!(
+            "A speech file did not pass verification ({}). Add the file again under Speech files in Settings.",
+            joined
+        )
     } else {
-        format!(
-            "A speech file did not pass verification ({joined}). Add the file again under {page} in Settings."
+        plain!(
+            "A speech file did not pass verification ({}). Add the file again under Speech model in Settings.",
+            joined
         )
     })
 }
@@ -301,45 +307,42 @@ pub fn resolve_model_path(
 
 /// Rejects UNC or remote-drive paths before any filesystem call (`exists`,
 /// `create_dir_all`, `canonicalize`) that could touch a network share.
-pub fn preflight_no_network(path: &Path) -> Result<(), String> {
+pub fn preflight_no_network(path: &Path) -> Result<(), Plain> {
     if talaris_core::fsutil::is_network(path) {
-        return Err("refused to access network path".into());
+        return Err(plain!("Talaris does not open files on a network drive."));
     }
     Ok(())
 }
 
 /// Validates that `jobs_root` is a local, unsynced directory before touching it.
-pub fn ensure_safe_jobs_root(app_root: &Path) -> Result<PathBuf, String> {
+pub fn ensure_safe_jobs_root(app_root: &Path) -> Result<PathBuf, Plain> {
     preflight_no_network(app_root)?;
     let root = jobs_root(app_root);
     preflight_no_network(&root)?;
     if !root.exists() {
         if let Some(parent) = root.ancestors().find(|p| p.exists())
-            && let Some(reason) = synced_folder_reason(parent)
+            && synced_folder_reason(parent).is_some()
         {
-            return Err(format!(
-                "refused to use jobs storage because {reason}: {}",
-                root.display()
-            ));
+            return Err(synced_storage());
         }
-        fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        fs::create_dir_all(&root)?;
     }
-    if let Some(reason) = synced_folder_reason(&root) {
-        return Err(format!(
-            "refused to use jobs storage because {reason}: {}",
-            root.display()
-        ));
+    if synced_folder_reason(&root).is_some() {
+        return Err(synced_storage());
     }
     if is_link_or_reparse(&root) {
-        return Err(format!(
-            "refused to use linked jobs storage: {}",
-            root.display()
+        return Err(plain!(
+            "Talaris does not keep interviews in a linked folder."
         ));
     }
     Ok(root)
 }
 
-pub fn check_jobs_root_sync(app_root: &Path) -> Option<String> {
+fn synced_storage() -> Plain {
+    plain!("Talaris does not keep interviews in a synced or network folder.")
+}
+
+pub fn check_jobs_root_sync(app_root: &Path) -> Option<Plain> {
     ensure_safe_jobs_root(app_root).err()
 }
 
@@ -348,7 +351,7 @@ pub fn is_link_or_reparse(path: &Path) -> bool {
 }
 
 /// Validates a job id to prevent path traversal, drive-prefixed paths, or linked targets.
-pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, String> {
+pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, Plain> {
     if job_id.is_empty()
         || job_id == "."
         || job_id.contains('/')
@@ -356,19 +359,19 @@ pub fn resolve_job_dir(jobs_root: &Path, job_id: &str) -> Result<PathBuf, String
         || job_id.contains(':')
         || job_id.contains("..")
     {
-        return Err("invalid job id".into());
+        return Err(Plain::general());
     }
     let p = Path::new(job_id);
     let mut comps = p.components();
     match (comps.next(), comps.next()) {
         (Some(Component::Normal(_)), None) => {}
-        _ => return Err("invalid job id".into()),
+        _ => return Err(Plain::general()),
     }
     let candidate = jobs_root.join(job_id);
     #[cfg(test)]
     JOB_READS.with(|reads| reads.borrow_mut().push(job_id.to_owned()));
     if is_link_or_reparse(&candidate) {
-        return Err("refused to access a linked job folder".into());
+        return Err(plain!("Talaris does not open a linked interview folder."));
     }
     Ok(candidate)
 }
@@ -447,19 +450,19 @@ pub fn dir_size_bytes(path: &Path) -> u64 {
 pub fn create_job_dir(
     jobs_root: &Path,
     interview_id: Option<&str>,
-) -> Result<(String, PathBuf, Manifest), String> {
+) -> Result<(String, PathBuf, Manifest), Plain> {
     preflight_no_network(jobs_root)?;
     if !jobs_root.exists()
         && let Some(parent) = jobs_root.ancestors().find(|p| p.exists())
-        && let Some(reason) = synced_folder_reason(parent)
+        && synced_folder_reason(parent).is_some()
     {
-        return Err(format!("refused to create job: {reason}"));
+        return Err(synced_storage());
     }
-    fs::create_dir_all(jobs_root).map_err(|e| format!("{}: {e}", jobs_root.display()))?;
-    if let Some(reason) = synced_folder_reason(jobs_root) {
-        return Err(format!("refused to create job: {reason}"));
+    fs::create_dir_all(jobs_root).map_err(Plain::from)?;
+    if synced_folder_reason(jobs_root).is_some() {
+        return Err(synced_storage());
     }
-    talaris_core::vault::check_writable(jobs_root).map_err(|e| e.to_string())?;
+    talaris_core::vault::check_writable(jobs_root).map_err(Plain::from)?;
     let job_id = next_job_id();
     let neutral = neutral_interview_id_for(&job_id);
     let display_name = match interview_id {
@@ -467,19 +470,19 @@ pub fn create_job_dir(
         _ => next_interview_name(jobs_root),
     };
     let dir = jobs_root.join(&job_id);
-    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Manifest::create(&dir, &neutral).map_err(|e| e.to_string())?;
+    fs::create_dir(&dir).map_err(Plain::from)?;
+    Manifest::create(&dir, &neutral).map_err(Plain::from)?;
     let manifest = Manifest::update(&dir, |m| {
         m.display_name = Some(display_name);
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(Plain::from)?;
     Ok((job_id, dir, manifest))
 }
 
-pub fn unreadable_reason(error: &talaris_core::Error) -> String {
+pub fn unreadable_reason(error: &talaris_core::Error) -> Plain {
     match error {
-        talaris_core::Error::Locked => error.to_string(),
-        _ => "Not readable".into(),
+        talaris_core::Error::Locked => Plain::from(error),
+        _ => plain!("Not readable."),
     }
 }
 
@@ -685,49 +688,51 @@ pub fn export_portable_job(
     jobs_root: &Path,
     job_id: &str,
     dest_parent: &Path,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Plain> {
     let src = resolve_job_dir(jobs_root, job_id)?;
     if !src.is_dir() || !src.join(MANIFEST_FILE).is_file() {
-        return Err("job folder not found".into());
+        return Err(plain!("That interview's folder could not be found."));
     }
     if !dest_parent.is_dir() {
-        return Err("destination folder does not exist".into());
+        return Err(plain!("The folder you chose does not exist."));
     }
-    let real_src = fs::canonicalize(&src).map_err(|e| e.to_string())?;
-    let real_dest_parent = fs::canonicalize(dest_parent).map_err(|e| e.to_string())?;
+    let real_src = fs::canonicalize(&src).map_err(Plain::from)?;
+    let real_dest_parent = fs::canonicalize(dest_parent).map_err(Plain::from)?;
     if real_dest_parent.starts_with(&real_src) {
-        return Err("choose a destination outside the job folder".into());
+        return Err(plain!(
+            "Choose a folder outside the interview's own folder."
+        ));
     }
     let target = dest_parent.join(job_id);
     if target.exists() {
-        return Err(format!("{} already exists", target.display()));
+        return Err(plain!("{} already exists.", FileName::of(&target)));
     }
     talaris_core::fsutil::copy_dir_no_links_except(
         &src,
         &target,
         Some(talaris_core::study_cues::STUDY_DIR),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(Plain::from)?;
     Ok(target)
 }
 
 /// Explicitly deletes a job folder only if it resolves strictly inside `jobs_root`
 /// and is not a symlink/reparse point.
-pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), String> {
+pub fn delete_job(jobs_root: &Path, job_id: &str) -> Result<(), Plain> {
     let dir = resolve_job_dir(jobs_root, job_id)?;
     if !dir.exists() {
-        return Err("job not found".into());
+        return Err(plain!("That interview could not be found."));
     }
     if is_link_or_reparse(&dir) {
-        return Err("refused to delete a linked job folder".into());
+        return Err(plain!("Talaris does not delete a linked interview folder."));
     }
-    talaris_core::vault::check_writable(&dir).map_err(|e| e.to_string())?;
-    let real_root = fs::canonicalize(jobs_root).map_err(|e| e.to_string())?;
-    let real_dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+    talaris_core::vault::check_writable(&dir).map_err(Plain::from)?;
+    let real_root = fs::canonicalize(jobs_root).map_err(Plain::from)?;
+    let real_dir = fs::canonicalize(&dir).map_err(Plain::from)?;
     if real_dir == real_root || !real_dir.starts_with(&real_root) {
-        return Err("refused to delete a folder outside jobs storage".into());
+        return Err(Plain::general());
     }
-    fs::remove_dir_all(&real_dir).map_err(|e| format!("{}: {e}", real_dir.display()))
+    fs::remove_dir_all(&real_dir).map_err(Plain::from)
 }
 
 #[cfg(test)]

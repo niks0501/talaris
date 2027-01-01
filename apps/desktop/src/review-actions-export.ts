@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import { api } from "./api";
 import { exportJobFormat, pickNotesFolder } from "./review-interviews";
 import { render, showError, showToast } from "./review-screen";
@@ -26,13 +27,13 @@ export async function onPickNotesFolder(state: ReviewState): Promise<void> {
 }
 
 export async function onOpenWebPage(_state: ReviewState, el: HTMLElement): Promise<void> {
-  await api.openWebPage(el.dataset.page as "privacy" | "support").catch((e) => showError(String(e)));
+  await api.openWebPage(el.dataset.page as "privacy" | "support").catch((e) => showError("The page did not open", plainError(e)));
 }
 
 export async function onOpenFolder(state: ReviewState): Promise<void> {
   const { ui } = state;
   ui.menu = null;
-  await api.openJobFolder().catch((e) => showError(String(e)));
+  await api.openJobFolder().catch((e) => showError("The folder did not open", plainError(e)));
 }
 
 export function onExportPortable(state: ReviewState): void {
@@ -62,8 +63,8 @@ export async function onCopyChooseFolder(state: ReviewState): Promise<void> {
   try {
     const msg = await api.exportPortableJob(ui.detail.job_id, dest);
     ui.copyingJobId = null;
-    showToast({ message: msg, iconName: "folder" });
+    showToast({ message: msg.plain, iconName: "folder" });
   } catch (e) {
-    showError(String(e));
+    showError("The copy was not saved", plainError(e));
   }
 }

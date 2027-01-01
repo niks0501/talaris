@@ -49,7 +49,7 @@ export function chapterNoteText(counts: ChapterNoteCounts): string | null {
 }
 
 export function unreadableLines(interviews: UnreadableInterview[] = []): string[] {
-  return interviews.map(({ name, reason }) => `Not counted: ${name}. ${reason}`);
+  return interviews.map(({ name, reason }) => `Not counted: ${name}. ${reason.plain}`);
 }
 
 export function chapterNoteLeftOut({ unlocked, outside_table, unreadable }: ChapterNoteCounts): string[] {

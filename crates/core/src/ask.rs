@@ -235,7 +235,9 @@ pub fn build_locked_share(
     request: &ShareRequest,
 ) -> Result<Share> {
     if request.scope != Scope::Locked {
-        return Err(Error::Invalid("Only locked quotes can be shared".into()));
+        return Err(Error::Refused(crate::plain!(
+            "Only locked quotes can be shared."
+        )));
     }
     share_of(review, manifest, request, true)
 }
@@ -255,7 +257,7 @@ fn share_of(
         Question::Own => request.own_question.trim(),
     };
     if question.is_empty() {
-        return Err(Error::Invalid("Write your question".into()));
+        return Err(Error::Refused(crate::plain!("Write your question first.")));
     }
     let question = Masked::typed(review, question, terms);
 
@@ -298,14 +300,11 @@ fn share_of(
             .collect(),
     };
     if lines.is_empty() {
-        return Err(Error::Invalid(
-            match request.scope {
-                Scope::Locked => "Lock a quote first",
-                Scope::Picked => "Tick a passage to share",
-                Scope::Whole => "This interview has no words yet",
-            }
-            .into(),
-        ));
+        return Err(Error::Refused(match request.scope {
+            Scope::Locked => crate::plain!("Lock a quote first."),
+            Scope::Picked => crate::plain!("Tick a passage to share."),
+            Scope::Whole => crate::plain!("This interview has no words yet."),
+        }));
     }
 
     let mut text = format!("Question: {question}\n{ANSWER_RULE}\n");
@@ -457,9 +456,11 @@ fn within_limits(findings: &[Finding]) -> Result<()> {
             .iter()
             .any(|f| f.quotes.len() > MAX_QUOTES || long(&f.finding) || f.quotes.iter().any(long))
     {
-        return Err(Error::Invalid(format!(
-            "Too long to check. Send up to {MAX_FINDINGS} findings, each with up to \
-             {MAX_QUOTES} quotes of {MAX_CHARS} characters."
+        return Err(Error::Refused(crate::plain!(
+            "Too long to check. Send up to {} findings, each with up to {} quotes of {} characters.",
+            MAX_FINDINGS,
+            MAX_QUOTES,
+            MAX_CHARS
         )));
     }
     Ok(())
@@ -670,9 +671,9 @@ fn read_findings<'a>(blocks: impl Iterator<Item = &'a str>) -> Result<Vec<Findin
     for block in blocks {
         let found = quoted(block);
         if found.open {
-            return Err(Error::Invalid(
-                "A quotation mark is not closed. Fix it and check again.".into(),
-            ));
+            return Err(Error::Refused(crate::plain!(
+                "A quotation mark is not closed. Fix it and check again."
+            )));
         }
         let claim = claim(block, &found.spans);
         let quotes: Vec<String> = found.spans.into_iter().map(|(_, _, words)| words).collect();

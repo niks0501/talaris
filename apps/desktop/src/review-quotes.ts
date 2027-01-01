@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import { api } from "./api";
 import {
   addedFixes,
@@ -90,7 +91,7 @@ export async function soundsRight(): Promise<void> {
       ui.detail = await api.checkPassage(detail.job_id, p.first, p.last);
     }
   } catch (e) {
-    showError(String(e));
+    showError("The check was not saved", plainError(e));
     return;
   }
   ui.askingWhoForTurn = null;
@@ -148,7 +149,7 @@ export async function removeQuote(index: number, message: string): Promise<void>
       },
     );
   } catch (e) {
-    showError(String(e));
+    showError("The quote was not removed", plainError(e));
   }
 }
 
@@ -198,7 +199,7 @@ export async function quotePassage(): Promise<void> {
       await refreshSuggestionsForTurn(p.turnIndex);
     }
   } catch (e) {
-    showError(String(e));
+    showError("The quote was not saved", plainError(e));
     return;
   }
   if (locked) showToast({ message: "Quoted and locked. Add a label if you like.", iconName: "lock" });
@@ -247,7 +248,7 @@ export async function markUnclear(turnIndex: number, words: number[]): Promise<v
       added.length > 0 ? () => undoFixes(jobId, added) : undefined,
     );
   } catch (e) {
-    showError(String(e));
+    showError("The passage was not marked", plainError(e));
   }
 }
 
@@ -299,7 +300,7 @@ export async function pickReading(side: "first" | "second", at = 0): Promise<voi
     ui.selectedWordRange = { first: p.first, last };
     delete ui.hint;
   } catch (e) {
-    showError(String(e));
+    showError("The reading was not saved", plainError(e));
     return;
   }
   render();
@@ -373,7 +374,7 @@ export async function playCurrentWordMatch(): Promise<void> {
     await api.playWordMatch(ui.detail.job_id, cur.start_ms, cur.end_ms);
     ui.matchHeard = { ...(ui.matchHeard ?? {}), [key]: true };
   } catch (e) {
-    showError(String(e));
+    showError("The recording did not play", plainError(e));
   } finally {
     ui.matchPlaying = false;
     render();
@@ -392,7 +393,7 @@ export async function acceptCurrentWordMatch(): Promise<void> {
     ui.matchIndex = Math.min(ui.matchIndex ?? 0, Math.max(0, (ui.detail.word_matches?.length ?? 1) - 1));
     render();
   } catch (e) {
-    showError(String(e));
+    showError("The word change was not saved", plainError(e));
   }
 }
 
@@ -408,7 +409,7 @@ export async function refuseCurrentWordMatch(): Promise<void> {
     ui.matchIndex = Math.min(ui.matchIndex ?? 0, Math.max(0, (ui.detail.word_matches?.length ?? 1) - 1));
     render();
   } catch (e) {
-    showError(String(e));
+    showError("The word change was not saved", plainError(e));
   }
 }
 

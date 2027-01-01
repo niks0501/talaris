@@ -6,11 +6,11 @@ export type AppSnapshotDto = { settings: SettingsDto,
 /**
  * What each waiting passage costs on top of its sound on this PC.
  */
-passage_extra_ms: number, recording: RecordingStatusDto, queue: QueueSnapshotDto, recovery: Array<RecoveryItemDto>, jobs: Array<JobSummaryDto>, jobs_bytes: number, jobs_root: string, models_root: string, jobs_root_sync_warning: string | null, last_error: string | null,
+passage_extra_ms: number, recording: RecordingStatusDto, queue: QueueSnapshotDto, recovery: Array<RecoveryItemDto>, jobs: Array<JobSummaryDto>, jobs_bytes: number, jobs_root: string, models_root: string, jobs_root_sync_warning: Plain | null, last_error: Plain | null,
 /**
  * Why the tray's Start or Stop failed, until a panel has taken it.
  */
-tray_failure: string | null, protection: ProtectionDto, bundled_speech_ready: boolean, bundled_both_ready: boolean, engine_ready: boolean, listening_notice: string | null, damaged_model_files: Array<string>, fast_file_added: boolean, accurate_file_added: boolean, speech_files_checking: boolean,
+tray_failure: Plain | null, protection: ProtectionDto, bundled_speech_ready: boolean, bundled_both_ready: boolean, engine_ready: boolean, listening_notice: Plain | null, damaged_model_files: Array<string>, fast_file_added: boolean, accurate_file_added: boolean, speech_files_checking: boolean,
 /**
  * The model the next transcription would use, and whether it can.
  */
@@ -144,7 +144,7 @@ ai_interviews: number, ai_claude: boolean, ai_chatgpt: boolean, ai_antigravity: 
 ai_other: boolean, };
 export type CheckedFindingDto = { finding: string, quotes: Array<CheckedQuoteDto>, };
 export type CheckedQuoteDto = { text: string, } & ({ "kind": "exact", first: number, last: number, turn: number, } | { "kind": "differs", first: number, turn: number, said: string, } | { "kind": "missing" });
-export type CopyResultDto = { ok: boolean, message: string, text: string, };
+export type CopyResultDto = { ok: boolean, message: Plain, text: string, };
 export type CopyWhich = "times" | "cues";
 export type CueKind = "revisit" | "exam_hint";
 export type CueList = "study";
@@ -194,8 +194,8 @@ export type Hiding = { names: Array<string>, times: Array<[number, number]>, };
 export type HighlightDto = { index: number, id: string, first: number, last: number, checked: boolean, labels: Array<string>, note: string, heard: boolean, hidden: Array<number>, text: string, speaker: string | null, participant_code: string | null, time_range: string, };
 export type InputDeviceInfoDto = { name: string, is_default: boolean, };
 export type JobChangedDto = { jobId: string, by: Cause | null, };
-export type JobDetailDto = { second_listen_warning: string | null, job_id: string, interview_id: string, display_name: string | null, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, marks: Array<MarkDto>, words: Array<WordDto>, key_moments: Array<KeyMomentDto>, queue: Array<QueueItemDto>, checks: Array<RangeDto>, heard: Array<RangeDto>, fixes: Array<FixDto>, last_word: number | null, resume_word: number | null, has_locked_labelled_quote: boolean, turns: Array<TurnDto>, highlights: Array<HighlightDto>, participant_codes: { [key in string]: string }, speakers: Array<string>, speakers_guessed: boolean, speaker_samples: { [key in string]: SpeakerSampleDto }, last_export_format: ExportFormat | null, word_matches: Array<WordMatchDto>, applied_word_matches: Array<AppliedWordMatchDto>, second_listen: SecondListenStateDto | null, };
-export type JobSummaryDto = { unreadable: string | null, job_id: string, interview_id: string, display_name: string | null, size_bytes: number, recording_status: RowRecordingStatus, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, mark_count: number, highlight_count: number, checked_highlight_count: number, has_locked_labelled_quote: boolean, total_key_moments: number, remaining_key_moments: number,
+export type JobDetailDto = { second_listen_warning: Plain | null, job_id: string, interview_id: string, display_name: string | null, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, marks: Array<MarkDto>, words: Array<WordDto>, key_moments: Array<KeyMomentDto>, queue: Array<QueueItemDto>, checks: Array<RangeDto>, heard: Array<RangeDto>, fixes: Array<FixDto>, last_word: number | null, resume_word: number | null, has_locked_labelled_quote: boolean, turns: Array<TurnDto>, highlights: Array<HighlightDto>, participant_codes: { [key in string]: string }, speakers: Array<string>, speakers_guessed: boolean, speaker_samples: { [key in string]: SpeakerSampleDto }, last_export_format: ExportFormat | null, word_matches: Array<WordMatchDto>, applied_word_matches: Array<AppliedWordMatchDto>, second_listen: SecondListenStateDto | null, };
+export type JobSummaryDto = { unreadable: Plain | null, job_id: string, interview_id: string, display_name: string | null, size_bytes: number, recording_status: RowRecordingStatus, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, mark_count: number, highlight_count: number, checked_highlight_count: number, has_locked_labelled_quote: boolean, total_key_moments: number, remaining_key_moments: number,
 /**
  * Open quotes and marks: what finishing still needs.
  */
@@ -231,7 +231,7 @@ heard: boolean,
 /**
  * Why the microphone can no longer be tested.
  */
-failure: string | null, };
+failure: Plain | null, };
 export type ModelInfoDto = { name: string, file: string, size: number, sha256: string, installed: boolean, installed_path: string | null, };
 export type MomentKind = "marked" | "unclear";
 export type MyWordEntryDto = { text: string, hidden: boolean, };
@@ -244,6 +244,7 @@ completed: boolean, detail: JobDetailDto | null,
  * The listen counts, but Study cues could not keep its record of it.
  */
 study_unsaved: boolean, };
+export type Plain = { plain: string, };
 export type PreparingDto = { done: number, total: number, percent: number, };
 export type ProtectionDto = { locked: boolean,
 /**
@@ -261,12 +262,12 @@ locked_interviews: number, set_aside_interviews: number, };
 export type QueueItemDto = { turn_index: number, first: number, last: number, start_ms: number, end_ms: number, kind: QueueKind, };
 export type QueueKind = "quote" | "marked" | "spot";
 export type QueueMode = "quiet" | "fast";
-export type QueueSnapshotDto = { active_job_id: string | null, active_interview_id: string | null, paused_job_id: string | null, status: QueueStatus, mode: QueueMode, done_chunks: number, total_chunks: number, estimated_minutes_left: number | null, queued_job_ids: Array<string>, last_error: string | null, last_error_message: string | null, };
+export type QueueSnapshotDto = { active_job_id: string | null, active_interview_id: string | null, paused_job_id: string | null, status: QueueStatus, mode: QueueMode, done_chunks: number, total_chunks: number, estimated_minutes_left: number | null, queued_job_ids: Array<string>, last_error_message: Plain | null, };
 export type QueueStatus = "idle" | "queued" | "running" | "paused" | "cancelled" | "failed";
 export type RangeDto = { first: number, last: number, };
 export type RecordingProblem = "microphone_lost" | "not_saved";
 export type RecordingStatusDto = { active: boolean, job_id: string | null, interview_id: string | null, duration_ms: number, input_level: number, saved_banner: string | null, problem: RecordingProblem | null, };
-export type RecoveryItemDto = { job_id: string, interview_id: string, duration_ms: number | null, error: string | null, };
+export type RecoveryItemDto = { job_id: string, interview_id: string, duration_ms: number | null, error: Plain | null, };
 export type ReplaceAudioResultDto = { detail: JobDetailDto, length_mismatch: boolean, old_duration_ms: number, new_duration_ms: number, };
 export type RowRecordingStatus = "none" | "recording" | "finished" | "recovered";
 export type SaveErrorKind = "file_open" | "disk_full" | "folder_gone" | "other";
@@ -286,7 +287,7 @@ export type SecondListenWindowDto = { id: number, start_ms: number, end_ms: numb
  * Where the words first read begin and end, inside the air around them.
  * Absent in a window saved before it was kept.
  */
-read_ms?: [number, number], status: SecondListenWindowStatus, first_text: string, second_text?: string, diffs: Array<WordDiffDto>, outcome?: SecondListenOutcome, decision: SecondListenDecision, heard_first: boolean, heard_second: boolean, error?: string, };
+read_ms?: [number, number], status: SecondListenWindowStatus, first_text: string, second_text?: string, diffs: Array<WordDiffDto>, outcome?: SecondListenOutcome, decision: SecondListenDecision, heard_first: boolean, heard_second: boolean, };
 export type SecondListenWindowStatus = "pending" | "running" | "done" | "skipped" | "failed";
 export type SettingsDto = { wake_shortcut: string, mark_shortcut: string, mode: QueueMode, whisper_cli_path: string, model_name: string, language: string, notes_folder: string, last_export_format: ExportFormat, desktop_glass: boolean, input_device: string | null, mic_setup_done: boolean, tips_seen: Array<string>, listening_choice: ListeningChoice, listening_setup_done: boolean, first_open_listening: FirstOpenListeningMode, measured_fast_seconds_per_hour: number | null, measured_accurate_seconds_per_hour: number | null, my_words: Array<MyWordEntryDto>, my_words_setup_done: boolean, speech_files_setup_done: boolean, word_match_mode: WordMatchMode, table_shape: TableShape, second_listen_enabled: boolean,
 /**
@@ -312,7 +313,7 @@ export type StudyCopyDto = { ok: boolean,
 /**
  * The text changed since it was shown; nothing was copied.
  */
-changed: boolean, message: string, text: string, };
+changed: boolean, message: Plain, text: string, };
 export type StudyCueDto = { highlight: string, kind: CueKind,
 /**
  * False once the passage was unlocked or changed; it is then never copied.
@@ -330,18 +331,19 @@ stamp: string,
 /**
  * Set when the saved cue list cannot be read. Times and replay still work.
  */
-error: string | null, };
+error: Plain | null, };
 export type TableShape = "auto" | "stack" | "side";
 export type ThemeMutationResultDto = { table: ThemeTableDto, undo: Array<ThemeUndoEntryDto>, joined_existing: boolean, canonical_name: string, };
 export type ThemeQuoteDto = { job_id: string, interview_id: string, interview_name: string, highlight_index: number, highlight_id: string, first_word: number, speaker_code: string, text: string, start_ms: number, end_ms: number, note: string, checked: boolean, heard: boolean, has_audio: boolean, labels: Array<string>, };
 export type ThemeRowDto = { key: string, name: string, people_count: number, quote_count: number, quotes: Array<ThemeQuoteDto>, };
-export type ThemeSaveResultDto = { ok: boolean, path: string, file_name: string, folder_name: string, folder_path: string, clip_count: number, missing_audio_count: number, total_duration_ms: number, error_kind: SaveErrorKind | null, error_message: string | null, };
+export type ThemeSaveResultDto = { ok: boolean, path: string, file_name: string, folder_name: string, folder_path: string, clip_count: number, missing_audio_count: number, total_duration_ms: number, error_kind: SaveErrorKind | null, error_message: Plain | null, };
 export type ThemeTableDto = { unreadable: Array<UnreadableInterview>, rows: Array<ThemeRowDto>, people: Array<string>, left_out_count: number, first_left_out: LeftOutQuoteDto | null, left_out: Array<LeftOutQuoteDto>, clip_count: number, total_clip_ms: number, };
 export type ThemeUndoEntryDto = { job_id: string, interview_id: string, highlight_id: string, old_labels: Array<string>, };
 export type TurnDto = { index: number, first_word: number, last_word: number, speaker: string | null, participant_code: string | null, start_ms: number, end_ms: number, text: string, boundary_ms_after: number | null, speaker_unsure: boolean, speaker_guessed: boolean, };
 export type Unanswered = { app: string, } & ({ "kind": "signed_out" } | { "kind": "limit", resets_unix_ms: number | null, } | { "kind": "offline" } | { "kind": "refused" } | { "kind": "no_quotes" } | { "kind": "managed" } | { "kind": "outdated" } | { "kind": "unverified" } | { "kind": "too_long" } | { "kind": "stopped" } | { "kind": "other" });
-export type UnreadableInterview = { name: string, reason: string, };
-export type VoiceNoteFailureDto = { file_name: string, reason: string, };
+export type UnreadableInterview = { name: string, reason: Plain, };
+export type VoiceNoteFailureDto = { file_name: string, reason: VoiceNoteFault, message: Plain, };
+export type VoiceNoteFault = "empty" | "cut-off" | "no-sound" | "unreadable";
 export type VoiceNoteInputDto = { path: string, sender: VoiceNoteSender, };
 export type VoiceNoteSender = "participant" | "me";
 export type VoiceNotesImportResultDto = { snapshot: AppSnapshotDto, joined_count: number, failures: Array<VoiceNoteFailureDto>, };

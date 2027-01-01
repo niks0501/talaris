@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use talaris_core::plain;
+use talaris_core::plain::Plain;
 
 use serde::Serialize;
 use talaris_core::migrate::{self, Progress};
@@ -97,11 +99,12 @@ impl Migration {
     }
 
     /// What the tray says once something could not be encrypted.
-    pub fn failure(&self) -> Option<String> {
+    pub fn failure(&self) -> Option<Plain> {
         match self.failed() {
             0 => None,
-            n => Some(format!(
-                "Talaris could not encrypt {n} saved item(s). They are left as they were."
+            n => Some(plain!(
+                "Talaris could not encrypt {} saved item(s). They are left as they were.",
+                n
             )),
         }
     }
@@ -145,52 +148,54 @@ pub fn watch_preparing(app: AppHandle) {
 }
 
 #[tauri::command(async)]
-pub fn recovery_key_create(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    let code = vault::create_recovery_key(&state.app_root).map_err(|e| e.to_string())?;
+pub fn recovery_key_create(app: AppHandle, state: State<'_, AppState>) -> Result<String, Plain> {
+    let code = vault::create_recovery_key(&state.app_root).map_err(Plain::from)?;
     state.rescan();
     state.emit_state(&app);
     Ok(code.to_string())
 }
 
 #[tauri::command(async)]
-pub fn recovery_key_show(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let code = vault::recovery_code(&state.app_root).map_err(|e| e.to_string())?;
+pub fn recovery_key_show(state: State<'_, AppState>) -> Result<Option<String>, Plain> {
+    let code = vault::recovery_code(&state.app_root).map_err(Plain::from)?;
     Ok(code.map(|code| code.to_string()))
 }
 
 /// Writes the key where the student chose, which is never Talaris's own folder:
 /// it would be lost, and readable, along with what it opens.
-pub fn save_recovery_key(app_root: &Path, path: &Path) -> Result<(), String> {
+pub fn save_recovery_key(app_root: &Path, path: &Path) -> Result<(), Plain> {
     let code = vault::recovery_code(app_root)
-        .map_err(|e| e.to_string())?
-        .ok_or("Make a recovery key first.")?;
+        .map_err(Plain::from)?
+        .ok_or_else(|| plain!("Make a recovery key first."))?;
     let folder = path
         .parent()
         .and_then(|folder| fs::canonicalize(folder).ok())
-        .ok_or("Choose a folder that exists.")?;
+        .ok_or_else(|| plain!("Choose a folder that exists."))?;
     let own = fs::canonicalize(app_root).unwrap_or_else(|_| app_root.to_path_buf());
     if folder.starts_with(own) {
-        return Err("Choose a folder outside Talaris's own, such as a USB drive.".into());
+        return Err(plain!(
+            "Choose a folder outside Talaris's own, such as a USB drive."
+        ));
     }
     let text = format!(
         "Talaris recovery key\r\n\r\n{}\r\n\r\nKeep this somewhere other than this PC. It opens your Talaris interviews if Windows can no longer open them, such as after a reset.\r\n",
         *code
     );
-    fs::write(path, text).map_err(|_| "Talaris could not save the file there.".to_string())
+    fs::write(path, text).map_err(|_| plain!("Talaris could not save the file there."))
 }
 
 #[tauri::command(async)]
-pub fn recovery_key_save(state: State<'_, AppState>, path: String) -> Result<(), String> {
+pub fn recovery_key_save(state: State<'_, AppState>, path: String) -> Result<(), Plain> {
     save_recovery_key(&state.app_root, &PathBuf::from(path))
 }
 
 /// Opens with the recovery key whatever this sign-in cannot: a locked app
 /// folder, interviews from another PC, or ones that were set aside.
-pub fn unlock_with_key(app_root: &Path, code: &str) -> Result<(), String> {
+pub fn unlock_with_key(app_root: &Path, code: &str) -> Result<(), Plain> {
     if vault::check_writable(app_root).is_ok() {
-        vault::bring_back(app_root, code).map_err(|e| e.to_string())?;
+        vault::bring_back(app_root, code).map_err(Plain::from)?;
     }
-    vault::unlock_with_recovery(app_root, code).map_err(|e| e.to_string())
+    vault::unlock_with_recovery(app_root, code).map_err(Plain::from)
 }
 
 #[tauri::command(async)]
@@ -198,7 +203,7 @@ pub fn unlock_with_recovery_key(
     app: AppHandle,
     state: State<'_, AppState>,
     code: String,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     let was_locked = vault::check_writable(&state.app_root).is_err();
     unlock_with_key(&state.app_root, &code)?;
     if was_locked {
@@ -211,13 +216,15 @@ pub fn unlock_with_recovery_key(
 }
 
 #[tauri::command(async)]
-pub fn start_fresh(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub fn start_fresh(app: AppHandle, state: State<'_, AppState>) -> Result<(), Plain> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
     vault::set_aside(&state.app_root, &now.to_string()).map_err(|_| {
-        "Talaris could not move the locked interviews. Close anything using them and try again. Nothing has changed.".to_string()
+        plain!(
+            "Talaris could not move the locked interviews. Close anything using them and try again. Nothing has changed."
+        )
     })?;
     commands::reopen(&app, &state);
     Ok(())

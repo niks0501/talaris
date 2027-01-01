@@ -1,3 +1,4 @@
+import { plainError } from "./plain.ts";
 import type { ReviewAction } from "./review-actions";
 import { api } from "./api";
 import { chapterNoteText } from "./chapter-note";
@@ -33,7 +34,7 @@ export async function onOpenChapterNote(state: ReviewState): Promise<void> {
   try {
     ui.chapterNote = { counts: await api.getChapterNote(), copyFailed: false };
   } catch (e) {
-    showError(String(e));
+    showError("The chapter note did not open", plainError(e));
     return;
   }
   render();
@@ -56,7 +57,7 @@ export async function onCopyChapterNote(state: ReviewState): Promise<void> {
     if (res?.ok) showToast({ message: "Copied the note.", iconName: "copy" });
     else render();
   } catch (e) {
-    showError(String(e));
+    showError("The chapter note was not copied", plainError(e));
   }
 }
 
@@ -127,7 +128,7 @@ export function onTtSaveErrorDismiss(): void {
 
 export async function onTtOpenSavedFolder(state: ReviewState): Promise<void> {
   if (state.lastSavedFolderPath) {
-    await api.openSavedFolder(state.lastSavedFolderPath).catch((e) => showError(String(e)));
+    await api.openSavedFolder(state.lastSavedFolderPath).catch((e) => showError("The folder did not open", plainError(e)));
   }
 }
 
@@ -186,7 +187,7 @@ export async function onTtPlayQuote(state: ReviewState, el: HTMLElement): Promis
     }, Math.max(200, win.durationMs));
   } catch (e) {
     stopThemeQuotePlayback();
-    showError(String(e));
+    showError("The recording did not play", plainError(e));
   }
 }
 

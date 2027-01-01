@@ -1,3 +1,4 @@
+import { plainError, plain } from "./plain.ts";
 import type { ReviewAction } from "./review-actions";
 import { api } from "./api";
 import { addedFixes, wordToRemember } from "./check-quotes";
@@ -33,7 +34,7 @@ export async function onPlaySpecificMatch(state: ReviewState, el: HTMLElement): 
   const startMs = Number(el.dataset.startMs ?? "0");
   const endMs = Number(el.dataset.endMs ?? "0");
   if (ui.detail) {
-    await api.playWordMatch(ui.detail.job_id, startMs, endMs).catch((e) => showError(String(e)));
+    await api.playWordMatch(ui.detail.job_id, startMs, endMs).catch((e) => showError("The recording did not play", plainError(e)));
   }
 }
 
@@ -57,7 +58,7 @@ export async function onUndoWordMatch(state: ReviewState, el: HTMLElement): Prom
       takeEdited(await api.undoAppliedWordMatch(ui.detail.job_id, matchId));
       showToast({ message: "Original word restored.", iconName: "rotate-ccw" });
     } catch (e) {
-      showError(String(e));
+      showError("The original word was not restored", plainError(e));
     }
   }
 }
@@ -83,7 +84,7 @@ export async function onSaveFix(state: ReviewState, el: HTMLElement): Promise<vo
   const input = document.getElementById("rev-fix-input") as HTMLTextAreaElement | null;
   const nextText = (input?.value ?? ui.fixDraftText ?? "").trim();
   if (!turn || !nextText) {
-    showError("A line cannot be empty.");
+    showError("The line was not saved", plain("A line cannot be empty."));
     return;
   }
   try {
@@ -110,7 +111,7 @@ export async function onSaveFix(state: ReviewState, el: HTMLElement): Promise<vo
     );
     await playPassage();
   } catch (e) {
-    showError(String(e));
+    showError("The line was not saved", plainError(e));
   }
 }
 
@@ -142,7 +143,7 @@ export async function onAddMyWord(state: ReviewState): Promise<void> {
       },
     );
   } catch (e) {
-    showError(String(e));
+    showError("The word was not added", plainError(e));
   }
 }
 
@@ -162,7 +163,7 @@ export async function onUndoFix(state: ReviewState, el: HTMLElement): Promise<vo
     takeEdited(await api.undoFix(ui.detail.job_id, fixIdx));
     showToast({ message: "First words restored.", iconName: "rotate-ccw" });
   } catch (e) {
-    showError(String(e));
+    showError("The change was not undone", plainError(e));
   }
 }
 
@@ -189,6 +190,6 @@ export async function onMoveWordNext(state: ReviewState, el: HTMLElement, action
       },
     );
   } catch (e) {
-    showError(String(e));
+    showError("The words were not moved", plainError(e));
   }
 }

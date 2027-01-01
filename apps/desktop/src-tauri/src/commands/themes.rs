@@ -15,9 +15,9 @@ pub fn set_highlight_note(
     job_id: String,
     index: usize,
     note: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
-        review.set_note(index, &note).map_err(|e| e.to_string())?;
+        review.set_note(index, &note).map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -30,12 +30,11 @@ pub fn move_quote_label(
     index: usize,
     from: Option<String>,
     to: Option<String>,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         let known = state.known_labels();
 
-        move_quote(review, index, from.as_deref(), to.as_deref(), &known)
-            .map_err(|e| e.to_string())?;
+        move_quote(review, index, from.as_deref(), to.as_deref(), &known).map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -47,11 +46,11 @@ pub fn toggle_hidden_word(
     job_id: String,
     index: usize,
     word_index: usize,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     let (review, ()) = edit(&state, &job_id, |review, _| {
         review
             .toggle_hidden(index, word_index)
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })?;
     state.asks.prune_job(&job_id);
@@ -63,11 +62,9 @@ pub fn set_last_word(
     state: State<'_, AppState>,
     job_id: String,
     word_index: Option<usize>,
-) -> Result<(), String> {
+) -> Result<(), Plain> {
     edit(&state, &job_id, |review, _| {
-        review
-            .set_last_word(word_index)
-            .map_err(|e| e.to_string())?;
+        review.set_last_word(word_index).map_err(Plain::from)?;
         Ok(())
     })
     .map(drop)
@@ -81,11 +78,11 @@ pub fn replace_words(
     first: usize,
     last: usize,
     text: String,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
         review
             .replace_words(first, last, &text)
-            .map_err(|e| e.to_string())?;
+            .map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -96,9 +93,9 @@ pub fn undo_fix(
     state: State<'_, AppState>,
     job_id: String,
     fix_index: usize,
-) -> Result<JobDetailDto, String> {
+) -> Result<JobDetailDto, Plain> {
     edit_detail(&state, &app, &job_id, |review, _| {
-        review.undo_fix(fix_index).map_err(|e| e.to_string())?;
+        review.undo_fix(fix_index).map_err(Plain::from)?;
         Ok(())
     })
 }
@@ -108,7 +105,7 @@ pub fn suggest_labels(
     state: State<'_, AppState>,
     quote_text: String,
     existing: Vec<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let interviews = load_all_interviews_data(&j_root);
     Ok(core_suggest_labels(
@@ -129,21 +126,21 @@ pub fn move_theme_quote(
     highlight_id: Option<String>,
     from: Option<String>,
     to: Option<String>,
-) -> Result<ThemeMutationResultDto, String> {
+) -> Result<ThemeMutationResultDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let dir = resolve_job_dir(&j_root, &job_id)?;
     let known = state.known_labels();
     let (joined_existing, canonical_name) = match to.as_deref() {
         Some(target) => {
             let (canon, joined) =
-                talaris_core::themes::unify_label(&known, target).map_err(|e| e.to_string())?;
+                talaris_core::themes::unify_label(&known, target).map_err(Plain::from)?;
             (joined, canon)
         }
         None => (false, String::new()),
     };
-    let manifest = Manifest::load(&dir).map_err(|e| e.to_string())?;
+    let manifest = Manifest::load(&dir).map_err(Plain::from)?;
     let (_, undo_tok) = edit(&state, &job_id, |review, _| {
-        review.ensure_highlight_ids().map_err(|e| e.to_string())?;
+        review.ensure_highlight_ids().map_err(Plain::from)?;
         let resolved_index = if let Some(ref hid) = highlight_id {
             review
                 .highlights
@@ -160,7 +157,7 @@ pub fn move_theme_quote(
             to.as_deref(),
             &known,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(Plain::from)?;
         Ok(undo_tok)
     })?;
     state.notify_job(&app, &job_id);
@@ -184,7 +181,7 @@ pub fn combine_theme_rows(
     state: State<'_, AppState>,
     from: String,
     into: String,
-) -> Result<ThemeMutationResultDto, String> {
+) -> Result<ThemeMutationResultDto, Plain> {
     change_theme(&state, &app, &from, &into, false)
 }
 
@@ -194,7 +191,7 @@ pub fn rename_theme_row(
     state: State<'_, AppState>,
     old_name: String,
     new_name: String,
-) -> Result<ThemeMutationResultDto, String> {
+) -> Result<ThemeMutationResultDto, Plain> {
     change_theme(&state, &app, &old_name, &new_name, true)
 }
 
@@ -204,15 +201,15 @@ fn change_theme(
     from: &str,
     to: &str,
     rename: bool,
-) -> Result<ThemeMutationResultDto, String> {
+) -> Result<ThemeMutationResultDto, Plain> {
     let key = label_key(from);
     if key.is_empty() || label_key(to).is_empty() {
-        return Err("a theme name cannot be empty".into());
+        return Err(plain!("A theme name cannot be empty."));
     }
     let (canonical_name, joined_existing) = if rename && key == label_key(to) {
         (clean_label(to), false)
     } else {
-        talaris_core::themes::unify_label(&state.known_labels(), to).map_err(|e| e.to_string())?
+        talaris_core::themes::unify_label(&state.known_labels(), to).map_err(Plain::from)?
     };
     let jobs = state.jobs_with_label(&key);
     let _guards = jobs
@@ -222,13 +219,13 @@ fn change_theme(
     let mut undo = Vec::new();
     for job_id in jobs {
         let (_, change) = edit(state, &job_id, |review, dir| {
-            let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
+            let manifest = Manifest::load(dir).map_err(Plain::from)?;
             let mut data = InterviewData {
                 manifest,
                 review: std::mem::take(review),
             };
             let change = rename_theme(std::slice::from_mut(&mut data), &[], from, &canonical_name)
-                .map_err(|e| e.to_string())?;
+                .map_err(Plain::from)?;
             *review = data.review;
             Ok(change)
         })?;
@@ -254,7 +251,7 @@ pub fn restore_theme_labels(
     app: AppHandle,
     state: State<'_, AppState>,
     entries: Vec<ThemeUndoEntryDto>,
-) -> Result<ThemeTableDto, String> {
+) -> Result<ThemeTableDto, Plain> {
     let mut by_job: BTreeMap<String, Vec<ThemeUndoEntryDto>> = BTreeMap::new();
     for entry in entries {
         by_job.entry(entry.job_id.clone()).or_default().push(entry);

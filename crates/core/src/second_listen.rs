@@ -386,28 +386,29 @@ pub fn apply_second_listen_choice(
         .find(|w| w.id == window_id)
         .ok_or_else(|| Error::Invalid(format!("second listen window {window_id} not found")))?;
     match choice {
-        SecondListenDecision::None => Err(Error::Invalid("choose first or second listen".into())),
+        SecondListenDecision::None => Err(Error::Refused(crate::plain!(
+            "Choose the first or the second listen."
+        ))),
         SecondListenDecision::First => {
             if !win.heard_first {
-                return Err(Error::Invalid(
-                    "hear the first listen before choosing it".into(),
-                ));
+                return Err(Error::Refused(crate::plain!(
+                    "Hear the first listen before choosing it."
+                )));
             }
             win.decision = SecondListenDecision::First;
             Ok(Vec::new())
         }
         SecondListenDecision::Second => {
             if !win.heard_second {
-                return Err(Error::Invalid(
-                    "hear the second listen before choosing it".into(),
-                ));
+                return Err(Error::Refused(crate::plain!(
+                    "Hear the second listen before choosing it."
+                )));
             }
             let now = win.against(review);
             let printed = win.shown(review, &review.masked_words()).second_text;
-            let second_text = now
-                .second_text
-                .clone()
-                .ok_or_else(|| Error::Invalid("second listen text is not ready yet".into()))?;
+            let second_text = now.second_text.clone().ok_or_else(|| {
+                Error::Refused(crate::plain!("The second listen is not ready yet."))
+            })?;
             let added_fixes = if now.diffs.iter().all(|d| d.same) {
                 Vec::new()
             } else if second_text.trim().is_empty() {
@@ -714,7 +715,7 @@ impl SecondListenState {
                 .iter()
                 .any(|i| (first..=last).contains(i))
         {
-            return Err(Error::Invalid("Listen to the end first".into()));
+            return Err(Error::Refused(crate::plain!("Listen to the end first.")));
         }
         let window = self
             .windows
@@ -725,9 +726,9 @@ impl SecondListenState {
             return Err(Error::Invalid("that difference is not there".into()));
         }
         match choice {
-            SecondListenDecision::None => {
-                Err(Error::Invalid("choose first or second listen".into()))
-            }
+            SecondListenDecision::None => Err(Error::Refused(crate::plain!(
+                "Choose the first or the second listen."
+            ))),
             SecondListenDecision::First => {
                 for &d in diffs {
                     window.diffs[d].kept = true;
@@ -907,7 +908,7 @@ fn set_status(
 ) {
     if let Some(window) = state.windows.iter_mut().find(|w| w.id == id) {
         window.status = status;
-        window.error = error;
+        window.error = error.map(Diagnostic);
     }
 }
 

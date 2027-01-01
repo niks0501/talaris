@@ -1,14 +1,15 @@
+import { plain } from "../src/plain.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type PanelUiState, renderPanelHtml } from "../src/panel-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
 import {
   SUPPORTED_AUDIO_EXTENSIONS,
-  describeVoiceNoteFailure,
   moveVoiceNote,
   parseVoiceNoteFileName,
   shouldOpenVoiceNotesSheet,
   sortVoiceNotes,
+  unreadVoiceNote,
 } from "../src/voice-notes.ts";
 
 function makeSnapshot(): AppSnapshotDto {
@@ -54,7 +55,6 @@ function makeSnapshot(): AppSnapshotDto {
       done_chunks: 0,
       total_chunks: 0,
       queued_job_ids: [],
-      last_error: null,
     },
     recovery: [],
     jobs: [],
@@ -179,26 +179,6 @@ test("moveVoiceNote reorders immutably", () => {
   );
 });
 
-// Intent: TALA-28 part 1 — plain failure reasons with file name and one thing to try.
-test("describeVoiceNoteFailure maps empty, cut-off, no-sound, and unreadable files", () => {
-  const empty = describeVoiceNoteFailure("C:\\tmp\\PTT-20261220-WA0007.opus", "file is empty (0 bytes)");
-  assert.equal(empty.reason, "empty");
-  assert.match(empty.message, /PTT-20261220-WA0007\.opus is empty\./);
-  assert.ok(!empty.message.includes("C:\\tmp\\"));
-
-  const cutoff = describeVoiceNoteFailure("cut.mp4", "unexpected EOF while reading packet");
-  assert.equal(cutoff.reason, "cut-off");
-  assert.match(cutoff.message, /cut off/);
-
-  const noSound = describeVoiceNoteFailure("silent.mp4", "no audio track in file");
-  assert.equal(noSound.reason, "no-sound");
-  assert.match(noSound.message, /no sound in it/);
-
-  const bad = describeVoiceNoteFailure("weird.aac", "unknown format");
-  assert.equal(bad.reason, "unreadable");
-  assert.match(bad.message, /cannot read/);
-});
-
 // Intent: TALA-28 part 1 — voice notes sheet wording, single filled button, and failure notice.
 test("renderPanelHtml shows ordered voice notes sheet with participant first and one filled button", () => {
   const notes = [
@@ -247,7 +227,11 @@ test("renderPanelHtml shows Check the order with move controls when names lack t
 
 test("renderPanelHtml shows voice note failure notice without blocking remaining notes", () => {
   const notes = [parseVoiceNoteFileName("PTT-20261220-WA0004.opus")];
-  const failure = describeVoiceNoteFailure("PTT-20261220-WA0007.opus", "empty file");
+  const failure = unreadVoiceNote(
+    "PTT-20261220-WA0007.opus",
+    plain("PTT-20261220-WA0007.opus is empty. Play it once in the chat app, save it again, then drop it here."),
+    "empty",
+  );
   const html = renderPanelHtml(
     makeSnapshot(),
     makeUi({

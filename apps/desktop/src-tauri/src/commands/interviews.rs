@@ -177,13 +177,13 @@ pub fn build_theme_table(j_root: &Path, my_words: &[MyWordEntry]) -> ThemeTableD
 }
 
 #[tauri::command(async)]
-pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, String> {
+pub fn get_theme_table(state: State<'_, AppState>) -> Result<ThemeTableDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     Ok(build_theme_table(&j_root, &current_my_words(&state)))
 }
 
 #[tauri::command(async)]
-pub fn get_chapter_note(state: State<'_, AppState>) -> Result<ChapterNoteDto, String> {
+pub fn get_chapter_note(state: State<'_, AppState>) -> Result<ChapterNoteDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     Ok(chapter_note(load_all_jobs_with_data(
         &j_root,
@@ -268,7 +268,7 @@ mod tests {
         let rows = storage::list_jobs(root, &[], None, None);
         assert_eq!(rows.len(), 3);
         let row = rows.iter().find(|r| r.job_id == "job-3").unwrap();
-        assert_eq!(row.unreadable.as_deref(), Some("Not readable"));
+        assert_eq!(row.unreadable.as_deref(), Some("Not readable."));
         assert_eq!(row.display_name.as_ref().unwrap_or(&row.interview_id), name);
         let table = build_theme_table(root, &[]);
         assert_eq!(table.rows[0].quote_count, 2);
@@ -284,7 +284,10 @@ mod tests {
     #[test]
     fn honest_locked_reason() {
         let locked = talaris_core::Error::Locked;
-        assert_eq!(storage::unreadable_reason(&locked), locked.to_string());
+        assert_eq!(
+            storage::unreadable_reason(&locked),
+            talaris_core::plain::Plain::from(&locked)
+        );
     }
 
     /// Intent: the audit requires naming the unreadable transcript beside both counts.

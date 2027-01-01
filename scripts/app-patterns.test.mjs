@@ -30,7 +30,7 @@ test("an existing empty catch cannot excuse a second one hidden in the index", t
   const { write, git, check } = checkout(t, { [api]: old });
   write(api, old + old);
   git("add", api);
-  write(api, old + "api.hidePanel().catch(reportError);");
+  write(api, old + "api.hidePanel().catch(plainError);");
   assert.throws(check, /staged.*Empty promise catch/);
   git("add", api);
   write("apps/desktop/src/best-effort.ts", "function bestEffort(promise: Promise<void>, reason: string) { return promise.catch(() => {}); }");
@@ -92,4 +92,60 @@ test("typed lint rejects an unhandled asynchronous save", t => {
     join(desktop, "oxlint-promises.json"), "--type-aware", "--threads=1", "save.ts"], { cwd, encoding: "utf8" });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout + result.stderr, /no-floating-promises/);
+});
+
+// Intent: a caught value's own text cannot be put on a page.
+for (const [form, source] of [
+  ["catch clause", "try { save(); } catch (e) { show(String(e)); }"],
+  ["promise catch", "save().catch(e => show(e.message));"],
+  ["second then argument", "save().then(done, e => show(`${e}`));"],
+  ["handler passed by name", "function failed(error) { show(error); }\nsave().catch(failed);"],
+  ["handler from elsewhere", "save().catch(show);"],
+  ["destructured error", "try { save(); } catch ({ message }) { show(message); }"],
+]) {
+  test(`a ${form} may not pass on the caught value`, t => {
+    const { write, check } = checkout(t, {});
+    write("apps/desktop/src/panel.ts", source);
+    assert.throws(check, /panel\.ts:\d+: A caught value may only reach plainError/);
+  });
+}
+
+test("a caught value reaches plainError or is thrown again, and an old raw one still fails", t => {
+  const raw = "try { save(); } catch (e) { show(String(e)); }\n";
+  const { write, check } = checkout(t, { "apps/desktop/src/panel.ts": raw });
+  write("apps/desktop/src/panel.ts", `${raw}// changed`);
+  assert.throws(check, /caught value/);
+  write("apps/desktop/src/panel.ts", `function failed(error) { show(plainError(error)); }
+save().catch(failed);
+save().catch(() => retry());
+try { save(); } catch (e) { if (late) throw e; show(plainError(e)); }`);
+  check();
+});
+
+// Intent: a command cannot send system text to a page.
+test("a command fails with plain words or the Ask AI states", t => {
+  const command = error => `#[tauri::command(async)] fn save() -> Result<(), ${error}> { Ok(()) }`;
+  const { write, check } = checkout(t, {});
+  for (const error of ["String", "talaris_core::Error"]) {
+    write(main, command(error));
+    assert.throws(check, /A command's error reaches a page.*save/);
+  }
+  write(main, "#[tauri::command(async)] fn save() -> talaris_core::Result<()> { Ok(()) }");
+  assert.throws(check, /A command's error reaches a page/);
+  for (const error of ["Plain", "AskError"]) {
+    write(main, command(error));
+    check();
+  }
+});
+
+test("a serialised field of words cannot be plain text from anywhere", t => {
+  const { write, check } = checkout(t, {});
+  write(core, "#[derive(Serialize)] pub struct Row { pub error: Option<String> }");
+  assert.throws(check, /A page shows this field as words.*Row\.error/);
+  write(core, "#[derive(serde::Serialize)] pub enum Said { Failed { save_message: &'static str } }");
+  assert.throws(check, /Said::Failed\.save_message/);
+  write(core, `#[derive(Serialize)] pub struct Row { pub error: Option<Plain>, pub skipped_reason: String,
+    #[serde(skip)] pub message: String }
+#[derive(Deserialize)] pub struct Read { pub error: String }`);
+  check();
 });

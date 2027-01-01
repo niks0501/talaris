@@ -3,10 +3,12 @@ import { bestEffort } from "./best-effort.ts";
 import { micBarScale } from "./panel-settings";
 import { refreshInputDevices, render, saveSettingsNow } from "./panel-screen";
 import { state, ui } from "./panel-state";
+import { plain, plainError } from "./plain.ts";
+import type { Plain } from "./types";
 import { TIP_IDS, withTipSeen } from "./practice";
 
-const LISTENING = "Listening. Say a few words";
-const NO_SOUND = "No sound yet. Try another microphone or check it is not muted.";
+const LISTENING = plain("Listening. Say a few words");
+const NO_SOUND = plain("No sound yet. Try another microphone or check it is not muted.");
 
 /** Rises on every start and end, so an answer for an older test is dropped. */
 let run = 0;
@@ -38,11 +40,11 @@ export function stopMicrophoneTest(): void {
   void bestEffort(api.stopMicTest(), "A closing panel ends the test itself.");
 }
 
-function fail(error: unknown): void {
+function fail(error: Plain): void {
   stopMicrophoneTest();
   ui.micTested = false;
   ui.micTestState = "failed";
-  ui.micTestMessage = String(error);
+  ui.micTestMessage = error;
   render();
 }
 
@@ -64,12 +66,12 @@ async function readLevel(id: number): Promise<void> {
       if (now.heard && ui.micTestState !== "heard") {
         ui.micTested = true;
         ui.micTestState = "heard";
-        ui.micTestMessage = "Talaris hears you";
+        ui.micTestMessage = plain("Talaris hears you");
         render();
       }
     }
   } catch (e) {
-    if (id === run) fail(e);
+    if (id === run) fail(plainError(e));
   } finally {
     reading = false;
   }
@@ -95,7 +97,7 @@ export async function runMicrophoneTest(): Promise<void> {
     if (id !== run) return;
     await api.startMicTest(state.snapshot.settings.input_device ?? null);
   } catch (e) {
-    if (id === run) fail(e);
+    if (id === run) fail(plainError(e));
     return;
   }
   if (id !== run) return;
@@ -103,7 +105,7 @@ export async function runMicrophoneTest(): Promise<void> {
     if (ui.micTestState !== "listening") return;
     ui.micTested = false;
     ui.micTestState = "silent";
-    ui.micTestMessage = "No sound yet. Still listening.";
+    ui.micTestMessage = plain("No sound yet. Still listening.");
     render();
   }, 4000);
   readEvery = window.setInterval(() => void readLevel(id), 100);

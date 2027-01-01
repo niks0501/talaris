@@ -50,7 +50,6 @@ function baseSnapshot(): AppSnapshotDto {
       done_chunks: 0,
       total_chunks: 0,
       queued_job_ids: [],
-      last_error: null,
     },
     recovery: [],
     jobs: [

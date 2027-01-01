@@ -1,3 +1,4 @@
+import { plainError, plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { importedMessage } from "./panel-view";
@@ -15,7 +16,7 @@ export async function onOpenPractice(state: ReviewState): Promise<void> {
 }
 
 export async function onOpenNotesFolder(): Promise<void> {
-  await api.openNotesFolder().catch((e) => showError(String(e)));
+  await api.openNotesFolder().catch((e) => showError("The folder did not open", plainError(e)));
 }
 
 export async function onResetTips(state: ReviewState): Promise<void> {
@@ -24,7 +25,7 @@ export async function onResetTips(state: ReviewState): Promise<void> {
     state.snapshot = await api.saveSettings({ ...state.snapshot.settings, tips_seen: [] });
     showToast({ message: "The tips are back", iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The tips were not reset", plainError(e));
   }
 }
 
@@ -36,7 +37,7 @@ export async function onStartRecordFromReview(state: ReviewState): Promise<void>
     state.snapshot = await api.startRecording();
     showToast({ message: "Recording started.", iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("Recording did not start", plainError(e));
   }
 }
 
@@ -53,7 +54,7 @@ export async function onImportAudioReview(state: ReviewState): Promise<void> {
       state.snapshot = await api.importAudio(p, true);
       showToast({ message: importedMessage(state.snapshot!), iconName: "circle-check" });
     } catch (e) {
-      showError(String(e));
+      showError("The audio did not import", plainError(e));
     }
   }
 }
@@ -103,7 +104,7 @@ export async function onOpenSpeechPage(state: ReviewState, el: HTMLElement): Pro
   const { ui } = state;
   ui.menu = null;
   render();
-  await api.openSpeechPage(el.dataset.page as "speech-files" | "models").catch((e) => showError(String(e)));
+  await api.openSpeechPage(el.dataset.page as "speech-files" | "models").catch((e) => showError("The page did not open", plainError(e)));
 }
 
 export async function onTranscribeJob(state: ReviewState): Promise<void> {
@@ -122,7 +123,7 @@ export async function onTranscribeJob(state: ReviewState): Promise<void> {
       showToast({ message: "Queued for background transcription." });
     }
   } catch (e) {
-    showError(String(e));
+    showError("Transcription did not start", plainError(e));
   }
 }
 
@@ -156,7 +157,7 @@ export async function onConfirmDelete(state: ReviewState): Promise<void> {
     ui.aiOpen = false;
     showToast({ message: "Interview deleted.", iconName: "trash-2" });
   } catch (e) {
-    showError(String(e));
+    showError("The interview was not deleted", plainError(e));
   } finally {
     state.deletingJobId = null;
   }
@@ -169,7 +170,7 @@ export async function onRenameJob(state: ReviewState): Promise<void> {
   const input = document.getElementById("rev-rename-input") as HTMLInputElement | null;
   const nextName = input?.value.trim() ?? "";
   if (!nextName) {
-    showError("Enter a name for this interview.");
+    showError("The interview was not renamed", plain("Enter a name for this interview."));
     return;
   }
   ui.menu = null;
@@ -178,6 +179,6 @@ export async function onRenameJob(state: ReviewState): Promise<void> {
     state.snapshot = await api.getSnapshot();
     showToast({ message: `Renamed to ${nextName}.`, iconName: "circle-check" });
   } catch (e) {
-    showError(String(e));
+    showError("The interview was not renamed", plainError(e));
   }
 }

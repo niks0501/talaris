@@ -1,3 +1,5 @@
+import type { Plain } from "./plain.ts";
+import type { Failure } from "./plain.ts";
 import { formatClock } from "./api.ts";
 import {
   hiddenFor,
@@ -114,12 +116,12 @@ export interface ReviewUiState {
   audioLengthWarning?: string | null;
   ask: AskState;
   /** Why the last Copy did not copy; `text` is what to copy by hand when Windows refused it. */
-  copyRefusal: { jobId: string; highlightIndex: number; message: string; text: string | null } | null;
+  copyRefusal: { jobId: string; highlightIndex: number; message: Plain; text: string | null } | null;
   menu: ReviewMenuKind;
   menuStyle: string;
   deleteDialogOpen: boolean;
   toast: ReviewToast | null;
-  errorMessage: string | null;
+  errorMessage: Failure | null;
   matchAsideOpen?: boolean;
   matchIndex?: number;
   matchHeard?: Record<string, boolean>;
@@ -133,7 +135,7 @@ export interface ReviewUiState {
 }
 
 function jobSubtitle(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
-  if (job.unreadable) return job.unreadable;
+  if (job.unreadable) return job.unreadable.plain;
   const q = snapshot?.queue;
   if (q && q.status === "failed" && q.paused_job_id === job.job_id) {
     return "Stopped. The recording is safe";
@@ -526,12 +528,12 @@ function renderToast(ui: ReviewUiState): string {
 }
 
 function renderErrorBanner(ui: ReviewUiState): string {
-  const message = ui.errorMessage || (ui.view === "detail" && ui.detail?.second_listen_warning);
+  const message = ui.errorMessage?.message || (ui.view === "detail" && ui.detail?.second_listen_warning);
   if (!message) return "";
   return `<div class="rev-error-wrap">
     <div class="banner banner-danger" role="alert">
-      <span class="banner-title">${ui.errorMessage ? "Something went wrong" : "Second listen"}</span>
-      <span>${escapeHtml(message)}</span>
+      <span class="banner-title">${escapeHtml(ui.errorMessage?.heading.plain ?? "Second listen")}</span>
+      <span>${escapeHtml(message.plain)}</span>
     </div>
   </div>`;
 }

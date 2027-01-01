@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import { markRow } from "./ask-ai.ts";
 import { formatClock } from "./api.ts";
 import { listenRow } from "./check-quotes.ts";
@@ -26,7 +27,6 @@ import {
   type PanelSubpage,
   type PanelUiState,
   jobDisplayName,
-  describeTranscriptionError,
   parseStoppedPart,
   problemAdvice,
   microphoneBlocked,
@@ -76,7 +76,6 @@ export {
 export {
   sameControl,
   needsSpeechFilesStep,
-  describeSpeechFileError,
   revealSpeechFileError,
   importedMessage,
   renderPanelControls,
@@ -129,7 +128,7 @@ function formatMinutesLeft(minutes: number | null | undefined): string | null {
 }
 
 function jobStatusText(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
-  if (job.unreadable) return job.unreadable;
+  if (job.unreadable) return job.unreadable.plain;
   const q = snapshot?.queue;
   if (q && q.status === "failed" && q.paused_job_id === job.job_id) {
     return "Stopped. The recording is safe";
@@ -158,7 +157,7 @@ function jobStatusText(job: JobSummaryDto, snapshot?: AppSnapshotDto): string {
 /** Why a transcription stopped, and the one step that moves it on. */
 export function failedTranscription(snapshot: AppSnapshotDto) {
   const q = snapshot.queue;
-  const reason = q.last_error_message ?? describeTranscriptionError(q.last_error);
+  const reason = q.last_error_message?.plain ?? "";
   const goOn = { action: "queue-resume", label: "Go on" };
   const fastAdded = /free memory for more accurate/i.test(reason) && snapshot.fast_file_added;
   if (!fastAdded && !/speech (model|file) is missing/i.test(reason)) {
@@ -267,7 +266,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
     }
 
     if (micState === "silent" || micState === "failed") {
-      const failure = micState === "failed" ? (ui.micTestMessage ?? "") : "";
+      const failure = micState === "failed" ? (ui.micTestMessage?.plain ?? "") : "";
       const advice = failure
         ? problemAdvice(failure)
         : `${ui.micTestRunning ? "Still listening. " : ""}Try another microphone, or check that this one is not muted.`;
@@ -289,7 +288,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
       </div>`;
     }
 
-    const micSub = ui.micTestMessage || "Runs until you stop it, not kept";
+    const micSub = ui.micTestMessage?.plain ?? "Runs until you stop it, not kept";
     const speechSub = hasModel
       ? "Ready to use"
       : snapshot.speech_files_checking
@@ -431,7 +430,7 @@ function renderQuotesPage(ui: PanelUiState): string {
           ${icon("triangle-alert")}
           <div class="grow">
             <span class="row-title">Windows did not accept the copy</span>
-            <span class="row-sub">${escapeHtml(ui.copyFailedMessage)}</span>
+            <span class="row-sub">${escapeHtml(ui.copyFailedMessage.plain)}</span>
             <div class="actions notice-actions">
               <button class="btn btn-sm btn-primary" data-action="retry-copy">Try again</button>
             </div>
@@ -525,8 +524,10 @@ export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecordin
     ui.stoppedPart = null;
   }
   if (!next.tray_failure) return false;
-  ui.stoppedPart = parseStoppedPart(next.tray_failure);
-  ui.problemMessage = ui.stoppedPart ? null : next.tray_failure;
+  ui.stoppedPart = parseStoppedPart(next.tray_failure.plain);
+  ui.problemMessage = ui.stoppedPart
+    ? null
+    : { heading: plain("Recording did not start"), message: next.tray_failure };
   ui.savedDismissed = true;
   return true;
 }
@@ -534,7 +535,7 @@ export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecordin
 function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;
-  const problem = ui.problemMessage;
+  const problem = ui.problemMessage?.message.plain;
   const stoppedPart = ui.stoppedPart ?? null;
   const noteFailures = ui.voiceNoteFailures ?? [];
 
@@ -558,7 +559,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     const heading = `${pluralize(noteFailures.length, "voice note")} did not open`;
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-voice-note" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
-      <p class="notice-copy">${escapeHtml(first.message)}</p>
+      <p class="notice-copy">${escapeHtml(first.message.plain)}</p>
       <div class="actions notice-actions">
         ${remaining > 0 ? `<button class="btn btn-sm" data-action="voice-note-use-remaining">Use the other ${remaining}</button>` : ""}
         <button class="btn btn-sm btn-quiet" data-action="voice-note-leave-it">Leave it</button>
@@ -579,7 +580,8 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       </div>
     </div>`;
   } else if (problem) {
-    const heading = problemHeading(problem);
+    const named = problemHeading(problem);
+    const heading = named === "Something went wrong" ? ui.problemMessage!.heading.plain : named;
     const saved = heading === "The recording was saved" || heading === "The speed changed";
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
