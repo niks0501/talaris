@@ -701,7 +701,6 @@ async function verify(options) {
   const { full, hook, preview, edit } = options;
   const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
   const { base, uncertain, explicitBase } = selectionBase(root);
-  const delta = changes(root, base);
   const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
     && !gitObjectExists(root, "HEAD:scripts/affected.mjs") && !gitObjectExists(root, `${base}:scripts/affected.mjs`);
   const routes = standalone ? null : require("./affected.mjs");
@@ -714,6 +713,8 @@ async function verify(options) {
   if (limits) Object.assign(process.env, { CARGO_BUILD_JOBS: String(limits.cargo), RUST_TEST_THREADS: String(limits.rust),
     RAYON_NUM_THREADS: String(limits.oxlint) });
   const work = () => {
+    // WHY: Read after the warm start, which takes long enough for a file to be edited meanwhile.
+    const delta = changes(root, base);
     const since = hook || explicitBase ? base : branchBase(root) ?? base;
     const branch = since === base ? delta : changes(root, since);
     const pending = headDelta(root, since);

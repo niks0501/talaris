@@ -276,6 +276,26 @@ test("a branch behind main's check scripts is rejected before anything is copied
   }
 });
 
+test("a test edited while the build is copied is still protected", t => {
+  const { main, fresh, git } = copies(t);
+  const guarded = "scripts/sample.test.mjs";
+  write(main, guarded, "export const expected = 1;\n");
+  git(main, "add", guarded);
+  git(main, "commit", "-qm", "an existing test");
+  git(fresh, "checkout", "-q", "--detach", "main");
+  write(fresh, "scripts/warm-start.mjs", `import { writeFileSync } from "node:fs";
+export async function warmStart() {
+  writeFileSync("${guarded}", "export const expected = 2;");
+}
+`);
+  for (const args of [[], ["--full"]]) {
+    git(fresh, "checkout", "-q", "--", guarded);
+    const { status, stderr } = check(fresh, args);
+    assert.equal(status, 2);
+    assert.match(stderr, /sample\.test\.mjs: existing test changed/);
+  }
+});
+
 test("only a local check copies: CI, edit hooks and previews do not", t => {
   const { fresh } = copies(t);
   for (const [args, env] of [[[], { CI: "true" }], [[], { GITHUB_ACTIONS: "true" }], [["--hook", "claude"]], [["--plan"]]]) {
