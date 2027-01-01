@@ -4,7 +4,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { dev, preview } from "astro";
 
 async function listen(unavailable, identity) {
-  // localhost resolves in either order. Hold IPv6 through Astro's strict IPv4 bind,
+  // WHY: localhost resolves in either order. Hold IPv6 through Astro's strict IPv4 bind,
   // then feed both families into the same HTTP server without reconnecting by port.
   let listener;
   const claim = createServer(socket => {

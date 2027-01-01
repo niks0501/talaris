@@ -15,7 +15,7 @@ async function verifiedURL(port: number, identity: string) {
 export default async function setup() {
   for (let attempt = 1; ; attempt++) {
     const identity = { preview: randomUUID(), unavailable: randomUUID() };
-    // Both listeners die with Playwright even when interruption skips global teardown.
+    // WHY: Both listeners die with Playwright even when interruption skips global teardown.
     const worker = new Worker(new URL("./site-worker.mjs", import.meta.url), {
       workerData: identity,
       stdout: true,
