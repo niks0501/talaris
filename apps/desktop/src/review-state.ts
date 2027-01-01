@@ -85,6 +85,8 @@ export class ReviewState {
   reviewArrived = false;
   /** The interview the toast's Show goes to. */
   answeredJob: string | null = null;
+  /** The interview whose folder may already be gone while its delete is out. */
+  deletingJobId: string | null = null;
   studySeq = 0;
   heededMasks = "";
   dragAnchorWord: number | null = null;
