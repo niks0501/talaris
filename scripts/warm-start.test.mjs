@@ -259,7 +259,7 @@ test("the next run removes what a killed copy recorded, and nothing else", async
 
 const check = (cwd, args = [], env = {}) => spawnSync(process.execPath, ["scripts/check.mjs", ...args], {
   cwd, input: JSON.stringify({ cwd, tool_name: "Edit" }), encoding: "utf8",
-  env: { ...process.env, CI: "", GITHUB_ACTIONS: "", CHECK_BASE: "", ...env },
+  env: { ...process.env, CI: "", GITHUB_ACTIONS: "", CHECK_BASE: "", ALLOW_TEST_EDITS: "", ...env },
 });
 
 test("a branch behind main's check scripts is rejected before anything is copied", t => {
