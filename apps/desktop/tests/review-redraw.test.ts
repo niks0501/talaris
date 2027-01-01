@@ -5,7 +5,7 @@ import { createPracticeDetail, TIP_IDS } from "../src/practice.ts";
 import { makeSnapshot } from "./panel-fixtures.ts";
 import { desktopPage } from "./rendered-page.ts";
 
-// Intent (the user's plan, "redraw only the passage that changed"): an edit replaces only what changed,
+// Intent: (the user's plan, "redraw only the passage that changed") an edit replaces only what changed,
 // keeps focus and scroll, and is not read back from the app a second time.
 test("Review redraws only the checked passage, reads its own edit once and nothing for an unchanged state", async (t) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });

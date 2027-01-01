@@ -8,7 +8,7 @@ const rustGuardManifest = join(root, "scripts/rust-test-guard/Cargo.toml");
 const require = createRequire(import.meta.url);
 const windows = process.platform === "win32";
 const source = /\.(?:rs|[cm]?[jt]sx?|astro|css|ps1|py|sh)$/i;
-const testFile = /(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/|\.)(?:tests?|spec)\.[^.]+$/i;
+export const testFile = /(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/|\.)(?:tests?|spec)\.[^.]+$/i;
 const scripts = /\.(?:[cm]?[jt]sx?|astro)$/i;
 const commentSource = /\.(?:rs|[cm]?[jt]sx?|astro|css|html?|ps1|py|sh|ya?ml|toml)$/i;
 const read = (file) => readFileSync(file, "utf8");
@@ -387,12 +387,9 @@ export function guard(cwd, delta, allow, base = "HEAD", onAdvisory) {
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
-function commentProblem(comment) {
-  const disable = /@ts-(?:ignore|nocheck)\b|\b(?:eslint-disable|biome-ignore|oxlint-disable)(?:-[\w-]+)?\b/i.exec(comment);
-  if (disable) return disable[0];
-  const reason = comment.split(/@ts-expect-error\b/i)[1];
-  if (reason !== undefined && !/\p{L}/u.test(reason.split(/\r?\n/)[0])) return "@ts-expect-error needs a reason";
-}
+const commentRules = join(import.meta.dirname, "comments.mjs");
+// WHY: Tests run a copy of this file without its neighbours; the real checkout fails without the rules.
+const suppression = comment => existsSync(commentRules) ? require(commentRules).suppression(comment) : undefined;
 
 function scanProgram(ts, name, text, report) {
   const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest);
@@ -400,7 +397,7 @@ function scanProgram(ts, name, text, report) {
   function checkComment(start, end) {
     if (comments.has(start)) return;
     comments.add(start);
-    const problem = commentProblem(text.slice(start, end));
+    const problem = suppression(text.slice(start, end));
     if (problem) report(start, problem);
   }
   function visit(node) {
@@ -434,7 +431,8 @@ function scanAstro(ts, file, text, report) {
 function scanPython(text, report) {
   const tokens = /("""|''')[\s\S]*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*|^[\t ]*except\s*:/gm;
   for (const match of text.matchAll(tokens)) {
-    if (/^#\s*type:\s*ignore\b/.test(match[0])) report(match.index, "type: ignore");
+    const problem = match[0].startsWith("#") && suppression(match[0]);
+    if (problem) report(match.index, problem);
     if (/^\s*except/.test(match[0])) report(match.index, "bare except");
   }
 }
@@ -451,7 +449,7 @@ function shortcuts(file, text) {
     if (!existsSync(join(root, "apps/desktop/node_modules/typescript"))) {
       for (const token of text.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?:\bas|:)\s+any\b|\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g)) {
         if (/^["']/.test(token[0])) continue;
-        const issue = token[0].startsWith("/") ? commentProblem(token[0]) : token[0];
+        const issue = token[0].startsWith("/") ? suppression(token[0]) : token[0];
         if (issue) report(token.index, issue);
       }
       report(0, "TypeScript is missing; run npm ci in apps/desktop");
@@ -531,6 +529,7 @@ export const verifierTestFiles = [
   "scripts/dead-code.test.mjs",
   "scripts/generated-styles.test.mjs",
   "scripts/rust-dead-code.test.mjs",
+  "scripts/comments.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {
@@ -540,7 +539,7 @@ export function siteShortcutsChanged(changed) {
 
 export function shouldRunVerifierTests(hook, changed) {
   return !hook || changed.some(file =>
-    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
+    file === ".github/workflows/ci.yml" || file === "scripts/check.mjs" || file === "scripts/app-patterns.mjs" || file === "scripts/test-patterns.mjs" || file === "scripts/dead-code.mjs" || file === "scripts/rust-dead-code.mjs" || file === "scripts/comments.mjs" || verifierTestFiles.includes(file) || file.startsWith("scripts/rust-test-guard/"));
 }
 
 export function selectCoreIntegrationTargets(changed) {
@@ -728,15 +727,24 @@ function verify(options) {
     const baseline = planChecks(changed, { full, hook, windows, files });
     const plan = routes ? routes.select(baseline, { files, changed, windows, hook, full, ci, uncertain,
       integrations: allCoreIntegrationTargets }) : baseline;
-    runPlan({ ...plan, changed }, { ...options, ci, files, base, owners, limits, routes });
+    runPlan({ ...plan, changed }, { ...options, ci, files, base, owners, limits, routes, standalone });
   };
   if (!routes || preview || ci) return work();
   return routes.exclusive(git(root, "rev-parse", "--absolute-git-dir").trim(), work);
 }
 
+function commentErrors(plan, files) {
+  const { comments, language } = require("./comments.mjs");
+  return files.filter(file => language(file) && (plan.all || plan.changed.includes(file)))
+    .flatMap(file => comments(file, read(join(root, file)), { test: testFile.test(file) })
+      .map(({ line, problem }) => `${file}:${line}: ${problem}`));
+}
+
 function runPlan(plan, options) {
-  const { ci, full, hook, preview, files, limits, routes } = options;
-  const errors = [];
+  const { ci, full, hook, preview, files, limits, routes, standalone } = options;
+  // WHY: A checkout without Cargo or the routing module is a test's stand-in with no rules to load.
+  const errors = preview || standalone ? [] : commentErrors(plan, files);
+  if (errors.length) throw new Error(errors.join("\n"));
   if (!preview) for (const file of files) {
     if (!(scripts.test(file) || file.endsWith(".py")) || (!plan.all && !plan.changed.includes(file))) continue;
     errors.push(...lint(file, read(join(root, file))));

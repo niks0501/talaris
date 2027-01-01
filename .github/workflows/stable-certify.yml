@@ -1,9 +1,7 @@
 name: Stable certification
 
-# Follows a submission a person started with Stable release, and publishes its
-# GitHub release once the Store reports it published. It builds and submits
-# nothing. It is a workflow of its own because GitHub switches off a scheduled
-# one after 60 quiet days, which must not take Stable release with it.
+# WHY: GitHub switches off a scheduled workflow after 60 quiet days, which must not take Stable
+# release with it, so this follow-up is a workflow of its own.
 
 on:
   schedule:
@@ -18,14 +16,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Asks GitHub alone, so most runs never enter the environment or sign in.
   waiting:
     name: Look for a submission
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      # Only a token that may write sees a draft release.
+      # WHY: Only a token that may write sees a draft release.
       contents: write
     outputs:
       waiting: ${{ steps.waiting.outputs.waiting }}
@@ -48,8 +45,6 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.waiting.outputs.waiting == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One queue for every job that writes a release, so none acts on another's
-    # half-done draft, and none is dropped while it waits.
     concurrency:
       group: stable-drafts
       cancel-in-progress: false
@@ -60,7 +55,6 @@ jobs:
       actions: read
       id-token: write
     steps:
-      # The draft is checked against what its commit says.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

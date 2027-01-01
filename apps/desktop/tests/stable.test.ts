@@ -1,4 +1,4 @@
-// Intent (the approved release plan): only a person starts a stable release, from
+// Intent: (the approved release plan) only a person starts a stable release, from
 // main; the Store package has the Partner Center identity and is never readable
 // by the public; GitHub announces it only after a free public Store launch of that
 // very package in the Philippines is on record, from an environment only main can
@@ -205,7 +205,6 @@ async function standIn(world: World = {}) {
       if (request.method === "PATCH") {
         Object.assign(release, body);
         if (body.make_latest === "true") state.latest = release.id;
-        // GitHub makes a release's tag only when the release stops being a draft.
         if (body.draft === false) state.tags[release.tag_name] ??= release.target_commitish!;
       }
       return send(200, request.method === "GET" ? { ...release, ...world.shownDrift } : release);
@@ -586,7 +585,7 @@ test("a package that is not this stable release is never sealed", () => {
   assert.throws(() => sealIn(built(() => {}, Buffer.alloc(100_000_000))), /over the 100000000 limit/);
 });
 
-// Intent (the approved automation): only a person starts a submission, of the
+// Intent: (the approved automation) only a person starts a submission, of the
 // candidate they chose; the first update waits for Publish now and later ones do
 // not; the price and markets go back unchanged; GitHub follows the Store.
 const sealedCandidate = () => dirname(sealIn(built()).file);
@@ -634,7 +633,6 @@ test("submit sends the chosen candidate, holding the first update and not later 
     ["Talaris_0.9.0.0_x64.msixupload", "PendingDelete"],
     ["Talaris_1.0.0.0_x64.msixupload", "PendingUpload"],
   ]);
-  // GitHub holds a draft only its writers see: no tag, nothing Latest.
   const [draft] = github.state.releases;
   assert.equal(draft.draft, true);
   assert.equal(draft.target_commitish, good);
@@ -644,7 +642,7 @@ test("submit sends the chosen candidate, holding the first update and not later 
 
 });
 
-// Intent (the person's choice): the first update sent from CI waits for Publish now.
+// Intent: (the person's choice) the first update sent from CI waits for Publish now.
 test("only an earlier submission this workflow signed for this product ends the first hold", async () => {
   const facts = { commit: previewBase, version: "0.9.0", run: "6001", submission: "100", replaces: null };
   const line = (mark: object) => `x\n<!-- talaris-store ${JSON.stringify(mark)} -->\n`;
@@ -657,8 +655,6 @@ test("only an earlier submission this workflow signed for this product ends the 
     return (await at.send()).mode;
   };
   assert.equal(await mode(line(genuine)), "Immediate");
-  // The Store serves submission 100. An earlier one counts only if the Store
-  // still shows it published: a failed attempt made public by hand does not.
   const earlier = line(signed(privateKey, env.STORE_PRODUCT_ID, { ...facts, submission: "90" }));
   assert.equal(await mode(earlier, [{ ...onStore(), id: "90" }]), "Immediate");
   assert.equal(await mode(earlier, [{ ...onStore(), id: "90", status: "CertificationFailed" }]), "Manual");
@@ -675,7 +671,7 @@ test("only an earlier submission this workflow signed for this product ends the 
   for (const [what, mark] of unproven) assert.equal(await mode(line(mark)), "Manual", what);
 });
 
-// Intent (the approved automation): success is said only for a commit that started.
+// Intent: (the approved automation) success is said only for a commit that started.
 test("a commit is reported started only when the Store says so", async () => {
   const answers: [() => Response, RegExp][] = [
     [() => new Response('{"status":"CommitFailed"}'), /did not commit/],
@@ -746,11 +742,9 @@ test("submit leaves a submission it did not make and commits nothing that differ
   }
 });
 
-// Intent (the approved plan): no overlapping submissions, and only the chosen
+// Intent: (the approved plan) no overlapping submissions, and only the chosen
 // candidate is sent. Somebody may open their own draft between any two calls.
 test("a draft somebody else opens during a run is never deleted, written or committed", async () => {
-  // Theirs appears after this call of a first run, and after the last of a retry's
-  // reads, before it deletes its own.
   for (const boundary of ["app", "create", "upload", "get 200", "get 100"]) {
     const retry = boundary === "get 100";
     let armed = !retry;
@@ -783,7 +777,6 @@ test("GitHub publishes only the submission the Store reports published, at the b
     at.store.state.pending!.status = status;
     await certifying(at);
   }
-  // Another submission being the published one says nothing about this one.
   at.store.state.published = { ...onStore(), id: "999" };
   await certifying(at);
   assert.notEqual(id, "999");
@@ -827,7 +820,6 @@ test("a draft that is no longer what the workflow wrote is neither published nor
     [(draft) => (draft.body = draft.body!.replace('"version":"1.0.0"', '"version":"1.0.1"')), /1\.0\.1/],
     [(draft) => (draft.body = draft.body!.replace('"run":"7001"', '"run":"0"')), /candidate run's ID/],
     [(draft) => (draft.body = draft.body!.replace('"submission":"200"', '"submission":"999"')), /did not (sign|make)/],
-    // Retyped to claim a draft somebody opened by hand.
     [(draft, store) => {
       draft.body = draft.body!.replace('"replaces":null', '"replaces":"77"');
       store.pending = theirs();
@@ -843,7 +835,6 @@ test("a draft that is no longer what the workflow wrote is neither published nor
     behaviour.commitFails = false;
     await assert.rejects(at.send(), reason);
     assert.ok(!at.store.state.calls.some((call) => /^(delete|create|update|commit)/.test(call)), String(reason));
-    // Neither a failed nor a vanished submission marks a draft that was changed.
     const ours = at.store.state.pending!;
     for (const pending of [{ ...ours, status: "CertificationFailed" }, null]) {
       at.store.state.pending = pending;
@@ -857,7 +848,7 @@ test("a draft that is no longer what the workflow wrote is neither published nor
   }
 });
 
-// Intent (the approved plan): a public release is never overwritten. Somebody may
+// Intent: (the approved plan) a public release is never overwritten. Somebody may
 // publish the draft by hand between the read that found it and the one that checks it.
 test("a draft that became public between two reads is not written", async () => {
   for (const status of ["Published", "CertificationFailed", "retry"]) {
@@ -867,12 +858,11 @@ test("a draft that became public between two reads is not written", async () => 
     if (status === "retry") await assert.rejects(at.send(), /did not commit/);
     else await at.send();
     if (status === "Published") goLive(at.store);
-    else if (status === "retry") at.store.state.pending = null; // Deleted by hand before the retry.
+    else if (status === "retry") at.store.state.pending = null;
     else at.store.state.pending!.status = status;
     behaviour.commitFails = false;
     at.github.state.writes.length = 0;
     at.store.state.calls.length = 0;
-    // Both a retry and certification list the releases, then list them again.
     let listings = 0;
     listing = () => {
       if (++listings !== 2) return;

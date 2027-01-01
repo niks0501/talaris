@@ -29,8 +29,6 @@ function hasOnlyPermissions(perms, allowed) {
   return keys.length === allowedKeys.length && allowedKeys.every((scope) => perms[scope] === allowed[scope]);
 }
 
-// The one secret a stable workflow may read: it opens the sealed candidate.
-// Only the step that runs the submitting command may.
 const CANDIDATE_KEY = "${{ secrets.STORE_CANDIDATE_PRIVATE_KEY }}";
 
 const candidateKeyTrail = (stable) => {

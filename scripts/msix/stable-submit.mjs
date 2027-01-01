@@ -1,14 +1,3 @@
-// Sends the candidate a person chose to the Microsoft Store, and announces it on
-// GitHub only once the Store reports that submission published. STABLE.md says how
-// to run it. It needs Node, git, a full clone and, to submit, zip.
-//
-//   submit <folder with the downloaded candidate>   in the Stable release workflow
-//   waiting                                         says whether a submission is followed
-//   certify                                         in the Stable certification workflow
-//
-// Until then the release is a draft, which only this repository's writers see. A
-// hidden line at its end names the Store submission it waits for, signed with the
-// candidate key.
 import { createHash, sign, verify } from "node:crypto";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,11 +10,11 @@ import {
 } from "./stable.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-// Partner Center's limit for "What's new in this version".
+// WHY: Partner Center's limit for "What's new in this version".
 const NOTES_LIMIT = 1500;
 const AUDIENCE = "api://AzureADTokenExchange";
 const ASSERTION = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
-// Microsoft's submission API: https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions
+// WHY: Microsoft's submission API: https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions
 const STORE = "https://manage.devcenter.microsoft.com";
 const FAILED = ["CommitFailed", "PreProcessingFailed", "CertificationFailed", "ReleaseFailed", "PublishFailed", "Canceled"];
 /** A submission of our own that a new upload may take the place of. */
@@ -43,9 +32,8 @@ export function markOf(release) {
 }
 const marked = (notes, mark) => `${notes.replace(MARK, "")}\n<!-- talaris-store ${JSON.stringify(mark)} -->\n`;
 
-// Anyone who can edit a release can retype its hidden line, and only the submit
-// job holds the key that signs what the line says of the product and submission.
-// "stopped" is left out: the certification job, which adds it, cannot sign.
+// WHY: Anyone who can edit a GitHub release can retype its hidden line, so the product and
+// submission it names are signed. "stopped" is unsigned: the certification job holds no key.
 const claim = (productId, { commit, version, run, submission, replaces }) =>
   Buffer.from(JSON.stringify([productId, commit, version, run, submission, replaces]));
 export const signed = (privateKey, productId, mark) => ({
@@ -86,7 +74,7 @@ async function verified({ api, root, key, productId, repository, release, held, 
   const body = marked(notesFor(root, productId, request), mark);
   const state = standing(held, request, body);
   if (state.release?.id !== release.id) refuse(`Release ${release.id} is not the ${request.tag} release its hidden line names.`);
-  // Read again here: a draft somebody has since published must not be written.
+  // WHY: Read again here: a draft somebody has since published must not be written.
   if (!state.release.draft) refuse(`Release ${release.id} (${request.tag}) is public. Nothing was written to it.`);
   checkSigned(key, productId, release);
   return { request, body, held: state };
@@ -165,9 +153,8 @@ async function storeFor(env, productId, request) {
     remove: (id) => call("DELETE", `/submissions/${id}`),
     commit: (id) => call("POST", `/submissions/${id}/commit`),
     async upload(address, file) {
-      // The address carries its own signature, so it is never printed, and a bare
-      // "+" in it would be read as a space. Without a recent x-ms-version the
-      // signature's own age limits the size of one upload.
+      // WHY: The upload address carries its own signature and reads a bare "+" as a space. Without a
+      // recent x-ms-version the signature's own age limits the size of one upload.
       const response = await request(address.replaceAll("+", "%2B"), {
         method: "PUT",
         headers: { "x-ms-blob-type": "BlockBlob", "x-ms-version": "2021-08-06", "content-type": "application/zip" },
@@ -236,14 +223,10 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
       const { status } = await store.get(pending);
       if (!REPLACEABLE.includes(status)) refuse(`Submission ${pending} is ${status}. Wait until the Store has finished it.`);
       await check(holder);
-      // Said before it is deleted, so that nothing takes it for lost.
       if (holder.tag_name !== request.tag) await remark(api, holder, { ...markOf(holder), stopped: "replaced" });
     }
     const pricing = pricingOf(await store.get(published));
 
-    // Only a submission this workflow made for this product, that the Store then
-    // published and GitHub announced, ends the first hold. The line is signed as
-    // soon as the submission exists, so it says nothing of publication.
     const wentOut = async (submission) => {
       if (submission === published) return true;
       try {
@@ -296,8 +279,8 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
     samePricing(created);
     listing.releaseNotes = notes;
     created.targetPublishMode = mode;
-    // The published packages come along in the copy, and go. The two minimums are
-    // required, and only Windows 8 apps have a use for them.
+    // WHY: A new submission copies the published packages. The Store requires both minimums on an
+    // added package, though only Windows 8 apps use them.
     created.applicationPackages = [
       ...(created.applicationPackages ?? [])
         .filter((each) => each.fileStatus !== "PendingUpload")
@@ -325,7 +308,6 @@ export async function submit({ folder, privateKey, http = fetch, log = console.l
     try {
       committed = await store.commit(id);
     } catch (error) {
-      // Only a refusal of the request says nothing happened.
       refuse(`${error.status >= 400 && error.status < 500 ? rejected : unknown}\n${error.message}`);
     }
     if (committed?.status === "CommitFailed") refuse(`${rejected}\nIt answered CommitFailed.`);
@@ -380,7 +362,6 @@ export async function certify({ api, root, env, http = fetch, log = console.log,
       continue;
     }
     await check(release, await releasesAndTags(api));
-    // Said once: the next run no longer follows it.
     await remark(api, release, { ...mark, stopped: status ?? "gone" });
     refuse(`${release.tag_name}: submission ${mark.submission} is ${status ?? "no longer in Partner Center"}. Nothing is published on GitHub.`);
   }
