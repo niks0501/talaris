@@ -540,6 +540,7 @@ export const verifierTestFiles = [
   "scripts/edit-hook.test.mjs",
   "scripts/check-fast.test.mjs",
   "scripts/warm-start.test.mjs",
+  "scripts/warm-start-lock.test.mjs",
 ];
 
 export function siteShortcutsChanged(changed) {

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, statfs, utimes } from "node:fs/promises";
 import { join } from "node:path";
-import { acquire } from "./affected.mjs";
+import { borrow } from "./affected.mjs";
 import { deadCodePackage } from "./rust-dead-code.mjs";
 
 const guardDir = "scripts/rust-test-guard";
@@ -210,7 +210,7 @@ async function copyBuild(root, trees, { copy, publish, free, stopped }) {
 export async function warmStart(root, { copy = keepTimes, publish = rename, free = freeSpace, log = console.error } = {}) {
   const wanted = !existsSync(join(root, "target")) && !process.env.CARGO_TARGET_DIR;
   if (!wanted && !existsSync(recordFile(root))) return;
-  const release = acquire(gitDir(root));
+  const release = borrow(gitDir(root));
   if (!release) return;
   let interrupted;
   const interrupt = signal => { interrupted = signal; };
@@ -225,7 +225,7 @@ export async function warmStart(root, { copy = keepTimes, publish = rename, free
     const sources = matches(root);
     let unusable;
     for (const source of sources) {
-      const releaseSource = acquire(gitDir(source));
+      const releaseSource = borrow(gitDir(source));
       if (!releaseSource) continue;
       try {
         let trees;
