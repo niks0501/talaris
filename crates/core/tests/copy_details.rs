@@ -7,7 +7,10 @@ use talaris_core::plain::{Detail, DetailCause, Plain};
 #[test]
 fn only_a_failure_with_no_fix_carries_a_detail() {
     let from = |code| Plain::from(std::io::Error::from_raw_os_error(code)).detail();
-    assert_eq!(from(3), Some(Detail::new(DetailCause::FileMissing, Some(3))));
+    assert_eq!(
+        from(3),
+        Some(Detail::new(DetailCause::FileMissing, Some(3)))
+    );
     for fixable in [5, 32, 112] {
         assert_eq!(from(fixable), None, "{fixable}");
     }

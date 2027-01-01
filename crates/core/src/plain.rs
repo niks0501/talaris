@@ -255,9 +255,9 @@ impl From<&Error> for Plain {
     fn from(error: &Error) -> Self {
         match error {
             Error::Io { source, .. } => from_io(source),
-            Error::Json { .. } | Error::Audio(_) => Cause::Missing
-                .words()
-                .with_detail(DetailCause::FileDamaged),
+            Error::Json { .. } | Error::Audio(_) => {
+                Cause::Missing.words().with_detail(DetailCause::FileDamaged)
+            }
             Error::Device(_) | Error::Engine(_) | Error::Invalid(_) => Self::general(),
             Error::Microphone(words) | Error::Refused(words) => words.clone(),
             Error::Locked => crate::plain!(
