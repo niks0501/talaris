@@ -701,7 +701,7 @@ const inCi = () => Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && proc
 
 function verify(options) {
   const { full, hook, preview, edit } = options;
-  const ci = Boolean(process.env.GITHUB_ACTIONS || (process.env.CI && process.env.CI !== "false"));
+  const ci = inCi();
   const { base, uncertain, explicitBase } = selectionBase(root);
   const delta = changes(root, base);
   const standalone = !existsSync(join(root, "Cargo.toml")) && !existsSync(join(root, "scripts/affected.mjs"))
