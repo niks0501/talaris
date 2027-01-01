@@ -15,7 +15,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 const gitDir = cwd => git(cwd, "rev-parse", "--absolute-git-dir").trim();
 
 const workspaces = [
-  // The root folder goes last: while it is missing, the next run tries again.
+  // WHY: The root folder goes last: while it is missing, the next run tries again.
   { folder: `${guardDir}/target`, dir: guardDir },
   { folder: "target", dir: "." },
 ];
@@ -54,7 +54,7 @@ function matches(root) {
 function localPackages(root, dir) {
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1",
     "--manifest-path", join(root, dir, "Cargo.toml")], { cwd: root, encoding: "utf8", stdio: "pipe" }));
-  // The dead-code check builds its own package into the root target.
+  // WHY: The dead-code check builds its own package into the root target.
   return new Set([...metadata.packages.map(pkg => pkg.name), deadCodePackage]);
 }
 
@@ -77,7 +77,7 @@ async function inventory(folder, local) {
     }
   }
   await walk("");
-  // A Cargo that files its results elsewhere would get them past the exclusion above.
+  // WHY: A Cargo that files its results elsewhere would get them past the exclusion above.
   if (!skipped) throw new Error(`no results of this repository's crates where expected in ${folder}`);
   return files.sort((a, b) => a.path.localeCompare(b.path));
 }
@@ -121,7 +121,7 @@ function recordedIds(record) {
     const ids = JSON.parse(readFileSync(record, "utf8"));
     return Array.isArray(ids) ? ids.filter(id => uuid.test(id)) : [];
   } catch (error) {
-    // A run killed while writing the record leaves it unreadable.
+    // WHY: A run killed while writing the record leaves it unreadable.
     if (error instanceof SyntaxError) return [];
     throw error;
   }
@@ -144,7 +144,7 @@ async function freeSpace(path) {
   return bavail * bsize;
 }
 
-// Throws when the source's root build cannot be copied, so that another source is tried.
+// WHY: Throws when the source's root build cannot be copied, so that another source is tried.
 async function plan(root, source, log) {
   const trees = [];
   for (const { folder, dir } of workspaces) {
@@ -193,14 +193,14 @@ async function copyBuild(root, trees, { copy, publish, free, stopped }) {
       await publish(staging, to);
       published.push(to);
     }
-    // A signal that arrived during the last rename is only delivered on a later turn.
+    // WHY: A signal that arrived during the last rename is only delivered on a later turn.
     await new Promise(setImmediate);
     stopped();
   } catch (error) {
     for (const path of published) await remove(path);
     throw error;
   } finally {
-    // The record serves a killed run; this one knows its folders even if the record is lost.
+    // WHY: The record serves a killed run; this one knows its folders even if the record is lost.
     for (const path of created) await remove(path);
     await remove(recordFile(root));
   }

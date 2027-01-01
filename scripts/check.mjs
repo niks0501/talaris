@@ -950,7 +950,7 @@ export async function main(args) {
       const cwd = git(event.cwd || root, "rev-parse", "--show-toplevel").trim();
       if (!samePath(cwd, root)) throw new Error("Hook cwd does not belong to this repository");
     }
-    // Loaded on demand: a checkout without Cargo has no build to copy and may lack the module.
+    // WHY: Loaded on demand: a checkout without Cargo has no build to copy and may lack the module.
     if (!hook && !preview && !inCi() && existsSync(join(root, "Cargo.toml"))) {
       await require("./warm-start.mjs").warmStart(root);
     }

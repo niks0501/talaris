@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname, "..");
 const manifests = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".gitignore", "crates/core/Cargo.toml",
   "apps/desktop/src-tauri/Cargo.toml", "scripts/rust-test-guard/Cargo.toml", "scripts/rust-test-guard/Cargo.lock"];
 const guard = "scripts/rust-test-guard/target";
-// As Cargo 1.101 lays a build out.
+// WHY: As Cargo 1.101 lays a build out.
 const kept = [
   "target/.rustc_info.json",
   "target/debug/build/serde/0123456789abcdef/fingerprint/lib-serde",
@@ -266,7 +266,7 @@ test("only a local check copies: CI, edit hooks and previews do not", t => {
     run(args, env);
     assert.ok(!existsSync(join(fresh, "target")), `${args} ${JSON.stringify(env)}`);
   }
-  // The small checkout fails its later checks; the copy comes first. A nearly full disk refuses it.
+  // WHY: The small checkout fails its later checks; the copy comes first. A nearly full disk refuses it.
   const { stderr } = run([]);
   assert.match(stderr, /Warm start: (copied|could not copy an earlier build \(low disk space)/);
   assert.equal(existsSync(join(fresh, "target/debug/build")), stderr.includes("Warm start: copied"));
