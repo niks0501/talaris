@@ -4,10 +4,12 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, statfs, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { acquire } from "./affected.mjs";
+import { deadCodePackage } from "./rust-dead-code.mjs";
 
 const guardDir = "scripts/rust-test-guard";
 const signals = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"];
 const spare = 2 * 1024 ** 3;
+const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
 const gitDir = cwd => git(cwd, "rev-parse", "--absolute-git-dir").trim();
@@ -52,7 +54,8 @@ function matches(root) {
 function localPackages(root, dir) {
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1",
     "--manifest-path", join(root, dir, "Cargo.toml")], { cwd: root, encoding: "utf8", stdio: "pipe" }));
-  return new Set(metadata.packages.map(pkg => pkg.name));
+  // The dead-code check builds its own package into the root target.
+  return new Set([...metadata.packages.map(pkg => pkg.name), deadCodePackage]);
 }
 
 // WHY: Only what checks compile is taken: release programs and packages would stay stale and run
@@ -111,12 +114,28 @@ const remove = path => rm(path, { recursive: true, force: true, maxRetries: 3 })
 
 const recordFile = root => join(gitDir(root), "talaris-warm.json");
 
-// WHY: A killed process cannot clean up. Only folders a run recorded as its own are removed, and
-// the caller holds the check lock, so that run is over.
+const stagingPath = (root, folder, id) => `${join(root, folder)}.warm-${id}`;
+
+function recordedIds(record) {
+  try {
+    const ids = JSON.parse(readFileSync(record, "utf8"));
+    return Array.isArray(ids) ? ids.filter(id => uuid.test(id)) : [];
+  } catch (error) {
+    // A run killed while writing the record leaves it unreadable.
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+// WHY: A killed process cannot clean up. The record holds identifiers, never paths, so nothing but
+// this checkout's own staging folders can be removed. The caller holds the check lock, so the run
+// that wrote it is over.
 async function removeAbandoned(root) {
   const record = recordFile(root);
   if (!existsSync(record)) return;
-  for (const path of JSON.parse(readFileSync(record, "utf8"))) await remove(path);
+  for (const id of recordedIds(record)) {
+    for (const { folder } of workspaces) await remove(stagingPath(root, folder, id));
+  }
   await remove(record);
 }
 
@@ -125,28 +144,40 @@ async function freeSpace(path) {
   return bavail * bsize;
 }
 
-async function copyBuild(root, source, { copy, publish, free, stopped }) {
+// Throws when the source's root build cannot be copied, so that another source is tried.
+async function plan(root, source, log) {
   const trees = [];
-  let bytes = 0;
   for (const { folder, dir } of workspaces) {
     const from = join(source, folder);
     const to = join(root, folder);
     if (!existsSync(from) || existsSync(to) || !compatible(root, source, dir)) continue;
-    const local = localPackages(root, dir);
-    const files = await inventory(from, local);
-    bytes += files.reduce((sum, file) => sum + file.size, 0);
-    trees.push({ from, to, local, files, staging: `${to}.warm-${randomUUID()}` });
+    try {
+      const local = localPackages(root, dir);
+      const files = await inventory(from, local);
+      const id = randomUUID();
+      trees.push({ from, to, local, files, id, staging: stagingPath(root, folder, id) });
+    } catch (error) {
+      if (dir === ".") throw error;
+      log(`Warm start: left the syntax reader's build behind (${error.message}).`);
+    }
   }
+  return trees;
+}
+
+async function copyBuild(root, trees, { copy, publish, free, stopped }) {
+  const bytes = trees.flatMap(tree => tree.files).reduce((sum, file) => sum + file.size, 0);
   const gigabytes = size => `${(size / 1024 ** 3).toFixed(1)} GB`;
   const available = await free(root);
   if (available < bytes + spare) {
     throw new Error(`low disk space: ${gigabytes(available)} free, ${gigabytes(bytes + spare)} needed`);
   }
-  writeFileSync(recordFile(root), JSON.stringify(trees.map(tree => tree.staging)));
+  const created = [];
   const published = [];
   try {
-    for (const { from, files, staging } of trees) {
+    for (const { from, files, id, staging } of trees) {
       await mkdir(staging);
+      created.push(id);
+      writeFileSync(recordFile(root), JSON.stringify(created));
       await copyTree(from, staging, files, copy, stopped);
     }
     // WHY: The check lock does not stop a Cargo run started by hand.
@@ -188,17 +219,26 @@ export async function warmStart(root, { copy = keepTimes, publish = rename, free
     await removeAbandoned(root);
     if (!wanted) return;
     const sources = matches(root);
+    let unusable;
     for (const source of sources) {
       const releaseSource = acquire(gitDir(source));
       if (!releaseSource) continue;
       try {
-        const size = await copyBuild(root, source, { copy, publish, free, stopped });
+        let trees;
+        try {
+          trees = await plan(root, source, log);
+        } catch (error) {
+          unusable = error;
+          continue;
+        }
+        const size = await copyBuild(root, trees, { copy, publish, free, stopped });
         log(`Warm start: copied ${size} of Rust build from ${source}.`);
       } finally {
         releaseSource();
       }
       return;
     }
+    if (unusable) throw unusable;
     cold(sources.length ? "every matching working copy is running a check"
       : "no other working copy has a build with the same Cargo.lock, toolchain and profiles");
   } catch (error) {

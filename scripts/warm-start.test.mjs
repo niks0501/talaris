@@ -29,6 +29,7 @@ const left = [
   "target/release/talaris-desktop.exe",
   "target/msix/Talaris.msix",
   "target/dead-code-rust/Cargo.toml",
+  "target/debug/build/talaris-dead-code/0123456789abcdef/fingerprint/lib-talaris_dead_code",
   "target/debug/build/talaris-desktop/fedcba9876543210/out/talaris-desktop.exe",
   `${guard}/debug/build/rust-test-guard/0123456789abcdef/fingerprint/bin-rust-test-guard`,
 ];
@@ -47,7 +48,7 @@ function copies(t) {
   const fresh = join(base, "new");
   const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com",
     "-c", "commit.gpgSign=false", ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
-  for (const path of [...manifests, "scripts/check.mjs", "scripts/affected.mjs", "scripts/warm-start.mjs"]) {
+  for (const path of [...manifests, "scripts/check.mjs", "scripts/affected.mjs", "scripts/warm-start.mjs", "scripts/rust-dead-code.mjs"]) {
     mkdirSync(dirname(join(main, path)), { recursive: true });
     copyFileSync(join(root, path), join(main, path));
   }
@@ -148,7 +149,7 @@ test("a source build replaced during the copy is not published", async t => {
 
 test("a build filed where this check does not look for local crates is not copied", async t => {
   const { main, fresh, notes, log, untouched } = copies(t);
-  for (const name of ["talaris-core", "talaris-desktop"]) {
+  for (const name of ["talaris-core", "talaris-desktop", "talaris-dead-code"]) {
     rmSync(join(main, "target/debug/build", name), { recursive: true });
   }
   await warmStart(fresh, { log, free: roomy });
@@ -203,16 +204,37 @@ test("a failed copy or a full disk falls back to a cold build and says so", asyn
   assert.ok(!existsSync(lock));
 });
 
+test("a newer build that cannot be copied is passed over for a usable one", async t => {
+  const { main, fresh, git, notes, log } = copies(t);
+  const other = join(dirname(main), "release-only");
+  git(main, "worktree", "add", "-q", "--detach", other);
+  write(other, "target/.rustc_info.json");
+  write(other, "target/release/talaris-desktop.exe");
+  await warmStart(fresh, { log, free: roomy });
+  assert.match(notes.at(-1), /copied .* of Rust build from .*built/);
+});
+
+test("an unusable syntax reader build is left behind and the rest is copied", async t => {
+  const { main, fresh, notes, log } = copies(t);
+  rmSync(join(main, guard, "debug/build/rust-test-guard"), { recursive: true });
+  await warmStart(fresh, { log, free: roomy });
+  assert.ok(existsSync(join(fresh, kept[2])));
+  assert.ok(!existsSync(join(fresh, guard)));
+  assert.match(notes.join(), /left the syntax reader's build behind/);
+});
+
 test("the next run removes what a killed copy recorded, and nothing else", async t => {
-  const { fresh, git, log } = copies(t);
-  const staging = join(fresh, "target.warm-6f9619ff-8b86-4d01-b42d-00c04fc964ff");
-  write(staging, "debug/half");
+  const { main, fresh, git, log } = copies(t);
+  const id = "6f9619ff-8b86-4d01-b42d-00c04fc964ff";
+  const staging = [join(fresh, `target.warm-${id}`), join(fresh, `${guard}.warm-${id}`)];
+  for (const path of staging) write(path, "debug/half");
   const record = join(git(fresh, "rev-parse", "--absolute-git-dir"), "talaris-warm.json");
-  writeFileSync(record, JSON.stringify([staging]));
+  writeFileSync(record, JSON.stringify([id, join(main, "crates"), "../built/crates"]));
   write(fresh, "target.warm-4321");
   await warmStart(fresh, { log, free: roomy });
-  assert.ok(!existsSync(staging));
+  for (const path of staging) assert.ok(!existsSync(path), path);
   assert.ok(!existsSync(record));
+  assert.ok(existsSync(join(main, "crates/core/src/lib.rs")));
   assert.equal(readFileSync(join(fresh, "target.warm-4321"), "utf8"), "target.warm-4321");
   assert.ok(existsSync(join(fresh, "target")));
 });
