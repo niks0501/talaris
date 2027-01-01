@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::export::ExportFormat;
-use crate::fsutil::{FileLock, read_json, write_json};
+use crate::fsutil::{UpdateLock, read_json, write_json};
 
 pub const MANIFEST_FILE: &str = "run_manifest.json";
 pub const CHUNK_MS: u64 = 300_000;
@@ -107,7 +107,7 @@ impl Manifest {
     /// Changes the saved manifest. Use this for any change to an existing job, so
     /// that a transcription checkpoint and a person's edit keep each other.
     pub fn update(job_dir: &Path, change: impl FnOnce(&mut Self)) -> Result<Self> {
-        let _lock = FileLock::acquire(&job_dir.join("manifest.lock"))?;
+        let _lock = UpdateLock::acquire(&job_dir.join("manifest.lock"))?;
         let mut manifest = Self::load(job_dir)?;
         change(&mut manifest);
         manifest.save(job_dir)?;

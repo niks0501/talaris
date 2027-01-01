@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::checking::is_covered;
 use crate::error::Result;
-use crate::fsutil::{FileLock, read_json, unix_ms, write_json};
+use crate::fsutil::{UpdateLock, read_json, unix_ms, write_json};
 use crate::transcript::{MomentKind, Review, Turn};
 
 pub use crate::transcript::MomentKind as KeyMomentSource;
@@ -46,7 +46,7 @@ pub fn load_marks(job_dir: &Path) -> Result<Vec<Mark>> {
 
 /// Adds a mark. A file that cannot be read is left as it is and reported.
 pub fn append_mark(job_dir: &Path, offset_ms: u64) -> Result<Mark> {
-    let _lock = FileLock::acquire(&job_dir.join("marks.lock"))?;
+    let _lock = UpdateLock::acquire(&job_dir.join("marks.lock"))?;
     let mut marks = load_marks(job_dir)?;
     let mark = Mark {
         offset_ms,
