@@ -53,10 +53,20 @@ export async function onOpenReview(state: PanelState, el: HTMLElement): Promise<
   });
 }
 
+export async function onCopyDetails(_state: PanelState, el: HTMLElement): Promise<void> {
+  try {
+    const res = await api.copyPrivately(el.dataset.line ?? "");
+    showToast({ message: res.ok ? "Details copied" : res.message.plain });
+  } catch (e) {
+    showToast({ message: plainError(e).plain });
+  }
+}
+
 export async function onGoAi(state: PanelState): Promise<void> {
   const { ui } = state;
   if (!ui.selectedJobId) return;
   await api.openReviewWindow(ui.selectedJobId, true).catch((e) => {
-    showToast({ message: plainError(e).plain });
+    const failure = plainError(e);
+    showToast({ message: failure.plain, details: failure });
   });
 }

@@ -1,3 +1,4 @@
+import { detailsButton } from "./details.ts";
 import { formatBytes } from "./api.ts";
 import { icon } from "./icons.ts";
 import { myWordsSummaryText, parseMyWordsText } from "./my-words.ts";
@@ -92,7 +93,7 @@ function speechFilesSummary(snapshot: AppSnapshotDto): string {
 
 function renderSpeechFileError(ui: PanelUiState): string {
   return ui.speechFileError
-    ? `<div class="plate plate-stack" role="alert"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(ui.speechFileError.plain)}</span></div></div></div>`
+    ? `<div class="plate plate-stack" role="alert"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(ui.speechFileError.plain)}</span>${detailsButton("add speech file", ui.speechFileError)}</div></div></div>`
     : "";
 }
 
@@ -257,7 +258,7 @@ export function renderListeningPage(
         : "Pick how Talaris listens. Time updates once this PC is measured.";
 
   const noticeHtml = snapshot.listening_notice
-    ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(snapshot.listening_notice.plain)}</span></div></div></div>`
+    ? `<div class="plate plate-stack"><div class="warning">${icon("triangle-alert")}<div class="grow"><span class="row-sub">${escapeHtml(snapshot.listening_notice.plain)}</span>${detailsButton("choose how to listen", snapshot.listening_notice)}</div></div></div>`
     : "";
 
   const way = (choice: ListeningChoice, name: string, time: string | null, desc: string): string => {
@@ -383,11 +384,11 @@ export function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): 
 
   const wakeError =
     ui.shortcutError && ui.capturingShortcut !== "mark"
-      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError.plain)}</span>`
+      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError.plain)}</span>${detailsButton("choose shortcut", ui.shortcutError)}`
       : "";
   const markError =
     ui.shortcutError && ui.capturingShortcut === "mark"
-      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError.plain)}</span>`
+      ? `<span class="row-error">${icon("triangle-alert")}${escapeHtml(ui.shortcutError.plain)}</span>${detailsButton("choose shortcut", ui.shortcutError)}`
       : "";
 
   const micLabel = s.input_device?.trim() || "Windows default";
@@ -417,6 +418,7 @@ export function renderSettingsPage(snapshot: AppSnapshotDto, ui: PanelUiState): 
           <span class="row-title">Check microphone</span>
           <span class="row-sub">${escapeHtml(micSub)}</span>
           ${renderMicTestMeter(ui)}
+          ${detailsButton("check microphone", ui.micTestMessage)}
           ${microphoneBlocked(micSub) ? `<div class="mic-device-list"><button class="btn btn-sm" data-action="open-microphone-settings">Open microphone settings</button></div>` : ""}
           ${renderOtherMicrophones(snapshot, ui)}
         </div>

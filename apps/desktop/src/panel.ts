@@ -1,4 +1,5 @@
-import { plain, plainError } from "./plain.ts";
+import { plain, plainError, type Plain } from "./plain.ts";
+import { detailsButton } from "./details.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
@@ -280,9 +281,19 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
   });
 }
 
+/** Without a snapshot there is no panel to draw, only the words and their details. */
+function showUnopened(failure: Plain): void {
+  root!.textContent = failure.plain;
+  root!.insertAdjacentHTML("beforeend", detailsButton("open Talaris", failure));
+  const button = root!.querySelector("button");
+  button?.addEventListener("click", () => {
+    void bestEffort(api.copyPrivately(button.dataset.line ?? ""), "The words stay on screen.");
+  });
+}
+
 applyAppearance();
 init().catch((err) => {
   ui.problemMessage = { heading: plain("Talaris did not open"), message: plainError(err) };
   if (state.snapshot) render();
-  else root!.textContent = plainError(err).plain;
+  else showUnopened(plainError(err));
 });

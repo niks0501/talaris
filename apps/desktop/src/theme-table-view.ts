@@ -1,3 +1,4 @@
+import { detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import { unreadableLines } from "./chapter-note.ts";
 import { formatClock } from "./api.ts";
@@ -266,7 +267,8 @@ export function renderThemeTablePage(
             saveErr.kind === "file_open"
               ? `<button class="btn btn-sm btn-primary" data-action="tt-save-retry">Try again</button>
                  <button class="btn btn-sm" data-action="tt-save-copy">Save a copy</button>`
-              : `<button class="btn btn-sm" data-action="tt-save-error-dismiss">Dismiss</button>`
+              : `${detailsButton("save file", saveErr.message)}
+                 <button class="btn btn-sm" data-action="tt-save-error-dismiss">Dismiss</button>`
           }
         </div>
       </div>`

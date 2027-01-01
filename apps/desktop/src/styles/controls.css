@@ -614,6 +614,10 @@ button.row:disabled {
   background: var(--ok);
 }
 
+.banner > .btn {
+  align-self: flex-start;
+}
+
 .banner-title {
   font-weight: 600;
 }

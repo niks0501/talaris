@@ -148,6 +148,12 @@ export type CopyResultDto = { ok: boolean, message: Plain, text: string, };
 export type CopyWhich = "times" | "cues";
 export type CueKind = "revisit" | "exam_hint";
 export type CueList = "study";
+export type Detail = { cause: DetailCause,
+/**
+ * The number Windows gave, when it gave one.
+ */
+windows?: number, };
+export type DetailCause = "file missing" | "file damaged" | "file unreadable" | "unknown cause";
 export type Draft = {
 /**
  * Absent, as 0, in a question saved before there was a version.
@@ -244,7 +250,11 @@ completed: boolean, detail: JobDetailDto | null,
  * The listen counts, but Study cues could not keep its record of it.
  */
 study_unsaved: boolean, };
-export type Plain = { plain: string, };
+export type Plain = { plain: string,
+/**
+ * Present only when the person has no fix to make.
+ */
+detail?: Detail, };
 export type PreparingDto = { done: number, total: number, percent: number, };
 export type ProtectionDto = { locked: boolean,
 /**

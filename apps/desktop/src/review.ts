@@ -1,4 +1,5 @@
-import { plainError, type Literal, type Plain } from "./plain.ts";
+import { plainError, type Plain } from "./plain.ts";
+import type { Heading } from "./details.ts";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
@@ -699,8 +700,8 @@ async function init(): Promise<void> {
   await api.onJobChanged((jobId, by) => {
     const current = () => ui.detail?.job_id === jobId && state.deletingJobId !== jobId;
     if (!current()) return;
-    const report = <H extends string>(heading: Literal<H>, message: Plain) => {
-      if (current()) showError<H>(heading, message);
+    const report = (heading: Heading, message: Plain) => {
+      if (current()) showError(heading, message);
     };
     if (by?.window !== own) refreshJob(jobId).catch((e) => report("This interview did not update", plainError(e)));
     if (ui.detail?.has_raw_transcript && !ui.study) return;

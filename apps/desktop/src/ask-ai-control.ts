@@ -1,4 +1,5 @@
 import { plain } from "./plain.ts";
+import type { Plain } from "./types.ts";
 import { plainError } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api.ts";
@@ -52,13 +53,13 @@ export function askController(host: AskHost) {
     seenWords = host.myWords();
     const mine = ++seq;
     let share = null;
-    let error = "";
+    let error: Plain | null = null;
     ask.stale = true;
     queueMicrotask(() => mine === seq && ask.stale && render());
     try {
       share = await api.askPreview(job, ask.app, askRequest(ask));
     } catch (e) {
-      error = plainError(e).plain;
+      error = plainError(e);
     }
     if (mine !== seq || ask.jobId !== job) return;
     if (share?.text !== ask.share?.text) ask.readToEnd = false;

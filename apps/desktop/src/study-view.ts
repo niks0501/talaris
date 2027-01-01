@@ -1,3 +1,4 @@
+import { detailsButton } from "./details.ts";
 import type { Plain } from "./plain.ts";
 import { formatClock } from "./api.ts";
 import { isSettled, momentsFromMarks, studyTarget, turnNeedsSpeaker, type StudyTarget } from "./check-quotes.ts";
@@ -221,6 +222,7 @@ export function renderStudyList(
     ? `<div class="rev-state-card" role="alert">
         <h2>The Study cues list cannot be read</h2>
         <p>Your recording and transcript are not affected.</p>
+        <div class="rev-state-actions">${detailsButton("read study cues", study.error)}</div>
       </div>`
     : rows
       ? `<div class="plate plate-stack">${rows}</div>`

@@ -27,6 +27,24 @@
 //! let path = std::path::Path::new("C:\\Users\\someone");
 //! talaris_core::plain!("{} is missing.", path.display());
 //! ```
+//!
+//! A message may carry a [`Detail`] for a support report. It holds a fixed cause
+//! and a number:
+//! ```
+//! use talaris_core::plain::{Detail, DetailCause};
+//! Detail::new(DetailCause::FileMissing, Some(3));
+//! ```
+//! A path is not a cause:
+//! ```compile_fail,E0308
+//! use talaris_core::plain::Detail;
+//! Detail::new("C:\\Users\\someone\\notes.json", Some(3));
+//! ```
+//! Nor a number:
+//! ```compile_fail,E0308
+//! use talaris_core::plain::{Detail, DetailCause};
+//! let path = std::path::Path::new("C:\\Users\\someone");
+//! Detail::new(DetailCause::FileMissing, Some(path));
+//! ```
 
 use std::borrow::Cow;
 use std::io::ErrorKind;
@@ -38,10 +56,53 @@ use crate::Error;
 use crate::manifest::Manifest;
 
 /// A message for a person, sent to the pages as `{ "plain": "..." }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Plain {
     plain: Cow<'static, str>,
+    /// Present only when the person has no fix to make.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    detail: Option<Detail>,
+}
+
+/// Two messages are the same when a person reads the same words.
+impl PartialEq for Plain {
+    fn eq(&self, other: &Self) -> bool {
+        self.plain == other.plain
+    }
+}
+
+impl Eq for Plain {}
+
+/// What a support report may say about a failure: a fixed cause and a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Detail {
+    cause: DetailCause,
+    /// The number Windows gave, when it gave one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    windows: Option<i32>,
+}
+
+impl Detail {
+    pub const fn new(cause: DetailCause, windows: Option<i32>) -> Self {
+        Self { cause, windows }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub enum DetailCause {
+    #[serde(rename = "file missing")]
+    FileMissing,
+    #[serde(rename = "file damaged")]
+    FileDamaged,
+    #[serde(rename = "file unreadable")]
+    FileUnreadable,
+    #[serde(rename = "unknown cause")]
+    Unknown,
 }
 
 /// Makes a [`Plain`] from a string literal, with `{}` for each part.
@@ -64,6 +125,7 @@ impl Plain {
         assert_words(words);
         Self {
             plain: Cow::Borrowed(words),
+            detail: None,
         }
     }
 
@@ -80,6 +142,7 @@ impl Plain {
         }
         Self {
             plain: Cow::Owned(plain),
+            detail: None,
         }
     }
 
@@ -87,22 +150,36 @@ impl Plain {
         &self.plain
     }
 
+    pub const fn detail(&self) -> Option<Detail> {
+        self.detail
+    }
+
+    fn with_detail(mut self, cause: DetailCause) -> Self {
+        self.detail = Some(Detail::new(cause, None));
+        self
+    }
+
     /// What is said when there is no better cause to name.
     pub const fn general() -> Self {
-        crate::plain!(
+        let mut words = crate::plain!(
             "Talaris could not finish that. Try again. If it keeps happening, restart Talaris."
-        )
+        );
+        words.detail = Some(Detail::new(DetailCause::Unknown, None));
+        words
     }
 
     /// For an action that only reads, so it can say that nothing was changed.
     pub fn reading(error: impl Into<Error>) -> Self {
         let error = error.into();
+        let mut words = Self::from(&error);
         if Cause::of(&error) == Some(Cause::Missing) {
-            return crate::plain!(
+            let detail = words.detail;
+            words = crate::plain!(
                 "One of its files is missing or cannot be read. Nothing was changed. Try again. If it keeps happening, restart Talaris."
             );
+            words.detail = detail;
         }
-        error.into()
+        words
     }
 }
 
@@ -164,7 +241,8 @@ impl Cause {
             ),
             Self::Missing => crate::plain!(
                 "One of its files is missing or cannot be read. Try again. If it keeps happening, restart Talaris."
-            ),
+            )
+            .with_detail(DetailCause::FileUnreadable),
             Self::Memory => {
                 crate::plain!("This PC ran out of memory. Close other apps, then try again.")
             }
@@ -176,8 +254,10 @@ impl Cause {
 impl From<&Error> for Plain {
     fn from(error: &Error) -> Self {
         match error {
-            Error::Io { source, .. } => Cause::of_io(source).words(),
-            Error::Json { .. } | Error::Audio(_) => Cause::Missing.words(),
+            Error::Io { source, .. } => from_io(source),
+            Error::Json { .. } | Error::Audio(_) => Cause::Missing
+                .words()
+                .with_detail(DetailCause::FileDamaged),
             Error::Device(_) | Error::Engine(_) | Error::Invalid(_) => Self::general(),
             Error::Microphone(words) | Error::Refused(words) => words.clone(),
             Error::Locked => crate::plain!(
@@ -195,8 +275,25 @@ impl From<Error> for Plain {
 
 impl From<std::io::Error> for Plain {
     fn from(error: std::io::Error) -> Self {
-        Cause::of_io(&error).words()
+        from_io(&error)
     }
+}
+
+/// The words for a Windows refusal, keeping its number where there is no fix.
+fn from_io(source: &std::io::Error) -> Plain {
+    let cause = Cause::of_io(source);
+    let mut words = cause.words();
+    if let Some(detail) = &mut words.detail {
+        detail.windows = source.raw_os_error();
+        if cause == Cause::Missing {
+            detail.cause = match (detail.windows, source.kind()) {
+                (Some(2 | 3), _) | (_, ErrorKind::NotFound) => DetailCause::FileMissing,
+                (_, ErrorKind::InvalidData | ErrorKind::UnexpectedEof) => DetailCause::FileDamaged,
+                _ => DetailCause::FileUnreadable,
+            };
+        }
+    }
+    words
 }
 
 impl std::ops::Deref for Plain {

@@ -1,3 +1,4 @@
+import { actionFor, detailsButton } from "./details.ts";
 import { plain } from "./plain.ts";
 import { markRow } from "./ask-ai.ts";
 import { formatClock } from "./api.ts";
@@ -284,6 +285,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
             ? `<button class="btn btn-quiet" data-action="open-microphone-settings">Open microphone settings</button>`
             : `<button class="btn btn-quiet" data-action="open-sound-settings">Open Windows sound settings</button>`
         }
+        ${micState === "failed" ? detailsButton("check microphone", ui.micTestMessage) : ""}
         <button class="btn btn-quiet" data-action="skip-first-run">Skip for now</button>
       </div>`;
     }
@@ -433,6 +435,7 @@ function renderQuotesPage(ui: PanelUiState): string {
             <span class="row-sub">${escapeHtml(ui.copyFailedMessage.plain)}</span>
             <div class="actions notice-actions">
               <button class="btn btn-sm btn-primary" data-action="retry-copy">Try again</button>
+              ${detailsButton("copy text", ui.copyFailedMessage)}
             </div>
           </div>
         </div>
@@ -557,11 +560,12 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     const first = noteFailures[0];
     const remaining = ui.voiceNotes?.length ?? 0;
     const heading = `${pluralize(noteFailures.length, "voice note")} did not open`;
+    const details = detailsButton("import audio", first.message);
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-voice-note" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
       <p class="notice-copy">${escapeHtml(first.message.plain)}</p>
       <div class="actions notice-actions">
-        ${remaining > 0 ? `<button class="btn btn-sm" data-action="voice-note-use-remaining">Use the other ${remaining}</button>` : ""}
+        ${details || (remaining > 0 ? `<button class="btn btn-sm" data-action="voice-note-use-remaining">Use the other ${remaining}</button>` : "")}
         <button class="btn btn-sm btn-quiet" data-action="voice-note-leave-it">Leave it</button>
       </div>
     </div>`;
@@ -583,14 +587,16 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     const named = problemHeading(problem);
     const heading = named === "Something went wrong" ? ui.problemMessage!.heading.plain : named;
     const saved = heading === "The recording was saved" || heading === "The speed changed";
+    const details = detailsButton(actionFor(ui.problemMessage!.heading), ui.problemMessage!.message);
     html += `<div class="glass notice" role="alert" data-glass-piece="notice-problem" data-glass-kind="notice">
       <div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}${escapeHtml(heading)}</div>
       <p class="notice-copy">${escapeHtml(problemAdvice(problem))}</p>
       <div class="actions notice-actions">
         ${
-          saved ? "" : microphoneBlocked(problem)
+          // WHY: A notice holds two buttons, and the round record button still records.
+          details || (saved ? "" : microphoneBlocked(problem)
             ? `<button class="btn btn-sm btn-primary" data-action="open-microphone-settings">Open microphone settings</button>`
-            : `<button class="btn btn-sm btn-primary" data-action="start-record">Record again</button>`
+            : `<button class="btn btn-sm btn-primary" data-action="start-record">Record again</button>`)
         }
         <button class="btn btn-sm" data-action="dismiss-problem">Dismiss</button>
       </div>
@@ -636,6 +642,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     html += `<div class="glass toast" role="status" data-glass-piece="toast" data-glass-kind="toast">
       ${icon(ui.toast.iconName ?? "circle-check").replace('class="icon"', 'class="icon ok-icon"')}
       <span class="grow">${escapeHtml(ui.toast.message)}</span>
+      ${detailsButton("open Review", ui.toast.details)}
       ${ui.toast.actionLabel && ui.toast.actionId ? `<button class="btn btn-sm" data-action="${escapeHtml(ui.toast.actionId)}">${escapeHtml(ui.toast.actionLabel)}</button>` : ""}
     </div>`;
   }

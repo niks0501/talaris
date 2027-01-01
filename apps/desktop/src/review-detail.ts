@@ -1,3 +1,4 @@
+import { detailsButton } from "./details.ts";
 import { formatClock } from "./api.ts";
 import {
   type OpenPair,
@@ -532,6 +533,7 @@ function renderMarginCard(
   const refusalHtml = refusal
     ? `<div class="rev-copy-refusal">
         <p class="km-why is-unclear" role="alert">${icon("triangle-alert")}<span>${escapeHtml(refusal.message.plain)}</span></p>
+        ${detailsButton("copy quote", refusal.message)}
         ${
           refusal.text
             ? `<textarea readonly rows="4" aria-label="Text kept visible after copy failure">${escapeHtml(refusal.text)}</textarea>`

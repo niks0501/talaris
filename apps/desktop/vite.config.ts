@@ -1,8 +1,10 @@
 import { defineConfig } from "vite";
 import { resolve } from "path";
+import manifest from "./package.json" with { type: "json" };
 
 export default defineConfig(({ mode }) => ({
   clearScreen: false,
+  define: { __APP_VERSION__: JSON.stringify(manifest.version) },
   server: {
     port: 1420,
     // WHY: Tauri needs a fixed port, but parallel Node tests use Vite's resolved URL.
