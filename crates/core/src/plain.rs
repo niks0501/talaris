@@ -282,10 +282,6 @@ impl FileName {
 pub struct InterviewName(String);
 
 impl InterviewName {
-    pub fn of(manifest: &Manifest) -> Self {
-        Self(manifest.name().to_owned())
-    }
-
     /// The name the rest of this interview's recording takes.
     pub fn next_part(manifest: &Manifest) -> Self {
         Self(crate::recording::next_part_name(&manifest.interview_id))

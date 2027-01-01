@@ -77,9 +77,18 @@ function generate(cwd, copy) {
   tree(`${desktop}/capabilities`, `${desktop}/capabilities`);
   for (const file of ["build.rs", "tauri.conf.json"]) add(`${desktop}/${file}`, readFileSync(join(cwd, desktop, file)));
   const inside = source => source.replace(/\bcrate::/g, "crate::talaris_core::");
-  for (const file of list(join(cwd, core, "src"))) {
-    const to = file === "lib.rs" ? "mod.rs" : file;
-    add(`${coreCopy}/${to}`, inside(readFileSync(join(cwd, core, "src", file), "utf8")));
+  // WHY: An exported macro would sit at the copy's crate root, but callers name it through
+  // talaris_core, so the copy imports it there instead.
+  const macros = [];
+  const local = (source, file) => source.replace(/#\[macro_export\](\s*macro_rules!\s*(\w+)[\s\S]*)$/, (_, rest, name) => {
+    macros.push(`pub(crate) use self::${file.replace(/\.rs$/, "").replaceAll("/", "::")}::${name};\n`);
+    return `${rest}\npub(crate) use ${name};\n`;
+  });
+  const coreFiles = list(join(cwd, core, "src"))
+    .map(file => [file, local(inside(readFileSync(join(cwd, core, "src", file), "utf8")), file)]);
+  for (const [file, source] of coreFiles) {
+    if (file === "lib.rs") add(`${coreCopy}/mod.rs`, source + macros.join(""));
+    else add(`${coreCopy}/${file}`, source);
   }
   tree(`${core}/assets`, `${desktop}/src/assets`);
   add(`${desktop}/examples/talaris-cli.rs`,
