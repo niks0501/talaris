@@ -1,6 +1,3 @@
-// Every intent here is the publishing brief: "the sitemap, page descriptions, the social picture
-// made from the real home page, and favicons from the Talaris logo", the address "in one settings
-// file", and "a preview for pull requests that touch the site".
 import { pictureHashes } from "../scripts/picture-inputs.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { sitePaths, touchesSite } from "../scripts/skip-preview.ts";
@@ -42,7 +39,7 @@ test("a shared link shows a 1200 by 630 picture, and the tab has its icons", asy
   await page.goto("/");
   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", `${settings.siteUrl}/social.png`);
   const picture = await (await request.get("/social.png")).body();
-  // A PNG states its width and height in bytes 16 to 23.
+  // WHY: A PNG states its width and height in bytes 16 to 23.
   expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([1200, 630]);
   const icons = await page.locator('link[rel*="icon"]').evaluateAll((links) => links.map((link) => link.getAttribute("href")!));
   expect(icons).toEqual(["/favicon.ico", "/favicon.svg", "/apple-touch-icon.png"]);
@@ -52,7 +49,6 @@ test("a shared link shows a 1200 by 630 picture, and the tab has its icons", asy
 
 test("a preview is built for a branch that touches the site, and not for one that only touches the engine", () => {
   expect(sitePaths().length).toBeGreaterThan(3);
-  // The files of two real changes: the docs pages, and work on the recording engine.
   expect(touchesSite(["README.md", "apps/site/src/content/docs/check.md"])).toBe(true);
   expect(touchesSite(["apps/desktop/src/tokens.css"])).toBe(true);
   expect(touchesSite(["crates/core/src/recording.rs", "Cargo.lock"])).toBe(false);

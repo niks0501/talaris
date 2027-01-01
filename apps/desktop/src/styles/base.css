@@ -57,8 +57,6 @@ textarea {
   margin: 0;
 }
 
-/* ---------- Glass and plates ---------- */
-
 .glass {
   --control: var(--plate);
   position: relative;
@@ -68,7 +66,6 @@ textarea {
   box-shadow: var(--shadow-glass);
 }
 
-/* The Record ring is a rim and shadow drawn on the sheet: no surface or blur of its own. */
 .glass::before,
 .record::before {
   content: "";
@@ -107,7 +104,6 @@ textarea {
   box-shadow: var(--shadow-hairline);
 }
 
-/* DESIGN.md, Elevation: secondary words on glass sit on a plate. Thick glass is tinted enough to hold them. */
 .glass:not(.thick) :is(.record-hero p, .welcome-hero p, .drop-sub, .footnote, .storage-total, .listen-sub, .listen-foot, .gate-copy, .key-error, .help-links, .my-words-card) {
   background: var(--card, var(--plate));
   border-radius: var(--radius-plate);
@@ -115,12 +111,10 @@ textarea {
   padding: var(--space-sm) var(--space-md);
 }
 
-/* The plate's padding replaced the one that held these off the next control. */
 .glass:not(.thick) :is(.footnote, .gate-copy, .storage-total) {
   margin-bottom: var(--space-gap);
 }
 
-/* The plate already insets the total, so it lines up with the rows below. */
 .glass:not(.thick) .storage-total > * {
   padding-inline: 0;
   padding-bottom: 0;
@@ -131,7 +125,6 @@ textarea {
   margin-inline: auto;
 }
 
-/* Solid surfaces: no acceleration, or Windows transparency off. */
 .solid {
   --plate: var(--fill);
 }

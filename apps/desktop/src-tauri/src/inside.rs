@@ -152,7 +152,6 @@ pub fn ask_codex(
     if service.plan_only && account["account"]["type"] != "chatgpt" {
         return Err(Failed::SignedOut);
     }
-    // Only the names of the person's own add-on servers are used, to switch each off.
     let config = line.call("config/read", json!({}))?;
     let servers: Vec<String> = config["config"]["mcp_servers"]
         .as_object()
@@ -192,7 +191,7 @@ pub fn ask_codex(
         let Some(message) = line.read()? else {
             continue;
         };
-        // A turn Codex will not start is answered with an error and nothing more.
+        // WHY: A turn Codex will not start is answered with an error and nothing more.
         if message["id"] == asked
             && let Some(error) = message.get("error")
         {
@@ -215,7 +214,6 @@ pub fn ask_codex(
                     _ => return Err(Failed::Refused),
                 }
             }
-            // One of the person's own add-on servers started after all.
             Some("mcpServer/startupStatus/updated") => return Err(Failed::Refused),
             Some("item/agentMessage/delta") => {
                 lost = None;
@@ -273,7 +271,6 @@ fn sign_in_codex(
     let login = line.call("account/login/start", json!({ "type": "chatgpt" }))?;
     let page = login["authUrl"]
         .as_str()
-        // A program's words are never run as anything but a web page.
         .filter(|url| url.starts_with("https://"))
         .ok_or(Failed::Other)?;
     open(page).map_err(|()| Failed::Other)?;
@@ -309,7 +306,6 @@ fn sign_in_console(
     #[cfg(windows)]
     let flags = {
         use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
-        // A test run shows no window.
         if cfg!(test) {
             CREATE_NO_WINDOW.0
         } else {
@@ -516,7 +512,6 @@ fn ask_agy(
     text: &str,
     watch: &Watch<'_>,
 ) -> Result<String, Failed> {
-    // Its own sandbox, none of the person's add-ons or rules, and no telemetry.
     let flags = [
         "acp",
         "--include-default-customizations=false",
@@ -540,7 +535,6 @@ fn ask_agy(
         .as_str()
         .ok_or(Failed::Other)?
         .to_string();
-    // The mode that asks before it acts, so that everything asked can be refused.
     let mode = session["modes"]["currentModeId"].as_str();
     if mode.is_some_and(|mode| mode != "default") {
         line.call(
@@ -557,7 +551,7 @@ fn ask_agy(
 
     let mut answer = String::new();
     let mut wrote = false;
-    // A later word about a call may leave out its kind, so thinking calls are kept.
+    // WHY: A later word about a call may leave out its kind, so thinking calls are kept.
     let mut thinking = Vec::new();
     loop {
         let Some(message) = line.read()? else {
@@ -572,8 +566,7 @@ fn ask_agy(
                     }
                     answer.push_str(update["content"]["text"].as_str().unwrap_or_default());
                 }
-                // Refused unless known to be thinking: a kind left out may be
-                // any tool's.
+                // WHY: Refused unless known to be thinking: a kind left out may be any tool's.
                 Some("tool_call") => {
                     if update["kind"] != "think" {
                         return Err(Failed::Refused);
@@ -684,7 +677,6 @@ impl<'a> Line<'a> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            // Its own notes can name the account.
             .stderr(Stdio::null());
         let mut held = Held::start(command, hidden())?;
         let input = held.child.stdin.take().ok_or(Failed::Other)?;
@@ -817,7 +809,6 @@ impl Drop for Job {
 
 /// Where the company's own installer puts the program, else wherever `PATH` has it.
 pub fn find(company: Company) -> Option<Program> {
-    // A debug build may be pointed at a stand-in.
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os(stand_in(company)) {
         let path = PathBuf::from(path);

@@ -252,11 +252,9 @@ test("existing", () => {
   write(file, legacy);
   const base = commit("seed legacy test");
 
-  // Shifting lines around an unchanged legacy violation produces zero new blocks.
   write(file, `// header note\n${legacy}`);
   assert.deepEqual(checkTestPatterns(cwd, base, changes(cwd, base)).errors, []);
 
-  // A new violation staged and then reverted in the working tree is still blocked, even with ALLOW_TEST_EDITS=1.
   write(file, `${legacy}test.only("sneaky", () => {});\n`);
   git("add", file);
   write(file, legacy);

@@ -141,7 +141,7 @@ pub async fn export_portable_job(
         let _keep = guard;
         let dest = Path::new(&dest_dir);
         storage::export_portable_job(&j_root, &job_id, dest)?;
-        // A drive root has no name of its own.
+        // WHY: A drive root has no name of its own.
         let folder = dest
             .file_name()
             .map(|name| format!("the {} folder", name.to_string_lossy()))
@@ -448,8 +448,6 @@ pub(super) fn web_page_url(page: WebPage) -> &'static str {
     match page {
         WebPage::Privacy => "https://talaris-app.vercel.app/privacy/",
         WebPage::Support => "https://talaris-app.vercel.app/support/",
-        // The revision pinned in scripts/release-inputs.json, whose bytes are
-        // the ones an import accepts.
         WebPage::FastSpeechFile => {
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin"
         }

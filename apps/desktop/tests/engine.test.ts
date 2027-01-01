@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { type PanelUiState, renderPanelHtml } from "../src/panel-view.ts";
 import type { AppSnapshotDto } from "../src/types.ts";
 
-// Settings must report the resolver's answer even when the saved choice disagrees.
 test("Settings shows a bundled engine and asks for a replacement for a stale choice", () => {
   const ui: PanelUiState = {
     tab: "set", sub: [], selectedJobId: null, selectedDetail: null, copyFailedMessage: null,

@@ -15,7 +15,6 @@ const rows = [...APP_DEFAULT_KEYS, ...HELP_KEYS];
 
   const rows = $$(".keys li");
   const said = $("[data-lit]");
-  // The key as the table writes it, or "" for a press the table cannot hold.
   const name = (event: KeyboardEvent): string => {
     const key = event.key === " " ? "Space" : event.key.length === 1 ? event.key.toUpperCase() : event.key;
     if (event.altKey || event.metaKey) return "";
@@ -28,7 +27,7 @@ const rows = [...APP_DEFAULT_KEYS, ...HELP_KEYS];
     const pressed = name(event);
     const row = rows.find((li) => li.dataset.key === pressed);
     if (!row) return;
-    // Only the two global keys are held back: the browser has its own use for them, and Tab,
+    // WHY: Only the two global keys are held back: the browser has its own use for them, and Tab,
     // Space and Enter must keep working on the page.
     if (event.ctrlKey) event.preventDefault();
     rows.forEach((li) => li.classList.toggle("hit", li === row));

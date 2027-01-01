@@ -72,8 +72,6 @@ impl Review {
             if hl.id.is_empty() || self.quoted.contains_key(&hl.id) {
                 continue;
             }
-            // A deletion just before the quote is outside it, and so is one just
-            // after, hence the two different comparisons.
             let first = match runs.iter().rfind(|r| r.1 <= hl.first || r.0 <= hl.first) {
                 Some(&(_, end, _, to)) if end <= hl.first => to + hl.first - end,
                 Some(&(_, _, from, _)) => from,
@@ -101,7 +99,6 @@ impl Review {
             };
             let touched = runs.iter().any(|&(_, _, from, to)| {
                 if from == to {
-                    // Added words, which may have joined the quote at an edge.
                     first <= from && from <= last + 1
                 } else {
                     from <= last && first < to
@@ -182,7 +179,6 @@ impl Review {
                 hl.last = 0;
             } else if hl.first >= old_end {
                 if old_len == 0 && edge_insert && hl.first == start {
-                    // Keep hl.first at `start` so the prepended words join the quote.
                 } else {
                     hl.first = shift(hl.first);
                 }
@@ -311,17 +307,12 @@ impl Review {
                 existing.first = (start + new_len).min(new_words_len);
                 existing.last = existing.first;
             } else if same_slot_older {
-                // Older sibling at the same deletion slot belongs before the
-                // words just restored, so its slot stays put.
             } else if (existing.mode == FixMode::DeleteAfterAnchor
                 || existing.mode == FixMode::DeleteBeforeAnchor)
                 && old_len > 0
                 && existing.first >= start
                 && existing.first < old_end
             {
-                // Anchor word disappeared or was replaced (e.g. an insertion or
-                // multi-word replacement was undone before this deletion); convert
-                // to DeleteAt so Undo restores to the exact slot.
                 let was_after = existing.mode == FixMode::DeleteAfterAnchor;
                 existing.was = match existing.mode {
                     FixMode::DeleteAfterAnchor => existing.was.iter().skip(1).cloned().collect(),
@@ -568,8 +559,6 @@ pub(super) fn merge_highlight_fragment(
 ) {
     target.first = target.first.min(first);
     target.last = target.last.max(last);
-    // Merge restored masks with any newer masks added after deletion
-    // so Undo never exposes a newly hidden word.
     target.hidden.extend(hidden.iter().copied());
     target.hidden.sort_unstable();
     target.hidden.dedup();

@@ -1,10 +1,7 @@
-// What stops a release package from being made. Kept apart from the build so the
-// tests can give each check a broken input.
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 
-// Hashed in pieces: the models are larger than one Buffer should hold twice.
 export function sha256(file) {
   const hash = createHash("sha256");
   const piece = Buffer.alloc(8 * 1024 * 1024);
@@ -46,8 +43,8 @@ export function peImports(file) {
     return address - section.address + section.offset;
   };
   const names = [];
-  // Directory 1 holds the imports (20-byte entries, name at 12) and 13 the
-  // delay-loaded ones (32-byte entries, name at 4).
+  // WHY: Directory 1 holds the imports (20-byte entries, name at 12) and 13 the delay-loaded ones
+  // (32-byte entries, name at 4).
   for (const [index, size, nameAt] of [[1, 20, 12], [13, 32, 4]]) {
     const table = bytes.readUInt32LE(directories + index * 8);
     if (!table) continue;
@@ -61,8 +58,8 @@ export function peImports(file) {
   return names;
 }
 
-// Part of every Windows 11. The Visual C++ runtime is left out on purpose: a PC
-// without developer tools may not have it, so the package must carry it.
+// WHY: Part of every Windows 11. The Visual C++ runtime is left out on purpose: a PC without
+// developer tools may not have it, so the package must carry it.
 const WINDOWS_DLLS = new Set(
   [
     "advapi32", "avrt", "bcrypt", "bcryptprimitives", "combase", "comctl32", "comdlg32", "crypt32",
@@ -199,7 +196,7 @@ export function releaseNotes(markdown, version) {
   return notes;
 }
 
-// The number after the name is the one Windows asks of an unsigned test package.
+// WHY: The number after the name is the one Windows asks of an unsigned test package.
 export const TEST_PUBLISHER = "CN=Talaris Local Test, OID.2.25.311729368913984317654407730594956997722=1";
 const TEST_IDENTITY = "Talaris.LocalTest";
 
@@ -208,8 +205,8 @@ export function fillManifest(template, values) {
     throw new Error(`Identity name ${values.identityName} is not 3 to 50 letters, digits, dots or dashes.`);
   }
   if (!values.publisher.startsWith("CN=")) throw new Error(`Publisher ${values.publisher} must start with CN=.`);
-  // The number Windows asks of an unsigned test package. Only under this name
-  // does the app keep to a folder of its own.
+  // WHY: The number Windows asks of an unsigned test package. Only under this name does the app
+  // keep to a folder of its own.
   if (values.publisher.includes("OID.2.25.311729368913984317654407730594956997722=") && values.identityName !== TEST_IDENTITY) {
     throw new Error(`The unsigned test publisher goes only with the identity name ${TEST_IDENTITY}, not ${values.identityName}.`);
   }

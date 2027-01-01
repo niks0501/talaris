@@ -251,8 +251,6 @@ struct JsonTurn<'a> {
 }
 
 fn json(review: &Review, manifest: &Manifest) -> Result<Vec<u8>> {
-    // Word entries carry the speaker's label, which may be a name; only the
-    // code belongs in an export.
     let names = speaker_names(review, manifest);
     let mut coded = review.words.clone();
     for word in &mut coded {
@@ -322,7 +320,6 @@ pub(crate) fn checked_passage(
             "this passage has two speakers; quote each one separately".into(),
         ));
     }
-    // Only with no labels anywhere is a single participant unambiguous.
     let code = match &raw_words[0].speaker {
         Some(label) => manifest.participant_codes.get(label),
         None if review.words.iter().all(|w| w.speaker.is_none()) => {
@@ -389,11 +386,9 @@ pub(crate) fn redact_words(spoken: &[Word], shown: &[Word], terms: &[String]) ->
     for (word, mask) in spoken.iter().zip(shown) {
         let end = at + word.text.chars().count();
         if word.text != mask.text {
-            // The spaces around a mask stay, so it never runs into the next one.
             hidden[at.saturating_sub(1)..(end + 1).min(chars.len())].fill(false);
             masks.push((at, end, mask.text.as_str()));
         } else {
-            // The word and the space after it stand in both readings.
             for (to, &also) in hidden[at..]
                 .iter_mut()
                 .zip(&hidden_as_shown[shown_at..])

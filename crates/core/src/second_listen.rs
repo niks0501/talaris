@@ -77,8 +77,6 @@ impl SecondListenWindow {
             .filter(|w| w.start_ms >= from && w.end_ms <= self.end_ms)
             .collect();
         line.sort_by_key(|w| w.start_ms);
-        // A window opening with the recording has no known air before its first
-        // word, so two places that word could begin leave nothing to choose by.
         if self.start_ms == 0 {
             let mut starts = line
                 .iter()
@@ -139,9 +137,7 @@ impl SecondListenWindow {
         };
         let mut token = 0;
         let mut after: Option<usize> = None;
-        // The last word typed for the additions that stand together here.
         let mut typed_last: Option<usize> = None;
-        // Where those additions start in `inserted`.
         let mut run = 0;
         let mut answered: Vec<usize> = Vec::new();
         let mut replaced: Vec<(usize, &str)> = Vec::new();
@@ -151,8 +147,6 @@ impl SecondListenWindow {
                 diff.same |= read.kept;
                 let prev = at[..token].iter().rev().flatten().next().map(|p| p.0);
                 let next = at[token..].iter().flatten().next().map(|p| p.0);
-                // A word only the second listen heard is answered once it has
-                // been typed into the same gap.
                 let gap: Vec<usize> = match (prev, next) {
                     (Some(p), Some(n)) => (p + 1..n).filter(|&i| typed(i)).collect(),
                     (Some(p), None) => (p + 1..review.words.len())
@@ -167,7 +161,6 @@ impl SecondListenWindow {
                     (None, None) => Vec::new(),
                 };
                 let said = normalize_token(&read.second_text);
-                // Additions are answered in the order they were heard.
                 let answer = gap.into_iter().find(|&i| {
                     typed_last.is_none_or(|last| i > last)
                         && normalize_token(&review.words[i].text) == said
@@ -175,14 +168,11 @@ impl SecondListenWindow {
                 typed_last = answer.or(typed_last);
                 diff.same |= answer.is_some();
                 if let Some(i) = answer {
-                    // What was heard before it and is still missing goes before it.
                     for (anchor, _) in &mut inserted[run..] {
                         *anchor = (*anchor).min(i.checked_sub(1));
                     }
                     answered.push(i);
                 }
-                // It goes after the word it followed, or where that one can no
-                // longer be told, before the word it preceded.
                 let follows = token.checked_sub(1).and_then(|t| at[t]).map(|p| p.0);
                 let precedes = at.get(token).copied().flatten().map(|p| p.0);
                 let anchor = match (follows, precedes) {
@@ -190,10 +180,8 @@ impl SecondListenWindow {
                     (None, Some(n)) => (n > from).then(|| n - 1),
                     (None, None) => prev,
                 };
-                // It is asked about on the line of the word beside it.
                 diff.first_word_index = follows.or(precedes).or(prev).or(Some(from));
                 if !diff.same {
-                    // What is left goes after what was already typed of it.
                     inserted.push((anchor.max(typed_last), &read.second_text));
                 }
                 continue;
@@ -203,8 +191,6 @@ impl SecondListenWindow {
             diff.same |= read.kept;
             let found = at.get(token).copied().flatten();
             token += 1;
-            // A lost word stands after the last one still found, which keeps
-            // its answer on the line it was given on.
             diff.first_word_index = found
                 .map(|p| p.0)
                 .or(Some(after.map_or(from, |i| (i + 1).min(to))));
@@ -216,8 +202,6 @@ impl SecondListenWindow {
             }
         }
 
-        // Words typed past either end of what was read belong to the choice, so
-        // that what is still missing lands on the right side of them.
         let first = from;
         for i in answered
             .into_iter()
@@ -237,7 +221,6 @@ impl SecondListenWindow {
             .collect();
 
         let hidden = |i: usize| show.get(i).is_some_and(|w| w.text != review.words[i].text);
-        // A word added beside a hidden one may be the rest of the name.
         let beside_hidden = |anchor: Option<usize>| match anchor {
             Some(i) => hidden(i) || hidden(i + 1),
             None => hidden(from) || hidden(first),
@@ -254,8 +237,6 @@ impl SecondListenWindow {
                 }
             }
         }
-        // A hidden word prints as one `[name]` for each token written over it, so
-        // the display copy lines up word for word with what a choice writes.
         let print = |hide: bool, text: &'_ str| -> Vec<String> {
             text.split_whitespace()
                 .map(|t| if hide { MASKED_NAME } else { t }.to_string())
@@ -292,8 +273,6 @@ fn locate(
     review: &Review,
     begins: u64,
 ) -> Vec<Option<(usize, bool)>> {
-    // A word typed over is read as it was, so it keeps its place and a twin
-    // beside it is not taken for it.
     let mut edited = vec![false; region.len()];
     let here: Vec<String> = region
         .iter()
@@ -323,7 +302,6 @@ fn locate(
         let runs: Vec<usize> = (0..=m - n)
             .filter(|&s| here[s..s + n] == said[..])
             .collect();
-        // Of two equal runs only the one still at the window's own time is it.
         let timed: Vec<usize> = runs
             .iter()
             .copied()
@@ -341,7 +319,6 @@ fn locate(
     let back_b: Vec<&str> = b.iter().rev().copied().collect();
     let mut back = Vec::new();
     hirschberg_lcs(&back_a, &back_b, 0, 0, &mut back);
-    // Read from both ends, a word with two possible places lands on each.
     let mut at = vec![None; n];
     for (i, j) in forward {
         if back.contains(&(n - 1 - i, m - 1 - j)) {
@@ -431,7 +408,6 @@ pub fn apply_second_listen_choice(
                 .second_text
                 .clone()
                 .ok_or_else(|| Error::Invalid("second listen text is not ready yet".into()))?;
-            // With nothing left to choose there may be no words found to write.
             let added_fixes = if now.diffs.iter().all(|d| d.same) {
                 Vec::new()
             } else if second_text.trim().is_empty() {
@@ -439,7 +415,6 @@ pub fn apply_second_listen_choice(
             } else {
                 review.replace_words(now.first_word, now.last_word, &second_text)?
             };
-            // What the card printed as hidden stays hidden once written.
             for (k, token) in printed
                 .iter()
                 .flat_map(|t| t.split_whitespace())
@@ -449,7 +424,6 @@ pub fn apply_second_listen_choice(
                     review.hide_beside(now.first_word + k);
                 }
             }
-            // Require hearing again before Lock on any overlapping quote.
             for hl in &mut review.highlights {
                 if hl.first <= now.last_word && hl.last >= now.first_word {
                     hl.heard = false;
@@ -545,7 +519,6 @@ impl SecondListenState {
             return false;
         }
         self.moments_planned = true;
-        // A file saved before the flag was kept already holds its moments.
         if self
             .windows
             .iter()
@@ -598,7 +571,6 @@ impl SecondListenState {
             self.windows.insert(0, window);
             return true;
         }
-        // The clip must hold the words and the air on both sides of them.
         let longest = MAX_WINDOW_MS - 2 * WINDOW_AIR_MS;
         let shared = self.windows.iter().position(|w| {
             let (a, b) = read_of(w);
@@ -763,8 +735,6 @@ impl SecondListenState {
                 Ok(Vec::new())
             }
             SecondListenDecision::Second => {
-                // Written through the whole-window choice, with every other
-                // difference held at its first reading.
                 let mut only = window.clone();
                 for (d, diff) in only.diffs.iter_mut().enumerate() {
                     diff.kept |= !diffs.contains(&d);
@@ -826,7 +796,6 @@ pub fn listen_next(
     })();
 
     let _held = hold(file);
-    // The interview may have been deleted while it was listened to.
     let Some(mut state) = load_second_listen(job_dir)? else {
         return Ok(false);
     };
@@ -893,7 +862,6 @@ fn without_air(before: &str, first: &str, after: &str, second: &str) -> String {
     let (n, m) = (asked.len(), said.len());
     let mut cost = vec![vec![0usize; m + 1]; n + 1];
     for (i, row) in cost.iter_mut().enumerate() {
-        // The clip may begin anywhere among the words before.
         row[0] = i.saturating_sub(from);
     }
     for (j, cell) in cost[0].iter_mut().enumerate() {
@@ -906,7 +874,6 @@ fn without_air(before: &str, first: &str, after: &str, second: &str) -> String {
         }
     }
 
-    // And it may end anywhere among the words after.
     let mut i = (0..=n)
         .min_by_key(|&i| cost[i][m] + to.saturating_sub(i))
         .unwrap_or(n);

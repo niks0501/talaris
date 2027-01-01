@@ -7,7 +7,6 @@ import { judge, knipFindings, readSources, sourceFindings } from "./dead-code.mj
 
 const repository = readSources(resolve(import.meta.dirname, ".."));
 
-// The repository's own sources with text added, so every name already there keeps its real users.
 const present = new Set(sourceFindings(repository, []));
 
 function reported(additions) {
@@ -54,7 +53,6 @@ test("an app link no screen calls and a registered command nothing invokes are r
 });
 
 test("Knip's report names unused files, packages and exports by app", () => {
-  // The shape Knip 6.56.2 printed for one unused file, package and export.
   const report = { issues: [
     { file: "src/leftover.ts", files: [{ name: "src/leftover.ts" }] },
     { file: "package.json", devDependencies: [{ name: "left-pad", line: 3, col: 5 }] },

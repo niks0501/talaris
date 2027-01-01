@@ -17,25 +17,21 @@ fn app_state_try_is_idle_covers_every_activity_and_contention() {
     let state = AppState::new(tmp.path().to_path_buf());
     assert!(state.try_is_idle());
 
-    // Startup verification / background guard.
     let guard = state.startup_work.enter();
     assert!(!state.try_is_idle());
     drop(guard);
     assert!(state.try_is_idle());
 
-    // Active export reservation guard.
     let export_guard = state.try_reserve_job_op("job-1", true).unwrap();
     assert!(!state.try_is_idle());
     drop(export_guard);
     assert!(state.try_is_idle());
 
-    // Timing in progress.
     state.timing.in_progress.store(true, Ordering::SeqCst);
     assert!(!state.try_is_idle());
     state.timing.in_progress.store(false, Ordering::SeqCst);
     assert!(state.try_is_idle());
 
-    // Contended locks on core AppState mutexes must report busy.
     {
         let _held = state.recording.lock().unwrap();
         assert!(!state.try_is_idle());
@@ -78,7 +74,6 @@ fn tray_status_and_warning_reveal_follow_live_state() {
         refused.as_ref().map(|s| s.tooltip.as_str()),
         Some("Talaris — No microphone was found.")
     );
-    // Refusal is delivered once until taken/cleared.
     assert_eq!(
         state.snapshot().tray_failure.as_deref(),
         Some("No microphone was found.")
@@ -86,8 +81,6 @@ fn tray_status_and_warning_reveal_follow_live_state() {
     state.drop_tray_failure();
     assert_eq!(state.snapshot().tray_failure, None);
 
-    // Clearing the error returns the tray to its idle message even if an older
-    // notification carried the previous error.
     *state.last_error.lock().unwrap() = None;
     let cleared = apply_tray_update(&mut shown, state.tray_status());
     assert_eq!(

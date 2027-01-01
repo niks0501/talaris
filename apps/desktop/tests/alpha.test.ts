@@ -18,7 +18,6 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const scratch = mkdtempSync(join(tmpdir(), "talaris-alpha-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-// A small history of this repository's shape, holding its real pinned inputs.
 const root = join(scratch, "repo");
 const git = (...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", ...args], {
@@ -65,7 +64,8 @@ async function standIn({ releases = [] as Release[], tags = {} as Record<string,
     return Buffer.concat(parts);
   };
   const server = createServer(async (request, response) => {
-    // Avoid reusing idle keep-alive sockets after synchronous Git checks stall the shared event loop.
+    // WHY: Avoid reusing idle keep-alive sockets after synchronous Git checks stall the shared
+    // event loop.
     response.setHeader("connection", "close");
     const url = new URL(request.url!, "http://stand.in");
     const path = url.pathname.replace("/repos/o/r/", "");
@@ -133,7 +133,6 @@ const env = {
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_RUN_ATTEMPT: "1",
-  // The run was started from main's tip.
   GITHUB_SHA: unchecked,
 };
 const asked = { commit: good, version: "1.0.0-alpha.3" };
@@ -194,7 +193,6 @@ test("a higher number is accepted, naming the last published alpha to upgrade fr
   assert.equal(result.windows, "1.0.0.3");
   assert.deepEqual([result.previous?.tag, result.previous?.asset], ["v1.0.0-alpha.2", "Talaris_1.0.0.2_x64.msix"]);
   assert.equal((await ask()).previous, null);
-  // Without GitHub's checksum the upgrade from it could not be proven.
   const unhashed = [{ id: 5, name: "a.msix", digest: "", bytes: Buffer.alloc(0) }];
   await assert.rejects(ask({}, { releases: [released("v1.0.0-alpha.2", { assets: unhashed })] }), /no SHA-256 for a\.msix/);
 });
@@ -254,7 +252,6 @@ test("the tested bytes become a pre-release that is never Latest, with its notes
   assert.deepEqual(release.assets.map((a) => a.name), [made.name, `${made.name}.sha256`]);
   assert.deepEqual(release.assets[0].bytes, made.bytes);
   assert.equal(release.assets[1].bytes.toString(), `${made.sha256}  ${made.name}\n`);
-  // The draft is filled and the tag taken before anyone can see the release.
   assert.deepEqual(state.writes.map((w) => w.replace(/\d+/g, "N")), [
     "POST releases", "POST upload/N", "POST upload/N", "POST git/refs", "PATCH releases/N",
   ]);
@@ -262,7 +259,6 @@ test("the tested bytes become a pre-release that is never Latest, with its notes
   for (const words of [made.sha256, good, "as administrator", "-AllowUnsigned", "Uninstalling deletes", "made-up interviews", models[0].url, models[1].url]) {
     assert.ok(release.body!.includes(words), words);
   }
-  // Asking again must still reach the duplicate check after the first run's idle connections expire.
   server.closeIdleConnections();
   await assert.rejects(send(api, made), /already exists/);
 });
@@ -303,7 +299,6 @@ test("changed bytes on GitHub or a tag taken meanwhile leave nothing public", as
 
 test("a run that main has moved past publishes nothing, though its checkout still holds the commit", async () => {
   const { api, state } = await standIn();
-  // As when the commit is withdrawn from main while the package is tested.
   state.head = previewBase;
   await assert.rejects(send(api, built()), /main moved to [0-9a-f]{40} after this run started/);
   assert.deepEqual(state.writes, []);

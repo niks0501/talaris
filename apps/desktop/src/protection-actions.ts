@@ -62,7 +62,6 @@ export async function handleProtectionAction(
     case "show-recovery-key":
       await run(async () => {
         ui.shownKey = await api.showRecoveryKey();
-        // A key that cannot be shown can only be replaced.
         ui.confirmNewKey = ui.shownKey === null;
       }, host.fail);
       return true;

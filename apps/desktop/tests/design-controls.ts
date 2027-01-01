@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { icon } from "../src/icons.ts";
 
-// DESIGN.md, Shapes: inspect rendered buttons, including those with nested decorative spans.
 export function checkControls(html: string, logoAllowed = false) {
   if (!logoAllowed) {
     assert.doesNotMatch(html, /<(?:img|svg)[^>]*logo/i, "DESIGN.md: reserve the logo for setup and Interviews");

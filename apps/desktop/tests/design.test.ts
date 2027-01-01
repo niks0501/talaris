@@ -1,5 +1,3 @@
-// DESIGN.md is the only source of design truth. Expected values here are read from it, so
-// a stylesheet that drifts fails, and so does a design change that no stylesheet follows.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -16,7 +14,7 @@ const rules = (path: string) => read(path).replace(/\/\*[\s\S]*?\*\//g, "");
 const componentsCss = componentStyles().replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const siteCss = rules("../../site/src/styles/site.css");
 
-// The front matter is nested maps of scalars, so indentation is all there is to parse.
+// WHY: The front matter is nested maps of scalars, so indentation is all there is to parse.
 function frontMatter(markdown: string): Tree {
   const root: Tree = {};
   const open: { indent: number; map: Tree }[] = [{ indent: -1, map: root }];
@@ -112,7 +110,6 @@ test("every colour token is the colour DESIGN.md gives that theme", () => {
   for (const [name, light] of Object.entries(colors.light)) {
     expected.set(name, `light-dark(${light}, ${colors.dark[name]})`);
   }
-  // The wing is the logo's own orange.
   expected.set("wing", `light-dark(${colors.brand.orange}, ${colors.brand["orange-dark"]})`);
 
   const actual = [...tokens].filter(
@@ -191,7 +188,6 @@ test("a sheet bends by DESIGN.md's rim, and over text by half the rim width", ()
   assert.deepEqual(lensShape({ ...sheet, overText: true }), { rim, bend: rim / 2 });
 });
 
-// A value typed into a stylesheet, where DESIGN.md gives a token.
 function literals(css: string): string[] {
   const declarations = [...css.matchAll(/(?<=[{;]\s*)([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)];
   return declarations
@@ -210,13 +206,11 @@ test("components.css takes every colour, shadow, blur and type size from the tok
   assert.deepEqual(literals(componentsCss), []);
 });
 
-// DESIGN.md, Website: the site adds nothing to the app's colours, shadows, blurs or type.
 test("the website's stylesheet takes every colour, shadow, blur and type size from the tokens", () => {
   assert.ok(siteCss.length > 5_000, "the stylesheet was read");
   assert.deepEqual(literals(siteCss), []);
 });
 
-// DESIGN.md, website: front matter.
 test("the website's type, light and lens tokens are the ones DESIGN.md states", () => {
   const website = design.website;
   assert.equal(token("display-face"), website["display-face"]);
@@ -227,7 +221,6 @@ test("the website's type, light and lens tokens are the ones DESIGN.md states", 
   assert.equal(token("blur-lens"), design.glass["blur-lens"]);
 });
 
-// DESIGN.md, Website: words stay readable on the page, on its light and on the listening glass.
 test("website text keeps 4.5 to 1 on the page, its light and its thick glass", () => {
   const failures: string[] = [];
   for (const theme of ["light", "dark"] as const) {
@@ -241,7 +234,6 @@ test("website text keeps 4.5 to 1 on the page, its light and its thick glass", (
       ["wash of wing", lit(wing, design.website.wash.wing)],
       ["wash of speaker-1", lit(colour("speaker-1"), design.website.wash["speaker-1"])],
       ["wash of speaker-2", lit(colour("speaker-2"), design.website.wash["speaker-2"])],
-      // Behind the listening glass lie the bars, in a speaker colour.
       ["listening glass", over([r, g, b, Number(design.glass[`tint-thick-${theme}`])], colour("speaker-1"))],
       ...["record", "speaker-1", "speaker-2"].map(
         (name): [string, Rgba] => [`scene tone of ${name}`, lit(colour(name), design.website["scene-tone"])],
@@ -265,7 +257,6 @@ test("DESIGN.md text keeps 4.5:1 and icons 3:1 on their backings over the worst 
       const [r, g, b] = colour("glass");
       return [r, g, b, Number(alpha)];
     };
-    // Black behind light glass and white behind dark glass take the most from its text.
     const behind = rgba(theme === "light" ? "#000000" : "#FFFFFF");
     const clearest = over(tint(design.glass[`tint-${theme}-clearest`]), behind);
     const surfaces: [string, Rgba, string[]][] = [
@@ -286,7 +277,6 @@ test("DESIGN.md text keeps 4.5:1 and icons 3:1 on their backings over the worst 
       ["selected fill", colour("selected"), ["on-selected"]],
       ["highlighted quote", colour("highlight"), ["text"]],
     ];
-    // Bare glass needs the foreground role; status colours need a stronger backing.
     const status = ["ok", "warn", "selected", "danger"];
     const icons: [string, Rgba, string[]][] = [
       ["glass", clearest, ["text"]],
@@ -314,7 +304,6 @@ test("DESIGN.md text keeps 4.5:1 and icons 3:1 on their backings over the worst 
 const desktop = postcss.parse(componentsCss);
 const website = postcss.parse(siteCss);
 
-// Compare base rules, not the overrides for compact controls, media queries or states.
 function base(css: Root | AtRule, selector: string): Record<string, string> {
   const values: Record<string, string> = {};
   if (!css.nodes) throw new Error(`Missing CSS block for ${selector}`);
@@ -417,7 +406,6 @@ test("DESIGN.md motion keeps blur and backdrop distortion out of transitions and
           assert.match(part, /^(?:none|transform|opacity|width|height|background|filter)(?:\s|$)/, `Name the moving property: ${part}`);
         }
       }
-      // Buttons transition brightness, so a blur on their filter would move too.
       if (prop === "filter") assert.doesNotMatch(value, /blur\s*\(/i);
       if (parent?.parent?.type === "atrule" && parent.parent.name.endsWith("keyframes")) {
         assert.doesNotMatch(prop, /backdrop-filter|^--(?:blur|bend)/);

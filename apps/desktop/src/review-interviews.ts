@@ -44,7 +44,6 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
     ui.isPractice = false;
     const opening = ui.view !== "detail" || ui.selectedJobId !== jobId;
     if (ui.selectedJobId !== jobId) {
-      // The sheet, its ticks and its commands belong to the interview left behind.
       ui.aiOpen = false;
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
@@ -77,8 +76,6 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
     ui.matchHeard = {};
     ui.matchPlaying = false;
     ui.matchResults = [];
-    // Study cues failing to load must not keep the interview from opening. With
-    // text there, the list is read only once Study cues opens.
     if (detail.has_raw_transcript) ui.studyData = null;
     else await refreshStudy().catch(() => showError(STUDY_READ_FAILED));
     if (jumpToResume) {
@@ -89,7 +86,6 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
         await refreshSuggestionsForTurn(targetTurn);
       }
     }
-    // Opening with something waiting lands on it too, whichever way it was opened.
     const waiting = detail.queue?.find((q) => q.kind !== "spot");
     if (waiting && (opening || ui.selectedTurnIndex === null)) {
       ui.showMarkedOnly = false;
@@ -100,7 +96,6 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
     state.landed = Boolean(waiting && ui.selectedTurnIndex === waiting.turn_index);
     state.tabReleased = false;
     render();
-    // Keys act on the passage, not on the button that opened the interview.
     if (state.landed) (document.activeElement as HTMLElement | null)?.blur();
     if (ui.selectedTurnIndex !== null) showTurn(ui.selectedTurnIndex);
   } catch (e) {
@@ -158,7 +153,6 @@ export function focusAskButton(): void {
 /** The panel's Ask AI lands on the interview with the sheet open. */
 export async function openAsk(jobId: string): Promise<void> {
   await selectJob(jobId);
-  // A failed selection leaves the interview before it, which was not asked about.
   if (ui.detail?.job_id !== jobId) return;
   const open = root.querySelector<HTMLElement>('[data-action="toggle-ai"]');
   if (!open) return;

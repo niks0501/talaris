@@ -94,10 +94,8 @@ pub fn ask_sign_in(
         let state = handle.state::<AppState>();
         let sign_in = &state.asks.sign_in;
         let folder = std::env::temp_dir().join(format!("talaris-sign-in-{id}"));
-        // Another press or Cancel takes the place of this wait.
         let cancelled = || sign_in.lock().as_ref().is_none_or(|s| s.id != id);
         let page = |page: &str| {
-            // A debug build pointed at a stand-in has no page to show.
             #[cfg(debug_assertions)]
             if std::env::var_os("TALARIS_CODEX").is_some() {
                 return Ok(());
@@ -108,7 +106,6 @@ pub fn ask_sign_in(
             .map_err(|_| Failed::Other)
             .and_then(|()| inside::sign_in(company, &program, &folder, &page, &cancelled));
         let _ = std::fs::remove_dir_all(&folder);
-        // Notify only after finish releases the slot: a notification reads it.
         if sign_in.finish(id, came, &marker) {
             state.asks.signed_in(app.name());
         }
@@ -150,8 +147,6 @@ pub fn ask_get_program(app: AiApp) -> Result<(), String> {
 
 /// Windows' own reading of its connection. Talaris opens none to find out.
 pub(super) fn online() -> bool {
-    // A debug build can be told it is offline, to try the draft without
-    // unplugging the PC.
     #[cfg(debug_assertions)]
     if std::env::var_os("TALARIS_OFFLINE_FILE").is_some_and(|file| Path::new(&file).exists()) {
         return false;
@@ -180,7 +175,7 @@ pub(super) fn open(target: &str) -> Result<(), String> {
             SW_SHOWNORMAL,
         )
     };
-    // ShellExecute reports failure as a number of 32 or less.
+    // WHY: ShellExecute reports failure as a number of 32 or less.
     if result.0 as isize > 32 {
         Ok(())
     } else {

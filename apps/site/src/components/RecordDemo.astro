@@ -45,7 +45,6 @@
     );
     say("Listening. Press Mark when you hear something good.");
     const meter = $$(".level i", body);
-    // Ten steps a second with no easing, as the app's own meter moves. Still when less motion is on.
     const step = () => {
       if (id !== run) return;
       const l = level((tick * 100 + 3300) % 7000);
@@ -104,7 +103,6 @@
       await sleep(1900);
       if (alive()) stop();
     },
-    // A recording the page started for itself must not keep running after it stops.
     off: () => {
       if (body.querySelector("[data-x=stop]")) idle();
     },

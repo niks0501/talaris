@@ -2,8 +2,8 @@ import type { GlassPiece } from "./types.ts";
 import { bestEffort } from "./best-effort.ts";
 import { invoke } from "@tauri-apps/api/core";
 
-// Windows clips both solid and desktop-glass panels to these pieces. The frosted
-// fallback instead uses one continuous backdrop.
+// WHY: Windows clips both solid and desktop-glass panels to these pieces. The frosted fallback
+// instead uses one continuous backdrop.
 
 export type GlassPieceKind =
   | "notice"

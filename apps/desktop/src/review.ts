@@ -32,7 +32,7 @@ import {
 } from "./review-themes";
 import { orderThemeRows } from "./theme-table";
 
-// Scrolling does not bubble, so it is caught on the way down.
+// WHY: Scrolling does not bubble, so it is caught on the way down.
 root.addEventListener(
   "scroll",
   (ev) => {
@@ -94,7 +94,6 @@ root.addEventListener("mouseup", (ev) => {
     ui.selectedWordRange = clamped;
     if (ui.study) {
       ui.study.highlightId = null;
-      // A hint about the words picked before would describe the wrong ones.
       delete ui.hint;
     }
     const hitTurn = ui.detail.turns.find(
@@ -128,8 +127,6 @@ root.addEventListener("input", (ev) => {
   }
 });
 
-// Pointer drag for theme table: mouse anywhere on a quote, touch/pen from handle,
-// and theme combine from the theme handle.
 root.addEventListener("pointerdown", (ev) => {
   if (ui.view !== "themes" || ev.button !== 0) return;
   const target = ev.target as HTMLElement | null;
@@ -295,7 +292,6 @@ root.addEventListener("change", (ev) => {
 });
 
 function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
-  // No review shortcut reaches an interview that is locked or being prepared.
   if (reviewGated()) {
     if (ev.key === "Enter" && target?.dataset.field === "recovery-code") {
       ev.preventDefault();
@@ -304,14 +300,12 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
     return true;
   }
 
-  // With the guide up, keys are its own: no passage plays, locks or moves behind it.
   if (ui.helpOpen && ui.guide && !ui.menu && !ui.deleteDialogOpen) {
     if (ev.key === "Escape") {
       ev.preventDefault();
       closeHelp();
       return true;
     }
-    // A field clicked on the page behind still takes its own Enter.
     if (!target?.matches("input, textarea")) return true;
   }
 
@@ -369,7 +363,6 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
 }
 
 function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
-  // My words keys belong to the transcript; Study cues has its own passage keys.
   if (
     !ui.study &&
     ui.matchAsideOpen &&
@@ -411,7 +404,6 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     ui.detail &&
     ui.selectedTurnIndex !== null
   ) {
-    // The keys follow the order on screen, which is alphabetical.
     const choice = root.querySelectorAll<HTMLElement>(
       ".rev-pair.is-next [data-action='pick-reading'], .sl-card [data-action='pick-reading']",
     )[ev.key === "1" ? 0 : 1];
@@ -426,7 +418,6 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     ev.preventDefault();
     const input = target as HTMLInputElement;
     const val = input.value.trim();
-    // The redraw keeps what is typed, so an added word has to leave the field first.
     input.value = "";
     if (val) hideStudyWord(val).catch(() => showError(STUDY_HIDE_FAILED));
     return true;
@@ -450,7 +441,6 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
 
 function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
   if (ev.key === "Escape") {
-    // Whatever else Escape closes, it also hands Tab back.
     if (ui.view === "detail") state.tabReleased = true;
     if (ui.view === "themes") {
       const ts = getThemeState();
@@ -571,25 +561,21 @@ document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
   if (handleEditorKey(ev, target) || handleWordKey(ev, target) || handleOverlayKey(ev, target)) return;
 
-  // The preview is not a passage, so the checking keys stay out of it.
   const onPreview = Boolean(ui.study && ui.study.mode !== "list");
   if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !onPreview && !ui.menu && !ui.deleteDialogOpen && !ui.whoOpen) {
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
     const activeTurnIdx = ui.selectedTurnIndex;
     const activeTurn = activeTurnIdx !== null ? ui.detail.turns.find((t) => t.index === activeTurnIdx) : undefined;
     const activeHl = activeTurn ? quoteOnTurn(activeTurn.index) : null;
-    // Buttons other than the passage's own keep their Enter and Space.
     const own = ["play-passage", "sounds-right", "select-turn"];
     const action = target?.closest<HTMLElement>("[data-action]")?.dataset.action;
     const onButton = target?.tagName === "BUTTON" && !own.includes(action ?? "");
     if ((ev.key === "Enter" || ev.key === " ") && onButton) return;
-    // Enter on another passage's text picks that passage.
     if (ev.key === "Enter" && action === "select-turn" && Number(target?.dataset.turnIndex) !== activeTurnIdx) {
       ev.preventDefault();
       target!.click();
       return;
     }
-    // Tab moves on only from the reading itself: every other control keeps its own.
     const onText = target === document.body || own.includes(action ?? "");
     const keyAction = resolveCheckQuoteKey(ev.key, {
       ctrlOrMeta: ev.ctrlKey || ev.metaKey,
@@ -613,7 +599,6 @@ document.addEventListener("keydown", (ev) => {
     }
     if (keyAction.type === "sounds_right") {
       ev.preventDefault();
-      // A held key must not run down the queue.
       if (!ev.repeat) void soundsRight().catch((e) => showError(String(e)));
       return;
     }
@@ -699,7 +684,6 @@ async function init(): Promise<void> {
         stopPlaybackTicker();
       } else if (updated.has_raw_transcript && !ui.detail.has_raw_transcript) {
         if (ui.study?.mode === "times") {
-          // The list being read stays put; the transcript is offered instead.
           ui.study.textReady = true;
           render();
           return;
@@ -712,7 +696,6 @@ async function init(): Promise<void> {
   });
   const own = getCurrentWebview().label;
   await api.onJobChanged((jobId, by) => {
-    // The reply to this window's own command already carries the change.
     if (by?.window !== own) refreshJob(jobId).catch((e) => showError(String(e)));
     if (jobId !== ui.detail?.job_id) return;
     if (ui.detail.has_raw_transcript && !ui.study) return;

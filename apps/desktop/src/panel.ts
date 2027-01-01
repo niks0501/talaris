@@ -43,7 +43,6 @@ async function init(): Promise<void> {
 
   await api.onJobChanged((jobId) => {
     if (ui.selectedJobId === jobId) {
-      // The rows stay as they are until the new reading of them arrives.
       if (ui.sub.at(-1) === "item") {
         void loadSelectedDetail(jobId).then(() => render());
         return;
@@ -55,13 +54,11 @@ async function init(): Promise<void> {
     }
   });
 
-  // Level meter steps at most ten times a second (100ms interval) using transform only.
   state.recordTick = window.setInterval(() => {
     if (!state.snapshot?.recording.active) return;
     void bestEffort(
       api.getRecordingStatus().then((rec) => {
         if (!state.snapshot) return;
-        // The clock and level move in place; a warning or an end needs the page redrawn.
         const redraw = rec.problem !== state.snapshot.recording.problem || rec.active !== state.snapshot.recording.active;
         state.snapshot.recording = rec;
         if (redraw) render();

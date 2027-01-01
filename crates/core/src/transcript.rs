@@ -211,9 +211,6 @@ pub fn merge_chunks(chunks: &[(Chunk, Vec<Segment>)]) -> Transcript {
         })
         .collect();
 
-    // `Some` settles a word both chunks heard. This is decided before the
-    // midpoint, because timing that differs slightly between chunks can put
-    // each copy on the side where its own chunk drops it, or both where kept.
     let mut settled: Vec<Vec<Option<bool>>> =
         heard.iter().map(|words| vec![None; words.len()]).collect();
     for next in 1..heard.len() {
@@ -269,8 +266,6 @@ fn twins(previous: &[Word], next: &[Word]) -> Vec<(usize, usize)> {
             a.start_ms <= b.end_ms + SEAM_JITTER_MS && b.start_ms <= a.end_ms + SEAM_JITTER_MS;
         (near && plain(&a.text) == plain(&b.text)).then(|| middle(a).abs_diff(middle(b)))
     };
-    // `best[n][p]` scores the first `n` next words against the first `p`
-    // previous ones.
     let mut best = vec![vec![(0, Reverse(0)); previous.len() + 1]; next.len() + 1];
     for n in 1..=next.len() {
         for p in 1..=previous.len() {
@@ -574,7 +569,6 @@ impl Review {
             let old_len = m.last - m.first + 1;
             let delta = entry_len as isize - old_len as isize;
             let old_first = m.first;
-            // Shift previously recorded applied match indices that sit after this replacement.
             self.apply_word_match(m.first, m.last, &m.entry)?;
             if let Some(made) = self.applied_word_matches.last_mut() {
                 made.auto = true;
@@ -599,7 +593,6 @@ impl Review {
             .position(|m| m.id == match_id && !m.undone)
             .ok_or_else(|| Error::Invalid("that word change was already undone".into()))?;
         let record = self.applied_word_matches[idx].clone();
-        // Verify span bounds and that it isn't locked.
         let locked = self.locked_ranges();
         if locked
             .iter()

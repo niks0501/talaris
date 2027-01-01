@@ -48,7 +48,6 @@ test("Review redraws only the checked passage, reads its own edit once and nothi
             detail.highlights[0].checked = true;
             detail.has_locked_labelled_quote = true;
             detail.queue = [];
-            // The app announces the change before it answers.
             emit("talaris://job-changed", { jobId: detail.job_id, by: { window: "main", command: name } });
             emit("talaris://state", structuredClone(snapshot));
             return structuredClone(detail);
@@ -68,7 +67,6 @@ test("Review redraws only the checked passage, reads its own edit once and nothi
     focused.focus({ preventScroll: true });
     Object.assign(focused, { held: true });
     const top = turns[1].getBoundingClientRect().top;
-    // A click from a script leaves the focus where it is, as a keyboard shortcut does.
     document.querySelector<HTMLElement>('[data-action="sounds-right"]')!.click();
     return { turns: turns.length, scroll: scroll.scrollTop, top };
   });
@@ -83,14 +81,12 @@ test("Review redraws only the checked passage, reads its own edit once and nothi
   assert.equal(after.same.length, before.turns);
   assert.deepEqual(after.same, after.same.map((_, i) => i !== 1), "only the checked passage is a new element");
   assert.equal(after.focus, true);
-  // The finished card arrives above the passage, and the passage stays where the reader had it.
   assert.ok(Math.abs(after.top - before.top) < 1, `the passage moved from ${before.top} to ${after.top}`);
   assert.equal(after.reads, 1, "the page's own edit is not read back");
 
   const redrawn = await page.evaluate(async (snapshot) => {
     let changes = 0;
     const observer = new MutationObserver(records => {
-      // Glass gets its filter a frame after it is drawn; that is not a redraw.
       changes += records.filter(r => !(r.attributeName === "style" && (r.target as Element).matches(".glass"))).length;
     });
     observer.observe(document.querySelector(".rev-shell")!, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -102,7 +98,6 @@ test("Review redraws only the checked passage, reads its own edit once and nothi
   const scrolled = () => page.evaluate(() => document.querySelector(".rev-scroll")!.scrollTop);
   const held = await scrolled();
 
-  // Work no window asked for, and another window's edit, are still read.
   for (const [i, by] of [null, { window: "panel", command: "add_highlight" }].entries()) {
     await page.evaluate(([jobId, by]) => {
       (window as unknown as { emit(event: string, payload: unknown): void }).emit("talaris://job-changed", { jobId, by });

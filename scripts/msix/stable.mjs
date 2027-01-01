@@ -1,19 +1,3 @@
-// Prepares a stable Talaris for the Microsoft Store, and announces it on GitHub
-// only once the Store's own install of it is on record. STABLE.md says how to run
-// it. It needs only Node, git and a full clone.
-//
-// In the Stable release workflow:
-//   gate                  checks a manual request
-//   rehearse              checks a pull request's trial and shows what a release would say
-//   seal <msix> <out>     encrypts the built candidate
-//   seal-trial <msix>     the same with a key made and thrown away
-//   publish               makes or finishes the GitHub release
-// On the publisher's computer:
-//   keygen <folder>
-//   open <sealed> <private key> <out>
-//   record <opened> <store proof> --product-id --submission-id --run-id
-//          --market --audience --price --availability
-// stable-submit.mjs sends a chosen candidate to the Store and follows it.
 import { execFileSync } from "node:child_process";
 import {
   constants, createCipheriv, createDecipheriv, createHash, createPublicKey,
@@ -35,8 +19,8 @@ const RECORDS = "release-records";
 export const SIZE_LIMIT = 100_000_000;
 const SEAL = "TALARIS-CANDIDATE-1\n";
 const LAUNCH_MARKET = "PH";
-// GitHub keeps a public repository's run history for 90 days at most. A version
-// is built only while that history still reaches back past its first commit.
+// WHY: GitHub keeps a public repository's run history for 90 days at most. A version is built only
+// while that history still reaches back past its first commit.
 const BUILD_DAYS = 80;
 
 const refuse = (message) => {
@@ -74,7 +58,7 @@ export function parseProductId(productId) {
 }
 
 export function parsePublicKey(pem) {
-  // createPublicKey would also take a private key, which must never be a variable.
+  // WHY: createPublicKey would also take a private key, which must never be a variable.
   if (!pem?.trim().startsWith("-----BEGIN PUBLIC KEY-----")) refuse("STORE_CANDIDATE_KEY must hold the public key from keygen.");
   const key = createPublicKey(pem);
   if (key.asymmetricKeyType !== "rsa" || key.asymmetricKeyDetails.modulusLength < 3072) {
@@ -274,7 +258,6 @@ async function checkUnbuilt({ api, root, request, mainRef, now }) {
   if (!(now - Number(set) * 1000 < BUILD_DAYS * 86_400_000)) {
     refuse(`${version} was set more than ${BUILD_DAYS} days ago, past what the run history can vouch for. Raise the version.`);
   }
-  // The workflow's run-name.
   const title = `Stable candidate ${version} live`;
   const runs = await listed(api, "actions/workflows/stable.yml/runs?event=workflow_dispatch&branch=main", "workflow_runs");
   for (const run of runs.filter((each) => each.display_title === title)) {
@@ -347,7 +330,6 @@ export async function gate({ api, root, asked, env, live, mainRef = "origin/main
 
 export async function publish({ log = console.log, ...options }) {
   if (options.asked.step !== "promote") refuse("Only the promote step publishes.");
-  // Asked again here: main and the releases may have moved since the gate job ran.
   return showAsLatest(options.api, await gate({ ...options, live: true }), log);
 }
 
@@ -514,7 +496,7 @@ export function open({ sealed, privateKey, out }) {
   for (const [name, bytes] of files) writeFileSync(join(out, name), bytes);
   const candidate = JSON.parse(readFileSync(join(out, "candidate.json"), "utf8"));
   if (digest(readFileSync(join(out, candidate.package.file))) !== candidate.package.sha256) refuse("The package is not the one the candidate names.");
-  // An .msixupload is a zip of the package and its symbols.
+  // WHY: An .msixupload is a zip of the package and its symbols.
   const base = candidate.package.file.replace(/\.msix$/, "");
   zip(out, `${base}.msixupload`, [candidate.package.file, `${base}.appxsym`]);
   return candidate;
@@ -526,7 +508,6 @@ export function writeRecord({ root, opened, proof, runId, ...store }) {
   const record = { ...candidate, candidateRunId: Number(runId), store, installed };
   const path = join(root, recordPath(candidate.version));
   mkdirSync(dirname(path), { recursive: true });
-  // A record is evidence: it is corrected in review, never written over.
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
   return path;
 }
@@ -554,7 +535,6 @@ async function main([command, ...args], env) {
   const asked = { step: env.STEP, commit: env.COMMIT, version: env.VERSION };
   const live = env.LIVE === "true";
   const inputs = () => JSON.parse(readFileSync(join(root, "scripts", "release-inputs.json"), "utf8"));
-  // A trial packages with package.mjs's own disposable identity.
   const testIdentity = { name: "Talaris.LocalTest", publisher: TEST_PUBLISHER, publisherDisplayName: "Talaris Local Test" };
   const storeIdentity = () =>
     parseIdentity({ name: env.STORE_IDENTITY_NAME, publisher: env.STORE_PUBLISHER, publisherDisplayName: env.STORE_PUBLISHER_DISPLAY_NAME });

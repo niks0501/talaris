@@ -504,7 +504,6 @@ impl GpuPipeline {
             return Ok(());
         }
 
-        // Release previous duplication before creating a new one on another monitor.
         self.duplication = None;
         let dupl = unsafe {
             output1
@@ -728,7 +727,7 @@ impl GpuPipeline {
                 .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             self.context.Draw(3, 0);
 
-            // Unbind SRV so future copies never alias a bound shader input.
+            // WHY: Unbind SRV so future copies never alias a bound shader input.
             self.context.PSSetShaderResources(0, Some(&[None]));
 
             self.swap_chain

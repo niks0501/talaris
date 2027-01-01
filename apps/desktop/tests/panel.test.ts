@@ -26,7 +26,6 @@ import { MISSING_FAST, makeSnapshot, makeUi, panelCases, transcribing } from "./
 import type { AppSnapshotDto } from "../src/types.ts";
 
 function countPrimaryButtons(html: string): number {
-  // A split button counts as one primary control even though its chevron shares the fill.
   const withoutSplitChevron = html.replace(/<button class="btn btn-primary" data-action="menu-fmt"[\s\S]*?<\/button>/g, "");
   return (withoutSplitChevron.match(/btn-primary/g) ?? []).length;
 }
@@ -49,13 +48,12 @@ test("recording collapses the panel into one capsule with timer, 17-bar level, M
   checkControls(html);
   assert.match(html, /data-glass-piece="recording-island"/);
   assert.match(html, /12:34/);
-  assert.equal((html.match(/<i><\/i>/g) ?? []).length, 18); // 17 level bars + 1 stop square
+  assert.equal((html.match(/<i><\/i>/g) ?? []).length, 18);
   assert.match(html, /data-action="mark-moment"/);
   assert.match(html, /data-action="stop-record"/);
   assert.doesNotMatch(html, /data-glass-piece="dock-tabs"/);
 });
 
-// 6ff5d05: Windows text scaling left the hour clock running under Mark at this CSS size.
 test("recording island fits the hour clock, Mark and Stop at 339px", async (t) => {
   const page = await desktopPage(t);
   await page.setViewportSize({ width: 339, height: 565 });
@@ -179,7 +177,6 @@ test("Speech files offers each missing file, Add file and Later, on first open a
   assert.match(both, /data-action="close-speech-files">Done</);
   assert.doesNotMatch(both, /open-web-page/);
 
-  // Later is final: the page does not come back as a setup step.
   none.settings.speech_files_setup_done = true;
   assert.doesNotMatch(renderPanelHtml(none, makeUi()), /<h1>Speech files<\/h1>/);
 });
@@ -193,7 +190,6 @@ test("Listening sends a way with no speech file to Speech files and never sugges
   assert.match(html, /data-action="go-speech-files">\s*<b>More accurate<\/b>\s*<span class="listen-way-min">Not added/);
   assert.doesNotMatch(html, /data-choice="accurate"/);
   assert.doesNotMatch(html, /Suggested for this PC/);
-  // No second listen is promised without the file that does it.
   assert.doesNotMatch(html, /listens again/);
 });
 
@@ -266,7 +262,6 @@ test("a transcription short of memory for More accurate says so until Fast is ad
   assert.doesNotMatch(html, /speech file is ready/);
   assert.match(html, /data-action="queue-resume">Go on</);
 
-  // A Fast file that fails its check is no better than one never added.
   const damaged = makeSnapshot({
     queue: { ...queue, last_error: "Not enough free memory for More accurate. Model Small did not pass verification." },
     fast_file_added: false,
@@ -408,7 +403,6 @@ test("all panel pages keep at most one filled button and report glass pieces", a
   }
 });
 
-// Without acceleration the solid window must leave the desktop visible outside the cards.
 test("solid panel reports the visible cards for native clipping without desktop glass", async (t) => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0, hmr: false } });
   t.after(() => server.close());
@@ -716,7 +710,6 @@ test("Settings shows Help and practice and Help subpage lists next step, keys, f
   assert.match(helpHtml, /Where things are/);
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
-  // The user's ask: Help links to the live Privacy and Support pages.
   assert.match(helpHtml, /data-action="open-web-page" data-page="privacy"/);
   assert.match(helpHtml, /data-action="open-web-page" data-page="support"/);
   assert.equal(countPrimaryButtons(helpHtml), 1);
@@ -753,14 +746,11 @@ test("first-open listening picker avoids guesses, model names, and sizes, and re
 
   const unmeasuredHtml = renderPanelHtml(baseSnap, makeUi());
   assert.match(unmeasuredHtml, /How should Talaris listen\?/);
-  // Only a heading marked as a name is cut with an ellipsis (DESIGN.md, Panel).
   assert.match(unmeasuredHtml, /<h1>How should Talaris listen\?<\/h1>/);
   assert.match(unmeasuredHtml, /Timing this PC/);
   assert.doesNotMatch(unmeasuredHtml, /Suggested for this PC/);
   assert.doesNotMatch(unmeasuredHtml, /ggml-|MB|GB|\bengine\b/i);
 
-  // DESIGN.md, Listening choice: a PC that could not be timed says so and
-  // never looks as if timing were still under way.
   const untimedHtml = renderPanelHtml(makeSnapshot({ ...baseSnap, timing_failed: true }), makeUi());
   assert.match(untimedHtml, /Talaris could not time this PC\. You can still pick\./);
   assert.match(untimedHtml, /Not timed/);
@@ -954,7 +944,6 @@ test("a refused tray start raises the reason, and a later start takes it down", 
   assert.match(html, /No microphone was found/);
   assert.doesNotMatch(html, /Record part 2/);
 
-  // Taken: the next snapshot carries no refusal and the notice stays up.
   assert.equal(noticesAfter(ui, makeSnapshot(), false), false);
   assert.equal(ui.problemMessage, reason);
 

@@ -15,7 +15,7 @@ interface Props {
   here?: "docs" | "get" | "privacy" | "support";
 }
 const { title, description, home = false, unlisted = false, here } = Astro.props;
-// The address the page is published at, also in a preview, so search engines keep one copy.
+// WHY: The address the page is published at, also in a preview, so search engines keep one copy.
 const address = new URL(Astro.url.pathname.replace(/\/?$/, "/"), Astro.site).href;
 const picture = new URL(href("social.png"), Astro.site).href;
 const page = (name: string) => (here === name ? "page" : undefined);

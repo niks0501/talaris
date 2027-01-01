@@ -11,7 +11,6 @@ hosted runners.
 param(
   [Parameter(Mandatory)][string]$Package,
   [Parameter(Mandatory)][string]$Upgrade,
-  # The pinned speech files, from fetch-models.mjs. The package carries neither.
   [Parameter(Mandatory)][string]$Models,
   [string]$Evidence = "target\msix\verify"
 )
@@ -51,20 +50,16 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Probe) {
   }
 }
 
-# Starting it again while it runs brings the panel back.
 function Start-App {
   Start-Process "shell:AppsFolder\$($script:app.PackageFamilyName)!Talaris"
   try {
     Wait-For "the app's window" 90 { (Invoke-App "get_snapshot").jobs_root } | Out-Null
   } catch {
-    # Tells an app that never started from a window without its debugging port.
-    # No command lines: this log is public.
     $running = [bool](Get-Process talaris-desktop -ErrorAction SilentlyContinue)
     $listening = [bool](Get-NetTCPConnection -LocalPort 9333 -State Listen -ErrorAction SilentlyContinue)
     Write-Host "Talaris running: $running; debugging port open: $listening"
     throw
   }
-  # A speech file counts only once its bytes have been read.
   Wait-For "the speech files to be read" 600 { -not (Invoke-App "get_snapshot").speech_files_checking } | Out-Null
 }
 
@@ -89,7 +84,6 @@ function Wait-Transcript([string]$JobId) {
 
 function Get-FreeBytes { (Get-PSDrive -Name $env:SystemDrive.TrimEnd(':')).Free }
 
-# Installs while watching the disk, for the most room taken at any moment.
 function Install-Measured([string]$Path) {
   $free = Get-FreeBytes
   $lowest = $free
@@ -121,7 +115,6 @@ function Assert-Refused([string]$File, [string]$What) {
   if ($now.fast_file_added -or $now.accurate_file_added) { throw "$What left a speech file behind." }
 }
 
-# The settings the app holds, with one value changed, as the panel saves them.
 function Set-Listening([string]$Choice) {
   $settings = (Invoke-App "get_snapshot").settings
   $settings.listening_choice = $Choice
@@ -135,21 +128,18 @@ function Get-CommandLines([datetime]$Since) {
     ForEach-Object { ([xml]$_.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq "CommandLine" } | ForEach-Object { $_."#text" } }
 }
 
-# The speech files the recognizer was started with. Both ways hear the same
-# words in a clean clip, so only this tells which one ran.
 function Get-Models([datetime]$Since) {
   @(Get-CommandLines $Since | Where-Object { $_ -match "whisper-cli" } |
     ForEach-Object { if ($_ -match "ggml-[a-z0-9_.-]+[.]bin") { $Matches[0] } } | Sort-Object -Unique)
 }
 
-# The port lets drive.mjs call the app's commands, as the window itself does.
-# The policy is machine-wide because WebView2 drops the current user's policy for
-# an elevated app, and everything on a hosted runner is elevated.
+# WHY: The port lets drive.mjs call the app's commands, as the window itself does. The policy is
+# machine-wide because WebView2 drops the current user's policy for an elevated app, and everything
+# on a hosted runner is elevated.
 $webview = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 New-Item -Path $webview -Force | Out-Null
 Set-ItemProperty -Path $webview -Name "talaris-desktop.exe" -Value "--remote-debugging-port=9333"
 
-# A real voice from the tests, and a two-voice exchange for the speaker names.
 $single = Join-Path $work "jfk.wav"
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\..\crates\core\tests\fixtures\jfk.wav") -Destination $single
 $pair = Join-Path $work "two-voices.wav"
@@ -172,7 +162,6 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 }
 $voices.Dispose()
 
-# Stands for the interviews of someone who already runs Talaris on this PC.
 $outside = Join-Path $env:LOCALAPPDATA "Talaris"
 $unpackaged = Join-Path $env:LOCALAPPDATA "Talaris.LocalTest"
 foreach ($folder in $outside, $unpackaged) {
@@ -190,7 +179,6 @@ function Assert-OutsideUntouched([string]$When) {
   if (Test-Path -LiteralPath $unpackaged) { throw "$When wrote to $unpackaged, outside the package." }
 }
 
-# Every process started from here on is recorded with its command line.
 auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null
 $audit = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit"
 New-Item -Path $audit -Force | Out-Null
@@ -213,8 +201,6 @@ if ($carried.Count -or $snapshot.fast_file_added -or $snapshot.accurate_file_add
   throw "The package came with a speech file: $($carried -join ', ')."
 }
 
-# Only loopback, which drive.mjs uses, gets past these: what works from here on
-# works without the internet.
 Set-NetFirewallProfile -All -Enabled True
 foreach ($program in "talaris-desktop.exe", "speech\whisper-cli.exe", "speaker\talaris-speaker.exe") {
   New-NetFirewallRule -DisplayName "Talaris check $program" -Direction Outbound -Action Block -Program (Join-Path $app.InstallLocation $program) | Out-Null
@@ -269,7 +255,6 @@ if ($results.fastRan -notcontains "ggml-small.bin") { throw "Fast did not transc
 
 $pairJob = Import-Recording $pair
 Wait-Transcript $pairJob | Out-Null
-# A quote gives the second listen something definite to do later.
 Invoke-App "add_highlight" @{ jobId = $pairJob; first = 0; last = 5; checked = $false } | Out-Null
 $results.secondListenBefore = Wait-For "the second listen to say what it lacks" 120 {
   (Invoke-App "get_job_detail" @{ jobId = $pairJob }).second_listen.skipped_reason
@@ -295,13 +280,9 @@ Add-SpeechFile $accurateFile | Out-Null
 $snapshot = Invoke-App "get_snapshot"
 if (-not ($snapshot.bundled_speech_ready -and $snapshot.bundled_both_ready)) { throw "Both ways are not ready after adding both files." }
 $results.accurateSecondsPerHour = Wait-For "More accurate to be timed" 1800 { (Invoke-App "get_snapshot").settings.measured_accurate_seconds_per_hour }
-# Reading the interview would itself wake the second listen, so its file is
-# watched until the app has written it unasked.
 Wait-For "the second listen to start by itself" 900 {
   (Get-Item -LiteralPath $listenState).LastWriteTimeUtc -gt $addedAt
 } | Out-Null
-# A read would also finish a listen left waiting, so nothing is asked until the
-# recognizer has been idle and both files unwritten for a minute.
 Wait-For "the second listens to go quiet" 3600 {
   $since = (Get-Date).ToUniversalTime().AddSeconds(-60)
   -not (Get-Process whisper-cli -ErrorAction SilentlyContinue) -and
@@ -326,8 +307,8 @@ if (($results.accurateRan -join ",") -ne "ggml-large-v3-turbo-q5_0.bin") {
 }
 Set-Listening "fast"
 
-# The request only; the window it opens is the person's browser. Its download
-# is stopped, since this machine already has the file.
+# WHY: The request only; the window it opens is the person's browser. Its download is stopped, since
+# this machine already has the file.
 Note "Download link"
 function Get-Asked([datetime]$Since, [string]$Pattern) {
   Get-WinEvent -FilterHashtable @{ LogName = "Security"; Id = 4688; StartTime = $Since } -ErrorAction SilentlyContinue |
@@ -363,8 +344,8 @@ $asking = ($results.explorerAskedFor -replace '"', '').TrimEnd()
 if (-not $asking.EndsWith(" $jobs", [StringComparison]::OrdinalIgnoreCase)) {
   throw "Explorer was not asked for the package's interviews folder: $asking"
 }
-# Not -Name: its strings carry the drive and provider, which Windows PowerShell
-# then writes into the results until it runs out of room.
+# WHY: Not -Name: its strings carry the drive and provider, which Windows PowerShell then writes
+# into the results until it runs out of room.
 $results.foldersThere = @(Get-ChildItem -LiteralPath $jobs -Directory | ForEach-Object { $_.Name })
 foreach ($job in $singleJob, $pairJob) {
   if ($results.foldersThere -notcontains $job) { throw "$jobs does not hold the interview $job." }
@@ -376,10 +357,8 @@ try {
     $shell.Windows() | ForEach-Object { $_.Document.Folder.Self.Path } | Where-Object { $_ } | Select-Object -First 1
   }
 } catch {
-  # A hosted runner may have no desktop to open a window on.
+  # WHY: A hosted runner may have no desktop to open a window on.
 }
-# "not observed" leaves opening the folder unproven, a gap and never a pass: the
-# request above shows only what Explorer was asked for.
 $results.explorerWindow = if ($shown) { $shown } else { "not observed" }
 if ($shown -and $shown -ne $jobs) { throw "Explorer opened $shown instead of $jobs." }
 if (-not $shown) { Write-Host "::warning::Open interviews folder is not proved: no Explorer window could be read on this machine." }
@@ -408,8 +387,6 @@ Stop-App
 $update = Install-Measured $Upgrade
 $script:app = $update.package
 $results.upgraded = "$($app.Version)"
-# Sampled from the whole drive: an observed estimate, with other writes in it
-# and short peaks possibly missed.
 $results.upgradeDisk = @{ installedBytes = $update.installedBytes; diskPeakBytes = $update.peakBytes; diskKeptBytes = $update.keptBytes }
 Start-App
 $again = Invoke-App "get_job_detail" @{ jobId = $pairJob }

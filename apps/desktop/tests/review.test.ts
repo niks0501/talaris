@@ -253,7 +253,6 @@ test("Reading page uses quiet questions, larger answers, margin quotes, Save as 
   assert.equal(speakerRoleIndex(sampleDetail().turns[1], ["Interviewer", "Participant 1"]), 1);
 });
 
-// db3acc0: a pending count and the full set of actions pushed Save off screen at both widths.
 test("Review reading bar fits every action with pending checks and the longest Save label", async (t) => {
   const page = await desktopPage(t);
   const detail = sampleDetail({
@@ -560,7 +559,6 @@ test("Practice interview shows practice notice, no export controls, and Help she
   assert.match(helpHtml, /Where things are/);
   assert.match(helpHtml, /Practice again/);
   assert.match(helpHtml, /Show the tips again/);
-  // The user's ask: Help links to the live Privacy and Support pages.
   assert.match(helpHtml, /data-action="open-web-page" data-page="privacy"/);
   assert.match(helpHtml, /data-action="open-web-page" data-page="support"/);
 });
@@ -638,7 +636,6 @@ test("doubtful speaker code shows ? mark when unlocked and hides it when locked"
   assert.match(unlockedHtml, />P01\?</);
   assert.match(unlockedHtml, /Speaker not certain/);
 
-  // Mark the quote overlapping turn 1 as locked; ? should disappear.
   detail.highlights = [
     {
       id: "q-1", labels: [], note: "", heard: false, hidden: [],
@@ -728,7 +725,6 @@ test("Hide a name turns the quote's words into buttons, and only while it is on"
   assert.match(on, /data-action="toggle-hidden-word" data-word-index="18"[^>]*data-highlight-index="0" aria-pressed="false">water</);
   assert.match(on, /data-word-index="19"[^>]*aria-pressed="true">\[name\]</);
   assert.match(on, /Press a word to hide it in saved files and clips/);
-  // The words are buttons, so their line stops being one.
   assert.match(on, /role="group" aria-label="Words to hide" data-turn-index="1"/);
 
   assert.doesNotMatch(render({ hidingTurn: 1, isPractice: true }), /toggle-hiding/);
@@ -831,7 +827,6 @@ test("Study cues masks Ask AI's hidden words without listing them as its own", (
   assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
   assert.deepEqual(studyRedactions(previewBesideAsk("another-interview"), jobId), ["Barangay Uno"]);
   assert.deepEqual(ui.ask.hidden, ["Aling Rosa"]);
-  // Ask AI moving to another interview neither unhides the word here nor shows it there.
   forInterview(ui.ask, "another-interview");
   assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
   assert.deepEqual(studyRedactions(ui, "another-interview"), ["Mang Ben"]);
@@ -839,7 +834,6 @@ test("Study cues masks Ask AI's hidden words without listing them as its own", (
   forInterview(ui.ask, jobId);
   assert.deepEqual(ui.ask.hidden, ["Aling Rosa"]);
   assert.deepEqual(studyRedactions(ui, jobId), ["Aling Rosa", "Barangay Uno"]);
-  // Only the preview: the sheet beside it offers to unhide its own word.
   const preview = renderReviewHtml(sampleSnapshot(), { ...ui, aiOpen: false });
   assert.match(preview, /aria-label="Stop hiding Barangay Uno"/);
   assert.doesNotMatch(preview, /Stop hiding (Aling Rosa|Mang Ben)/);
@@ -865,7 +859,6 @@ test("an interview's row and the Ask AI button say what is waiting on it", () =>
       baseUi({ view: "detail", selectedJobId: detail.job_id, detail, aiOpen }),
     );
   assert.match(bar(false), /data-action="toggle-ai" aria-label="3 findings ready"/);
-  // What it says is longer than "Ask AI", which the bar makes room for.
   assert.match(bar(false), /aria-label="3 findings ready"[^>]* data-mark/);
   assert.doesNotMatch(bar(true), /data-mark/);
   assert.match(bar(true), /data-action="toggle-ai" aria-label="Ask AI"/);

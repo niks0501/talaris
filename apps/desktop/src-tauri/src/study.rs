@@ -215,7 +215,6 @@ mod tests {
 
         let previewed = (shown.as_str(), stamp.as_str());
         let first = copy_checked(dir, CopyWhich::Times, previewed, (&[], &[]), writer).unwrap();
-        // Another tap in the same second reads the same.
         std::fs::remove_file(dir.join(talaris_core::marks::MARKS_FILE)).unwrap();
         talaris_core::marks::append_mark(dir, 30_400).unwrap();
         assert_eq!(read_study(dir, &[], &[]).unwrap().times_text, shown);

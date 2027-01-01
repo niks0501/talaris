@@ -140,7 +140,6 @@ fn guess(app: &AppHandle, state: &AppState, job_id: &str, stop: &AtomicBool) {
     let Ok(segments) = segments else {
         return;
     };
-    // The student may be changing this interview; write once it is free.
     while !stopped() {
         let Ok(_free) = state.try_reserve_job_op(job_id, false) else {
             std::thread::sleep(LOOK_AGAIN);
@@ -171,10 +170,8 @@ mod tests {
         {
             let mut line = guesser.line();
             line.jobs.push_back("job-1".into());
-            // Contended lock counts as busy.
             assert!(!guesser.try_is_idle());
         }
-        // Queued job with worker waiting counts as busy.
         assert!(!guesser.try_is_idle());
 
         {

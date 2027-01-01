@@ -68,8 +68,6 @@ export async function onAssignSpeaker(state: ReviewState, el: HTMLElement): Prom
   const prevSpeaker = turn.speaker;
   const jobId = ui.detail.job_id;
   ui.menu = null;
-  // A new speaker can join turns together, which renumbers them, so the
-  // words in hand are found again.
   const held = passageInHand(ui.detail, turnIdx, ui.selectedWordRange)!;
   const assign = async (name: string | null) => {
     ui.detail = await api.assignSpeaker(jobId, turn.first_word, turn.last_word, name);

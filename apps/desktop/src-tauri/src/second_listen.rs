@@ -114,7 +114,6 @@ fn work(app: &AppHandle) {
         return;
     };
     let runner = &state.second_listen;
-    // Hashing the model takes seconds, so the engine is kept between windows.
     let mut engine: Option<(PathBuf, PathBuf, String, WhisperCli)> = None;
     loop {
         let job_id = {
@@ -126,8 +125,6 @@ fn work(app: &AppHandle) {
         };
         match step(app, &state, &job_id, &mut engine) {
             Step::More => {}
-            // The active engine pins its model. Leave imports free to replace
-            // that file while no window is being recognized.
             Step::Idle => {
                 engine = None;
                 runner.line().jobs.retain(|j| *j != job_id);
@@ -171,7 +168,7 @@ fn ready(state: &AppState, settings: &Settings, dir: &Path) -> Result<Ready, &'s
     let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
         .or_else(|| storage::bundled_engine_path(Some(&state.app_root)))
         .ok_or("missing_engine")?;
-    // Never "auto" for the second listen; Taglish is heard as "tl".
+    // WHY: Never "auto" for the second listen; Taglish is heard as "tl".
     let language = match whisper_language(&settings.language) {
         "auto" => "tl".to_string(),
         other => other.to_string(),
@@ -191,7 +188,6 @@ pub fn waiting_for_files(jobs_root: &Path) -> Vec<String> {
     };
     entries
         .flatten()
-        // Nothing is read through a link, which could lead outside Talaris.
         .filter(|entry| {
             let dir = entry.path();
             let name = entry.file_name();
@@ -278,7 +274,6 @@ fn step(
     let Ok(dir) = crate::commands::job_dir(state, job_id) else {
         return Step::Idle;
     };
-    // The transcription's own end wakes the runner again.
     if !dir.join(RAW_FILE).is_file() || state.queue.is_job_busy(job_id) {
         return Step::Idle;
     }
@@ -287,7 +282,6 @@ fn step(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    // Until the speech files have been read, none can be called missing.
     let checking = state
         .bundled_check
         .lock()
@@ -298,8 +292,6 @@ fn step(
         return Step::Wait;
     }
     let ready = ready(state, &settings, &dir);
-    // Set before the pause rules are read, so a recording that starts after
-    // them finds this listen to stop.
     let control = Arc::new(Control::new(Mode::Quiet));
     runner.line().current = Some((job_id.to_string(), control.clone()));
     let step = (|| {
@@ -329,7 +321,6 @@ fn step(
             }
         }
         if next_pending_window(&listen).is_none() {
-            // With nothing to hear again, an earlier "cannot" would stay on screen.
             if listen.skipped_reason.is_some() {
                 note(app, state, job_id, &dir, listen, None, None);
             }
@@ -424,7 +415,6 @@ mod tests {
             skipped_reason: Some("missing_accurate_model".into()),
             ..SecondListenState::default()
         };
-        // Neither a folder that is no interview nor one reached through a link.
         let stray = jobs.path().join("no-manifest");
         std::fs::create_dir_all(&stray).unwrap();
         save_second_listen(&stray, &waiting).unwrap();
@@ -478,20 +468,17 @@ mod tests {
         let runner = Runner::default();
         assert!(runner.try_is_idle());
 
-        // Sleeping queue waiting for battery/memory/transcription must stay idle.
         runner.line().jobs.push_back("waiting-job".into());
         assert!(runner.try_is_idle());
 
         {
             let mut line = runner.line();
-            // Contended lock counts as busy.
             assert!(!runner.try_is_idle());
             line.current = Some(("active-job".into(), Arc::new(Control::new(Mode::Quiet))));
         }
         assert!(!runner.try_is_idle());
 
         runner.line().current = None;
-        // Job still in queue with no active listen is idle again.
         assert!(runner.try_is_idle());
     }
 }

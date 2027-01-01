@@ -28,7 +28,6 @@ export function mountTape(): void {
   $(".static-only", tape).remove();
   words.forEach((w) => w.classList.remove("now"));
 
-  // The band slides with the sound, easing onto the next word in the second half of each one.
   function put(ms: number) {
     at = clamp(ms, 0, voice.end - 1);
     bars.style.transform = `translateX(${-at * PX}px)`;
@@ -77,7 +76,6 @@ export function mountTape(): void {
     say(result.heard ? "<b>The voice says five. The text says fine.</b> That is why you listen before you lock." : NO_SOUND);
   }
 
-  // From wherever the person left it, or from the sentence that holds the wrong word.
   button.addEventListener("click", () => {
     const word = wordAt(at);
     void hear(touched && word < LINE ? voice.words[word][2] : voice.key + 40);
@@ -124,11 +122,11 @@ export function mountTape(): void {
 
   say(BASE);
   const rest = still();
-  // A slider needs its value from the start. The first measure and the first frame of the sweep
-  // come later, and Firefox and WebKit can show the page before either.
+  // WHY: A slider needs its value from the start. The first measure and the first frame of the
+  // sweep come later, and Firefox and WebKit can show the page before either.
   put(rest ? REST : 0);
   if (!rest) {
-    const sweep = parseFloat(getComputedStyle(tape).getPropertyValue("--sweep")); // milliseconds
+    const sweep = parseFloat(getComputedStyle(tape).getPropertyValue("--sweep"));
     const started = performance.now();
     const step = (now: number) => {
       const k = clamp((now - started) / sweep, 0, 1);

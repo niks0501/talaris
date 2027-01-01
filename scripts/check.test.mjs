@@ -22,7 +22,6 @@ function checkout(t) {
   git("init", "-q");
   for (const file of [existing, large, "scripts/check.mjs"]) write(file, read(file));
   git("add", "-f", ".");
-  // A real tree works as the CI base without configuring a user or signing a commit.
   const base = git("write-tree");
   const check = allow => guard(cwd, changes(cwd, base), allow);
   const run = (args, event) => spawnSync(process.execPath, ["scripts/check.mjs", ...args], {
@@ -51,7 +50,6 @@ test("existing tests are protected across the index and working tree; only 1 per
 
 test("the hard cap applies on touch, even to smaller revisions and staged files", t => {
   const { git, write, check } = checkout(t);
-  // The sample must exceed the cap even when Review itself fits under it.
   const source = read(large).trimEnd().split(/\r?\n/);
   const lines = Array.from({ length: 1200 }, (_, index) => source[index % source.length]);
   const path = "apps/desktop/src/reading view.ts";
@@ -112,7 +110,7 @@ test("the CLI, Claude and Codex expose failures on stderr with exit 2", t => {
   assert.equal(run(["--hook", "codex"], { tool_name: "Bash", tool_input: { command: "git status" } }).status, 0);
 });
 
-// GitHub sends an empty or all-zero base when there is no earlier push to compare.
+// WHY: GitHub sends an empty or all-zero base when there is no earlier push to compare.
 test("missing push revisions use the same local changes as HEAD", () => {
   const cwd = join(import.meta.dirname, "..");
   const local = changes(cwd, "HEAD");

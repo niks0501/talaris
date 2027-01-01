@@ -1,7 +1,3 @@
-// Downloads the pinned speech models for checks that use the real ones. No MSIX
-// carries them. A copy that still matches its pin is kept.
-//
-//   node scripts/msix/fetch-models.mjs <dir>
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";

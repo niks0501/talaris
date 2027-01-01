@@ -13,7 +13,6 @@ fn panel_rect(
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
     let px = |logical: f64| (logical * scale).round() as u32;
     let size = PhysicalSize::new(px(WIDTH), px(HEIGHT).min(work.size.height));
-    // No gap below: the page's own padding already keeps its pieces off the taskbar.
     let position = PhysicalPosition::new(
         work.position.x + work.size.width as i32 - (px(RIGHT_GAP) + size.width) as i32,
         work.position.y + (work.size.height - size.height) as i32,
@@ -179,7 +178,8 @@ mod win {
                 metrics.frame_w,
                 metrics.frame_h,
             );
-            // Omit SWP_ASYNCWINDOWPOS so the updated rect and frame insets are visible immediately.
+            // WHY: Omit SWP_ASYNCWINDOWPOS so the updated rect and frame insets are visible
+            // immediately.
             let ok =
                 unsafe { SetWindowPos(hwnd, None, ox, oy, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE) };
             if ok.is_err() {
@@ -219,8 +219,8 @@ mod win {
             let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID) };
             return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
         }
-        // Let tao and WebView2 finish handling WM_DPICHANGED first; tao's Windows 11
-        // handler applies the OS-suggested rect, which keeps the old logical height.
+        // WHY: Let tao and WebView2 finish handling WM_DPICHANGED first; tao's Windows 11 handler
+        // applies the OS-suggested rect, which keeps the old logical height.
         let res = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
         if should_replace(msg, wparam)
             && !unsafe { IsIconic(hwnd) }.as_bool()
@@ -274,10 +274,10 @@ pub fn place(window: &WebviewWindow) -> tauri::Result<()> {
         return Ok(());
     };
     let (position, size) = panel_rect(*monitor.work_area(), monitor.scale_factor());
-    // Moved first: arriving from a screen with another scale makes Windows resize the window.
+    // WHY: Moved first: arriving from a screen with another scale makes Windows resize the window.
     window.set_position(position)?;
     window.set_size(size)?;
-    // Windows positions the frame, which can reach past the page on an undecorated window.
+    // WHY: Windows positions the frame, which can reach past the page on an undecorated window.
     let outer = window.outer_position()?;
     let inner = window.inner_position()?;
     window.set_position(PhysicalPosition::new(
@@ -301,7 +301,6 @@ mod tests {
     #[test]
     fn opens_at_the_right_edge_above_the_taskbar() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            // A taskbar on the left and one on top both move the work area's origin.
             let area = work(72, 48, 2560, 1400);
             let (position, size) = panel_rect(area, scale);
             assert_eq!(size.width, (372.0 * scale) as u32);
@@ -326,13 +325,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn outer_rect_compensates_for_frame_insets_at_100_and_150() {
-        // Measured on Windows 11 1600x900: 100% insets are (L=8, T=1, R=8, B=8).
+        // WHY: Measured on Windows 11 1600x900: 100% insets are (L=8, T=1, R=8, B=8).
         let (pos_100, size_100) = panel_rect(work(0, 0, 1600, 852), 1.0);
         assert_eq!(
             outer_rect_for_inner(pos_100, size_100, 8, 1, 16, 9),
             (1204, 231, 388, 629)
         );
-        // Measured on Windows 11 1600x900: 150% insets are (L=11, T=2, R=11, B=11).
+        // WHY: Measured on Windows 11 1600x900: 150% insets are (L=11, T=2, R=11, B=11).
         let (pos_150, size_150) = panel_rect(work(0, 0, 1600, 828), 1.5);
         assert_eq!(
             outer_rect_for_inner(pos_150, size_150, 11, 2, 22, 13),
@@ -411,7 +410,6 @@ mod tests {
             );
             let (expected_pos, expected_size) = panel_rect(live_work, scale);
 
-            // Simulate the unclamped 150% rect (bottom past work area) and a short 100% rect.
             let _ = SetWindowPos(hwnd, None, 100, 0, 582, 944, SWP_NOZORDER | SWP_NOACTIVATE);
             assert!(win::place_hwnd_in_work_area(hwnd, live_work, scale));
             let mut origin = POINT { x: 0, y: 0 };
@@ -524,7 +522,6 @@ mod tests {
             );
             let (expected_pos, expected_size) = panel_rect(live_work, 1.5);
 
-            // Simulate tao applying a 150% suggested rect whose bottom extends past the work area.
             let suggested = RECT {
                 left: 100,
                 top: 0,

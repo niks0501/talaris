@@ -1,4 +1,3 @@
-// The check demonstration: the lock stays closed until the line has been played.
 import { icon, type IconName } from "../../../desktop/src/icons";
 import { L0, L1, LINE, bars, clamp, voice, wordAt } from "./voice";
 

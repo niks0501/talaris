@@ -9,8 +9,6 @@ use crate::manifest::Manifest;
 use crate::recording::new_audio_path;
 use crate::vault;
 
-// The worker reports what it actually received, before either refusing the
-// stream or waiting with the pipe open and the writer blocked.
 const WORKER: &str = r#"
 use std::{env, fs, io::{Read, Write}, path::Path};
 fn main() {

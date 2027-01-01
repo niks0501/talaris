@@ -1,4 +1,3 @@
-// The page plays itself, and stops at the first sign that the person wants it back.
 import { icon } from "../../../desktop/src/icons";
 import { $, $$, bend, scenes, sleep, still } from "./dom";
 import { edge, hush, unlock } from "./play";
@@ -12,7 +11,6 @@ export function mountTour(): void {
   let tour = 0;
   let here = 0;
 
-  // A scene taller than the window starts at its top; a shorter one sits in the middle.
   const topOf = (scene: HTMLElement) => scene.offsetTop + Math.min((scene.offsetHeight - innerHeight) / 2, 0);
 
   function spot() {
@@ -109,6 +107,5 @@ export function mountTour(): void {
   bend(player.parentElement!, true);
 
   const seen = new IntersectionObserver((list) => list.forEach((entry) => entry.isIntersecting && entry.target.classList.add("seen")), { threshold: 0.5 });
-  // The notes themselves, not their scene: on a phone the scene is never half in view.
   $$(".notes").forEach((notes) => seen.observe(notes));
 }

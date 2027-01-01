@@ -52,9 +52,8 @@ const SETTINGS: &str = r#"{"disableAllHooks":true,"env":{"CLAUDE_CODE_ENABLE_TEL
 
 const ENVIRONMENT: [(&str, &str); 3] = [
     ("CLAUDE_CODE_DISABLE_ARTIFACT", "1"),
-    // No calls beyond the question itself.
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-    // Keeps the folder's path, and so the account's name, out of the question.
+    // WHY: Keeps the folder's path, and so the account's name, out of the question.
     ("CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO", "1"),
 ];
 
@@ -114,9 +113,7 @@ fn version(
         .stderr(Stdio::null());
     let mut held = Held::start(command, hidden())?;
     let output = held.child.stdout.take().ok_or(Failed::Other)?;
-    // One short line: it cannot fill the pipe and hold the program up.
     let succeeded = held.ended(Instant::now() + LIMIT, stopped)?;
-    // Whatever it left running may hold the pipe open.
     drop(held);
     if !succeeded {
         return Err(Failed::Other);
@@ -163,7 +160,6 @@ pub fn ask(
         return Err(Failed::Managed);
     }
     check(program, folder, rules, watch.stopped)?;
-    // Asked first, so that no text is handed to a signed-out program.
     signed_in(program, folder, &["auth", "status"], watch.stopped)?;
 
     let mut command = quiet(program, &FLAGS, folder);
@@ -172,7 +168,6 @@ pub fn ask(
         .envs(ENVIRONMENT)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        // Its own notes can name the account.
         .stderr(Stdio::null());
     let mut held = Held::start(command, hidden())?;
     let mut input = held.child.stdin.take().ok_or(Failed::Other)?;
@@ -191,8 +186,6 @@ pub fn ask(
 
     (watch.leaving)().map_err(|()| Failed::Stopped)?;
     let text = text.to_owned();
-    // Written beside the reading, so a program that stops taking it cannot hold
-    // Stop or the time limit. Dropping the pipe ends the input.
     let writer = std::thread::spawn(move || {
         input
             .write_all(text.as_bytes())
@@ -229,7 +222,6 @@ pub fn ask(
     }
 
     let succeeded = held.ended(ends, watch.stopped)?;
-    // Whatever it left running may hold the input, and the writer with it.
     drop(held);
     let wrote_all = writer.join().unwrap_or(false);
     match said.result {
@@ -266,7 +258,6 @@ fn take(
                 said.unreached = true;
                 lost.get_or_insert_with(Instant::now);
             }
-            // A hook ran although none may.
             Some("hook_started" | "hook_progress" | "hook_response") => {
                 return Err(Failed::Managed);
             }
@@ -287,7 +278,7 @@ fn take(
             for block in blocks.into_iter().flatten() {
                 words_only(block)?;
             }
-            // A message standing for an error is not the answer beginning.
+            // WHY: A message standing for an error is not the answer beginning.
             match message["error"].as_str() {
                 Some(error) => said.error = Some(error.to_string()),
                 None => {
@@ -297,7 +288,6 @@ fn take(
                 }
             }
         }
-        // Only a tool's outcome comes back as a turn of the person's.
         Some("user") => return Err(Failed::Refused),
         Some("rate_limit_event") => {
             let info = &message["rate_limit_info"];
@@ -401,7 +391,7 @@ fn managed_files() -> Vec<PathBuf> {
             }
         }
     }
-    // Settings an organisation's account sends down are kept here.
+    // WHY: Settings an organisation's account sends down are kept here.
     let config = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| {
@@ -470,7 +460,6 @@ pub(super) fn signed_by_anthropic(path: &Path) -> bool {
     };
     use windows::core::PCWSTR;
 
-    // A debug build pointed at a stand-in has nothing to check.
     #[cfg(debug_assertions)]
     if std::env::var_os("TALARIS_CLAUDE").is_some() {
         return true;
@@ -488,7 +477,6 @@ pub(super) fn signed_by_anthropic(path: &Path) -> bool {
         dwUnionChoice: WTD_CHOICE_FILE,
         Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
         dwStateAction: WTD_STATEACTION_VERIFY,
-        // Works without internet.
         dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
         ..Default::default()
     };

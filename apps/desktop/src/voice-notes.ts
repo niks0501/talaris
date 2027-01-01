@@ -1,8 +1,6 @@
 import type { VoiceNoteSender } from "./types.ts";
 export type { VoiceNoteSender } from "./types.ts";
 
-// Pure frontend helpers for phone voice notes (naming, ordering, failures, labels).
-
 export const SUPPORTED_AUDIO_EXTENSIONS = [
   "wav",
   "m4a",
@@ -99,7 +97,6 @@ export function parseVoiceNoteFileName(
   const mtimeMs = options.mtimeMs ?? null;
   let durationMs = options.durationMs ?? null;
 
-  // Style 1: PTT-YYYYMMDD-WA####
   const ptt = /^PTT-(\d{4})(\d{2})(\d{2})-WA(\d+)/i.exec(fileName);
   if (ptt) {
     const year = Number(ptt[1]);
@@ -121,7 +118,6 @@ export function parseVoiceNoteFileName(
     };
   }
 
-  // Style 2: WhatsApp Audio YYYY-MM-DD at H.MM.SS [AM|PM] / WhatsApp Ptt ...
   const wa =
     /^WhatsApp\s+(?:Audio|Ptt)\s+(\d{4})-(\d{2})-(\d{2})\s+at\s+(\d{1,2})[.:](\d{2})[.:](\d{2})(?:\s*(AM|PM))?/i.exec(
       fileName,
@@ -151,7 +147,6 @@ export function parseVoiceNoteFileName(
     };
   }
 
-  // Style 3: audioclip-<epoch_ms>-<length_ms>
   const clip = /^audioclip-(\d{10,})-(\d+)/i.exec(fileName);
   if (clip) {
     const epochMs = Number(clip[1]);
@@ -174,7 +169,6 @@ export function parseVoiceNoteFileName(
     };
   }
 
-  // Fallback: file time, then name
   const fallbackDate = mtimeMs !== null && Number.isFinite(mtimeMs)
     ? formatLocalDateTime(mtimeMs)
     : fileName;

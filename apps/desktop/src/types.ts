@@ -390,5 +390,4 @@ auto_safe: boolean, };
 export type WordMatchMode = "hear" | "auto";
 export type WordsMode = "spoken" | "trimmed";
 
-// Only the page knows whether a refresh failed after a save.
 export type StudyDto = StudyPayload & { stale?: boolean };

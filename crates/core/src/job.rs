@@ -59,8 +59,6 @@ pub fn transcribe_job(
 
     let chunk_dir = job_dir.join(CHUNK_DIR);
     fs::create_dir_all(&chunk_dir).at(&chunk_dir)?;
-    // Chunks made with another model or language are not mixed with new ones.
-    // A resumed job keeps the prompt recorded when it first started.
     let resumable = manifest
         .transcription
         .filter(|t| t.model == engine.model() && t.language == engine.language());
@@ -84,7 +82,6 @@ pub fn transcribe_job(
             progress(index + 1, count);
             continue;
         }
-        // The last chunk takes the samples a whole number of milliseconds would cut off.
         let end = if index + 1 == count {
             total
         } else {
@@ -107,7 +104,6 @@ pub fn transcribe_job(
         results.push((*chunk, read_json::<Vec<Segment>>(&path)?));
     }
     let transcript = merge_chunks(&results);
-    // A stop asked for during the last chunk still counts.
     if let Some(stop) = control.stop_requested() {
         return stopped(job_dir, stop);
     }
@@ -130,21 +126,18 @@ fn clear_scratch(chunk_dir: &Path, chunks: usize) -> Result<()> {
             fs::remove_file(&path).at(&path)?;
         }
     }
-    // Fails, as intended, while something that is not ours remains.
     let _ = fs::remove_dir(chunk_dir);
     Ok(())
 }
 
 fn stopped(job_dir: &Path, stop: Stop) -> Result<Outcome> {
     let chunk_dir = job_dir.join(CHUNK_DIR);
-    // Nothing in that folder is ours until a transcription has been recorded.
     let recorded = Manifest::load(job_dir)?.transcription;
     match stop {
         Stop::Pause => Ok(Outcome::Paused),
         Stop::Cancel => {
             if let Some(transcription) = recorded {
                 clear_scratch(&chunk_dir, transcription.chunks.len())?;
-                // A finished transcription is not undone by a late cancel.
                 if !job_dir.join(RAW_FILE).exists() {
                     Manifest::update(job_dir, |m| m.transcription = None)?;
                 }

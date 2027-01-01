@@ -27,7 +27,6 @@ impl Entry {
             if labels.is_empty() {
                 return;
             }
-            // Cache only the outward-facing quote projection, never all transcripts.
             let hidden = if words.iter().any(|w| w.hidden) {
                 Review::load_hiding(&dir, words).map(|review| review.into_review())
             } else {

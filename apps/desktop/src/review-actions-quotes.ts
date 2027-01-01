@@ -24,7 +24,6 @@ export async function onCantTellSelection(state: ReviewState, el: HTMLElement): 
   if (!input) return;
   const turn = ui.detail?.turns.find((t) => t.index === turnIdx);
   if (turn && input.value !== turn.text) {
-    // Other edits are waiting, so the marker joins them and Save writes all.
     ui.fixDraftText = unclearOver(input.value, input.selectionStart, input.selectionEnd);
     render();
     return;
@@ -128,7 +127,6 @@ export async function onCopyQuote(state: ReviewState, el: HTMLElement): Promise<
   const refuse = (message: string, text: string | null = null) => {
     ui.copyRefusal = { jobId, highlightIndex: hlIdx, message, text };
     render();
-    // The card can end under the floating player.
     root.querySelector(".rev-copy-refusal")?.scrollIntoView({ block: "nearest" });
   };
   try {

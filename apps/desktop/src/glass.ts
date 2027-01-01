@@ -1,5 +1,5 @@
-// Glass over the app's own pages: the rim bends what is under it through an SVG displacement map,
-// drawn once for each size and used through backdrop-filter. Chromium (WebView2) only.
+// WHY: Glass over the app's own pages: the rim bends what is under it through an SVG displacement
+// map, drawn once for each size and used through backdrop-filter. Chromium (WebView2) only.
 
 const RIM = 26;
 const MAX_BEND = 46;
@@ -20,9 +20,8 @@ export function lensShape({ width, height, overText }: Lens): { rim: number; ben
   return { rim, bend };
 }
 
-// Red and green hold the x and y shift around a neutral 128; blue is where the sharp, bent copy shows.
 function drawMap(lens: Lens): string {
-  const scale = 2; // half resolution is indistinguishable and a quarter of the work
+  const scale = 2;
   const w = Math.max(1, Math.ceil(lens.width / scale));
   const h = Math.max(1, Math.ceil(lens.height / scale));
   const rim = lensShape(lens).rim / scale;
@@ -71,7 +70,6 @@ export function lensFilter(lens: Lens): string {
   const key = [lens.width, lens.height, lens.radius, lens.blur, lens.overText].join("-");
   const cached = filters.get(key);
   if (cached) return cached;
-  // A filter an element still names must stay, or that glass loses its bend until it next resizes.
   if (filters.size >= 60) {
     for (const [old, oldId] of filters) {
       if (document.querySelector(`[style*='#${oldId}"']`)) continue;

@@ -50,9 +50,7 @@ export async function soundsRight(): Promise<void> {
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
   const target = studyTargetOn(p.turnIndex);
   const quote = target ? target.quote : quoteCovering(detail, p);
-  // Judging the passage locks every open quote inside it.
   const locks = detail.highlights.filter((h) => !h.checked && h.first >= p.first && h.last <= p.last);
-  // A locked quote with a later difference is not done yet.
   const pairs = openPairs(detail, p);
   const may = target ? studyJudgement(detail, target) : null;
   if (may === "done" && pairs.length === 0) {
@@ -98,16 +96,13 @@ export async function soundsRight(): Promise<void> {
   ui.askingWhoForTurn = null;
   delete ui.hint;
   if (locks.length > 0) showToast({ message: "Quote locked.", iconName: "lock" });
-  // Study cues stays on the passage just judged, so it can be added.
   if (ui.study) {
     ui.selectedWordRange = { first: p.first, last: p.last };
     render();
     return;
   }
-  // With no quote or mark left, stay: the finish card says so.
   if (!ui.checkingSpots && !(ui.detail.queue ?? []).some((q) => q.kind !== "spot")) {
     ui.selectedWordRange = { first: p.first, last: p.last };
-    // The card is at the top and the passage may be far down, so point to it.
     if (item && item.kind !== "spot") {
       showToast({
         message: "Nothing left to check in this interview.",
@@ -126,7 +121,6 @@ export async function removeQuote(index: number, message: string): Promise<void>
   const detail = ui.detail;
   const hl = detail?.highlights.find((h) => h.index === index);
   if (!detail || !hl) return;
-  // The opened quote is leaving, so it no longer names what the tools act on.
   if (ui.study && hl.id === ui.study.highlightId) ui.study.highlightId = null;
   if (ui.isPractice) {
     ui.detail = withPracticeQueue({ ...detail, highlights: detail.highlights.filter((h) => h !== hl) });
@@ -137,7 +131,6 @@ export async function removeQuote(index: number, message: string): Promise<void>
   const jobId = detail.job_id;
   try {
     ui.detail = await api.removeHighlight(jobId, index);
-    // Hidden names belong to their quote, so they would otherwise return silently.
     const shownAgain = saved.hidden?.length ? " Its hidden names are no longer hidden." : "";
     showToast(
       { message: message + shownAgain, iconName: "rotate-ccw", actionLabel: "Undo", actionId: "toast-undo" },
@@ -166,7 +159,6 @@ export async function quotePassage(): Promise<void> {
   if (!detail || !p) return;
   const turn = detail.turns.find((t) => t.index === p.turnIndex)!;
   if (studyRefuses(p.turnIndex, true)) return;
-  // Study cues stays on the passage, so an earlier "Press Q" would outlive the quote.
   if (ui.study) delete ui.hint;
   const target = studyTargetOn(p.turnIndex);
   const existing = target ? target.quote : quoteCovering(detail, p);
@@ -280,7 +272,6 @@ function askedPairs() {
   const detail = ui.detail;
   const p = currentPassage();
   if (!detail || !p || ui.fixTurnIndex != null || !isHeard(detail, p.first, p.last)) return null;
-  // Two quotes and no selection: the fallback passage is nobody's choice.
   if (studyTargetOn(p.turnIndex)?.refusal === "ambiguous") return null;
   const pairs = openPairs(detail, p);
   return pairs.length > 0 ? { p, pairs, whole: showsWholeLines(pairs, p) } : null;
@@ -298,7 +289,6 @@ export async function pickReading(side: "first" | "second", at = 0): Promise<voi
     do {
       const pair = pairs[whole ? 0 : at];
       if (!pair) break;
-      // Writing the second reading once answers every window that heard it.
       for (const source of side === "first" ? pair.sources : pair.sources.slice(0, 1)) {
         const words = ui.detail.words?.length ?? 0;
         takeEdited(await api.chooseSecondListen(jobId, source.windowId, source.diffs, side, p.first, last));
@@ -317,7 +307,6 @@ export async function pickReading(side: "first" | "second", at = 0): Promise<voi
 
 /** 3: neither reading can be told apart. */
 export async function cantTell(at = 0): Promise<void> {
-  // Writing now would close the editor over what is typed in it.
   const asked = askedPairs();
   if (!asked || ui.selectedTurnIndex === null) return;
   const words = asked.whole ? asked.pairs.flatMap((p) => p.words) : (asked.pairs[at]?.words ?? []);
@@ -329,7 +318,6 @@ export async function refreshJob(jobId: string): Promise<void> {
   const held = ui.detail;
   if (!held || ui.isPractice || held.job_id !== jobId) return;
   const next = await api.getJobDetail(jobId);
-  // Something the student did meanwhile returned a newer copy.
   if (ui.detail !== held) return;
   const before = new Set(reopenedQuotes(held));
   const late = reopenedQuotes(next).some((id) => !before.has(id));
@@ -346,7 +334,6 @@ export function openFixEditorForTurn(turnIndex: number, preselectWord?: number):
   if (!turn) return;
   ui.selectedTurnIndex = turnIndex;
   const passage = currentPassage();
-  // The editor would print the covered words.
   if (passage && coveredWords(ui.detail, passage).size > 0) {
     showHint("Listen to the end first.");
     return;
@@ -425,4 +412,4 @@ export async function refuseCurrentWordMatch(): Promise<void> {
   }
 }
 
-// On the document, because a passage in hand leaves focus on the body, outside the root.
+// WHY: On the document, because a passage in hand leaves focus on the body, outside the root.

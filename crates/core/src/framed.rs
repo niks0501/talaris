@@ -74,7 +74,6 @@ impl FrameWriter {
             cipher: cipher(&derive(dek.as_ref(), &salt, AUDIO_INFO)?),
             header,
             index: 0,
-            // Never grows, so no copy of the sound is left in freed memory.
             pending: Zeroizing::new(Vec::with_capacity(FRAME_SAMPLES * 2)),
             sync_each,
         })
@@ -102,7 +101,6 @@ impl FrameWriter {
                 },
             )
             .map_err(|_| Error::Audio("cannot encrypt the recording".into()))?;
-        // One write, so an interrupted frame is a short tail.
         let frame = [len.to_le_bytes().as_slice(), &sealed].concat();
         self.file.write_all(&frame).at(path)?;
         if self.sync_each {
@@ -241,7 +239,6 @@ pub(crate) fn recover(path: &Path) -> Result<u64> {
     let mut file = File::options().read(true).write(true).open(path).at(path)?;
     let len = file.metadata().at(path)?.len();
     if len == 0 {
-        // The process died before the header was written, so no sound exists.
         let dek = path
             .parent()
             .map(crate::vault::job_key)
@@ -262,11 +259,9 @@ pub(crate) fn recover(path: &Path) -> Result<u64> {
     if tail > 0 && reader.frame(full, tail, path).is_err() {
         tail = 0;
     }
-    // With a good last second already in hand, nothing before it is in doubt.
     if tail == 0 && full > 0 {
         let size = FRAME_SAMPLES as u64;
         if reader.frame(full - 1, size, path).is_err() {
-            // A torn tail shorter than a frame already was the loss.
             if !body.is_multiple_of(FRAME_LEN) {
                 return Err(damaged(path));
             }

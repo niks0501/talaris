@@ -178,8 +178,6 @@ fn audio_stamp(job_dir: &Path) -> Option<(u64, u128)> {
     let path = audio_path(job_dir);
     let meta = fs::metadata(&path).ok()?;
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    // A sealed recording counts as long as its WAV file, so sealing one leaves
-    // every cue current.
     let len = if is_sealed_audio(&path) {
         44 + wav_len(&path).ok()? * 2
     } else {
@@ -236,7 +234,6 @@ impl Source {
                 w.decision == SecondListenDecision::None
                     && w.outcome.is_some_and(|o| o != SecondListenOutcome::Agree)
             })
-            // An edit moves words, so a difference is placed where it reads now.
             .map(|w| w.against(&review))
             .collect();
         Ok(Self {
@@ -407,8 +404,6 @@ pub fn read(job_dir: &Path, my_words: &[MyWordEntry], redactions: &[String]) -> 
     let Some((mut review, resolved)) = resolve(job_dir)? else {
         return Ok(out);
     };
-    // Only the lines that leave hide My words names: a cue is judged on the words
-    // as Review shows them, so locking a name never asks for another replay.
     review.hide_names(job_dir, my_words)?;
     for (cue, p) in resolved {
         let current = is_current(&cue, &p);
@@ -449,8 +444,6 @@ fn others(job_dir: &Path, cues: Vec<Cue>, highlight: &str) -> Result<Vec<Cue>> {
     }
     let review = Review::load(job_dir)?;
     let raw_hash = sha256_plain(&job_dir.join(RAW_FILE))?;
-    // Links that no longer resolve are forgotten at the next write, not on read,
-    // so taking a quote back and undoing it keeps its cue.
     Ok(cues
         .into_iter()
         .filter(|cue| {

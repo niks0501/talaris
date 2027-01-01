@@ -24,7 +24,6 @@ impl AppState {
             .iter()
             .any(|f| f == models::LARGE_V3_TURBO_Q5_0.file);
         let resolved_spec = select_model_for_settings(&settings, accurate_damaged, free_bytes);
-        // More accurate was picked and is sound, so only memory chose Fast.
         let short_of_memory = !accurate_damaged
             && settings.listening_choice == ListeningChoice::Accurate
             && resolved_spec.1.is_some();
@@ -46,8 +45,6 @@ impl AppState {
                 let unusable = |what| Failure::model(what, spec.name, short_of_memory);
                 let model_path = storage::resolve_model_path(&m_root, bundled.as_deref(), spec)
                     .ok_or_else(|| unusable(format!("Model {} is not installed.", spec.name)))?;
-                // Reuse the prompt recorded on this job when resuming so a
-                // mid-job edit to My words never mixes prompts across chunks.
                 let recorded_prompt = Manifest::load(job_dir)
                     .ok()
                     .and_then(|m| m.transcription)

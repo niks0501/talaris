@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findings, judge } from "./rust-dead-code.mjs";
 
-// Cargo's JSON line for one warning, cut to the fields read. Paths and columns are as Cargo printed
-// them for the generated copy on Windows.
+// WHY: Cargo's JSON line for one warning, cut to the fields read. Paths and columns are as Cargo
+// printed them for the generated copy on Windows.
 const warning = (kind, code, file_name, line_start, source, highlight_start, highlight_end) => JSON.stringify({
   reason: "compiler-message",
   target: { kind: [kind] },

@@ -262,7 +262,6 @@ pub(super) fn saved_detail(
 /// read it again, so what that read would have started is started here.
 fn announce_answer(state: &AppState, app: &AppHandle, id: &str, answered: bool) {
     if !answered {
-        // No reply will carry the change, so every window has to read it.
         caused_by(None, || state.notify_job(app, id));
         return;
     }

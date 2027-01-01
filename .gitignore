@@ -1,15 +1,12 @@
-# Python environments and generated files
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Local configuration and credentials
 .env
 .env.*
 !.env.example
 
-# Interview recordings and generated transcripts
 *.flac
 *.m4a
 *.mp3
@@ -23,25 +20,19 @@ speaker_references/
 recordings/
 transcription_output/
 
-# Rust build output
 target/
 
-# Desktop frontend build output and generated Tauri schemas
 apps/desktop/node_modules/
 apps/desktop/dist/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/resources/
 
-# Public-domain speech used by the tests
 !crates/core/tests/fixtures/*
 
-# Public-domain speech the app times the computer with
 !crates/core/assets/*.flac
 
-# The website's sample clip, made by apps/site/voice/make-voice.py
 !apps/site/public/sample.*
 
-# The website
 apps/site/node_modules/
 apps/site/dist/
 apps/site/.astro/

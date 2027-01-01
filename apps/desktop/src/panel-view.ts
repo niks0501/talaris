@@ -154,7 +154,6 @@ export function failedTranscription(snapshot: AppSnapshotDto) {
   const q = snapshot.queue;
   const reason = q.last_error_message ?? describeTranscriptionError(q.last_error);
   const goOn = { action: "queue-resume", label: "Go on" };
-  // Short of memory, Go on tries again; only adding Fast makes the file the news.
   const fastAdded = /free memory for more accurate/i.test(reason) && snapshot.fast_file_added;
   if (!fastAdded && !/speech (model|file) is missing/i.test(reason)) {
     return { heading: problemHeading(reason), reason, next: goOn };
@@ -506,13 +505,11 @@ function showsRecoveryReminder(snapshot: AppSnapshotDto, ui: PanelUiState): bool
  * Start or Stop, which the caller then takes from the app.
  */
 export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecording: boolean): boolean {
-  // A recording that started answers whatever kept the last one from starting.
   if (next.recording.active && !wasRecording) {
     ui.problemMessage = null;
     ui.stoppedPart = null;
   }
   if (!next.tray_failure) return false;
-  // A failed Stop gets the notice the panel's own Stop gives.
   ui.stoppedPart = parseStoppedPart(next.tray_failure);
   ui.problemMessage = ui.stoppedPart ? null : next.tray_failure;
   ui.savedDismissed = true;
@@ -526,7 +523,6 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const stoppedPart = ui.stoppedPart ?? null;
   const noteFailures = ui.voiceNoteFailures ?? [];
 
-  // Nothing else matters as much as a recording that has stopped keeping sound.
   if (rec.active && rec.problem) {
     const lost = rec.problem === "microphone_lost";
     const at = formatClock(rec.duration_ms);
@@ -599,7 +595,6 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
     const { heading, reason, next } = failedTranscription(snapshot);
     const view: string = ui.sub[ui.sub.length - 1] ?? ui.tab;
     const firstRun = view === "rec" && isFirstRun(snapshot, ui);
-    // Setup pages bring their own filled button, and only one is filled.
     const setup = view === "speech-files" || firstRun;
     const onDestination =
       (next.action === "go-models" && view === "models") ||
@@ -738,7 +733,6 @@ export function renderPanelHtml(
   ui: PanelUiState,
   logos: PanelLogos = DEFAULT_LOGOS,
 ): string {
-  // A recording started from the tray keeps its island while older work is prepared.
   const gate = snapshot.recording.active ? null : renderGate(snapshot.protection, ui.protection ?? createProtectionUi());
   if (gate !== null) {
     return `<div class="glass sheet" id="panel-sheet" data-glass-piece="sheet" data-glass-kind="sheet">

@@ -16,7 +16,6 @@ fn an_unfinished_recording_is_repaired_once_its_writer_lets_go() {
     assert!(repair_unfinished(&job).is_err());
     assert!(is_unfinished(&job));
 
-    // A writer that fails drops its session without finishing it.
     drop(session);
     repair_unfinished(&job).unwrap();
 
@@ -55,9 +54,7 @@ fn a_closed_panel_is_told_when_a_recording_stops_keeping_sound() {
     let open = Some(WatchChange { open_panel: true });
     let leave = Some(WatchChange { open_panel: false });
     assert_eq!(watch.seen(Some(MicrophoneLost), false), open);
-    // Once shown, a panel the person closes stays closed.
     assert_eq!(watch.seen(Some(MicrophoneLost), false), None);
-    // Sound came back: the tray changes back, with nothing to open.
     assert_eq!(watch.seen(None, false), leave);
     assert_eq!(watch.seen(Some(NotSaved), false), open);
 
@@ -145,7 +142,6 @@ fn starting_seals_saved_data_and_changes_nothing_when_it_cannot_open_it() {
     assert!(fs::read(&settings).unwrap().starts_with(b"{"));
 
     let state = AppState::new(root.to_path_buf());
-    // Startup stops waiting after a moment and may still be sealing.
     let deadline = Instant::now() + std::time::Duration::from_secs(60);
     while state.migration.preparing().is_some() {
         assert!(Instant::now() < deadline, "sealing did not end");
@@ -160,7 +156,6 @@ fn starting_seals_saved_data_and_changes_nothing_when_it_cannot_open_it() {
     assert!(!fs::read(&settings).unwrap().starts_with(b"{"));
     drop(state);
 
-    // What a reset leaves: a vault key the sign-in cannot open.
     fs::write(root.join(vault::VAULT_FILE), b"{}").unwrap();
     let sealed = fs::read(&settings).unwrap();
     let state = AppState::new(root.to_path_buf());
@@ -441,7 +436,6 @@ fn listening_choice_falls_back_when_damaged_or_short_on_memory() {
     assert_eq!(spec.file, models::SMALL.file);
     assert!(notice.is_some());
 
-    // Explicit Tiny/Base/Medium selection is respected unchanged.
     settings.model_name = "Base".to_string();
     let (spec, notice) = select_model_for_settings(&settings, false, Some(min - 1));
     assert_eq!(spec.file, models::BASE.file);
@@ -489,7 +483,6 @@ fn build_theme_table_handles_12_interviews_60_quotes_and_left_out() {
             review.highlights[hl_idx].heard = true;
         }
         if i == 0 {
-            // Add one unlocked labelled quote to verify left-out tracking.
             let hl_idx = review.add_highlight(0, 4).unwrap();
             review.highlights[hl_idx].labels = vec!["Cost".into()];
             review.highlights[hl_idx].checked = false;
@@ -552,7 +545,6 @@ fn a_missing_sound_file_takes_no_new_lock_or_check() {
     let wav = tmp.path().join(AUDIO_FILE);
     for unfit in [None, Some(0)] {
         match unfit {
-            // Not a sound file at all, then one that ends before the words.
             None => fs::write(&wav, b"sound").unwrap(),
             Some(samples) => write_wav(&wav, &vec![0; samples]).unwrap(),
         }

@@ -65,7 +65,6 @@ pub(super) fn open_interviews(app_root: &Path) -> Startup {
             return startup;
         }
     }
-    // A second copy of Talaris must not sweep what the first is using.
     startup.instance = migrate::lock_instance(app_root);
     if startup.instance.is_some() {
         migrate::sweep(app_root);
@@ -140,5 +139,22 @@ mod tests {
 
         assert!(recover_recordings(root.path()).is_empty());
         assert_eq!(fs::read(theirs.join(STATE_FILE)).unwrap(), before);
+    }
+
+    /// Intent: approved comment hygiene plan, a second copy of Talaris leaves
+    /// alone what the first one is using.
+    #[test]
+    fn a_second_copy_sweeps_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let staged = root.path().join("jobs").join(".importing-1");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("audio.wav"), b"half an import").unwrap();
+        let first = migrate::lock_instance(root.path());
+        assert!(first.is_some());
+
+        let second = open_interviews(root.path());
+
+        assert!(second.instance.is_none());
+        assert!(staged.join("audio.wav").exists());
     }
 }

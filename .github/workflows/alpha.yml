@@ -1,9 +1,5 @@
 name: Alpha release
 
-# Publishes one unsigned test build as a GitHub pre-release, and only when a
-# person asks: the commit and the version are both typed in, on main. A pull
-# request that changes this workflow runs the same build and install as a trial
-# and publishes nothing.
 on:
   workflow_dispatch:
     inputs:
@@ -28,7 +24,6 @@ on:
 permissions:
   contents: read
 
-# One publication at a time, so two runs cannot both find a number free.
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && 'alpha-release' || format('alpha-rehearsal-{0}', github.ref) }}
   cancel-in-progress: false
@@ -81,7 +76,6 @@ jobs:
       - run: npm ci
         working-directory: apps/desktop
       - run: rustup toolchain install --no-self-update && rustc --version
-      # No cache: what is published is built from downloads checked against their pins.
       - name: Build the package
         id: package
         shell: pwsh
@@ -108,7 +102,6 @@ jobs:
             target/msix/*.report.json
             target/msix/verify/results.json
           if-no-files-found: warn
-      # Only the package and its report: never the symbols or the upgrade fixture.
       - uses: actions/upload-artifact@v4
         if: inputs.publish || needs.gate.outputs.previous_tag != ''
         with:
@@ -134,7 +127,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      # drive.mjs reaches the app with a package from here.
       - run: npm ci
         working-directory: apps/desktop
       - uses: actions/download-artifact@v4
@@ -171,7 +163,7 @@ jobs:
   publish:
     name: Publish the pre-release
     needs: [gate, build, upgrade]
-    # The first alpha has nothing to upgrade from, so that job may be skipped.
+    # WHY: The first alpha has nothing to upgrade from, so that job may be skipped.
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
       && needs.gate.result == 'success' && needs.build.result == 'success'
@@ -182,7 +174,6 @@ jobs:
       contents: write
       actions: read
     steps:
-      # The publishing code is main's, never the chosen commit's.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

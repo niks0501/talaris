@@ -165,13 +165,11 @@ fn a_changed_or_swapped_file_is_refused() {
 
     flip(&audio, HEADER + FRAME + 100);
     assert!(read_samples(&audio, 16_000, 32_000).is_err());
-    // The other seconds are still there.
     assert_eq!(
         read_samples(&audio, 32_000, 48_000).unwrap(),
         samples[32_000..48_000]
     );
 
-    // Sealed for one name, so it does not open under another.
     fs::copy(dir.join(RAW_FILE), dir.join("transcript.json")).unwrap();
     assert!(read_json::<Transcript>(&dir.join("transcript.json")).is_err());
 
@@ -201,7 +199,6 @@ fn an_interrupted_recording_keeps_every_whole_second() {
         let file = fs::File::options().write(true).open(path).unwrap();
         file.set_len(len).unwrap();
     };
-    // What the crash left after the third second, and the seconds that survive.
     let cases = [
         ("whole", HEADER + 3 * FRAME, 3),
         ("mid-third", HEADER + 2 * FRAME + 5_001, 2),
@@ -388,7 +385,6 @@ fn an_earlier_version_is_sealed_and_still_works_as_it_did() {
         read_samples(&audio_path(&dir), 0, u64::MAX).unwrap(),
         samples
     );
-    // The job still knows its own recording, and the cue its sound.
     assert!(matches!(
         transcribe(&dir, &Listener::new(root)),
         Outcome::Completed(_)
@@ -401,13 +397,10 @@ fn a_half_finished_upgrade_is_finished_and_never_loses_a_recording() {
     let (_tmp, root) = opened();
     let samples = sound(35);
 
-    // Stopped after the sealed copy appeared, before the plain one went.
     let both = job(&root, "INT-BOTH", &samples);
     write_wav(&both.join("audio.wav"), &samples).unwrap();
-    // A different recording pasted beside the sealed one.
     let differ = job(&root, "INT-DIFFER", &samples);
     write_wav(&differ.join("audio.wav"), &sound(20)).unwrap();
-    // Stopped between two files, with scratch of an earlier version about.
     let half = job(&root, "INT-HALF", &samples);
     fs::write(half.join("transcript.json"), b"{\"words\":[]}").unwrap();
     let left = [
@@ -448,7 +441,6 @@ fn a_copy_taken_out_is_plain_and_is_sealed_again_when_copied_back() {
     let (_tmp, root) = opened();
     let samples = sound(35);
     let dir = job(&root, "INT-1", &samples);
-    // Left by a crash, and sealed for another name.
     fs::copy(dir.join(RAW_FILE), dir.join(".transcript.json12.partial")).unwrap();
     let outside = tempfile::tempdir().unwrap();
     let copy = outside.path().join("INT-1");
@@ -552,7 +544,6 @@ fn after_a_windows_reset_nothing_is_overwritten_until_the_recovery_key_opens_it(
     );
     let read: serde_json::Value = read_json(&settings).unwrap();
     assert_eq!(read["my_words"][0], NAME);
-    // The sign-in opens it again from now on.
     assert_eq!(vault::open(&root).unwrap(), vault::Status::Ready);
 }
 
@@ -568,7 +559,6 @@ fn a_single_interview_folder_opens_on_another_pc_with_the_recovery_key() {
     for path in files_under(&dir) {
         fs::copy(&path, moved.join(path.file_name().unwrap())).unwrap();
     }
-    // The old PC is out of reach.
     reset_windows(&old);
     vault::open(&old).unwrap();
     assert!(read_json::<Transcript>(&moved.join(RAW_FILE)).is_err());
@@ -735,7 +725,6 @@ fn only_a_locked_vault_can_be_set_aside() {
 #[test]
 fn an_upgrade_says_how_far_it_has_come_by_the_size_of_each_recording() {
     let (_tmp, root) = opened();
-    // Plain folders as version 0.4 left them: three times the sound in the second.
     for (id, tenths) in [("INT-1", 10), ("INT-2", 30)] {
         let dir = root.join("jobs").join(id);
         fs::create_dir_all(&dir).unwrap();
@@ -749,10 +738,45 @@ fn an_upgrade_says_how_far_it_has_come_by_the_size_of_each_recording() {
     assert_eq!(told.len(), 3);
     assert_eq!(told[0], (0, 2, 0));
     assert_eq!(told[2], (2, 2, 100));
-    // Whichever comes first, the bar is a quarter or three quarters along.
     assert!(matches!(told[1], (1, 2, 24 | 25 | 75)), "{:?}", told[1]);
 
     let mut again = 0;
     migrate_with(&root, &mut |_| again += 1);
     assert_eq!(again, 0);
+}
+
+#[test]
+fn an_upgrade_never_makes_a_second_key_for_sealed_files() {
+    let (_tmp, root) = opened();
+    let dir = job(&root, "INT-1", &sound(10));
+    fs::remove_file(dir.join(vault::JOB_KEY_FILE)).unwrap();
+    fs::write(dir.join("transcript.json"), b"{\"words\":[]}").unwrap();
+
+    let report = migrate(&root);
+
+    assert_eq!(
+        report.errors.iter().map(|e| &*e.0).collect::<Vec<_>>(),
+        ["INT-1"]
+    );
+    assert!(!dir.join(vault::JOB_KEY_FILE).exists());
+    assert_eq!(
+        fs::read(dir.join("transcript.json")).unwrap(),
+        b"{\"words\":[]}"
+    );
+}
+
+#[test]
+fn a_sealed_file_is_not_written_over_in_the_clear() {
+    let (_tmp, root) = opened();
+    let dir = job(&root, "INT-1", &sound(10));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let stray = elsewhere.path().join("marks.json");
+    fs::copy(dir.join("marks.json"), &stray).unwrap();
+    let before = fs::read(&stray).unwrap();
+
+    assert!(matches!(
+        write_json(&stray, &transcript()),
+        Err(Error::Locked)
+    ));
+    assert_eq!(fs::read(&stray).unwrap(), before);
 }

@@ -2,8 +2,6 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "../apps/desktop/node_modules/typescript/lib/typescript.js";
 
-// HTML is a string to tsc. Give it the literal names from the views as a virtual
-// module, so neither side of the contract is a second, hand-maintained inventory.
 const source = resolve(import.meta.dirname, "../apps/desktop/src");
 const contract = resolve(source, "page-action-contract.ts");
 const files = readdirSync(source).filter(file => file.endsWith(".ts"));
@@ -22,7 +20,6 @@ function collect(file, page) {
     else throw new Error(`${file}: expected literal action names in ${node.getText()}`);
   }
   function visit(node) {
-    // Review can only reach the lock screen, not the panel's recovery settings.
     if (file === "protection-view.ts" && page === "review" && ts.isFunctionDeclaration(node)
         && !["renderKeyEntry", "renderLocked", "renderGate", "renderPreparing"].includes(node.name?.text)) return;
     if (ts.isTemplateLiteralToken(node) || ts.isStringLiteral(node)) {
@@ -33,7 +30,6 @@ function collect(file, page) {
       for (const span of node.templateSpans) {
         if (/(?<!\[)\bdata-action\s*=\s*["']$/.test(before)) {
           const value = span.expression;
-          // These values are collected at the call or object that supplies them.
           if (!/^(?:action|backAction|nextAction|(?:failed\.)?next\.action|escapeHtml\(ui\.toast\.(?:second\.)?actionId\))$/.test(value.getText())) literal(value);
         }
         before = span.literal.text;

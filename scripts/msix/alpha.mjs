@@ -1,9 +1,3 @@
-// Publishes a hand-picked, unsigned alpha of Talaris as a GitHub pre-release.
-// The alpha workflow runs it; it needs only Node, git and a full clone.
-//
-//   node scripts/msix/alpha.mjs gate       checks what was asked for
-//   node scripts/msix/alpha.mjs rehearse   picks a version for a pull request's trial run
-//   node scripts/msix/alpha.mjs publish <folder with the built package and its report>
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -13,11 +7,8 @@ import { packageVersion, TEST_PUBLISHER } from "./checks.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-// The commit that made packages small and let them be numbered as previews.
-// Older sources would build a package of the wrong shape.
 export const PREVIEW_BASE = "9145f24ea1ddb0ab1ef367f9b37c717ddf8cf708";
 
-// The workflows that must have passed for a commit's own push to main.
 export const REQUIRED_WORKFLOWS = ["ci.yml", "release.yml"];
 
 const SIZE_LIMIT = 100_000_000;
@@ -41,7 +32,6 @@ export function parseRequest({ commit, version }) {
 export function assertTrustedRun(env) {
   if (env.GITHUB_EVENT_NAME !== "workflow_dispatch") refuse(`Only a manual run publishes, not ${env.GITHUB_EVENT_NAME}.`);
   if (env.GITHUB_REF !== "refs/heads/main") refuse(`Run the workflow from main, not ${env.GITHUB_REF}.`);
-  // A rerun replays an old choice after main and the releases have moved on.
   if (env.GITHUB_RUN_ATTEMPT !== "1") refuse("This is a rerun of an earlier request. Start a new run and choose again.");
 }
 
@@ -91,8 +81,8 @@ export const compare = (a, b) => {
   return left.map((part, i) => part - right[i]).find((difference) => difference !== 0) ?? 0;
 };
 
-// Drafts are listed only to a token that may write, so only the publish step
-// sees them; tags are seen by all.
+// WHY: Drafts are listed only to a token that may write, so only the publish step sees them; tags
+// are seen by all.
 async function takenVersions(api) {
   const releases = await api.all("releases");
   const tags = (await api.call("GET", "git/matching-refs/tags/")).map((ref) => ref.ref.replace("refs/tags/", ""));
@@ -114,7 +104,6 @@ function newestAlpha(releases) {
     })
     .sort((a, b) => compare(a.base, b.base) || a.number - b.number)
     .at(-1) ?? null;
-  // The upgrade job compares the download with this, after a long build.
   if (newest && !/^sha256:[0-9a-f]{64}$/.test(newest.digest)) {
     refuse(`GitHub gives no SHA-256 for ${newest.asset} in ${newest.tag}, so the upgrade from it cannot be proven.`);
   }
@@ -142,8 +131,8 @@ export function checkCommit({ root, commit, mainRef, previewBase }) {
   if (!gitSays(root, "merge-base", "--is-ancestor", previewBase, commit)) {
     refuse(`${commit} is older than preview packaging (${previewBase}).`);
   }
-  // GitHub refuses the workflow's token a tag on a commit whose workflow files
-  // differ from main's, which would only show after the build and tests.
+  // WHY: GitHub refuses the workflow's token a tag on a commit whose workflow files differ from
+  // main's, which would only show after the build and tests.
   if (!gitSays(root, "diff", "--quiet", commit, mainRef, "--", ".github/workflows")) {
     refuse(`The workflow files changed on main after ${commit}, so GitHub would not let this run tag it. Choose a newer commit.`);
   }
@@ -203,7 +192,6 @@ export async function rehearse({ api, root, commit }) {
   const base = packageVersion(root, (path) => fileAt(root, commit, path)).replace(/\.0$/, "");
   const previous = newestAlpha(await api.all("releases"));
   const number = previous?.base === base ? previous.number + 1 : 1;
-  // A source behind the newest alpha has nothing to upgrade from.
   const usable = previous && compare(previous.base, base) <= 0 ? previous : null;
   return { ...parseRequest({ commit, version: `${base}-alpha.${number}` }), previous: usable };
 }
@@ -255,7 +243,6 @@ export function alphaNotes(template, { request, build, inputs }) {
  * message, for a person to look at.
  */
 export async function publish({ api, root, asked, env, folder, builtSha256, mainRef, previewBase, log = console.log }) {
-  // Asked again here: main and the releases may have moved while the package was tested.
   const request = await gate({ api, root, asked, env, mainRef, previewBase });
   const inputs = JSON.parse(fileAt(root, request.commit, "scripts/release-inputs.json"));
   const build = checkBuild({ folder, request, builtSha256, inputs });
@@ -291,7 +278,7 @@ export async function publish({ api, root, asked, env, folder, builtSha256, main
       const back = await api.call("GET", `releases/assets/${asset.id}`, { raw: true, headers: { accept: "application/octet-stream" } });
       if (digest(back) !== digest(bytes)) refuse(`GitHub holds other bytes for ${name}.`);
     }
-    // Creating the tag is what settles a race: it fails if anyone holds it.
+    // WHY: Creating the tag is what settles a race: it fails if anyone holds it.
     await api.json("POST", "git/refs", { ref: `refs/tags/${request.tag}`, sha: request.commit });
     left = `Tag ${request.tag} exists and draft release ${draft.id} may be unpublished.`;
     await api.json("PATCH", `releases/${draft.id}`, { draft: false, prerelease: true, make_latest: "false" });

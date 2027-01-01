@@ -158,7 +158,6 @@ fn status(state: &AppState, job_id: &str, viewing: Option<u64>) -> Result<AskSta
     let mut record = record.map_err(|e| e.to_string())?;
     let draft = match record.draft.take() {
         Some(draft) => Some(DraftDto {
-            // Its words alone: one too old to send is told apart by `outdated`.
             changed: draft_now(
                 state,
                 &dir,
@@ -240,7 +239,7 @@ fn outgoing(
     request: &ShareRequest,
 ) -> Result<Share, String> {
     let manifest = Manifest::load(dir).map_err(|e| e.to_string())?;
-    // Google asks for nothing confidential, so Antigravity reads locked quotes only.
+    // WHY: Google asks for nothing confidential, so Antigravity reads locked quotes only.
     let build = match app {
         AiApp::Antigravity => ask::build_locked_share,
         _ => ask::build_share,
@@ -248,7 +247,6 @@ fn outgoing(
     build(&load_review(state, dir)?, &manifest, request).map_err(|e| e.to_string())
 }
 
-// Async commands run off the thread that draws, since checking quotes can take a while.
 #[tauri::command]
 pub async fn ask_status(
     state: State<'_, AppState>,
@@ -294,7 +292,8 @@ pub fn ask_start(
         return Err("Read the text to its end".into());
     }
     let dir = job_dir(&state, &job_id)?;
-    // Taken before the text is built, so a name hidden in between ends the share.
+    // WHY: the hiding state is taken before the text is built, so a name hidden in between ends the
+    // share.
     let hiding = Hiding::now(&dir, &current_my_words(&state)).map_err(|e| e.to_string())?;
     let out = outgoing(&state, &dir, app, &request)?;
     if out.text != shown {
@@ -354,7 +353,6 @@ fn send(
     };
     state.asks.sign_in.forget_failed();
     let remember = || {
-        // Only where the sheet opens next, so failing to write it loses nothing.
         let _ = std::fs::write(state.app_root.join(LAST_APP), app.slug());
     };
     if app != AiApp::Other && !online() {
@@ -367,7 +365,6 @@ fn send(
             at_unix_ms: unix_ms(),
         };
         AskRecord::update(&dir, |record| record.draft = Some(draft)).map_err(|e| e.to_string())?;
-        // The saved question takes the place of whatever stood here.
         state.asks.stop_job(&job_id);
         remember();
         state.asks.notify(&job_id);
@@ -377,7 +374,6 @@ fn send(
         return Err("busy".into());
     }
 
-    // Recorded before anything can leave, and kept whenever it may have.
     let at = next_id();
     let share = ShareRecord {
         id: at.to_string(),
@@ -398,7 +394,6 @@ fn send(
     .map_err(|e| e.to_string())?;
 
     if let Some((company, program)) = program {
-        // Another send may have taken the last place since it was looked at.
         if !state.asks.start(Active::new(&job_id, &dir, &share, hiding)) {
             let _ = AskRecord::update(&dir, |record| record.shares.retain(|s| s.id != share.id));
             return Err("busy".into());
@@ -415,8 +410,6 @@ fn send(
     }
     remember();
     state.asks.notify(&job_id);
-    // The status is asked for apart, so that nothing about reading it can make
-    // a handoff that happened look like a failed one.
     Ok(())
 }
 
@@ -458,7 +451,6 @@ fn answer_inside(
         if stopped() {
             return Err(());
         }
-        // The record has to name the text before the text goes.
         let mut recorded = false;
         AskRecord::update(dir, |record| {
             if record.keep_on_pc {
@@ -494,8 +486,6 @@ fn answer_inside(
         });
     let _ = std::fs::remove_dir_all(&folder);
 
-    // One answer, since its time names it in what was checked. Quotes are checked
-    // before anything says they are ready, and the sheet reuses the check.
     let answered = answered.and_then(|findings| {
         let answer = answer_to(share, findings);
         hub.stage(job_id, &share.id, Stage::Checking);
@@ -511,7 +501,6 @@ fn answer_inside(
                 taken = answer.findings.len();
                 record.take_answer(answer.clone());
             }
-            // A share whose text never left is not one to remember.
             _ => record.shares.retain(|s| s.id != share.id || s.read),
         });
         let why = match &answered {
@@ -537,8 +526,6 @@ pub async fn ask_stop(state: State<'_, AppState>, job_id: String) -> Result<AskS
 /// The student has looked at what came for this interview.
 #[tauri::command(async)]
 pub fn ask_seen(state: State<'_, AppState>, job_id: String) {
-    // The sheet calls this again on the change it announces, so only a mark
-    // that was there is announced.
     if state.asks.seen(&job_id) {
         state.asks.notify(&job_id);
     }
@@ -618,14 +605,12 @@ pub async fn ask_paste(
         return Err("No quotes found. Copy the whole answer, with its quotation marks.".into());
     }
     AskRecord::update(&dir, |record| {
-        // The answer is checked with what was hidden in the text it answers.
         let mut question = String::new();
         let copied = record
             .shares
             .iter_mut()
             .rev()
             .find(|s| s.app == AiApp::Other.name());
-        // An answer brought back is what shows an AI had the copied text.
         let hidden = copied.map_or_else(Vec::new, |share| {
             share.read = true;
             question = share.question.clone();
@@ -666,7 +651,6 @@ fn remember_found(dir: &Path, words: &[MyWordEntry], pressed: &Pressed) -> Resul
         .answered_at(pressed.answered_at_unix_ms)
         .cloned()
         .ok_or(gone)?;
-    // One reading of the transcript both checks the quote and times the passage.
     let review = Review::load_hiding(dir, words).map_err(|e| e.to_string())?;
     let findings = checked(&review, words, &answer)?;
     let still = findings
@@ -804,7 +788,6 @@ mod tests {
         assert!(draft.text.contains("Ana says it is quiet at home"));
         assert_eq!(sends(), as_saved);
 
-        // One saved for the Claude app holds the same words, not the same yes.
         let for_claude = |version| {
             let draft = Draft {
                 app: "claude".into(),
@@ -815,7 +798,6 @@ mod tests {
         };
         assert_eq!(for_claude(0), Err("changed".into()));
         assert_eq!(for_claude(DRAFT_VERSION), Ok(()));
-        // The sheet says why: it was saved for the app, not that its words changed.
         AskRecord::update(&dir, |r| {
             r.draft = Some(Draft {
                 app: "claude".into(),
@@ -828,7 +810,6 @@ mod tests {
         let shown = status(&state, job, None).unwrap().draft.unwrap();
         assert_eq!((shown.outdated, shown.changed), (true, false));
 
-        // A word corrected.
         let mut corrected = words.clone();
         corrected[4].text = "loud".into();
         save_review(&corrected);
@@ -836,19 +817,16 @@ mod tests {
         save_review(&words);
         assert_eq!(sends(), as_saved);
 
-        // A name hidden in My words.
         state.settings.lock().unwrap().my_words =
             serde_json::from_value(json!([{"text": "Ana", "hidden": true}])).unwrap();
         assert_eq!(sends().map(|_| ()), Err("changed".into()));
         state.settings.lock().unwrap().my_words.clear();
 
-        // A name the text does not hold is still newly hidden since it was seen.
         state.settings.lock().unwrap().my_words =
             serde_json::from_value(json!([{"text": "Bea", "hidden": true}])).unwrap();
         assert_eq!(sends().map(|_| ()), Err("changed".into()));
         state.settings.lock().unwrap().my_words.clear();
 
-        // A word hidden in a quote.
         let mut review = Review {
             words: words.clone(),
             ..Review::default()
@@ -883,7 +861,6 @@ mod tests {
             question: String::new(),
         };
         let came = || quotes_checked(dir.path(), &[], answer.clone()).map(|a| a.at_unix_ms);
-        // The interview's words cannot be read.
         std::fs::write(dir.path().join("transcript.json"), "{").unwrap();
         assert_eq!(came(), Err(Failed::Other));
         std::fs::write(

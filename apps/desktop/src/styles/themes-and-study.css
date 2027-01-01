@@ -1,4 +1,3 @@
-/* Theme table */
 .tt-page {
   width: 100%;
   max-width: 1360px;
@@ -459,7 +458,6 @@
   }
 }
 
-/* Second listen: words held until they are heard, then both readings. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -469,7 +467,6 @@
   white-space: nowrap;
 }
 
-/* The width comes from the word, so uncovering it moves nothing after it. */
 .rev-cover {
   display: inline-block;
   height: 1.2em;
@@ -528,7 +525,6 @@
   cursor: default;
 }
 
-/* The pair the number keys answer. */
 .rev-pair.is-next {
   border-bottom: 2px solid var(--warn);
 }
@@ -657,7 +653,6 @@
   align-items: center;
 }
 
-/* Study cues: a list and a copy preview inside the reading column. */
 .study-page {
   padding-bottom: var(--space-xl);
 }

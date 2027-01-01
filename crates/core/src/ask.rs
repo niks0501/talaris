@@ -181,7 +181,6 @@ impl Spoken {
             .iter()
             .map(|word| {
                 let range = at..at + word.text.chars().count();
-                // The space `join` puts between words.
                 at = range.end + 1;
                 range
             })
@@ -260,7 +259,6 @@ fn share_of(
     }
     let question = Masked::typed(review, question, terms);
 
-    // A label without a code can be a person's name, so it leaves as a number.
     let names = speaker_names(review, manifest);
     let code = |speaker: Option<&str>| match speaker {
         Some(label)
@@ -314,11 +312,9 @@ fn share_of(
     if request.question == Question::Test {
         text.push_str(&format!("{TEST_RULE}\n"));
     }
-    // Only Antigravity is held to locked quotes.
     if locked_only {
         text.push_str(&format!("{NO_TOOLS_RULE}\n"));
     }
-    // A question of the student's own need not be about their labels.
     if request.question != Question::Own {
         let mut labels: Vec<&str> = Vec::new();
         let quoted = review
@@ -526,14 +522,12 @@ fn only_a_quote(line: &str) -> bool {
     if !line.starts_with(['"', '“', '„', '«']) {
         return false;
     }
-    // One that closes on a later line has nothing else on this one.
     let Some(&(_, close, _)) = quoted(line).spans.first() else {
         return true;
     };
     let after =
         |text: &'_ str| -> String { text.trim_start_matches([' ', '.', ',', ';']).to_string() };
     let mut rest = after(line[close..].trim_start_matches(['"', '”', '“', '»']));
-    // A source in brackets; words after it are the claim again.
     if rest.starts_with(['(', '['])
         && let Some(end) = rest.find([')', ']'])
     {
@@ -590,7 +584,6 @@ fn without_closing_notes(mut pieces: Vec<&str>) -> Vec<&str> {
     let numbered =
         |piece: &str| first_line(piece).is_some_and(|l| matches!(list_item(l), Some((true, _))));
     let quotes = |piece: &str| !quoted(piece).spans.is_empty();
-    // An indented piece or a quote on its own belongs to the item above it.
     let continues = |piece: &str| {
         first_line(piece).is_none_or(|line| line.starts_with([' ', '\t']))
             || (quotes(piece) && claim(piece, &quoted(piece).spans).is_empty())
@@ -624,7 +617,6 @@ fn without_closing_notes(mut pieces: Vec<&str>) -> Vec<&str> {
 /// A line of an answer as it reads in a finding.
 fn plain(line: &str) -> String {
     let line = line.trim().trim_start_matches('#').trim_start();
-    // A rule between sections says nothing.
     if line.chars().all(|c| matches!(c, '-' | '*' | '_' | ' ')) {
         return String::new();
     }
@@ -641,7 +633,6 @@ pub fn parse_answer(answer: &str) -> Result<Vec<Finding>> {
     let answer = unmarked(&answer.replace("\r\n", "\n"));
     let pieces = answer.split("\n\n").flat_map(items).collect();
     let mut findings = read_findings(without_closing_notes(pieces).into_iter())?;
-    // A list longer than the limit reads by its paragraphs rather than being refused.
     if findings.len() > MAX_FINDINGS {
         findings = read_findings(answer.split("\n\n"))?;
     }
@@ -661,7 +652,6 @@ fn claim(block: &str, spans: &[(usize, usize, String)]) -> String {
         .filter(|line| {
             let (from, to) = (at, at + line.len());
             at = to + 1;
-            // A list item that goes on past its quote is the claim itself.
             let says_more = list_item(line).is_some() && !only_a_quote(line);
             says_more
                 || !spans.iter().any(|(open, close, _)| {
@@ -765,7 +755,6 @@ struct Near {
 
 /// The stretch of `said` closest to `quote`, by edits counted in words.
 fn nearest(quote: &[String], said: &[Token]) -> Option<Near> {
-    // (edits, words matched, where the stretch starts), one column per word said.
     let mut column: Vec<(usize, usize, usize)> = (0..=quote.len()).map(|i| (i, 0, 0)).collect();
     let mut best: Option<Near> = None;
     for (j, token) in said.iter().enumerate() {
@@ -843,7 +832,6 @@ pub fn check_findings(
                     continue;
                 }
                 let (first, last) = (window[0].first, window[window.len() - 1].last);
-                // A match that begins or ends inside a word is not those words.
                 if tokens(&spoken.text(first, last)) == wanted {
                     return Verdict::Exact { first, last, turn };
                 }

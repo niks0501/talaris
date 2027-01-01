@@ -1,6 +1,3 @@
-// Ask AI: the sheet beside an interview. Rust builds the text, checks the quotes
-// and keeps the record; this shows them and holds what the student has chosen.
-
 import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml, pluralize } from "./panel-view.ts";
@@ -142,7 +139,6 @@ export function askRequest(ask: AskState): AskShareRequest {
 /** What still keeps the button off, first thing first; nothing when it is on. */
 export function askNeeds(ask: AskState): { id: string; words: string } | null {
   if (ask.question === "own" && !ask.own.trim()) return { id: "ask-own", words: "Write your question" };
-  // A name typed there is meant to stay on this PC, entered or not.
   if (ask.hideDraft.trim()) return { id: "ask-hide", words: "Press Enter to hide that word" };
   if (!ask.share || ask.stale) {
     const words = ask.shareError || "Preparing the text";
@@ -277,9 +273,7 @@ function insideProblem(ask: AskState): string | null {
   const own = inside(ask.app);
   if (!own) return null;
   const failedSignIn = ask.status?.sign_in?.app === ask.app ? ask.status.sign_in.failed : null;
-  // Only where a sign-in is offered; over an answer it would be old news.
   const here = ask.screen === "setup" || ask.screen === "share" ? failedSignIn : null;
-  // A program that may not be asked says why, not that the sign-in failed.
   const refused = here && ["outdated", "unverified"].includes(here.kind) ? here.kind : null;
   if (here && !refused) {
     return warning(
@@ -301,7 +295,6 @@ function insideProblem(ask: AskState): string | null {
         `<button class="btn" data-action="ask-get-program">Get it from ${own.maker}</button>`,
       );
     case "offline":
-      // No "Nothing left": the program may already have sent the text.
       return warning(
         "There is no internet",
         `Talaris works without it, but ${name} needs it. ${kept}`,
@@ -418,7 +411,6 @@ function draftPlate(ask: AskState): string {
     : draft.outdated
       ? "It was saved for the Claude app, so it cannot be sent. Look at the text again and ask anew."
       : `For ${answeredBy(appName(draft.app))}, saved ${sharedAt(draft.at_unix_ms)}. Nothing has left this PC.`;
-  // A name typed there is meant to stay on this PC, and the saved text still holds it.
   const held = !ask.status?.online || Boolean(ask.hideDraft.trim());
   const send = changed || draft.outdated
     ? ""
@@ -478,7 +470,6 @@ function insideSetup(ask: AskState, own: NonNullable<ReturnType<typeof inside>>)
   const signed = ask.signedIn.has(ask.app) && Boolean(ask.status?.set_up.includes(ask.app));
   const row = (done: boolean, title: string, sub: string) =>
     `<div class="row">${icon(done ? "circle-check" : "circle-dashed")}<span class="grow"><span class="row-title">${escapeHtml(title)}</span><span class="row-sub">${escapeHtml(sub)}</span></span></div>`;
-  // While a sign-in is waited for, using the app would skip the wait.
   const footer = found
     ? signingIn(ask)
       ? signInControl(ask)
@@ -509,7 +500,6 @@ function insideSetup(ask: AskState, own: NonNullable<ReturnType<typeof inside>>)
 
 function setupScreen(ask: AskState): string {
   const own = inside(ask.app);
-  // Another AI has nothing to set up.
   return own ? insideSetup(ask, own) : appsScreen(ask);
 }
 

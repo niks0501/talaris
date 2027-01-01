@@ -34,7 +34,8 @@ test("affected, CI and full plans report only the selected Windows integrations 
 });
 
 test("a scheduled Rust integration must run tests even when Cargo exits successfully", () => {
-  // Use the verifier's small Rust crate to get an empty libtest result without building the app in edit hooks.
+  // WHY: Use the verifier's small Rust crate to get an empty libtest result without building the
+  // app in edit hooks.
   const output = execFileSync("cargo", ["test", "--locked", "--manifest-path", "scripts/rust-test-guard/Cargo.toml",
     "--", "--exact", "no_matching_test"], { cwd: resolve(import.meta.dirname, ".."), encoding: "utf8", stdio: "pipe" });
   assert.match(output, /test result: ok\. 0 passed/);

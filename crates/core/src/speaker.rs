@@ -140,8 +140,8 @@ impl Diarizer for SherpaOnnxDiarizer {
         let (Some(dir), Some(name)) = (audio.parent(), audio.file_name()) else {
             return Err(Error::Invalid("audio file has no folder".into()));
         };
-        // The worker takes only a path, so a sealed recording's names a pipe.
-        // Declared before the worker's process, to be dropped after it.
+        // WHY: The worker takes only a path, so a sealed recording's names a pipe. Declared before
+        // the worker's process, to be dropped after it.
         let sealed = audio
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("enc"))
@@ -155,7 +155,7 @@ impl Diarizer for SherpaOnnxDiarizer {
             argument
         };
         let arguments = [
-            // An interview is usually two people.
+            // WHY: An interview is usually two people.
             OsString::from("--clustering.num-clusters=2"),
             model("--segmentation.pyannote-model=", &segmentation),
             model("--embedding.model=", &embedding),
@@ -167,8 +167,6 @@ impl Diarizer for SherpaOnnxDiarizer {
 
         let temp = crate::speech::local_directory(&std::env::temp_dir())?;
         let ran = (|| -> std::io::Result<Option<String>> {
-            // Unnamed files, so nothing of the worker's is ever among the
-            // interview's files.
             let mut output = tempfile::tempfile_in(&temp)?;
             let log = tempfile::tempfile_in(&temp)?;
             let process = Process::spawn(
@@ -262,7 +260,7 @@ fn word_voice<'a>(
     word: &Word,
     phrase_voice: &'a str,
 ) -> &'a str {
-    // The recognizer times some words with no length, which overlaps nothing.
+    // WHY: The recognizer times some words with no length, which overlaps nothing.
     let end = word.end_ms.max(word.start_ms + 1);
     if let Some((voice, _)) = dominant(&voices_heard(spans, word.start_ms, end), phrase_voice) {
         return voice;
@@ -500,7 +498,6 @@ mod tests {
                 end_ms: 4_000,
                 unsure: false,
             },
-            // Overlapping turn: 60% S1 / 40% S0 => below 70% dominant share => unsure.
             SpeakerSegment {
                 speaker: "S1".into(),
                 start_ms: 5_000,
@@ -528,7 +525,6 @@ mod tests {
         assert!(review.words[4].speaker_unsure);
         assert!(review.words[5].speaker_unsure);
 
-        // Guessing never locks a quote.
         assert!(!review.highlights[hl].checked);
     }
 
@@ -643,7 +639,7 @@ mod tests {
         let segments = vec![SpeakerSegment {
             speaker: "S0".into(),
             start_ms: 0,
-            end_ms: 1_000, // 10% coverage < 15%
+            end_ms: 1_000,
             unsure: false,
         }];
         apply_speaker_guess(&mut review, &segments);
@@ -661,7 +657,6 @@ mod tests {
             ],
             ..Review::default()
         };
-        // Student explicitly chooses word 2 as Participant 1 before guessing.
         review.assign_speaker(2, 2, Some("Participant 1")).unwrap();
         assert_eq!(review.words[2].speaker_source, Some(SpeakerSource::Chosen));
 
@@ -688,11 +683,9 @@ mod tests {
         apply_speaker_guess(&mut review, &segments);
         assert_eq!(review.words[0].speaker.as_deref(), Some("Interviewer"));
         assert_eq!(review.words[1].speaker.as_deref(), Some("Participant 1"));
-        // Student choice stays untouched.
         assert_eq!(review.words[2].speaker.as_deref(), Some("Participant 1"));
         assert_eq!(review.words[2].speaker_source, Some(SpeakerSource::Chosen));
 
-        // Swapping flips guessed words only.
         assert!(swap_voices(&mut review));
         assert_eq!(review.words[0].speaker.as_deref(), Some("Participant 1"));
         assert_eq!(review.words[1].speaker.as_deref(), Some("Interviewer"));

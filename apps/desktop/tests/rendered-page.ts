@@ -20,7 +20,7 @@ export async function assertGlassLayers(page: Page, view: string) {
 const css = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 const stylesheet = `${css("tokens.css")}${componentStyles()}`;
 
-// An app view drawn with the app's own styles, at the clearest glass and at rest.
+// WHY: An app view drawn with the app's own styles, at the clearest glass and at rest.
 export async function renderView(page: Page, html: string, bodyClass: "panel-body" | "review-body") {
   const root = bodyClass === "panel-body" ? "panel-shell" : "rev-shell";
   await page.setContent(`<!doctype html><style>${stylesheet}
@@ -34,7 +34,6 @@ export async function assertBarFits(page: Page, selector: string, expected: Reco
   const readings = await controls.evaluateAll((nodes, selector) => {
     const bounds = document.querySelector(selector)!.getBoundingClientRect();
     const visible = (el: Element) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    // A wrapped line can extend beyond its line box without clipping. Only overflow boundaries cut it.
     function fits(r: DOMRect, parent: Element | null) {
       if (!r.width || !r.height || r.left < Math.max(0, bounds.left) || r.right > Math.min(innerWidth, bounds.right) ||
           r.top < Math.max(0, bounds.top) || r.bottom > Math.min(innerHeight, bounds.bottom)) return false;
@@ -50,7 +49,6 @@ export async function assertBarFits(page: Page, selector: string, expected: Reco
       const action = node.matches('[role="timer"]') ? "timer" : node.getAttribute("data-action");
       const words: string[] = [];
       const parts: { rect: DOMRect; parent: Element | null }[] = [];
-      // The clock can paint past its flex column. Measure each line of actual text, not the column.
       const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const text = walker.currentNode;
@@ -95,8 +93,6 @@ export async function assertViewContrast(page: Page, html: string, bodyClass: "p
 
 export type LowContrast = { mark: string; on: string; ratio: number; html: string };
 
-// DESIGN.md: icons need 3:1 and words 4.5:1 on the clearest glass over the worst background. Whatever
-// lies behind a glass piece is therefore assumed to be black in light and white in dark.
 export function lowContrast(page: Page, theme: "light" | "dark", scope = "body"): Promise<LowContrast[]> {
   return page.evaluate(([theme, scope]) => {
     type Rgba = [number, number, number, number];
@@ -141,12 +137,10 @@ export function lowContrast(page: Page, theme: "light" | "dark", scope = "body")
       }
       const [dim, bright] = [luminance(over(ink, ground)), luminance(ground)].sort((a, b) => a - b);
       const ratio = (bright + 0.05) / (dim + 0.05);
-      // DESIGN.md, Elevation: secondary words on glass sit on a plate, whatever the ratio.
       let bare = false;
       if (needed === 4.5 && colour === secondary) {
         let node: Element | null = element;
         while (node && !node.matches(".glass") && rgba(getComputedStyle(node).backgroundColor)[3] === 0) node = node.parentElement;
-        // Review's side sheets are thick glass, which holds them.
         bare = node?.matches(".glass:not(.thick), .glass.menu") ?? false;
       }
       if (ratio >= needed && !bare) return;
@@ -159,12 +153,10 @@ export function lowContrast(page: Page, theme: "light" | "dark", scope = "body")
       });
     };
     for (const element of document.querySelector(scope)!.querySelectorAll("*")) {
-      // A disabled control is exempt from the ratio, and a logo is not an icon.
       if (element.closest(":disabled") || !element.getClientRects().length) continue;
       if (getComputedStyle(element).visibility === "hidden") continue;
       const words = [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)
         .map(node => node.textContent!.trim()).join(" ").trim();
-      // A box one pixel wide holds words for a screen reader only.
       if (words && !element.matches("option, textarea") && element.getBoundingClientRect().width > 1) {
         check(element, `"${words.slice(0, 50)}"`, getComputedStyle(element).color, backing(element), 4.5);
       }
@@ -186,8 +178,6 @@ export function lowContrast(page: Page, theme: "light" | "dark", scope = "body")
   }, [theme, scope] as const);
 }
 
-// DESIGN.md, Colors: warn always comes with a triangle and words. A banner draws its
-// triangle from the stylesheet, so only the rendered pseudo-element shows that it is there.
 export async function assertWarningBanners(page: Page, view: string) {
   const banners = await page.locator(".banner-warn").evaluateAll(nodes => nodes.map(node => {
     const mark = getComputedStyle(node, "::before");

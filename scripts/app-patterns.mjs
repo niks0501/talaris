@@ -59,7 +59,6 @@ const messages = {
 
 function compare(label, before, after, registered, signatures) {
   const errors = [];
-  // Consume each base occurrence once. Deleting a synchronous command retires its allowance.
   const remaining = [...before];
   for (const entry of after) {
     const { kind, id, line, lines } = entry;
@@ -107,13 +106,11 @@ export function checkAppPatterns(cwd, base, { touched, staged }, { git, gitObjec
   const signatures = new Map();
   for (const version of ["work", ""]) {
     const files = new Set(paths.filter(file => version || staged.includes(file)));
-    // A Rust-only rename can break callers that weren't edited.
     if ([...files].some(file => native.test(file))) {
       for (const file of sources) if (desktop.test(file)) files.add(file);
     }
     for (const file of files) {
       const changed = paths.includes(file);
-      // Untouched files match the index, so a registry edit needs only one scan per caller.
       const current = add(file, changed ? version : "work");
       const previous = changed ? add(file, base) : current;
       const handlers = parsed.get(current).some(item => item.kind === "invoke") ? add(registry, version) : null;

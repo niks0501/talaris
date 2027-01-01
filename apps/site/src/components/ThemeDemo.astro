@@ -73,7 +73,6 @@ import { IDLE, quotes, themesHtml } from "../lib/table";
   });
   list.addEventListener("dragover", (event) => {
     const cell = (event.target as Element).closest<HTMLElement>(".cell");
-    // A quote only moves within its own person's column.
     if (cell && picked >= 0 && cell.dataset.p === held[picked][0]) event.preventDefault();
   });
   list.addEventListener("drop", (event) => {

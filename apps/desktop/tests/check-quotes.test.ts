@@ -327,7 +327,6 @@ test("The margin card says where a passage stands", () => {
   assert.equal(card({ highlights: [], heard: [{ first: 2, last: 5 }] }), "Heard. Do the words match?");
   assert.equal(card({ highlights: [], checks: [{ first: 2, last: 5 }] }), "Checked, not a quote");
   assert.equal(card({ highlights: [quote] }), "Quote, listen to lock");
-  // A quote flagged as heard by the previous release was never proven to play.
   assert.equal(card({ highlights: [{ ...quote, heard: true }] }), "Quote, listen to lock");
   assert.equal(card({ highlights: [quote], heard: [{ first: 2, last: 5 }] }), "Quote, not locked yet");
   assert.equal(card({ highlights: [{ ...quote, checked: true }] }), "Quote, locked");
@@ -336,7 +335,6 @@ test("The margin card says where a passage stands", () => {
 // Intent: a finish card once no quote or mark is left, with one filled button.
 test("The finish card counts quotes and corrected words and offers the next interview", () => {
   const locked = { ...makeDetail().highlights[0], checked: true, heard: true };
-  // "tapos" was typed over "top".
   const words = makeDetail().words!.map((w) => (w.index === 3 ? { ...w, text: "tapos", fixed: true } : w));
   const detail = makeDetail({
     words,
@@ -357,12 +355,10 @@ test("The finish card counts quotes and corrected words and offers the next inte
   assert.match(done, /Check it too<kbd>Tab<\/kbd>/);
   assert.doesNotMatch(done, /to check, about/);
 
-  // A lock kept from the previous release is ready, but nothing says it was played.
   const kept = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, heard: [] } }));
   assert.match(kept, /The quote from this interview is ready/);
   assert.doesNotMatch(kept, /You heard/);
 
-  // Overlapping quotes count each word once; a fix outside them counts nowhere.
   const marked = words.map((w) =>
     w.index === 4 ? { ...w, text: "[unclear]" } : w.index === 6 ? { ...w, fixed: true } : w,
   );
@@ -370,7 +366,6 @@ test("The finish card counts quotes and corrected words and offers the next inte
   const counted = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, words: marked, highlights: both } }));
   assert.match(counted, /You corrected 1 word\. 1 word stays as \[unclear\]\./);
 
-  // Talaris's own My words swap is marked as fixed, but the student did not make it.
   const swap = words.map((w) => (w.index === 5 ? { ...w, fixed: true, swapped_by_talaris: true } : w));
   const own = renderReviewHtml(snapshot, makeUi({ detail: { ...detail, words: swap } }));
   assert.match(own, /You corrected 1 word\./);
@@ -533,8 +528,6 @@ test("A second listen over two lines is answered line by line", () => {
   assert.deepEqual(asked(over(window.diffs.slice(0, 2)), lineOne), [[[3], "top", "tapos"]]);
   assert.deepEqual(asked(over(window.diffs.slice(0, 2)), lineTwo), [[[7], "really.", "rarely."]]);
 
-  // A word only the second listen heard is asked about on the line it follows,
-  // and keeps that line waiting once its other difference is answered.
   const answered = over([{ ...window.diffs[0], same: true }, window.diffs[1], window.diffs[2]]);
   assert.deepEqual(asked(answered, lineOne), [[[], "", "so"]]);
 });
@@ -548,7 +541,6 @@ test("A quote in hand is found again after an edit moves it", () => {
     spans.map(([first_word, last_word], index) => ({ index, first_word, last_word })) as JobDetailDto["turns"];
   const words = (...starts: number[]) =>
     starts.map((start_ms, index) => ({ index, start_ms })) as NonNullable<JobDetailDto["words"]>;
-  // The first speaker's whole line, words 0 and 1, is then deleted.
   const before = makeDetail({
     highlights: [quote("a", 4, 5)],
     turns: turns([0, 1], [2, 5], [6, 7]),
@@ -563,9 +555,7 @@ test("A quote in hand is found again after an edit moves it", () => {
   });
 
   assert.deepEqual(heldAfterEdit(before, after, 1, { first: 4, last: 5 }), { turnIndex: 0, range: { first: 2, last: 3 } });
-  // With nothing picked the line's quote is in hand all the same.
   assert.deepEqual(heldAfterEdit(before, after, 1, null), { turnIndex: 0, range: { first: 2, last: 3 } });
-  // Words that are no quote are not kept, though their line is followed.
   assert.deepEqual(heldAfterEdit(before, after, 2, { first: 6, last: 7 }), { turnIndex: 1, range: null });
 });
 
@@ -583,7 +573,6 @@ test("Undo covers only the fixes an edit added", () => {
   const old = fix(0, "top us", "tapos");
   assert.deepEqual(addedFixes([old], [old, fix(1, "Yes", "Yeah"), fix(2, "really.", "rarely.")]), [2, 1]);
   assert.deepEqual(addedFixes([old], [old]), []);
-  // Fixing the fixed word again folds into the earlier fix.
   assert.deepEqual(addedFixes([old], [fix(0, "top us", "[unclear]")]), []);
 });
 
@@ -621,7 +610,6 @@ test("A checked pin is not named a locked quote", () => {
   const marked = { turn_index: 1, first_word: 2, last_word: 5, time_ms: 12_000, source: "marked" as const, locked: true };
   const label = (detail: Partial<JobDetailDto>) => layoutPins(makeDetail({ key_moments: [marked], ...detail }))[0].label;
   assert.equal(label({ highlights: [], checks: [{ first: 2, last: 5 }] }), "Checked, not a quote");
-  // Checking settles a passage, so its pin shows as done.
   const checked = makeDetail({ highlights: [], checks: [{ first: 2, last: 5 }], key_moments: [marked] });
   assert.match(renderReviewHtml(makeSnapshot(), makeUi({ detail: checked })), /rev-pin is-locked/);
   assert.equal(label({ highlights: [{ ...makeDetail().highlights[0], checked: true }] }), "Locked quote");

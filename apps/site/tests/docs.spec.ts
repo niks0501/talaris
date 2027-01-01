@@ -1,8 +1,3 @@
-// Every intent here is the brief for the docs: "A student finds how to do any Talaris task in the
-// docs and can try the hard parts there", with "a contents list that marks the open page, search on
-// the / key ... On this page, Before and Next, and a Contents and search button on phones", done
-// "when every page opens from the list, from search and by keyboard, and the accessibility scan is
-// clean in both themes".
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { messages } from "../src/messages";
@@ -40,7 +35,6 @@ test("every page opens from search, reached with the / key and the keyboard alon
     await page.goto(slug === "start" ? "/docs/licences/" : "/docs/start/");
     await page.keyboard.press("/");
     await expect(searchBox(page)).toBeFocused();
-    // One input, so one search: typed letter by letter, a later list replaces the result just focused.
     await page.keyboard.insertText(name);
     const hit = toc(page).getByRole("link").filter({ has: page.locator("b", { hasText: new RegExp(`^${name}$`) }) });
     await hit.focus();
@@ -89,7 +83,7 @@ test("a pressed key lights its row, and the finder lists every message before ty
   await expect(lit).toContainText("Mark a moment");
   await page.keyboard.press("Shift+ArrowLeft");
   await expect(lit).toContainText("Shorter or longer quote");
-  // Typing in the search field is not a shortcut.
+  // WHY: Typing in the search field is not a shortcut.
   await searchBox(page).press("q");
   await expect(lit).toContainText("Shorter or longer quote");
 

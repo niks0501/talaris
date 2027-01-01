@@ -96,7 +96,6 @@ impl Review {
             .map(time)
             .collect();
         for fix in &self.fixes {
-            // A snapshot counts words as they stood before its fix.
             times.extend(
                 fix.saved_highlights
                     .iter()
@@ -137,8 +136,6 @@ impl Review {
         if fix.was.is_empty() {
             return String::new();
         }
-        // A deletion folded into a later edit can leave the lengths equal, with
-        // the name no longer at any position of its own.
         let deleted_name = fix.saved_highlights.iter().any(|s| !s.hidden.is_empty())
             || fix
                 .removed_highlights
@@ -242,9 +239,7 @@ impl Review {
     pub fn add_highlight(&mut self, first: usize, last: usize) -> Result<usize> {
         self.check_range(first, last)?;
         let id = self.alloc_highlight_id()?;
-        // Quoting a passage already confirmed needs no second answer.
         let heard = self.is_heard(first, last);
-        // A locked quote says who spoke, so an unnamed one waits to be asked.
         let spoken = self.words[first..=last].iter().all(|w| w.speaker.is_some());
         let checked = heard && spoken && self.is_settled(first, last);
         self.highlights.push(Highlight {

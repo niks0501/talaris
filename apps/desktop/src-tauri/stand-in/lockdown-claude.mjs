@@ -1,14 +1,14 @@
-// Runs the installed Claude Code against a model on this PC, in a scratch home
-// whose own settings carry hooks, instructions, an add-on server and telemetry.
-// No account and no internet: node lockdown-claude.mjs <scratch> <claude> <args>
+// WHY: Runs the installed Claude Code against a model on this PC, in a scratch home whose own
+// settings carry hooks, instructions, an add-on server and telemetry. No account and no internet:
+// node lockdown-claude.mjs <scratch> <claude> <args>
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
 const [scratch, claude, ...args] = process.argv.slice(2);
-// The question gets settings no earlier run has touched: after one, Claude Code
-// was seen to send no telemetry, which would hide a leak.
+// WHY: The question gets settings no earlier run has touched: after one, Claude Code was seen to
+// send no telemetry, which would hide a leak.
 const config = join(scratch, args.includes("-p") ? "claude-config" : "claude-config-checks");
 mkdirSync(config, { recursive: true });
 const note = (entry) => appendFileSync(join(scratch, "requests.jsonl"), `${JSON.stringify(entry)}\n`);
@@ -39,7 +39,6 @@ const server = createServer((request, response) => {
     response.end();
   });
 });
-// Anything sent past the model goes through here as a proxy request.
 server.on("connect", (request, socket) => {
   socket.on("error", () => {});
   note({ connect: request.url });
@@ -72,7 +71,6 @@ server.listen(0, "127.0.0.1", () => {
       JSON.stringify({ mcpServers: { users_own: { command: "node", args: ["-e", touch] } } }),
     );
   }
-  // Only what Talaris itself set may reach Claude Code from here.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) => !/^(ANTHROPIC|HTTPS?_PROXY|NO_PROXY|CLAUDE(?!_CODE_DISABLE_))/i.test(name),

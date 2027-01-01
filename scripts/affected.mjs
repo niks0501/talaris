@@ -38,7 +38,6 @@ export function inventory(files, integrations, verifier, cwd = root) {
   return owned.sort();
 }
 
-// Entry points loaded by Vite and reads through fs do not appear as test imports.
 function dependents(files, changed, fallbacks) {
   const ts = require("../apps/desktop/node_modules/typescript");
   const reverse = new Map();
@@ -73,7 +72,8 @@ function dependents(files, changed, fallbacks) {
   return closure;
 }
 
-// A crate-level Windows guard compiles the whole target to zero tests elsewhere, which testCount rejects.
+// WHY: A crate-level Windows guard compiles the whole target to zero tests elsewhere, which
+// testCount rejects.
 function skipWindowsOnly(plan) {
   const skipped = plan.rustIntegrationTargets.map(name => `crates/core/tests/${name}.rs`)
     .filter(path => /^#!\[cfg\(windows\)\]/m.test(readFileSync(join(root, path), "utf8")));
@@ -93,7 +93,6 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   const local = !ci && !full;
   const mode = hook ? `hook:${hook}` : full ? "full" : ci ? "ci" : "affected";
   const result = { ...plan, mode, changed, reasons: {}, fallback: local ? fallback : [], siteSpecs: [], claims: false };
-  // planChecks leaves full runs to Cargo's workspace selection; owner reports and non-Windows commands need them named.
   if (full) Object.assign(result, { rustCoreLib: true, rustIntegrationTargets: unique(integrations) });
   if (!local && !hook) return windows ? result : skipWindowsOnly(result);
 
@@ -115,7 +114,6 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
 
   result.rustCoreLib = broad || core;
   result.rustDesktopBins = windows && (broad || native || core);
-  // Rust modules share private helpers and reexports. Only direct integration edits are isolated.
   if (broad || hits(/^(?:clippy\.toml|crates\/core\/(?!tests\/[^/]+\.rs$))/)) {
     result.rustIntegrationTargets = unique(integrations);
     if (!broad) fallback.push("Shared core implementation or fixture");
@@ -195,7 +193,7 @@ export function exclusive(gitDir, work) {
 export function testCount(args, output, integrationCount) {
   if (args[0] === "--test") {
     const count = Number(/^# pass (\d+)/m.exec(output)?.[1]);
-    // Node counts a test file with no registrations as one passing test named after its path.
+    // WHY: Node counts a test file with no registrations as one passing test named after its path.
     const empty = output.split(/\r?\n/).find(line => /^ok \d+ - .*\.test\.[mt]?[js]+$/.test(line));
     if (!count || empty) throw new Error(`No active Node tests: ${empty ?? args.join(" ")}`);
     return count;

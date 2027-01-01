@@ -79,7 +79,6 @@ export function showToast(toast: PanelToast): void {
 
 export function render(): void {
   if (!state.snapshot) return;
-  // The key is on screen only while its page is.
   if (currentPanelView(ui) !== "recovery-key") {
     protectionUi.shownKey = null;
     protectionUi.confirmNewKey = false;
@@ -116,12 +115,10 @@ export function render(): void {
 
   const menu = ui.menu ? placeOpenMenu() : null;
   if (menu && prevMenuKind === ui.menu) {
-    // A refresh under an open menu keeps the person's place in it.
     const list = menu.querySelector(".panel-menu-list");
     if (list) list.scrollTop = prevMenuScroll;
     if (menuIndex >= 0) menu.querySelectorAll("button")[menuIndex]?.focus({ preventScroll: true });
   } else if (!menu && menuIndex >= 0) {
-    // Focus was in the menu that just closed: give it back to the button that opened it.
     root.querySelector<HTMLElement>(`[data-action="menu-${prevMenuKind}"]`)?.focus({ preventScroll: true });
   }
   loadListenRows();
@@ -133,7 +130,6 @@ function loadListenRows(): void {
   if (ui.sub.at(-1) !== "item" || !jobId || ui.selectedDetail?.job_id === jobId || state.listenRowsAsked === jobId) return;
   if (!state.snapshot?.jobs.find((j) => j.job_id === jobId)?.has_raw_transcript) return;
   state.listenRowsAsked = jobId;
-  // A read that failed is not asked again: every render would repeat it.
   void loadSelectedDetail(jobId).then(
     () => {
       state.listenRowsAsked = null;
@@ -170,7 +166,6 @@ export function applyRecordingTelemetry(rec: RecordingStatusDto): void {
 
 export function setSnapshot(next: AppSnapshotDto): void {
   const wasRecording = state.snapshot?.recording.active ?? false;
-  // The model list says which files are usable, so it follows these two.
   const filesChanged =
     state.snapshot !== null &&
     (state.snapshot.speech_files_checking !== next.speech_files_checking ||
@@ -248,7 +243,8 @@ const shortcutSymbols: Record<string, string> = {
 };
 
 export function shortcutKey(event: KeyboardEvent): string {
-  // Shift is already a modifier. The parser needs the base key, not the resulting character (like ! or +).
+  // WHY: Shift is already a modifier. The parser needs the base key, not the resulting character
+  // (like ! or +).
   if (event.shiftKey) {
     if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(-1);
     const symbol = shortcutSymbols[event.code];
@@ -338,7 +334,6 @@ function placeOpenMenu(): HTMLElement | null {
   const at = trigger.getBoundingClientRect();
   const place = placeMenu(
     { top: at.top - shell.top, bottom: at.bottom - shell.top, right: at.right - shell.left },
-    // Layout size, which an opening transform does not change.
     { width: menu.offsetWidth, height: menu.offsetHeight },
     { width: shell.width, height: shell.height },
   );

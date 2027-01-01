@@ -167,7 +167,6 @@ export function layoutPins(detail: JobDetailDto): PositionedPin[] {
       pin.displayLeftPct = Math.min(98, prev.displayLeftPct + PIN_MIN_GAP_PCT);
     }
   }
-  // If pushing right hit the edge, walk backwards so nothing overflows past 98%.
   for (let i = pins.length - 2; i >= 0; i--) {
     const next = pins[i + 1];
     const pin = pins[i];
@@ -182,8 +181,6 @@ export function layoutPins(detail: JobDetailDto): PositionedPin[] {
 /** Returns the word slice for a turn, falling back to splitting `turn.text` if `detail.words` is absent. */
 export function turnWords(detail: JobDetailDto, turn: TurnDto): WordDto[] {
   if (detail.words && detail.words.length > 0) {
-    // Words are stored in index order. A scan of them all for every turn is what made
-    // drawing a long interview slow.
     const words = detail.words;
     let low = 0;
     for (let high = words.length; low < high; ) {
@@ -412,7 +409,6 @@ export function passageInHand(
   const quotes = detail.highlights.filter(inTurn);
   const range =
     (selection && inTurn(selection) ? selection : null) ??
-    // The queue is in spoken order; saved quotes are in the order they were made.
     detail.queue?.find((q) => q.turn_index === turnIndex) ??
     quotes.find((h) => !h.checked) ??
     quotes[0];
@@ -600,8 +596,8 @@ export function wholeLines(detail: JobDetailDto, range: RangeDto, pairs: OpenPai
   return { first: first.filter(Boolean).join(" "), second: second.filter(Boolean).join(" ") };
 }
 
-// "May" and "march" are everyday words (Tagalog "may" is "there is"), so those
-// two count as months only beside a number.
+// WHY: "May" and "march" are everyday words (Tagalog "may" is "there is"), so those two count as
+// months only beside a number.
 const MONTHS = new Set(
   (
     "january february april june july august september october november december " +
@@ -619,7 +615,6 @@ export function coveredWords(
   cover: "until_heard" | "off" = COVER_WORDS,
 ): Map<number, number> {
   const covered = new Map<number, number>();
-  // Without the sound there is nothing to hear them by.
   if (cover === "off" || !detail.has_audio || isHeard(detail, range.first, range.last)) return covered;
   const pairs = openPairs(detail, range);
   if (pairs.length === 0 && isSettled(detail, range.first, range.last)) return covered;
@@ -631,7 +626,6 @@ export function coveredWords(
     const dated = (month === "may" || month === "march") && (isNumber(text(i - 1)) || isNumber(text(i + 1)));
     const pair = pairs.find((p) => p.words.includes(i));
     if (!pair && !isNumber(word) && !isNot(word) && !MONTHS.has(month) && !dated) continue;
-    // A longer reading of several words is not one word's to keep room for.
     covered.set(i, Math.max(word.length, pair?.words.length === 1 ? pair.second.length : 0));
   }
   return covered;
@@ -682,7 +676,6 @@ export function listenRow(detail: JobDetailDto): { text: string; state: "done" |
   if (pending.length === 0 && done) return done;
   const wait = listenWaitText(detail);
   const waiting = wait ? ({ text: wait, state: "waiting" } as const) : null;
-  // No speech file or engine means nothing was ever lined up to listen to.
   if (state.skipped_reason) return waiting ?? done;
   if (pending.length === 0) return null;
   if (waiting) return waiting;
@@ -728,14 +721,11 @@ export function heldAfterEdit(
   };
 }
 
-// Words that turn a sentence round: hearing one differently is a mistake to fix
-// by ear each time, never a name to teach the recognizer.
 const NOT_WORDS = new Set([
   "not", "no", "never", "none", "nothing", "without", "cannot",
   "hindi", "di", "'di", "wala", "walang", "huwag", "wag", "ayaw", "ayoko", "ayokong", "dili", "walay",
 ]);
 
-// A spelled-out number is a number too.
 const NUMBER_WORDS = new Set(
   (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen " +
@@ -749,7 +739,7 @@ const NUMBER_WORDS = new Set(
 );
 const isNumber = (word: string) => /\p{N}/u.test(word) || word.toLowerCase().split("-").some((part) => NUMBER_WORDS.has(part));
 
-// Transcripts and keyboards write the apostrophe both ways.
+// WHY: Transcripts and keyboards write the apostrophe both ways.
 const isNot = (word: string) => {
   const plain = word.toLowerCase().replace(/\u2019/g, "'");
   return plain.endsWith("n't") || NOT_WORDS.has(plain);
@@ -777,7 +767,6 @@ export function wordToRemember(
   if (changed.length === 0 || changed.length > 3 || myWords.length >= max) return null;
   if (changed.some((w) => isNumber(w) || isNot(w) || /unclear/i.test(w))) return null;
   const entry = changed.join(" ");
-  // Saving would cut a longer entry short, and Undo could not find it again.
   if ([...entry].length > MAX_MY_WORD_LEN) return null;
   const old = new Set(was.map((w) => bare(w).toLowerCase()));
   if (changed.every((w) => old.has(w.toLowerCase()))) return null;

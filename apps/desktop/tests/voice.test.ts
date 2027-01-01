@@ -4,8 +4,6 @@ import { test } from "node:test";
 import ts from "typescript";
 import { describeTranscriptionError } from "../src/panel-common.ts";
 
-// Voice and content strategy: check what authors put in copy, not identifiers,
-// operators, markup attributes or the interview words supplied at runtime.
 function desktopStrings(path: string, source: string): string[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const strings: string[] = [];
@@ -46,7 +44,6 @@ for (const pattern of ["desktop/src/*.ts", "site/src/pages/privacy.astro", "site
       for (const [, label] of fragment.matchAll(/(?:aria-label|title|placeholder)="([^"]*)"/g)) {
         copy.push({ path, text: label, button: false });
       }
-      // A label supplied by a helper or conditional can be a separate literal.
       const standalone = path.endsWith(".ts") && !fragment.includes("<");
       for (const line of plain(fragment).split("\n")) {
         copy.push({ path, text: line.trim(), button: standalone });
@@ -65,7 +62,6 @@ function check(rule: string, violation: (text: string, button: boolean) => boole
 check("use calm punctuation instead of an exclamation point", text => text.includes("!"));
 check("name the button action, such as Save or Mark", (text, button) => button && /^(ok|submit|yes)$/i.test(text));
 check("use interview, quote, moment or speech model instead of internal terms", text => {
-  // Recovery directions must name the actual jobs directory. Turn is also a verb.
   const words = text.replace(/\bturns? (?:it |(?:the )?sound |speech )?(?:into|off|on|up)\b/gi, "")
     .replace(/\\jobs\b|folder named jobs|folder that jobs is in|jobs folder|places and jobs/gi, "");
   return /\b(jobs?|queues?|chunks?|turns?)\b/i.test(words);

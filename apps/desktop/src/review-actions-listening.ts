@@ -66,7 +66,6 @@ export async function onSelectTurn(state: ReviewState, el: HTMLElement): Promise
     state.snapshot.settings = next;
     void bestEffort(api.saveSettings(next), "A missed hint preference only repeats the hint.");
   }
-  // Study cues always shows one passage, so a second click must not swap it.
   if (ui.study && ui.selectedTurnIndex === idx) return;
   if (ui.selectedTurnIndex === idx) {
     ui.selectedTurnIndex = null;

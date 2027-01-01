@@ -171,8 +171,6 @@ impl Settings {
         preflight_no_network(app_root)?;
         std::fs::create_dir_all(app_root).map_err(|e| format!("{}: {e}", app_root.display()))?;
         let path = Self::path(app_root);
-        // Settings that cannot be opened hold words that must not be replaced
-        // by the defaults loaded in their place.
         if path.exists() {
             read_plain(&path).map_err(|e| e.to_string())?;
         }

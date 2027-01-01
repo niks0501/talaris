@@ -52,7 +52,6 @@ fn a_choice_follows_moved_words_and_keeps_earlier_answers() {
     };
     window.diffs = compare_texts(&window.first_text, "Kasi sobrang mura ng pamasahe dito", 0).1;
 
-    // A word typed in front moves every index; one disagreement is told.
     review.replace_words(0, 0, "Ay Kasi").unwrap();
     review.replace_words(3, 3, "[unclear]").unwrap();
     let now = window.against(&review);
@@ -133,12 +132,10 @@ fn a_repeated_word_already_answered_is_left_alone() {
     );
     assert_eq!(use_second(&mut review, &mut state), "[unclear] no today");
 
-    // The twin was not edited, so its own difference still waits.
     let (mut review, mut state) = second_heard("no no today", "no on today");
     review.replace_words(0, 0, "[unclear]").unwrap();
     assert_eq!(use_second(&mut review, &mut state), "[unclear] on today");
 
-    // Which of two equal words was deleted cannot be known.
     let (mut review, mut state) = second_heard("no no today", "on no today");
     review.replace_words(0, 2, "no today").unwrap();
     assert_eq!(use_second(&mut review, &mut state), "no today");
@@ -180,7 +177,6 @@ fn a_hidden_name_is_hidden_in_both_readings() {
 /// typed into that gap answer it (DESIGN.md).
 #[test]
 fn an_added_word_keeps_its_own_gap() {
-    // The tea already read is not the second one the other listen heard.
     let (mut review, mut state) = second_heard("I like tea", "I like tea tea");
     assert!(
         state.windows[0]
@@ -206,7 +202,6 @@ fn a_twin_at_an_old_place_is_not_written_over() {
     let (mut review, mut state) = second_heard("yes", "yeah");
     review.words.push(w("yes", 2_600, 2_900, 1, None));
     review.words.insert(0, w("so", 500, 900, 1, None));
-    // A word typed in front moves the first yes to where the second was.
     review.replace_words(0, 0, "and so").unwrap();
     assert_eq!(use_second(&mut review, &mut state), "and so yeah yes");
 }
@@ -215,13 +210,11 @@ fn a_twin_at_an_old_place_is_not_written_over() {
 /// only in the air after the window's own words.
 #[test]
 fn a_deleted_word_is_not_looked_for_in_the_air_after_it() {
-    // The air after the line is a full second, or cut short by the recording.
     for (kept, end_ms) in [(true, 4_400), (false, 4_400), (false, 4_000)] {
         let (mut review, mut state) = second_heard("we said yes", "we said yeah");
         review.words.push(w("yes", 3_600, 3_900, 1, None));
         state.windows[0].end_ms = end_ms;
         if !kept {
-            // A window saved before its span was kept.
             state.windows[0].read_ms = None;
         }
         review.replace_words(0, 2, "we said").unwrap();
@@ -242,7 +235,6 @@ fn an_older_window_at_the_start_keeps_to_the_marked_word() {
         (window.first_word, window.last_word) = (1, 1);
         window.read_ms = None;
         if fixed {
-            // Its indices can no longer be trusted, and the two are alike.
             review.replace_words(0, 0, "oh yes").unwrap();
         }
         use_second(&mut review, &mut state)
@@ -263,7 +255,6 @@ fn a_partly_typed_addition_keeps_its_order() {
     review.replace_words(2, 2, "tea very").unwrap();
     assert_eq!(use_second(&mut review, &mut state), "I like tea very much");
 
-    // Also before the first word read, with the later addition typed.
     let (mut review, mut state) = second_heard("tea", "very hot tea");
     review.replace_words(0, 0, "hot tea").unwrap();
     assert_eq!(use_second(&mut review, &mut state), "very hot tea");
@@ -272,7 +263,6 @@ fn a_partly_typed_addition_keeps_its_order() {
     review.replace_words(0, 0, "very very tea").unwrap();
     assert_eq!(use_second(&mut review, &mut state), "very very tea");
 
-    // And where the word the addition followed can no longer be told.
     let (mut review, mut state) = second_heard("so we tea", "so we very hot tea");
     review.replace_words(1, 1, "they all hot").unwrap();
     assert_eq!(
@@ -309,12 +299,10 @@ fn a_line_longer_than_the_clip_keeps_its_unheard_end() {
     assert!(said.contains("w25 so w27"), "{said}");
     assert!(said.ends_with("w38 w39"), "{said}");
 
-    // The recording can end before the window's length does.
     let windows = group_and_order_windows(&review, &[], DEFAULT_UNCLEAR_THRESHOLD, 10_000);
     assert_eq!(windows[0].end_ms, 10_000);
     assert!(windows[0].first_text.ends_with("w7"));
     assert_eq!(windows[0].read_ms, Some((2_000, 9_900)));
-    // Or before any word of the line does.
     let windows = group_and_order_windows(&review, &[], DEFAULT_UNCLEAR_THRESHOLD, 2_500);
     assert!(windows.is_empty());
 }
@@ -338,14 +326,12 @@ fn a_word_added_beside_a_name_is_written_hidden() {
     review.undo_fix(fixes[0]).unwrap();
     assert_eq!(masked(&review), "ask [name] today");
 
-    // Nor do the first words kept for Undo say it, typed over or deleted.
     let typed = review.replace_words(1, 1, "Marie").unwrap()[0];
     assert_eq!(review.first_words(&review.fixes[typed]), "[name]");
     let gone = review.replace_words(0, 2, "ask today").unwrap()[0];
     let first_words = review.first_words(&review.fixes[gone]);
     assert!(!first_words.contains("Maria"), "{first_words}");
 
-    // Also once a later edit folds the deletion into one of equal length.
     let (mut review, _) = second_heard("ask Maria today", "ask Maria today");
     review.highlights.push(Highlight {
         first: 0,
@@ -367,11 +353,9 @@ fn groups_nearby_moments_within_28s_with_air() {
         w("one", 5_000, 5_500, 0, Some(0.2)),
         w("two", 5_500, 6_000, 0, Some(0.2)),
         w("three", 6_000, 6_500, 0, Some(0.2)),
-        // 10s later -> merges into same 28s window
         w("four", 15_000, 15_500, 1, Some(0.3)),
         w("five", 15_500, 16_000, 1, Some(0.3)),
         w("six", 16_000, 16_500, 1, Some(0.3)),
-        // 60s later -> separate window
         w("seven", 65_000, 65_500, 2, Some(0.1)),
         w("eight", 65_500, 66_000, 2, Some(0.1)),
         w("nine", 66_000, 66_500, 2, Some(0.1)),
@@ -382,7 +366,6 @@ fn groups_nearby_moments_within_28s_with_air() {
     };
     let windows = group_and_order_windows(&review, &[], DEFAULT_UNCLEAR_THRESHOLD, 90_000);
     assert_eq!(windows.len(), 2);
-    // Lowest unclear score (0.1) is ordered first.
     assert_eq!(windows[0].start_ms, 64_000);
     assert_eq!(windows[0].end_ms, 67_500);
     assert_eq!(windows[1].start_ms, 4_000);
@@ -396,15 +379,12 @@ fn groups_nearby_moments_within_28s_with_air() {
 #[test]
 fn orders_live_marks_before_unclear_lowest_first() {
     let words = vec![
-        // Turn 0: unclear score 0.4
         w("a", 2_000, 2_500, 0, Some(0.4)),
         w("b", 2_500, 3_000, 0, Some(0.4)),
         w("c", 3_000, 3_500, 0, Some(0.4)),
-        // Turn 1: unclear score 0.1 (far away)
         w("d", 40_000, 40_500, 1, Some(0.1)),
         w("e", 40_500, 41_000, 1, Some(0.1)),
         w("f", 41_000, 41_500, 1, Some(0.1)),
-        // Turn 2: live mark (clear words, latest in time)
         w("g", 80_000, 80_500, 2, Some(0.95)),
         w("h", 80_500, 81_000, 2, Some(0.95)),
     ];
@@ -524,7 +504,6 @@ fn choice_requires_hearing_keeps_word_times_and_clears_quote_heard() {
     };
     record_window_result(&mut state, 0, "Minsan nakaka-guilty kasi orders").unwrap();
 
-    // Refused before hearing.
     assert!(
         apply_second_listen_choice(&mut review, &mut state, 0, SecondListenDecision::Second)
             .is_err()
@@ -537,7 +516,6 @@ fn choice_requires_hearing_keeps_word_times_and_clears_quote_heard() {
             .unwrap();
     assert_eq!(fixes.len(), 1);
     assert_eq!(review.words[1].text, "nakaka-guilty");
-    // Unchanged word times stay exact.
     assert_eq!(
         (review.words[0].start_ms, review.words[0].end_ms),
         (1_000, 1_400)
@@ -550,9 +528,7 @@ fn choice_requires_hearing_keeps_word_times_and_clears_quote_heard() {
         (review.words[3].start_ms, review.words[3].end_ms),
         (2_300, 2_800)
     );
-    // Replaced word keeps original first text in fix history.
     assert_eq!(review.fixes[fixes[0]].was[0].text, "nakakapagod");
-    // Student must hear again before Lock.
     assert!(!review.highlights[0].heard);
 }
 
@@ -606,7 +582,6 @@ fn a_new_quote_goes_first_and_leaves_with_its_quote() {
     assert!(!state.drop_unquoted(&review));
     review.highlights.clear();
     assert!(state.drop_unquoted(&review));
-    // The key moment was never a quote's to take back.
     assert_eq!(spans(&state), [(60, 65)]);
 }
 
@@ -731,10 +706,8 @@ fn a_listen_records_its_reading_or_waits() {
     assert!(listen(Heard(Ok(None))));
     assert_eq!(saved().status, SecondListenWindowStatus::Pending);
 
-    // "Oo" ends the line before and "Tapos" starts the next: both were in the air.
     let said = "Oo Kasi sobrang mura ng pamasahe doon Tapos";
     assert!(listen(Heard(Ok(Some(said)))));
-    // The clip it listened to is never written out.
     assert!(!dir.path().join("second_listen_tmp").exists());
     let done = saved();
     assert_eq!(done.status, SecondListenWindowStatus::Done);
@@ -782,7 +755,6 @@ fn a_late_difference_reopens_a_locked_quote_until_answered() {
         crate::transcript::join(&review.words),
         "Kasi sobrang mahal ng pamasahe doon"
     );
-    // Heard before the difference arrived is not heard for it.
     assert!(
         state
             .choose(&mut review, 0, &[2], SecondListenDecision::First, (0, 5))

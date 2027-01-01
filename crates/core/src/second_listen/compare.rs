@@ -62,7 +62,6 @@ pub fn group_and_order_windows(
             None
         };
 
-        // Merge into an existing draft when the combined span fits in MAX_WINDOW_MS.
         if let Some(existing) = drafts.iter_mut().find(|d| {
             let new_start = d.start_ms.min(padded_start);
             let new_end = d.end_ms.max(capped_end);
@@ -94,7 +93,6 @@ pub fn group_and_order_windows(
         }
     }
 
-    // Order: live marks first (earliest first), then unclear spots lowest score first.
     drafts.sort_by(|a, b| {
         b.has_live_mark
             .cmp(&a.has_live_mark)
@@ -112,8 +110,6 @@ pub fn group_and_order_windows(
 
     drafts
         .into_iter()
-        // A clip cut short, by its length or the recording's end, was heard only
-        // as far as it goes, so a window none of whose words fit is not listened to.
         .filter_map(|d| {
             let last_word = (d.first_word..=d.last_word)
                 .rev()
@@ -175,7 +171,6 @@ pub fn compare_texts(
         return (SecondListenOutcome::Agree, Vec::new());
     }
 
-    // Standard Levenshtein DP matrix.
     let mut dp = vec![vec![0usize; m + 1]; n + 1];
     for (i, row) in dp.iter_mut().enumerate() {
         row[0] = i;

@@ -1,5 +1,3 @@
-// Diff-aware test-pattern guard reusing the installed TypeScript parser.
-// Flags only new violations relative to the trusted base across staged, unstaged and new inputs.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -133,7 +131,7 @@ function collectScopeBindings(ts, container, isRoot) {
 }
 
 function collectImports(ts, sf) {
-  const imports = new Map(); // localName -> { module, imported, isTypeOnly }
+  const imports = new Map();
   const domainTypes = new Set();
   const siteFixtureBypass = [];
   let hasPlaywrightCore = false;
@@ -319,7 +317,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
     findings.push({ file, line, rule, message, replacement, signature: `${rule}::${key}` });
   };
 
-  // Production boundary checks: no test-only dependencies in app/site src.
   if (isProd) {
     for (const stmt of sf.statements) {
       if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
@@ -334,7 +331,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
     return findings;
   }
 
-  // Website spec fixture bypass check.
   if (isSiteSpec) {
     for (const node of siteFixtureBypass) {
       add(node, "site-fixture-bypass",
@@ -343,7 +339,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
     }
   }
 
-  // Playwright config checks: forbidOnly: false and blanket retries > 0.
   if (isPwConfig) {
     const visitCfg = (node) => {
       if (ts.isObjectLiteralExpression(node)) {
@@ -366,7 +361,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
     return findings;
   }
 
-  // Scoped AST traversal for test files.
   const scopes = [collectScopeBindings(ts, sf, true)];
   const isShadowed = (name) => {
     for (let i = scopes.length - 1; i >= 0; i -= 1) {
@@ -435,7 +429,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       || parts[parts.length - 1] === "page" || parts[parts.length - 1] === "frame")) {
       return true;
     }
-    // Chained locator calls such as page.getByRole(...).click() or row.locator(...).click()
     if (ts.isCallExpression(rootExpr) && ts.isPropertyAccessExpression(rootExpr.expression)) {
       const prev = rootExpr.expression.name.text;
       return ["locator", "getByRole", "getByText", "getByLabel", "getByPlaceholder", "getByTestId", "first", "last", "nth", "filter"].includes(prev);
@@ -446,7 +439,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
   function checkCall(node, inExpressionStmt) {
     const calleeParts = getMemberChain(ts, node.expression);
 
-    // 1. Focused / disabled tests via .only / .skip / .todo or literal options.
     if (calleeParts && calleeParts.length >= 2) {
       const tail = calleeParts[calleeParts.length - 1];
       const prefix = calleeParts.slice(0, -1);
@@ -493,7 +485,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       }
     }
 
-    // 2. Blind browser waits: waitForTimeout / waitForSelector.
     if (ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       if (isPlaywrightFile && method === "waitForTimeout") {
@@ -506,7 +497,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
           "Use `await page.locator(...).waitFor({ state: \"visible\" })` or `await expect(locator).toBeVisible()`.");
       }
 
-      // 3. Forced Playwright actions (never flags rmSync / rm filesystem cleanup).
       if (isPlaywrightFile && pwForceActionMethods.has(method)) {
         for (const arg of node.arguments) {
           const forced = isObjectOptionTrue(ts, arg, "force");
@@ -519,7 +509,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       }
     }
 
-    // 4. Shared API mutation helpers: Object.assign(api, ...), Object.defineProperty(api, ...).
     if (calleeParts && calleeParts.length === 2 && calleeParts[0] === "Object"
       && (calleeParts[1] === "assign" || calleeParts[1] === "defineProperty")) {
       const target = node.arguments[0];
@@ -530,7 +519,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       }
     }
 
-    // 5. Unobserved async assertions and Playwright actions.
     if (inExpressionStmt) {
       if (calleeParts && isAssertBinding(calleeParts)
         && (calleeParts[calleeParts.length - 1] === "rejects" || calleeParts[calleeParts.length - 1] === "doesNotReject")) {
@@ -548,7 +536,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       }
     }
 
-    // 6. Obvious vacuous assertions on stable values (never repeated function calls).
     if (calleeParts && isAssertBinding(calleeParts)) {
       const method = calleeParts[calleeParts.length - 1];
       if (vacuousAssertMethods.has(method) && node.arguments.length >= 2) {
@@ -585,7 +572,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
   }
 
   function visit(node, inExpressionStmt = false) {
-    // Domain double cast: `expr as unknown as DomainType`
     if (ts.isAsExpression(node)) {
       const inner = unwrapAs(ts, node.expression);
       if (ts.isAsExpression(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
@@ -598,7 +584,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       }
     }
 
-    // Direct writes to imported shared API: api.foo = ..., delete api.foo
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const parts = getMemberChain(ts, node.left);
       if (parts && parts.length >= 2 && isApiBinding(parts[0])) {
@@ -620,7 +605,6 @@ export function scanTestPatterns(file, text, ts = loadTs()) {
       checkCall(node, inExpressionStmt);
     }
 
-    // Track lexical scopes for accurate shadowing.
     const pushesScope = ts.isFunctionLike(node) || ts.isBlock(node) || ts.isCatchClause(node)
       || ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node);
     if (pushesScope) scopes.push(collectScopeBindings(ts, node, false));

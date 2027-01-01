@@ -50,8 +50,6 @@ fn jfk_words(count: usize) -> Vec<Word> {
     let mut words = merge_chunks(&[(chunk, segments)]).words;
     words.truncate(count);
     for (i, w) in words.iter_mut().enumerate() {
-        // Assign two deterministic speakers and distinct confidence values,
-        // including one low-confidence word inside the quote span.
         w.speaker = Some(if i < 8 { "1" } else { "2" }.to_string());
         w.p = Some(if i == 3 {
             0.35
@@ -142,7 +140,6 @@ fn assert_masked_outputs(
         assert!(csv.contains(label), "csv missing label {label:?}: {csv}");
     }
 
-    // Verify proof-pack clips mute every hidden span and keep audible samples elsewhere.
     let pack_dir = tempfile::tempdir().expect("pack tempdir");
     let audio_map = BTreeMap::from([(manifest.interview_id.clone(), dir.join(AUDIO_FILE))]);
     let locked_quotes: Vec<_> = hiding.highlights.iter().filter(|h| h.checked).collect();
@@ -188,7 +185,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
     let audio = constant_audio(end_ms, 1_200);
     let (manifest, mut review) = setup_job(dir.path(), &words, &audio);
 
-    // Independent model keyed by original word index and quote ID.
     let orig_words: Vec<ExpectedWord> = words
         .iter()
         .enumerate()
@@ -202,7 +198,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         })
         .collect();
 
-    // Two overlapping quotes sharing word 3 (low-confidence) within speaker 1, adjacent to speaker 2 at 8.
     let q1_idx = review.add_highlight(1, 4).expect("add q1");
     let q1_id = review.highlights[q1_idx].id.clone();
     review.highlights[q1_idx].labels = vec!["Opening".to_string()];
@@ -237,12 +232,10 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         heard: false,
     };
 
-    // Unheard quotes cannot lock.
     assert!(review.set_checked(q1_idx, true).is_err());
     assert!(review.add_check(1, 4).is_err());
     review = save_and_reload(dir.path(), &review);
 
-    // Step 1: repeat a word inside q1 and reload.
     let line1: Vec<&str> = review
         .words
         .iter()
@@ -256,7 +249,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         .expect("repeat edit");
     review = save_and_reload(dir.path(), &review);
 
-    // Original word 3 moved to index 4; verify hidden mask followed it and score stayed intact.
     assert_eq!(review.words[4].text, words[3].text);
     assert_eq!(review.words[4].p, Some(0.35));
     assert_eq!(
@@ -264,7 +256,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         vec![4]
     );
 
-    // Step 2: tied deletion (delete word 2 and word 5 around the shared area) and insert a name.
     let mut line2: Vec<String> = review.masked_words().into_iter().map(|w| w.text).collect();
     line2.remove(2);
     review
@@ -272,7 +263,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         .expect("delete repeated word");
     review = save_and_reload(dir.path(), &review);
 
-    // Delete word 1 (first word of q1) and word 5 in two separate edits, then reload.
     let mut line3: Vec<String> = review.masked_words().into_iter().map(|w| w.text).collect();
     line3.insert(4, "Maria".to_string());
     review
@@ -280,7 +270,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         .expect("insert name beside hidden word");
     review = save_and_reload(dir.path(), &review);
 
-    // Delete adjacent words on both sides of the inserted name in one edit.
     let mut line4: Vec<String> = review.masked_words().into_iter().map(|w| w.text).collect();
     line4.remove(1);
     line4.remove(5);
@@ -289,7 +278,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         .expect("tied deletions");
     review = save_and_reload(dir.path(), &review);
 
-    // Step 3: first_words must never expose the hidden original word.
     for fx in &review.fixes {
         let shown = review.first_words(fx);
         assert!(
@@ -299,7 +287,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         );
     }
 
-    // Step 4: partial Undo in reverse/non-trivial order with reload between each restore.
     let mut steps = 0usize;
     while !review.fixes.is_empty() {
         review.undo_fix(0).expect("undo fix");
@@ -307,7 +294,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         assert!(steps <= 12, "undo did not converge");
         review = save_and_reload(dir.path(), &review);
 
-        // Invariants after every partial restore: quotes retain IDs, labels, notes, and valid bounds.
         for expected in [&expected_q1, &expected_q2] {
             let (_, q) = review
                 .highlight_by_id(&expected.id)
@@ -317,7 +303,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
             assert!(q.first <= q.last && q.last < review.words.len());
             assert!(q.hidden.iter().all(|&i| i < review.words.len()));
         }
-        // Hidden word text stays redacted in masked_words and highlights output after every partial restore.
         let masked_texts: Vec<String> = review.masked_words().into_iter().map(|w| w.text).collect();
         assert!(
             !masked_texts.iter().any(|t| t == &words[3].text),
@@ -326,7 +311,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         );
     }
 
-    // End state must exactly match the independent expected history.
     assert_eq!(review.words.len(), orig_words.len());
     for (actual, expected) in review.words.iter().zip(&orig_words) {
         assert_eq!(actual.text, expected.text);
@@ -345,7 +329,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
     assert_eq!(q2_after.labels, expected_q2.labels);
     assert_eq!(q2_after.note, expected_q2.note);
 
-    // Step 5: partial replay does not authorize lock; full replay does.
     review.mark_heard(1, 2).expect("mark first half");
     review.mark_heard(3, 4).expect("mark second half");
     assert!(!review.is_heard(1, 4));
@@ -360,7 +343,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
     assert!(review.is_settled(1, 4));
     assert!(review.is_settled(3, 7));
 
-    // Check every affected text and audio output after locking both overlapping quotes.
     assert_masked_outputs(
         dir.path(),
         &manifest,
@@ -369,7 +351,6 @@ fn bounded_edit_undo_reload_sequences_match_independent_history() {
         &["Opening", "Appeal"],
     );
 
-    // A quote crossing a speaker change must be refused by highlights export.
     let mut mixed = review.clone();
     let cross = mixed.add_highlight(6, 9).expect("add cross-speaker quote");
     mixed.mark_heard(6, 9).expect("heard cross");
@@ -391,7 +372,6 @@ fn same_length_audio_replacement_and_interrupted_playback_invalidate_cues() {
     let q = review.add_highlight(1, 4).expect("add quote");
     let q_id = review.highlights[q].id.clone();
 
-    // Interrupted / truncated playback must refuse to open a window past the audio end.
     let last_word_start = review.words[4].start_ms;
     assert!(review.passage_window(1, 4, last_word_start).is_err());
     assert!(
@@ -400,12 +380,10 @@ fn same_length_audio_replacement_and_interrupted_playback_invalidate_cues() {
             .is_err()
     );
 
-    // Without a finished replay, neither lock nor Study cue inclusion is allowed.
     assert!(review.set_checked(q, true).is_err());
     review.save(dir.path()).expect("save unlocked");
     assert!(study_cues::include(dir.path(), &q_id, CueKind::Revisit).is_err());
 
-    // Replay the full passage against the original audio and lock it.
     let heard = study_cues::listening(dir.path(), &review, 1, 4).expect("listening token");
     study_cues::note_replay(dir.path(), heard).expect("note replay");
     review.mark_heard(1, 4).expect("mark heard");
@@ -419,7 +397,6 @@ fn same_length_audio_replacement_and_interrupted_playback_invalidate_cues() {
     assert!(!before.text.is_empty());
     assert!(!before.stamp.is_empty());
 
-    // Replace audio.wav with a different recording of the exact same byte length.
     let audio_path = dir.path().join(AUDIO_FILE);
     let orig_len = fs::metadata(&audio_path).expect("orig meta").len();
     let orig_mtime = fs::metadata(&audio_path)
@@ -436,7 +413,6 @@ fn same_length_audio_replacement_and_interrupted_playback_invalidate_cues() {
         .expect("open replacement for mtime");
     let _ = file.set_modified(orig_mtime);
 
-    // Stale audio evidence must invalidate the cue and suppress it from copied text/stamp.
     let after = study_cues::read(dir.path(), &[], &[]).expect("read cues after swap");
     assert_eq!(after.cues.len(), 1);
     assert!(
@@ -454,7 +430,6 @@ fn same_length_audio_replacement_and_interrupted_playback_invalidate_cues() {
         after.stamp
     );
 
-    // Removing and restoring a cue must preserve its stale revision hash.
     let removed = study_cues::remove(dir.path(), &q_id)
         .expect("remove cue")
         .expect("cue existed");
@@ -463,7 +438,6 @@ fn same_length_audio_replacement_and_interrupted_playback_invalidate_cues() {
     assert!(!restored.cues[0].current);
     assert!(restored.text.is_empty());
 
-    // Re-including without replaying the new sound must fail.
     assert!(study_cues::include(dir.path(), &q_id, CueKind::ExamHint).is_err());
 }
 
@@ -491,13 +465,11 @@ fn hiding_more_after_share_snapshot_protects_outputs_and_rejects_stale_hiding() 
         hidden: true,
     };
 
-    // Hiding a word manually invalidates the earlier snapshot.
     review.toggle_hidden(q1, 3).expect("hide word 3");
     review.save(dir.path()).expect("save hidden");
     let manual_hiding = Hiding::now(dir.path(), &[]).expect("manual hiding");
     assert!(manual_hiding.adds_to(&earlier_hiding));
 
-    // Hiding via My words also adds to the snapshot and masks every output.
     let my_words_hiding =
         Hiding::now(dir.path(), std::slice::from_ref(&hidden_entry)).expect("my_words hiding");
     assert!(my_words_hiding.adds_to(&earlier_hiding));
@@ -509,7 +481,6 @@ fn hiding_more_after_share_snapshot_protects_outputs_and_rejects_stale_hiding() 
         &["Civic"],
     );
 
-    // An unlocked quote cannot appear in build_locked_share.
     let mut unlocked = Review::load(dir.path()).expect("reload");
     let q3 = unlocked.add_highlight(7, 9).expect("add unlocked q3");
     let q3_text = join(&unlocked.words[7..=9]);
@@ -532,4 +503,25 @@ fn hiding_more_after_share_snapshot_protects_outputs_and_rejects_stale_hiding() 
         "unlocked quote leaked into locked share: {}",
         share.text
     );
+}
+
+/// Intent: approved comment hygiene plan, work a person made is not lost, so
+/// undoing a deletion leaves a locked quote on the word after it as it was.
+#[test]
+fn undoing_a_deletion_does_not_widen_the_locked_quote_after_it() {
+    let mut review = Review {
+        words: jfk_words(8),
+        next_highlight_id: 1,
+        ..Review::default()
+    };
+    let quote = review.add_highlight(2, 2).expect("quote");
+    review.mark_heard(2, 2).expect("heard");
+    review.set_checked(quote, true).expect("lock");
+
+    let cut = review.replace_words(0, 3, "my fellow").expect("delete");
+    review.undo_fix(cut[0]).expect("undo");
+
+    let quote = &review.highlights[quote];
+    assert_eq!((quote.first, quote.last), (2, 2));
+    assert!(quote.checked);
 }

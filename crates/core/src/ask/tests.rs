@@ -153,7 +153,6 @@ fn a_locked_only_share_leaves_unlocked_labels_and_wider_scopes_behind() {
     assert!(share.text.ends_with(
         "Labels you used: Quiet\n\nP02 0:04  It is quiet, and nobody asks me to help with the dishes."
     ));
-    // TALA-64: the real agy ran a folder listing before answering.
     assert!(share.text.contains(
         "\nAnswer from this text alone. There are no files to look for and no commands to run.\n"
     ));
@@ -197,7 +196,6 @@ fn a_quote_is_word_for_word_differs_or_is_missing() {
         verdict("I am scared to walk home at night", &[]),
         Verdict::Missing
     );
-    // Two speakers' words are not one person's quote.
     assert_ne!(
         std::mem::discriminant(&verdict("the dishes. What do you do", &[])),
         std::mem::discriminant(&Verdict::Exact {
@@ -267,7 +265,6 @@ fn hiding_a_first_name_in_my_words_does_not_reveal_the_surname() {
 #[test]
 fn a_passage_ending_inside_a_hidden_phrase_hides_its_part() {
     let mut review = review();
-    // "… to my aunt’s shop. Ate" ends between the two words of the name.
     review.highlights[0].first = 29;
     review.highlights[0].last = 34;
     let share = build_share(
@@ -405,7 +402,6 @@ fn notes_after_the_numbered_findings_are_not_findings() {
         1. **Space matters.** The table is shared.\n   \"It is quiet\"\n\n\
         2. **Lighting too.** You could ask about it.\n   \"ask me to help\"\n\n\
         **Overall:** P01 seems to lack a place, so treat these as leads.";
-    // Its opening line is not a closing note.
     assert_eq!(count(summary), 3);
     let questions = "1. Quiet: \"It is quiet\"\n\n2. Chores.\n\n\"ask me to help\"\n\n\
         Questions to ask next:\n\n1. Was it once?\n2. Where now?\n\n\
@@ -418,16 +414,13 @@ fn notes_after_the_numbered_findings_are_not_findings() {
 #[test]
 fn findings_that_are_not_one_numbered_list_are_all_read() {
     let count = |answer: &str| parse_answer(answer).unwrap().len();
-    // Grouped under headings, the numbering going on or starting again.
     for next in ["3", "1"] {
         let grouped = format!("1. A \"one\"\n2. B \"two\"\n\nWeak themes:\n\n{next}. C \"three\"");
         assert_eq!(count(&grouped), 3, "{grouped}");
     }
-    // Each item's explanation is a paragraph of its own.
     let explained = "1. Quiet\n\nThey say \"it is quiet\".\n\n\
         2. Chores\n\nThey say \"ask me\".\n\nThis is the thinnest.";
     assert_eq!(count(explained), 5);
-    // A numbered list that quotes nothing is not the findings.
     let steps = "Quiet: \"it is quiet\"\n\n1. Listen.\n2. Lock.\n\nChores: \"ask me\"";
     assert_eq!(count(steps), 4);
 }
@@ -457,10 +450,8 @@ fn no_quote_is_dropped_or_cut_short() {
     ] {
         assert!(within_limits(&over).is_err());
     }
-    // TALA-72: a long list reads by its paragraphs instead of being refused.
     let listed = format!("{}- \"a b\" holds.", "- A point.\n".repeat(20));
     assert_eq!(parse_answer(&listed).unwrap().len(), 1);
-    // A pasted answer is held to the same limit, not cut to it.
     assert!(parse_answer(&"\"a b\"\n\n".repeat(21)).is_err());
 }
 
@@ -528,9 +519,7 @@ fn every_answer_is_kept_newest_first_after_the_one_from_an_older_record() {
     };
     let record = AskRecord::update(dir.path(), |record| {
         record.take_answer(answer(6, Some("two")));
-        // Answered again for the same share.
         record.take_answer(answer(7, Some("two")));
-        // Two pasted answers name no share, and both are kept.
         record.take_answer(answer(8, None));
         record.take_answer(answer(9, None));
     })

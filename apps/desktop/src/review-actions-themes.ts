@@ -49,7 +49,6 @@ export function onCloseChapterNote(state: ReviewState): void {
 export async function onCopyChapterNote(state: ReviewState): Promise<void> {
   const { ui } = state;
   try {
-    // Counted again, so a quote locked or changed since the sheet opened is in it.
     const counts = await api.getChapterNote();
     const text = chapterNoteText(counts);
     const res = text ? await api.copyPrivately(text) : null;

@@ -1,4 +1,3 @@
-// Node strips types, so the edit hook must catch stale Ask fixtures before the suite runs.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

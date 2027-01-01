@@ -177,7 +177,6 @@ test("an answer asked for inside Talaris opens the findings, or says why there i
   ] as const;
   for (const [kind, says] of cases) {
     if (kind === "no_app") {
-      // A missing program rejects the command before a share exists.
       ask.share = share;
       ask.trainingOff.add("chatgpt");
       await tick(ask, "consent", true);
@@ -332,7 +331,6 @@ test("a Claude Code that Talaris will not send to says nothing left this PC", ()
     assert.ok(html.includes(says), kind);
     assert.match(html, /Nothing left this PC\./, kind);
   }
-  // A sign-in refused for the program itself is not blamed on the sign-in.
   ask.problem = null;
   ask.status = status({ sign_in: { app: "claude", failed: { kind: "outdated" } } });
   const html = renderAskSheet(ask, detail);
@@ -517,7 +515,6 @@ test("hiding a word after a copy never says sharing stopped", async (t) => {
   await tick(ask, "consent", true);
   t.mock.method(api, "askPreview", async () => share);
   t.mock.method(api, "askStart", async () => {});
-  // Another interview's share with Claude stays on beside the copy.
   const elsewhere = activeShare("Claude", "two", "market");
   t.mock.method(api, "askStatus", async () => status({ active: elsewhere }));
   t.mock.method(api, "askStop", async () => status({ active: elsewhere }));
@@ -592,7 +589,6 @@ test("only the quote pressed last opens, or says it cannot, however the checks c
   assert.deepEqual(opened, [2, 2]);
   assert.doesNotMatch(renderAskSheet(ask, detail), /Those words changed\./);
 
-  // The later press has said it cannot; an older failure must not wipe that.
   presses = [quote(0), quote(1)];
   checks[5].fail();
   await presses[1];
@@ -866,7 +862,6 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   await asking.action("ask-sign-in", {} as HTMLElement);
   assert.deepEqual(signIns, ["chatgpt"]);
   assert.match(renderAskSheet(ask, detail), /Waiting for you to sign in[\s\S]*ask-cancel-sign-in/);
-  // Using the app would skip the wait, so only Cancel stands beside it.
   assert.doesNotMatch(renderAskSheet(ask, detail), /ask-use/);
 
   now = status(PROGRAMS);
@@ -879,7 +874,6 @@ test("Sign in waits for the company's own sign-in and sends nothing by itself", 
   now = status({ ...PROGRAMS, sign_in: { app: "chatgpt", failed: { kind: "signed_out" } } });
   await asking.changed("library");
   assert.match(renderAskSheet(ask, detail), /The sign-in did not finish/);
-  // On the question screen the warning carries the way to try again.
   ask.screen = "share";
   assert.match(
     renderAskSheet(ask, detail),
@@ -916,7 +910,6 @@ test("a sign-in given up is not taken for one that worked", async (t) => {
   const ask = sharing();
   ask.app = "chatgpt";
   ask.screen = "setup";
-  // Set up before and since signed out, so the app is already in the list.
   let now = status(PROGRAMS);
   t.mock.method(api, "askStatus", async () => now);
   t.mock.method(api, "askSignIn", async (_job: string, app: "claude" | "chatgpt" | "antigravity") => {
@@ -983,4 +976,18 @@ test("reporting an answer warns that it is public before anything opens, and nam
   await press(ask, "ask-report-open");
   assert.deepEqual(opened.mock.calls.map((call) => call.arguments), [["chatgpt"]]);
   assert.doesNotMatch(renderAskSheet(ask, detail), /Your report will be public/);
+});
+
+test("hiding a word asks for a stop even when the sheet knows of no share", async (t) => {
+  // Intent: approved comment hygiene plan, hidden words do not leave this PC, so a
+  // share this window has not heard of is stopped too.
+  const ask = sharing();
+  t.mock.method(api, "askPreview", async () => share);
+  const stopped: string[] = [];
+  t.mock.method(api, "askStop", async (job: string) => {
+    stopped.push(job);
+    return status();
+  });
+  await controller(ask, () => "[]").hide({ value: "Ate Liza" } as HTMLInputElement);
+  assert.deepEqual(stopped, ["library"]);
 });

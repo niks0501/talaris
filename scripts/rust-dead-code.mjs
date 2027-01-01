@@ -1,5 +1,6 @@
-// Rust code no program reaches. rustc's dead_code lint trusts every `pub` item of a library, so this
-// compiles a copy of the desktop app and of the CLI example with talaris-core as a private module of each.
+// WHY: Rust code no program reaches. rustc's dead_code lint trusts every `pub` item of a library,
+// so this compiles a copy of the desktop app and of the CLI example with talaris-core as a private
+// module of each.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -9,10 +10,8 @@ const desktop = "apps/desktop/src-tauri";
 const core = "crates/core";
 const example = `${core}/examples/talaris-cli.rs`;
 const name = "talaris-dead-code";
-// Inside the copy, core sits where `mod talaris_core;` finds it.
 const coreCopy = `${desktop}/src/talaris_core`;
 
-// Each entry is `{ id: "<file>:<item>", reason }`; one that matches nothing fails the check.
 export const exceptions = [];
 
 function cargo(cwd, args) {
@@ -25,7 +24,6 @@ const list = directory => readdirSync(directory, { recursive: true, withFileType
   .filter(entry => entry.isFile())
   .map(entry => join(entry.parentPath, entry.name).slice(directory.length + 1).replaceAll("\\", "/"));
 
-// The desktop crate's dependencies and core's together, as one manifest.
 function manifest(cwd) {
   const metadata = cargo(cwd, ["metadata", "--no-deps", "--offline", "--locked", "--format-version", "1"]);
   if (metadata.status !== 0) throw new Error(metadata.stderr);
@@ -57,7 +55,6 @@ function manifest(cwd) {
   return `${lines.join("\n")}\n`;
 }
 
-// Writes only what differs, so Cargo sees an unchanged copy as fresh.
 function write(file, content) {
   const data = Buffer.from(content);
   if (existsSync(file) && readFileSync(file).equals(data)) return;
@@ -84,7 +81,6 @@ function generate(cwd, copy) {
     const to = file === "lib.rs" ? "mod.rs" : file;
     add(`${coreCopy}/${to}`, inside(readFileSync(join(cwd, core, "src", file), "utf8")));
   }
-  // Core reaches its bundled sound as `../assets` from a source file.
   tree(`${core}/assets`, `${desktop}/src/assets`);
   add(`${desktop}/examples/talaris-cli.rs`,
     `${readFileSync(join(cwd, example), "utf8")}\n#[path = "../src/talaris_core/mod.rs"]\nmod talaris_core;\n`);
@@ -97,7 +93,7 @@ function generate(cwd, copy) {
     }
   }
   for (const [file, content] of wanted) write(join(copy, file), content);
-  // Cargo drops what the copy does not use from the real lock and keeps every version.
+  // WHY: Cargo drops what the copy does not use from the real lock and keeps every version.
   if (!existsSync(join(copy, desktop, "Cargo.lock"))
     || readFileSync(join(cwd, "Cargo.lock")).compare(readFileSync(join(copy, "Cargo.lock.from"))) !== 0) {
     write(join(copy, "Cargo.lock.from"), readFileSync(join(cwd, "Cargo.lock")));
@@ -108,8 +104,9 @@ function generate(cwd, copy) {
 const real = file => file.startsWith(`${coreCopy}/`)
   ? `${core}/src/${file.slice(coreCopy.length + 1).replace(/^mod\.rs$/, "lib.rs")}` : file;
 
-// `messages` are Cargo's JSON lines. A core item is dead when neither program uses it; a desktop item
-// when the app does not. Only core needs unused_imports: a re-export there looks public to Clippy.
+// WHY: `messages` are Cargo's JSON lines. A core item is dead when neither program uses it; a
+// desktop item when the app does not. Only core needs unused_imports: a re-export there looks
+// public to Clippy.
 export function findings(messages) {
   const programs = { bin: new Map(), example: new Map() };
   for (const line of messages.split(/\r?\n/)) {
@@ -118,7 +115,6 @@ export function findings(messages) {
     if (reason !== "compiler-message" || !["dead_code", "unused_imports"].includes(message.code?.code)) continue;
     for (const span of message.spans.filter(span => span.is_primary)) {
       const path = span.file_name.replaceAll("\\", "/");
-      // The example reaches core through `examples/../src`.
       const file = real(`${desktop}/${path.replace(/^.*?(?=(?:src|examples)\/)/, "").replace(/^examples\/\.\.\//, "")}`);
       if (message.code.code === "unused_imports" && !file.startsWith(`${core}/`)) continue;
       const item = span.text[0].text.slice(span.text[0].highlight_start - 1, span.text[0].highlight_end - 1);
@@ -143,7 +139,6 @@ export function rustDeadCode(cwd = root) {
   const target = resolve(cwd, process.env.CARGO_TARGET_DIR || "target");
   const copy = join(target, "dead-code-rust");
   generate(cwd, copy);
-  // The real target folder, so the dependencies Clippy and the tests compiled are reused.
   const result = cargo(cwd, ["check", "--offline", "--manifest-path", join(copy, desktop, "Cargo.toml"),
     "--target-dir", target, "--bins", "--examples", "--message-format=json"]);
   if (result.status !== 0) {

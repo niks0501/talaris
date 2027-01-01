@@ -94,7 +94,6 @@ test("name-hiding capability is backed by source and rejects the PR #30 ProofPac
   const currentProofPack = readFileSync(join(siteRoot, "src/components/ProofPack.astro"), "utf8");
   assert.deepEqual(validateProofPackIllustration(currentProofPack, "checked"), []);
 
-  // Historical contradiction from commit 2eafa49^ (PR #30).
   const outdatedProofPack = `<div class="grow"><b>“I ask [name] when the library closes.”</b><small>P02 3-08 Time.wav, silent at the name</small></div>`;
   const issues = validateProofPackIllustration(outdatedProofPack, "not-yet");
   assert.equal(issues.length, 1);
@@ -104,7 +103,6 @@ test("name-hiding capability is backed by source and rejects the PR #30 ProofPac
 test("privacy policy dates and finite policy facts match source and reject PR #107 contradiction", () => {
   assert.deepEqual(validatePrivacyPolicy(privacyPolicy, policyFacts, { repoRoot }), []);
 
-  // Historical contradiction from PR #107: future-launch wording instead of an effective date.
   const futureDate = validatePrivacyPolicy(
     { ...privacyPolicy, effectiveDate: "when this site opens" },
     policyFacts,

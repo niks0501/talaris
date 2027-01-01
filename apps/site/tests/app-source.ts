@@ -262,7 +262,6 @@ export function readAppSource(folders: string[]): string {
       }),
     )
     .join("\n")
-    // The app writes some of its quotes and arrows as escapes.
     .replace(/\\u([0-9a-fA-F]{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16)));
 }
 

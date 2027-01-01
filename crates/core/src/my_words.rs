@@ -207,7 +207,7 @@ pub fn sound_key(raw: &str) -> String {
         .replace(['ó', 'ò'], "o")
         .replace(['ú', 'ù'], "u");
 
-    // Expand common Filipino abbreviations word by word before stripping spaces.
+    // WHY: Expand common Filipino abbreviations word by word before stripping spaces.
     let expanded = lowered
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
@@ -335,7 +335,8 @@ fn is_hyphenated_lookalike(span_text: &str, entry_text: &str) -> bool {
     if !span_trimmed.contains('-') || entry_text.contains('-') {
         return false;
     }
-    // E.g. "nag-cash" vs "GCash": hyphenated prefix makes it a look-alike.
+    // WHY: Taglish joins a prefix to an English word with a hyphen, so "nag-cash" sounds like
+    // "GCash" without being it.
     true
 }
 
@@ -412,7 +413,6 @@ pub fn find_word_matches(
             if last >= n {
                 break;
             }
-            // Do not cross speaker/segment boundaries.
             if words[first..=last].windows(2).any(|w| {
                 w[0].speaker != w[1].speaker
                     || (w[0].speaker.is_none() && w[0].segment != w[1].segment)
@@ -437,7 +437,6 @@ pub fn find_word_matches(
             let end_ms = words[last].end_ms;
 
             for &(entry, ref entry_spelling, ref entry_sound, entry_words) in &prepared {
-                // Avoid wild length mismatches.
                 let max_words = (entry_words + 2).min(MAX_MATCH_SPAN_WORDS);
                 if span_len > max_words {
                     continue;
@@ -463,7 +462,6 @@ pub fn find_word_matches(
                 }
 
                 let hyphen_lookalike = is_hyphenated_lookalike(clean_span, &entry.text);
-                // Only auto-replace tight sound matches without hyphenated prefix ambiguity.
                 let auto_safe = !hyphen_lookalike && norm_dist <= 0.34;
 
                 let before_start = first.saturating_sub(3);
@@ -496,7 +494,6 @@ pub fn find_word_matches(
         }
     }
 
-    // Best matches first: lowest normalized distance, then earlier in transcript.
     candidates.sort_by(|a, b| {
         a.distance
             .total_cmp(&b.distance)
@@ -504,7 +501,6 @@ pub fn find_word_matches(
             .then_with(|| b.last.cmp(&a.last))
     });
 
-    // Greedily pick non-overlapping matches up to MAX_WORD_MATCHES.
     let mut selected: Vec<WordMatch> = Vec::new();
     for cand in candidates {
         if selected.len() >= MAX_WORD_MATCHES {
@@ -519,7 +515,6 @@ pub fn find_word_matches(
         selected.push(cand);
     }
 
-    // Return in reading order for the student.
     selected.sort_by_key(|a| a.first);
     selected
 }
@@ -611,12 +606,10 @@ mod tests {
             .expect("should find Ate Liwayway");
         assert!(liway.auto_safe);
 
-        // Locked quote prevents matching.
         let locked = vec![(1, 2)];
         let after_lock = find_word_matches(&words, &entries, &locked, &[]);
         assert!(after_lock.iter().all(|m| m.text != "ji kash"));
 
-        // Rejected match stays refused.
         let rejected = vec![RejectedWordMatch {
             entry: "GCash".into(),
             first: 5,
@@ -703,7 +696,6 @@ mod tests {
         }];
         let mut review = Review::load(dir.path()).unwrap();
 
-        // Auto mode changes "ji kash" -> "GCash" and leaves "nag-cash" untouched.
         let applied_count = review.apply_auto_word_matches(&entries).unwrap();
         assert_eq!(applied_count, 1);
         assert_eq!(review.words[1].text, "GCash");
@@ -712,23 +704,19 @@ mod tests {
         assert!(review.words.iter().any(|w| w.text == "nag-cash"));
         assert!(!review.fixes.is_empty(), "original text must stay in fixes");
 
-        // Running auto again is a no-op once marked ran.
         assert_eq!(review.apply_auto_word_matches(&entries).unwrap(), 0);
 
-        // Individual Undo restores "ji kash" and records refusal.
         let match_id = review.applied_word_matches[0].id.clone();
         review.undo_applied_word_match(&match_id).unwrap();
         assert_eq!(review.words[1].text, "ji");
         assert_eq!(review.words[2].text, "kash");
         assert!(review.applied_word_matches[0].undone);
 
-        // Save and reload: refused match stays refused.
         review.save(dir.path()).unwrap();
         let mut reloaded = Review::load(dir.path()).unwrap();
         let remaining = reloaded.word_matches(&entries);
         assert!(remaining.iter().all(|m| m.text != "ji kash"));
 
-        // Refuse "nag-cash" too and confirm it stays refused.
         let look = remaining
             .iter()
             .find(|m| m.text == "nag-cash")
@@ -741,7 +729,6 @@ mod tests {
         let reloaded2 = Review::load(dir.path()).unwrap();
         assert!(reloaded2.word_matches(&entries).is_empty());
 
-        // Locked quote cannot be changed by apply_word_match.
         let mut locked_review = Review::fresh(dir.path()).unwrap();
         locked_review.highlights.push(Highlight {
             id: "q-1".into(),
@@ -801,7 +788,6 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         Manifest::create(dir.path(), "INT-PROMPT").unwrap();
-        // ~6 seconds of silence: single chunk test; check prompt recorded.
         let samples = vec![0i16; 16_000 * 6];
         write_wav(&dir.path().join(crate::recording::AUDIO_FILE), &samples).unwrap();
 
@@ -821,7 +807,6 @@ mod tests {
             Some("GCash, Brgy. San Roque")
         );
 
-        // Resume with a different prompt on the engine: manifest keeps the original prompt.
         let second = FakeEngine {
             prompt: Some("Completely Different Words".into()),
             calls: AtomicUsize::new(0),

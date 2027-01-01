@@ -111,7 +111,6 @@ fn a_paused_job_resumes_without_redoing_finished_chunks() {
         panic!("not completed");
     };
     assert_eq!(*resumed.calls.borrow(), 1);
-    // The first chunk's word from before the pause, then the second chunk's.
     assert_eq!(join(&transcript.words), "call1 call1");
     assert_eq!(transcript.words[1].start_ms, 303_000);
 }
@@ -157,7 +156,6 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
     review.assign_speaker(0, 0, Some("Maria")).unwrap();
     review.assign_speaker(1, 1, Some("Jo")).unwrap();
     let index = review.add_highlight(0, 0).unwrap();
-    // Left unchecked, so checked highlights must not carry it.
     review.add_highlight(1, 1).unwrap();
     assert!(export::coded_quote(&review, &manifest, index).is_err());
     review
@@ -200,7 +198,6 @@ fn review_and_every_export_leave_the_raw_transcript_as_it_was() {
         if format != ExportFormat::Docx {
             let text = String::from_utf8(bytes).unwrap();
             assert!(text.contains("call1") && text.contains("P03"), "{text}");
-            // A speaker label may be a real name; exports carry codes.
             assert!(!text.contains("Maria"), "{text}");
         }
     }
@@ -238,14 +235,9 @@ fn an_unfinished_recording_is_recovered_up_to_the_last_bytes_on_disk() {
     let dir = root.path().join("job");
     let mut session = RecordingSession::create(&dir, 16_000).unwrap();
     session.feed(&vec![0.25; 32_000]).unwrap();
-    // A recording in progress is left alone.
     assert!(recover_unfinished(root.path()).unwrap().is_empty());
-    // What a killed process leaves: the bytes that reached the file, under a
-    // header that does not count them yet. Dropping the session would tidy the
-    // header, so the file is put back afterwards.
     let mut bytes = fs::read(dir.join(AUDIO_FILE)).unwrap();
     drop(session);
-    // Half a sample, as a write cut off by power loss would leave.
     bytes.push(7);
     let on_disk = (bytes.len() - 44) / 2;
     assert!(on_disk > 16_000, "{on_disk}");
@@ -283,7 +275,6 @@ fn a_finished_recording_is_resampled_to_16_khz() {
             .unwrap()
             .contains("finished")
     );
-    // A second recording never overwrites the first.
     assert!(RecordingSession::create(&dir, 48_000).is_err());
 }
 
@@ -318,7 +309,7 @@ fn every_supported_format_imports_as_the_same_length() {
         let dest = out.path().join(format!("{name}.wav"));
         let samples = import_audio(&fixture(name), &dest).unwrap();
         assert_eq!(wav_len(&dest).unwrap(), samples);
-        // Lossy encoders pad by a few tens of milliseconds.
+        // WHY: Lossy encoders pad by a few tens of milliseconds.
         assert!(samples.abs_diff(176_000) < 2_000, "{name}: {samples}");
     }
 }
@@ -394,7 +385,6 @@ fn joining_voice_notes_adds_gap_and_persists_senders_without_touching_sources() 
     assert_eq!(reloaded.gap_ms, VOICE_NOTE_GAP_MS);
     assert_eq!(reloaded.notes, entries);
 
-    // Original files are never changed.
     assert_eq!(fs::read(&a).unwrap(), a_bytes);
     assert_eq!(fs::read(&b).unwrap(), b_bytes);
 }
@@ -512,14 +502,11 @@ fn a_damaged_or_missing_recording_is_reported_and_left_alone() {
     };
     let (damaged, missing) = (job("damaged"), job("missing"));
     let mut bytes = fs::read(damaged.join(AUDIO_FILE)).unwrap();
-    // The `data` marker.
     bytes[36] = b'x';
     fs::write(damaged.join(AUDIO_FILE), &bytes).unwrap();
     fs::remove_file(missing.join(AUDIO_FILE)).unwrap();
-    // Shorter than a header: not a recording Talaris can have left with sound.
     let short = job("short");
     fs::write(short.join(AUDIO_FILE), b"RIFF\x00\x00").unwrap();
-    // Nothing was written yet, so nothing can be lost.
     let empty = job("empty");
     fs::write(empty.join(AUDIO_FILE), b"").unwrap();
 
@@ -599,7 +586,6 @@ fn files_already_in_the_chunk_folder_survive() {
         run(dir.path(), &engine);
         kept(&chunks, &theirs);
     }
-    // Stopped while the audio is fingerprinted, before anything was made.
     let theirs = ["chunk.wav", "chunk-0000.json"];
     for stop in [Stop::Pause, Stop::Cancel] {
         let (dir, chunks) = with_files(&theirs);
@@ -649,7 +635,6 @@ fn a_stop_is_honored_before_anything_is_published() {
     assert!(matches!(outcome, Outcome::Paused));
     assert!(!dir.path().join(RAW_FILE).exists());
 
-    // Both chunks are now finished and checkpointed.
     let control = Control::new(Mode::Quiet);
     let outcome = transcribe_job(dir.path(), &FakeEngine::new(), &control, |_, _| {
         control.request(Stop::Cancel);
@@ -725,4 +710,20 @@ fn a_network_or_unresolved_notes_folder_is_refused() {
         synced_folder_reason(&dir.path().join("missing")).unwrap(),
         "its location could not be resolved"
     );
+}
+
+/// Intent: approved comment hygiene plan, one damaged packet does not lose the
+/// rest of an interview.
+#[test]
+fn a_damaged_packet_does_not_lose_the_rest_of_the_sound() {
+    let out = tempfile::tempdir().unwrap();
+    let mut bytes = fs::read(fixture("jfk.mp3")).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle..middle + 400].fill(0xA5);
+    let damaged = out.path().join("damaged.mp3");
+    fs::write(&damaged, bytes).unwrap();
+
+    let samples = import_audio(&damaged, &out.path().join("audio.wav")).unwrap();
+
+    assert!(samples > 140_000, "{samples}");
 }
