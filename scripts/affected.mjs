@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, "..");
 const desktop = "apps/desktop/";
 const browser = ["page-actions", "review-redraw", "components-page", "first-run-scale", "panel", "panel-scale", "rendered-layouts", "review"];
-const packaging = ["alpha", "stable", "msix", "release-safeguards"];
+const packaging = ["alpha", "stable", "msix", "msix-icons", "release-safeguards"];
 const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connection-policy", "design", "engine",
   "guide", "honest-failures", "my-words", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
 const specs = ["claims", "docs", "pages", "publish", "site", "store"].map(name => `tests/${name}.spec.ts`);
@@ -30,6 +30,7 @@ export const rustMentions = {
   "apps/desktop/tests/alpha.test.ts": false,
   "apps/desktop/tests/connection-policy.test.ts": false,
   "apps/desktop/tests/design.test.ts": true,
+  "apps/desktop/tests/msix-icons.test.ts": false,
   "apps/desktop/tests/msix.test.ts": false,
   "apps/desktop/tests/release-safeguards.test.ts": false,
   "apps/desktop/tests/stable.test.ts": false,
@@ -186,7 +187,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
   result.siteShortcutBrowser = windows && (site || plan.siteShortcutBrowser);
   if (!windows && (site || plan.siteAppSourceTest)) result.skippedPlatforms.push("Skipping website browser tests on non-Windows; Website CI runs them in Edge.");
   if (web) add("voice", "design");
-  if (release || nativeConfig || hits(/^apps\/desktop\/(?:tests\/(?:alpha|stable|msix|release-safeguards)\.test|package)/)) add(...packaging);
+  if (release || nativeConfig || hits(/^apps\/desktop\/(?:tests\/(?:alpha|stable|msix|msix-icons|release-safeguards)\.test|package)/)) add(...packaging);
   if (broad) add(...units, ...browser, ...packaging);
   else if (otherHits(/^(?:apps\/desktop\/|DESIGN\.md$|assets\/)/)) {
     add("voice", "design", "connection-policy");
