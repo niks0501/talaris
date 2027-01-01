@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fillManifest, layoutProblems, listFiles, packageVersion, peImports, previewVersion, releaseNotes, sha256, TEST_PUBLISHER, upgradeVersion } from "./checks.mjs";
+import { indexIcons, writeTargetSizes } from "./icons.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -86,7 +87,9 @@ run(process.execPath, [
 for (const icon of ["StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png"]) {
   cpSync(join(icons, icon), join(layout, "Assets", icon));
 }
+writeTargetSizes(join(layout, "Assets"));
 writeFileSync(join(layout, "AppxManifest.xml"), manifest);
+indexIcons(sdkTool("makepri.exe"), layout, stage);
 
 const problems = layoutProblems(layout, inputs);
 if (problems.length) throw new Error(`The package was not made:\n  ${problems.join("\n  ")}`);
