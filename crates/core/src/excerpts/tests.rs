@@ -109,6 +109,7 @@ fn two_passages_at_the_same_time_are_refused() {
     });
 
     assert!(excerpts(dir.path(), &[], &[], &[(0, 400)], &[], &[]).is_err());
+    assert!(excerpts(dir.path(), &[], &[], &[], &[(0, 400)], &[]).is_err());
 }
 
 #[test]

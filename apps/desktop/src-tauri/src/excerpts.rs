@@ -106,7 +106,7 @@ pub fn copy_excerpts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use talaris_core::transcript::{Review, Word};
+    use talaris_core::transcript::{RAW_FILE, Review, Transcript, Word};
 
     /// Intent: a preview that no longer matches the saved words copies nothing.
     /// Never touches the live clipboard.
@@ -128,6 +128,11 @@ mod tests {
             ..Review::default()
         };
         review.save(tmp.path()).unwrap();
+        // WHY: Hiding a name reads the words as first heard.
+        let raw = serde_json::to_vec(&Transcript {
+            words: review.words.clone(),
+        });
+        std::fs::write(tmp.path().join(RAW_FILE), raw.unwrap()).unwrap();
         let request = ExcerptsRequest {
             picked: vec![(0, 900)],
             selected: Vec::new(),
