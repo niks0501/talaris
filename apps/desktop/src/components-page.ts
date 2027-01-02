@@ -1,4 +1,6 @@
 import { findPart } from "./review-find.ts";
+import { highlightsButton, newPicks, passageKey, renderHighlightsSheet } from "./review-highlights.ts";
+import { createPracticeDetail } from "./practice.ts";
 import { partsHtml } from "./review-draw.ts";
 import { GENERAL, plain } from "./plain.ts";
 import { detailsButton } from "./details.ts";
@@ -323,9 +325,20 @@ function sheetHeadingDemos(): string {
   );
 }
 
+function highlightsDemo(): string {
+  const detail = createPracticeDetail();
+  const picks = newPicks(detail.job_id);
+  const first = detail.turns[0];
+  if (first) picks.picked.add(passageKey(first));
+  picks.preview = { text: "Transcript excerpts, not verified minutes\n\n\u2022 0:04 \u2014 Meet at the library.", stamp: "" };
+  return renderHighlightsSheet({ view: "detail", detail, picks } as ReviewUiState)
+    .replace('class="glass thick rev-side"', 'class="glass thick rev-side" style="position:relative;inset:auto;width:372px;max-width:100%"');
+}
+
 function findDemo(): string {
   return onPage(partsHtml([
-    findPart(false, 0), findPart(false, 3, { jobId: "example", query: "library", index: 1 }),
+    findPart(false, 0, undefined, highlightsButton({} as ReviewUiState)),
+    findPart(false, 3, { jobId: "example", query: "library", index: 1 }),
   ]) + '<p class="answer">Meet at the <span class="rev-word is-found">library</span>.</p>');
 }
 
@@ -479,7 +492,7 @@ function page(theme: "light" | "dark"): string {
     group(
       "Copy interview sheet",
       renderCopySheet({ view: "detail", detail: { job_id: "a" }, copyingJobId: "a" } as ReviewUiState)
-        .replace('class="glass thick rev-side"', 'class="glass thick rev-side" style="position:relative;inset:auto;width:372px;max-width:100%"'),
+        .replace('class="glass thick rev-side"', 'class="glass thick rev-side" style="position:relative;inset:auto;width:372px;max-width:100%"') + highlightsDemo(),
     ),
     group(
       "Panel menu longer than its room",

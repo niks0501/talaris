@@ -167,13 +167,13 @@ impl Masked {
 
 /// The interview's words as they may leave. The whole interview is masked at
 /// once, so a passage that ends inside a hidden phrase still hides its part.
-struct Spoken {
+pub(crate) struct Spoken {
     masked: Masked,
     words: Vec<Range<usize>>,
 }
 
 impl Spoken {
-    fn new(review: &Review, terms: &[String]) -> Self {
+    pub(crate) fn new(review: &Review, terms: &[String]) -> Self {
         let mut masked = Masked::new(&join(&review.words), terms);
         let mut at = 0;
         let words: Vec<Range<usize>> = review
@@ -193,7 +193,14 @@ impl Spoken {
         Self { masked, words }
     }
 
-    fn text(&self, first: usize, last: usize) -> String {
+    /// Withholds one word the page still keeps covered.
+    pub(crate) fn cover(&mut self, index: usize) {
+        for mark in &mut self.masked.marks[self.words[index].clone()] {
+            *mark = Mark::Redacted;
+        }
+    }
+
+    pub(crate) fn text(&self, first: usize, last: usize) -> String {
         self.masked
             .render(self.words[first].start..self.words[last].end)
     }

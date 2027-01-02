@@ -42,6 +42,11 @@ import type {
   StudyPayload,
 } from "./types";
 
+/** Chosen passages and covered words, each by when it sounds. */
+export type ExcerptsRequest = { picked: [number, number][]; hidden: string[]; covered: [number, number][] };
+/** What a copy would write, and what it was made from. */
+export type Excerpts = { text: string; stamp: string };
+
 export const api = {
   getSnapshot: () => invoke<AppSnapshotDto>("get_snapshot"),
   getRecordingStatus: () => invoke<RecordingStatusDto>("get_recording_status"),
@@ -249,6 +254,13 @@ export const api = {
     invoke<void>("restore_study_cue", { jobId, cue }),
   copyStudyText: (jobId: string, which: CopyWhich, shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
+  getExcerpts: (jobId: string, request: ExcerptsRequest) =>
+    invoke<[string, string]>("get_excerpts", { jobId, picked: request.picked, hidden: request.hidden, covered: request.covered })
+      .then(([text, stamp]): Excerpts => ({ text, stamp })),
+  copyExcerpts: (jobId: string, request: ExcerptsRequest, { text, stamp }: Excerpts) =>
+    invoke<StudyCopyDto>("copy_excerpts", {
+      jobId, picked: request.picked, hidden: request.hidden, covered: request.covered, shown: [text, stamp],
+    }),
   askStatus: (jobId: string, viewing: number | null = null) =>
     invoke<AskStatusDto>("ask_status", { jobId, viewing }),
   askSendDraft: (jobId: string) => invoke<void>("ask_send_draft", { jobId }),

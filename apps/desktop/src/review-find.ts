@@ -109,10 +109,10 @@ export function matches(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetai
   });
 }
 
-export function findPart(marked: boolean, count: number, find?: ReviewUiState["find"]): Part {
+export function findPart(marked: boolean, count: number, find?: ReviewUiState["find"], beside = ""): Part {
   const scope = marked ? `Marked moments only. <button class="btn-link" data-action="toggle-marked-only">Show full transcript</button>` : "Full transcript";
   if (!find) return { key: "find", html: `<div class="rev-find-start">
-    <button class="btn btn-sm btn-quiet" data-action="open-find" aria-label="Find in transcript" aria-keyshortcuts="Control+f">${icon("search")}Find<kbd>Ctrl+F</kbd></button>
+    <button class="btn btn-sm btn-quiet" data-action="open-find" aria-label="Find in transcript" aria-keyshortcuts="Control+f">${icon("search")}Find<kbd>Ctrl+F</kbd></button>${beside}
     ${marked ? `<span class="rev-filter-note">${scope}</span>` : ""}</div>` };
   const status = !find.query.trim() ? "" : count ? `${Math.min(find.index + 1, count)} of ${count}` : "No matches";
   const off = count ? "" : " disabled";
@@ -122,6 +122,6 @@ export function findPart(marked: boolean, count: number, find?: ReviewUiState["f
     { key: "buttons", html: `<button class="round round-sm" data-action="find-previous" aria-label="Previous match" title="Previous match (Shift+Enter)"${off}>${icon("arrow-up")}</button>
       <button class="round round-sm" data-action="find-next" aria-label="Next match" title="Next match (Enter)"${off}>${icon("arrow-down")}</button>
       <button class="round round-sm" data-action="close-find" aria-label="Close Find" title="Close Find (Esc)">${icon("x")}</button>` },
-    { key: "scope", html: `<span class="rev-find-scope">${scope}</span>` },
+    { key: "scope", html: `<span class="rev-find-scope">${scope}</span>${beside}` },
   ] };
 }

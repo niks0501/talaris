@@ -517,6 +517,17 @@ const SCOPES: [AskScope, string][] = [
   ["whole", "Whole interview"],
 ];
 
+/** Offered in an empty question of your own. It only fills the field. */
+export const SUMMARY_SUGGESTION =
+  "Summarize only these passages in up to three points. Support each point with an exact quote. Keep uncertainty and corrections.";
+
+/** Writes the suggestion into an empty question, as if the student had typed it. */
+export function suggestSummary(field: HTMLInputElement, typed: (field: HTMLInputElement) => void): void {
+  if (field.value.trim()) return;
+  field.value = SUMMARY_SUGGESTION;
+  typed(field);
+}
+
 function shareScreen(ask: AskState): string {
   const company = inside(ask.app);
   const name = appName(ask.app);
@@ -528,7 +539,9 @@ function shareScreen(ask: AskState): string {
   ).join("");
   const own =
     ask.question === "own"
-      ? `<input id="ask-own" class="ask-input" type="text" data-ask="own" value="${escapeHtml(ask.own)}" placeholder="Write your question" aria-label="Write your question" />`
+      ? `<input id="ask-own" class="ask-input" type="text" data-ask="own" value="${escapeHtml(ask.own)}" placeholder="Write your question" aria-label="Write your question" />${
+          ask.own.trim() ? "" : `<button type="button" class="btn-link" data-action="ask-summarize">Summarize</button>`
+        }`
       : "";
   const scopes = SCOPES.map(
     ([value, title]) =>

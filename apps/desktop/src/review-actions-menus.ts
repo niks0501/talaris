@@ -1,7 +1,7 @@
 import { plainError } from "./plain.ts";
 import type { ReviewAction } from "./review-actions";
 import { api } from "./api";
-import { forInterview } from "./ask-ai";
+import { forInterview, suggestSummary } from "./ask-ai";
 import { focusAskButton, openAsk } from "./review-interviews";
 import {
   askMark,
@@ -17,7 +17,7 @@ import {
   showToast,
   toggleMenu,
 } from "./review-screen";
-import { type ReviewState } from "./review-state";
+import { root, type ReviewState } from "./review-state";
 
 export function onToggleHelp(state: ReviewState): void {
   const { ui } = state;
@@ -85,6 +85,14 @@ export async function onShowAnswered(state: ReviewState): Promise<void> {
 
 export async function onAsk(_state: ReviewState, el: HTMLElement, action: ReviewAction): Promise<void> {
   await asking.action(action, el);
+}
+
+export function onSummarize(): void {
+  const field = () => root.querySelector<HTMLInputElement>("#ask-own");
+  const input = field();
+  if (!input) return;
+  suggestSummary(input, asking.typed);
+  field()?.focus();
 }
 
 export async function onCopyDetails(state: ReviewState, el: HTMLElement): Promise<void> {

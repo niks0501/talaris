@@ -125,7 +125,8 @@ fn lane(command: &str) -> Option<Lane> {
         | "set_study_cue"
         | "remove_study_cue"
         | "restore_study_cue"
-        | "copy_study_text" => Some(Lane::Edit),
+        | "copy_study_text"
+        | "copy_excerpts" => Some(Lane::Edit),
         "combine_theme_rows"
         | "rename_theme_row"
         | "restore_theme_labels"

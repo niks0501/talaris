@@ -9,6 +9,7 @@ import { askController } from "./ask-ai-control";
 import { bendGlass } from "./glass";
 import { jobDisplayName } from "./panel-view";
 import { TIP_IDS, withTipSeen } from "./practice";
+import { syncHighlights } from "./review-actions-highlights";
 import { goToTurn } from "./review-listening";
 import { root, state, ui } from "./review-state";
 import { heedMasks, showTranscript } from "./review-study";
@@ -197,7 +198,8 @@ export function render(): void {
   const noteOpen = Boolean(ui.chapterNote) && ui.view !== "list";
   if (noteOpen || ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.view !== "detail") ui.copyingJobId = null;
   const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
-  root.classList.toggle("has-side", Boolean(noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
+  syncHighlights();
+  root.classList.toggle("has-side", Boolean(ui.picks?.open || noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.classList.toggle("has-guide", Boolean(ui.helpOpen && ui.guide && !ui.guide.all));
   const { added } = draw(root, reviewParts(state.snapshot, ui, { light: logoLight, dark: logoDark }));
 

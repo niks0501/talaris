@@ -1,4 +1,5 @@
 import { findKey, moveFind } from "./review-actions-find";
+import { closeHighlights } from "./review-actions-highlights";
 import { plainError, type Plain } from "./plain.ts";
 import type { Heading } from "./details.ts";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -498,6 +499,10 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
     if (ui.helpOpen) {
       ui.helpOpen = false;
       render();
+      return true;
+    }
+    if (ui.picks?.open) {
+      closeHighlights();
       return true;
     }
     if (ui.copyingJobId) {

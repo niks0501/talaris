@@ -9,6 +9,7 @@ pub mod chapter_note;
 pub mod checking;
 pub mod engine;
 pub mod error;
+pub mod excerpts;
 pub mod export;
 mod framed;
 pub mod fsutil;
