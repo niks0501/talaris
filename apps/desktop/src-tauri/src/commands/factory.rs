@@ -51,9 +51,9 @@ impl AppState {
                     .and_then(|t| t.prompt);
                 let prompt = recorded_prompt
                     .or_else(|| talaris_core::my_words::build_whisper_prompt(&settings.my_words));
-                let engine =
-                    talaris_core::engine::WhisperCli::new(&exe, &model_path, &settings.language)?
-                        .with_prompt(prompt);
+                let language = talaris_core::engine::listen_language(&settings.language, spec);
+                let engine = talaris_core::engine::WhisperCli::new(&exe, &model_path, language)?
+                    .with_prompt(prompt);
                 if engine.model() != spec.sha256 {
                     reject(&check, spec);
                     let what = format!("Model {} did not pass verification.", spec.name);

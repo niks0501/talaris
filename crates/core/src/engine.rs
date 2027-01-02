@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::models::{LARGE_V3_TURBO_Q5_0, ModelSpec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -116,6 +117,16 @@ pub fn whisper_language(setting: &str) -> &str {
         "tl"
     } else {
         trimmed
+    }
+}
+
+/// The language code a listen with `model` passes for a saved setting.
+pub fn listen_language<'a>(setting: &'a str, model: &ModelSpec) -> &'a str {
+    match whisper_language(setting) {
+        // WHY: From 30 seconds of Taglish, Turbo often guesses English, then translates and loops.
+        // It keeps English as English under "tl"; Small does not, and guesses Taglish correctly.
+        "auto" if *model == LARGE_V3_TURBO_Q5_0 => "tl",
+        language => language,
     }
 }
 
@@ -548,6 +559,22 @@ mod tests {
         assert_eq!(whisper_language("en"), "en");
         assert_eq!(whisper_language("auto"), "auto");
         assert_eq!(whisper_language(""), "auto");
+    }
+
+    /// Intent: Detect never lets Large v3 Turbo take Taglish for English and
+    /// translate it, and changes nothing a person chose or another model hears.
+    #[test]
+    fn detect_is_heard_as_filipino_by_turbo_only() {
+        use crate::models::{MODELS, SMALL};
+        for detect in ["auto", "", " auto "] {
+            assert_eq!(listen_language(detect, &LARGE_V3_TURBO_Q5_0), "tl");
+            assert_eq!(listen_language(detect, &SMALL), "auto");
+        }
+        for model in MODELS {
+            assert_eq!(listen_language("en", model), "en");
+            assert_eq!(listen_language("tl", model), "tl");
+            assert_eq!(listen_language("taglish", model), "tl");
+        }
     }
 
     #[test]

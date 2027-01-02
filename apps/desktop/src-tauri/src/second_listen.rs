@@ -9,9 +9,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use talaris_core::audio::{samples_to_ms, wav_len};
-use talaris_core::engine::{
-    Control, Mode, Stop, TranscriptionEngine, WhisperCli, whisper_language,
-};
+use talaris_core::engine::{Control, Mode, Stop, TranscriptionEngine, WhisperCli, listen_language};
 use talaris_core::manifest::{MANIFEST_FILE, Manifest};
 use talaris_core::marks::{DEFAULT_UNCLEAR_THRESHOLD, load_marks};
 use talaris_core::models::LARGE_V3_TURBO_Q5_0;
@@ -168,15 +166,10 @@ fn ready(state: &AppState, settings: &Settings, dir: &Path) -> Result<Ready, &'s
     let cli = storage::resolve_engine_path(&settings.whisper_cli_path, bundled.as_deref())
         .or_else(|| storage::bundled_engine_path(Some(&state.app_root)))
         .ok_or("missing_engine")?;
-    // WHY: Never "auto" for the second listen; Taglish is heard as "tl".
-    let language = match whisper_language(&settings.language) {
-        "auto" => "tl".to_string(),
-        other => other.to_string(),
-    };
     Ok(Ready {
         cli,
         model,
-        language,
+        language: listen_language(&settings.language, &LARGE_V3_TURBO_Q5_0).to_string(),
     })
 }
 

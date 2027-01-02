@@ -18,6 +18,8 @@ Change it later in **Settings**, under **Listening**. If there is not enough fre
 
 Under **Language**, choose **Filipino**, **English** or **Taglish**, or let Talaris **Detect** it. Taglish stays Taglish: your participant’s words are never translated.
 
+With **More accurate**, **Detect** hears speech as Filipino, which keeps English as English and stops it translating Taglish. Speech in any other language comes out wrong.
+
 ## Working in the background
 
 Text is made while you do other things. **Quiet** leaves your PC free for other apps. **Fast** uses more of it. You can choose **Pause transcription** from the tray menu at any time.
