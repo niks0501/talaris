@@ -1,3 +1,4 @@
+import { resetSelectMode } from "./review-actions-combine";
 import { moveFind } from "./review-actions-find";
 import { plainError, plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
@@ -20,6 +21,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onOpenPractice(state: ReviewState): Promise<void> {
   const { ui } = state;
+  resetSelectMode(ui);
   ui.helpOpen = false;
   await selectJob(PRACTICE_JOB_ID);
 }
@@ -41,6 +43,7 @@ export async function onResetTips(state: ReviewState): Promise<void> {
 export async function onStartRecordFromReview(state: ReviewState): Promise<void> {
   const { ui } = state;
   if (!state.snapshot) return;
+  resetSelectMode(ui);
   ui.helpOpen = false;
   try {
     state.snapshot = await api.startRecording();
@@ -67,6 +70,7 @@ export async function importReviewAudioPaths(state: ReviewState, paths: readonly
       nameDraft: "",
     };
     render();
+    root.querySelector<HTMLElement>("#rev-multi-import-name, .multi-import-modal button")?.focus({ preventScroll: true });
     return;
   }
   try {
@@ -109,18 +113,25 @@ export async function onGoList(state: ReviewState): Promise<void> {
   ui.renamingJobId = null;
   ui.renameDraft = "";
   ui.focusTitleRename = false;
+  resetSelectMode(ui);
   state.snapshot = await api.getSnapshot().catch(() => state.snapshot!);
   render();
 }
 
-export async function onOpenJob(_state: ReviewState, el: HTMLElement): Promise<void> {
+export async function onOpenJob(state: ReviewState, el: HTMLElement): Promise<void> {
   const jobId = el.dataset.jobId;
-  if (jobId) await selectJob(jobId);
+  if (jobId) {
+    resetSelectMode(state.ui);
+    await selectJob(jobId);
+  }
 }
 
-export async function onContinueJob(_state: ReviewState, el: HTMLElement): Promise<void> {
+export async function onContinueJob(state: ReviewState, el: HTMLElement): Promise<void> {
   const jobId = el.dataset.jobId;
-  if (jobId) await selectJob(jobId, true);
+  if (jobId) {
+    resetSelectMode(state.ui);
+    await selectJob(jobId, true);
+  }
 }
 
 export function onToggleMarkedOnly(state: ReviewState): void {

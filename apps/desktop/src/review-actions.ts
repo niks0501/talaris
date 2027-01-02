@@ -261,6 +261,7 @@ export const handlers = {
   "rev-import-combine": onRevImportCombine,
   "rev-import-keep-separate": onRevImportKeepSeparate,
   "rev-import-cancel": onRevImportCancel,
+  "rev-import-cancel-backdrop": onRevImportCancel,
 
   "study-back": onStudy,
   "study-context": onStudy,

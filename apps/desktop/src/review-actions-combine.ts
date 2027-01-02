@@ -4,29 +4,43 @@ import { importedMessage } from "./panel-view";
 import type { ReviewAction } from "./review-actions";
 import { render, showError, showToast } from "./review-screen";
 import { type ReviewState } from "./review-state";
-import { moveVoiceNote, multiImportLabels, unreadVoiceNote, type VoiceNoteSender } from "./voice-notes";
+import type { ReviewUiState } from "./review-view";
+import {
+  isCombinableJob,
+  moveVoiceNote,
+  multiImportCombinedText,
+  multiImportErrorHeading,
+  runSeparateImport,
+  unreadVoiceNote,
+  type VoiceNoteSender,
+} from "./voice-notes";
+
+export function resetSelectMode(ui: ReviewUiState): void {
+  ui.selectMode = false;
+  ui.selectedJobIds = [];
+  ui.combineNameDraft = "";
+}
 
 export function onToggleSelectMode(state: ReviewState): void {
   const { ui } = state;
+  if (ui.combineBusy) return;
   if (!state.snapshot || state.snapshot.jobs.length < 2) {
-    ui.selectMode = false;
-    ui.selectedJobIds = [];
-    ui.combineNameDraft = "";
+    resetSelectMode(ui);
     render();
     return;
   }
-  ui.selectMode = !ui.selectMode;
-  ui.selectedJobIds = [];
-  ui.combineNameDraft = "";
+  const next = !ui.selectMode;
+  resetSelectMode(ui);
+  ui.selectMode = next;
   render();
 }
 
 export function onToggleSelectJob(state: ReviewState, el: HTMLElement): void {
   const { ui } = state;
   const jobId = el.dataset.jobId;
-  if (!jobId || !ui.selectMode || !state.snapshot) return;
+  if (!jobId || !ui.selectMode || ui.combineBusy || !state.snapshot) return;
   const job = state.snapshot.jobs.find((j) => j.job_id === jobId);
-  if (!job || job.recording_status === "recording" || !job.has_audio || job.unreadable) return;
+  if (!job || !isCombinableJob(job)) return;
   const current = ui.selectedJobIds ?? [];
   ui.selectedJobIds = current.includes(jobId)
     ? current.filter((id) => id !== jobId)
@@ -37,25 +51,28 @@ export function onToggleSelectJob(state: ReviewState, el: HTMLElement): void {
 export async function onCombineSelected(state: ReviewState): Promise<void> {
   const { ui } = state;
   const ids = ui.selectedJobIds ?? [];
-  if (ids.length < 2 || !state.snapshot) return;
+  if (ids.length < 2 || !state.snapshot || ui.combineBusy) return;
   const customName = ui.combineNameDraft?.trim() || null;
+  ui.combineBusy = true;
+  render();
   try {
     state.snapshot = await api.combineRecordings(ids, true, customName);
-    ui.selectMode = false;
-    ui.selectedJobIds = [];
-    ui.combineNameDraft = "";
+    resetSelectMode(ui);
     showToast({
       message: `Combined ${ids.length} recordings. Originals kept.`,
       iconName: "circle-check",
     });
   } catch (e) {
     showError("The recordings were not combined", plainError(e));
+  } finally {
+    ui.combineBusy = false;
+    render();
   }
 }
 
 export function onRevImportMove(state: ReviewState, el: HTMLElement, action: ReviewAction): void {
   const { ui } = state;
-  if (!ui.multiImport) return;
+  if (!ui.multiImport || ui.multiImportBusy) return;
   const idx = Number(el.dataset.index);
   if (!Number.isInteger(idx)) return;
   const to = action === "rev-import-move-up" ? idx - 1 : idx + 1;
@@ -68,7 +85,7 @@ export function onRevImportMove(state: ReviewState, el: HTMLElement, action: Rev
 
 export function onRevImportSender(state: ReviewState, el: HTMLElement): void {
   const { ui } = state;
-  if (!ui.multiImport) return;
+  if (!ui.multiImport || ui.multiImportBusy) return;
   const idx = Number(el.dataset.index);
   const sender = el.dataset.sender as VoiceNoteSender | undefined;
   if (!Number.isInteger(idx) || !ui.multiImport.notes[idx]) return;
@@ -82,42 +99,43 @@ export function onRevImportSender(state: ReviewState, el: HTMLElement): void {
 
 export async function onRevImportKeepSeparate(state: ReviewState): Promise<void> {
   const { ui } = state;
-  if (!state.snapshot || !ui.multiImport) return;
+  if (!state.snapshot || !ui.multiImport || ui.multiImportBusy) return;
   const notes = ui.multiImport.notes;
   if (notes.length === 0) return;
-  const labels = multiImportLabels(notes);
-  let imported = 0;
-  let firstError: ReturnType<typeof plainError> | null = null;
-  for (const note of notes) {
-    try {
-      state.snapshot = await api.importAudio(note.path, true);
-      imported += 1;
-    } catch (e) {
-      if (!firstError) firstError = plainError(e);
+  ui.multiImportBusy = true;
+  render();
+  try {
+    const { imported, failures, summary } = await runSeparateImport(
+      notes,
+      async (path) => {
+        state.snapshot = await api.importAudio(path, true);
+      },
+    );
+    ui.multiImport = null;
+    if (imported > 0 && summary) {
+      showToast({
+        message: importedMessage(state.snapshot!, summary),
+        iconName: "circle-check",
+      });
+    } else {
+      render();
     }
-  }
-  ui.multiImport = null;
-  if (imported > 0) {
-    const noun = labels.showSenders
-      ? (imported === 1 ? "note" : "notes")
-      : (imported === 1 ? "recording" : "recordings");
-    showToast({
-      message: importedMessage(state.snapshot!, `Imported ${imported} ${noun}`),
-      iconName: "circle-check",
-    });
-  } else {
+    const firstFailure = failures[0];
+    if (firstFailure) {
+      showError("The audio did not import", firstFailure.error);
+    }
+  } finally {
+    ui.multiImportBusy = false;
     render();
-  }
-  if (firstError) {
-    showError("The audio did not import", firstError);
   }
 }
 
 export async function onRevImportCombine(state: ReviewState): Promise<void> {
   const { ui } = state;
-  if (!ui.multiImport || ui.multiImport.notes.length === 0) return;
+  if (!ui.multiImport || ui.multiImport.notes.length === 0 || ui.multiImportBusy) return;
   const { notes, nameDraft } = ui.multiImport;
-  const labels = multiImportLabels(notes);
+  ui.multiImportBusy = true;
+  render();
   try {
     const customName = nameDraft.trim() || null;
     const result = await api.importVoiceNotes(
@@ -129,12 +147,7 @@ export async function onRevImportCombine(state: ReviewState): Promise<void> {
     ui.multiImport = null;
     if (result.joined_count > 0) {
       showToast({
-        message: importedMessage(
-          result.snapshot,
-          labels.showSenders
-            ? `Joined ${result.joined_count} voice notes`
-            : `Combined ${result.joined_count} recordings`,
-        ),
+        message: importedMessage(result.snapshot, multiImportCombinedText(notes, result.joined_count)),
         iconName: "circle-check",
       });
     } else {
@@ -146,15 +159,16 @@ export async function onRevImportCombine(state: ReviewState): Promise<void> {
       showError("The audio did not import", f.message);
     }
   } catch (e) {
-    showError(
-      labels.showSenders ? "The voice notes were not joined" : "The recordings were not combined",
-      plainError(e),
-    );
+    showError(multiImportErrorHeading(notes), plainError(e));
+  } finally {
+    ui.multiImportBusy = false;
+    render();
   }
 }
 
 export function onRevImportCancel(state: ReviewState): void {
   const { ui } = state;
+  if (ui.multiImportBusy) return;
   ui.multiImport = null;
   render();
 }

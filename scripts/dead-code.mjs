@@ -29,6 +29,8 @@ export const exceptions = [
   { id: "package:desktop:typescript-native", reason: "check.mjs runs its binary by path" },
   { id: "export:apps/desktop/src/review-view.ts:renderReviewHtml",
     reason: "Tests read the whole Review page through it, from the same parts the app draws" },
+  { id: "export:apps/desktop/src/voice-notes.ts:shouldOpenVoiceNotesSheet",
+    reason: "Retained for the protected test apps/desktop/tests/voice-notes.test.ts" },
   { id: "export:apps/site/src/policy.ts:capabilities", reason: "The claims test holds the privacy page to it" },
   { id: "token:--ease-sweep", reason: "DESIGN.md states the sweep's easing and the design test holds tokens.css to it" },
 ];

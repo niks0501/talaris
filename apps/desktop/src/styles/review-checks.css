@@ -884,9 +884,24 @@ button.rev-word:focus-visible {
   cursor: pointer;
 }
 
+.rev-lib-row:has(> .rev-lib-select-row:disabled),
+.rev-lib-row:has(> .rev-lib-select-row:disabled):hover,
+.rev-lib-row:has(> .rev-lib-select-row:disabled):active {
+  background: none;
+  transform: none;
+  cursor: default;
+}
+
 .rev-lib-select-row:disabled {
   cursor: default;
-  opacity: 0.55;
+}
+
+.rev-lib-select-row:disabled .rev-lib-title {
+  color: var(--text-secondary);
+}
+
+.rev-lib-select-row:disabled .rev-lib-ribbon {
+  opacity: 0.45;
 }
 
 .rev-select-order {

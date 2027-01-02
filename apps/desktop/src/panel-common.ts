@@ -96,6 +96,7 @@ export interface PanelUiState {
   voiceNotesOrderedByName?: boolean;
   voiceNotesParticipantCode?: string;
   voiceNotesNameDraft?: string;
+  voiceNotesBusy?: boolean;
   voiceNoteFailures?: VoiceNoteFailure[];
   myWordsText?: string;
   myWordsOverrides?: Record<string, boolean>;

@@ -47,7 +47,7 @@ import type {
   StudyDto,
 } from "./types.ts";
 import { renderMultiImportModal, renderSelectBar } from "./review-combine-view.ts";
-import { type VoiceNoteDraft } from "./voice-notes.ts";
+import { isCombinableJob, type VoiceNoteDraft } from "./voice-notes.ts";
 import { detailPart, durationWord, renderPlayer, studyMasks, transcribeOffer } from "./review-detail.ts";
 export { studyMasks } from "./review-detail.ts";
 
@@ -145,12 +145,14 @@ export interface ReviewUiState {
   selectMode?: boolean;
   selectedJobIds?: string[];
   combineNameDraft?: string;
+  combineBusy?: boolean;
   multiImport?: {
     notes: VoiceNoteDraft[];
     allOrderedByName: boolean;
     participantCode: string;
     nameDraft: string;
   } | null;
+  multiImportBusy?: boolean;
   dropping?: boolean;
   search?: import("./library-search.ts").LibrarySearchState;
   toast: ReviewToast | null;
@@ -383,7 +385,7 @@ export function renderReviewListRowsHtml(snapshot: AppSnapshotDto, ui?: ReviewUi
   return `${folderPlates}${openFolderBar}<div class="rev-lib">${visibleJobs
     .map((job) => {
       if (selectMode) {
-        const disabled = job.recording_status === "recording" || !job.has_audio || Boolean(job.unreadable);
+        const disabled = !isCombinableJob(job);
         const order = selectedIds.indexOf(job.job_id);
         const checked = order >= 0;
         const sub = !job.has_audio && !job.unreadable && job.recording_status !== "recording"
@@ -471,7 +473,7 @@ function listPart(snapshot: AppSnapshotDto, ui: ReviewUiState): Part {
     !selectMode && search?.query.trim() && search.results
       ? renderReviewSearchResultsHtml(search.results, search.query, 'data-action="open-search-hit"')
       : renderReviewListRowsHtml(snapshot, ui);
-  const selectBar = renderSelectBar(selectMode, selectedIds, ui.combineNameDraft ?? "");
+  const selectBar = renderSelectBar(selectMode, selectedIds, ui.combineNameDraft ?? "", Boolean(ui.combineBusy));
   return {
     key: "list",
     className: "rev-page",
@@ -987,7 +989,7 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
   const askOpen = ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id;
 
   const dropOverlay = ui.dropping
-    ? `<div class="modal-backdrop rev-drop-backdrop" role="status"><div class="glass drop-target rev-drop-card">${icon("import")}<b>Drop to import</b><span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC</span></div></div>`
+    ? `<div class="modal-backdrop rev-drop-backdrop" role="status"><div class="glass drop-target rev-drop-card">${icon("import")}<b>Drop to import</b><span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, OGA, MP4 or AAC</span></div></div>`
     : "";
 
   return [

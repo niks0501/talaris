@@ -1,3 +1,4 @@
+import { resetSelectMode } from "./review-actions-combine";
 import { plainError } from "./plain.ts";
 import type { ReviewAction } from "./review-actions";
 import { api } from "./api";
@@ -20,7 +21,8 @@ import {
 import { nextOverviewQuoteKey } from "./theme-table";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
-export async function onOpenThemeTable(): Promise<void> {
+export async function onOpenThemeTable(state: ReviewState): Promise<void> {
+  resetSelectMode(state.ui);
   await openThemeTableView();
 }
 

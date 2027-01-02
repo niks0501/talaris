@@ -6,8 +6,13 @@ import { renderReviewHtml, type ReviewUiState } from "../src/review-view.ts";
 import { createInitialThemeTableUiState } from "../src/theme-table-view.ts";
 import {
   SUPPORTED_AUDIO_EXTENSIONS,
+  isCombinableJob,
+  multiImportCombinedText,
+  multiImportErrorHeading,
   multiImportLabels,
+  multiImportSeparateText,
   parseVoiceNoteFileName,
+  runSeparateImport,
   shouldOpenMultiImportSheet,
   sortVoiceNotes,
 } from "../src/voice-notes.ts";
@@ -165,4 +170,104 @@ test("Review Select mode shows checkboxes, disables active and no-audio rows, an
   assert.match(twoSel, /value="Clinic combined"/);
   assert.doesNotMatch(twoSel, /data-action="combine-selected" disabled/);
   assert.equal((twoSel.match(/btn-primary/g) ?? []).length, 1);
+});
+
+test("wording helpers singularize count 1 and switch error headings by file type", () => {
+  const generic = [parseVoiceNoteFileName("part1.wav"), parseVoiceNoteFileName("part2.mp3")];
+  assert.equal(multiImportCombinedText(generic, 1), "Combined 1 recording");
+  assert.equal(multiImportCombinedText(generic, 2), "Combined 2 recordings");
+  assert.equal(multiImportSeparateText(generic, 1), "Imported 1 recording");
+  assert.equal(multiImportSeparateText(generic, 3), "Imported 3 recordings");
+  assert.equal(multiImportErrorHeading(generic), "The recordings were not combined");
+
+  const voiceNotes = [parseVoiceNoteFileName("PTT-20260412-WA0003.opus"), parseVoiceNoteFileName("part2.wav")];
+  assert.equal(multiImportCombinedText(voiceNotes, 1), "Joined 1 voice note");
+  assert.equal(multiImportCombinedText(voiceNotes, 2), "Joined 2 voice notes");
+  assert.equal(multiImportSeparateText(voiceNotes, 1), "Imported 1 note");
+  assert.equal(multiImportSeparateText(voiceNotes, 2), "Imported 2 notes");
+  assert.equal(multiImportErrorHeading(voiceNotes), "The voice notes were not joined");
+});
+
+test("runSeparateImport returns one summary string and continues past individual failures", async () => {
+  const generic = [
+    parseVoiceNoteFileName("a.wav"),
+    parseVoiceNoteFileName("bad.flac"),
+    parseVoiceNoteFileName("c.mp3"),
+  ];
+  const seen: string[] = [];
+  const allOk = await runSeparateImport(generic, async (path) => {
+    seen.push(path);
+  });
+  assert.deepEqual(seen, ["a.wav", "bad.flac", "c.mp3"]);
+  assert.equal(allOk.imported, 3);
+  assert.equal(allOk.failures.length, 0);
+  assert.equal(allOk.summary, "Imported 3 recordings");
+
+  const partial = await runSeparateImport(generic, async (path) => {
+    if (path === "bad.flac" || path === "c.mp3") throw new Error("Unreadable");
+  });
+  assert.equal(partial.imported, 1);
+  assert.equal(partial.failures.length, 2);
+  assert.equal(partial.summary, "Imported 1 recording");
+
+  const allFailed = await runSeparateImport(generic, async () => {
+    throw new Error("Unreadable");
+  });
+  assert.equal(allFailed.imported, 0);
+  assert.equal(allFailed.failures.length, 3);
+  assert.equal(allFailed.summary, null);
+});
+
+test("isCombinableJob excludes active, no-audio, and unreadable jobs", () => {
+  assert.equal(isCombinableJob({ recording_status: "finished", has_audio: true, unreadable: null }), true);
+  assert.equal(isCombinableJob({ recording_status: "recovered", has_audio: true, unreadable: null }), true);
+  assert.equal(isCombinableJob({ recording_status: "recording", has_audio: true, unreadable: null }), false);
+  assert.equal(isCombinableJob({ recording_status: "finished", has_audio: false, unreadable: null }), false);
+  assert.equal(isCombinableJob({ recording_status: "finished", has_audio: true, unreadable: { plain: "Not readable" } }), false);
+});
+
+test("Review and Panel guard busy state, enable drag/keyboard reorder, close on backdrop, collapse button label, and list OGA", () => {
+  const { notes, allOrderedByName } = sortVoiceNotes([
+    parseVoiceNoteFileName("interview-a.wav"),
+    parseVoiceNoteFileName("interview-b.mp3"),
+  ]);
+  const modal = renderReviewHtml(
+    makeMultiJobSnapshot(),
+    makeReviewUi({
+      multiImport: { notes, allOrderedByName, participantCode: "P05", nameDraft: "" },
+    }),
+  );
+  assert.match(modal, /data-action="rev-import-cancel-backdrop"/);
+  assert.match(modal, /data-note-index="0" draggable="true" tabindex="0"/);
+
+  const modalBusy = renderReviewHtml(
+    makeMultiJobSnapshot(),
+    makeReviewUi({
+      multiImportBusy: true,
+      multiImport: { notes, allOrderedByName, participantCode: "P05", nameDraft: "" },
+    }),
+  );
+  assert.match(modalBusy, /data-action="rev-import-combine" disabled/);
+  assert.match(modalBusy, /data-action="rev-import-keep-separate" disabled/);
+  assert.doesNotMatch(modalBusy, /draggable="true"/);
+
+  const selectEmpty = renderReviewHtml(makeMultiJobSnapshot(), makeReviewUi({ selectMode: true, selectedJobIds: [] }));
+  assert.match(selectEmpty, />Combine into one</);
+  assert.doesNotMatch(selectEmpty, /Combine {2}into one/);
+
+  const selectBusy = renderReviewHtml(
+    makeMultiJobSnapshot(),
+    makeReviewUi({ selectMode: true, selectedJobIds: ["job-1", "job-2"], combineBusy: true }),
+  );
+  assert.match(selectBusy, /data-action="combine-selected" disabled/);
+
+  const panelBusy = renderPanelHtml(
+    makeSnapshot(),
+    makeUi({ sub: ["voice-notes"], voiceNotes: notes, voiceNotesOrderedByName: allOrderedByName, voiceNotesBusy: true }),
+  );
+  assert.match(panelBusy, /data-action="voice-notes-make-one" disabled/);
+  assert.match(panelBusy, /data-action="voice-notes-keep-separate" disabled/);
+
+  assert.match(renderReviewHtml(makeMultiJobSnapshot(), makeReviewUi({ dropping: true })), /OGA/);
+  assert.match(renderPanelHtml(makeSnapshot(), makeUi({ dropping: true })), /OGA/);
 });

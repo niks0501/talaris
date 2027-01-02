@@ -591,10 +591,10 @@ function renderVoiceNotesPage(ui: PanelUiState): string {
       <input id="voice-notes-name-input" data-field="voice-notes-name" type="text" maxlength="80" placeholder="Recording name (optional)" value="${escapeHtml(ui.voiceNotesNameDraft ?? "")}" aria-label="Recording name" />
     </div>
     <div class="voice-note-actions">
-      <button class="btn btn-primary" data-action="voice-notes-make-one"${count === 0 ? " disabled" : ""}>${escapeHtml(labels.combineLabel)}</button>
+      <button class="btn btn-primary" data-action="voice-notes-make-one"${count === 0 || ui.voiceNotesBusy ? " disabled" : ""}>${escapeHtml(labels.combineLabel)}</button>
     </div>
     <div class="voice-note-separate">
-      <button class="btn btn-sm btn-quiet" data-action="voice-notes-keep-separate"${count === 0 ? " disabled" : ""}>${escapeHtml(labels.separateLabel)}</button>
+      <button class="btn btn-sm btn-quiet" data-action="voice-notes-keep-separate"${count === 0 || ui.voiceNotesBusy ? " disabled" : ""}>${escapeHtml(labels.separateLabel)}</button>
     </div>`;
 }
 
@@ -936,7 +936,7 @@ export function renderPanelHtml(
     mainPiece = `<div class="glass drop-target drop-panel" data-glass-piece="drop-target" data-glass-kind="drop">
       ${icon("import")}
       <b>Drop to import</b>
-      <span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC</span>
+      <span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, OGA, MP4 or AAC</span>
     </div>`;
   } else {
     let inner = "";

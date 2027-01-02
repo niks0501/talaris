@@ -1,4 +1,4 @@
-import type { Plain } from "./plain.ts";
+import { plainError, type Plain } from "./plain.ts";
 import type { VoiceNoteFault, VoiceNoteSender } from "./types.ts";
 export type { VoiceNoteSender } from "./types.ts";
 
@@ -80,8 +80,59 @@ export function shouldOpenMultiImportSheet(paths: readonly string[]): boolean {
   return paths.filter((p) => isSupportedAudioFile(p)).length >= 2;
 }
 
-export function hasVoiceNoteLikeFiles(notes: readonly VoiceNoteDraft[]): boolean {
+function hasVoiceNoteLikeFiles(notes: readonly VoiceNoteDraft[]): boolean {
   return notes.some((n) => isVoiceNoteLike(n.path));
+}
+
+export function multiImportCombinedText(notes: readonly VoiceNoteDraft[], count: number): string {
+  if (hasVoiceNoteLikeFiles(notes)) {
+    return `Joined ${count} ${count === 1 ? "voice note" : "voice notes"}`;
+  }
+  return `Combined ${count} ${count === 1 ? "recording" : "recordings"}`;
+}
+
+export function multiImportSeparateText(notes: readonly VoiceNoteDraft[], count: number): string {
+  if (hasVoiceNoteLikeFiles(notes)) {
+    return `Imported ${count} ${count === 1 ? "note" : "notes"}`;
+  }
+  return `Imported ${count} ${count === 1 ? "recording" : "recordings"}`;
+}
+
+export function multiImportErrorHeading(
+  notes: readonly VoiceNoteDraft[],
+): "The voice notes were not joined" | "The recordings were not combined" {
+  return hasVoiceNoteLikeFiles(notes)
+    ? "The voice notes were not joined"
+    : "The recordings were not combined";
+}
+
+export async function runSeparateImport(
+  notes: readonly VoiceNoteDraft[],
+  importOne: (path: string) => Promise<void>,
+): Promise<{ imported: number; failures: { note: VoiceNoteDraft; error: Plain }[]; summary: string | null }> {
+  let imported = 0;
+  const failures: { note: VoiceNoteDraft; error: Plain }[] = [];
+  for (const note of notes) {
+    try {
+      await importOne(note.path);
+      imported += 1;
+    } catch (e) {
+      failures.push({ note, error: plainError(e) });
+    }
+  }
+  return {
+    imported,
+    failures,
+    summary: imported > 0 ? multiImportSeparateText(notes, imported) : null,
+  };
+}
+
+export function isCombinableJob(job: {
+  recording_status: string;
+  has_audio: boolean;
+  unreadable: unknown;
+}): boolean {
+  return job.recording_status !== "recording" && job.has_audio && !job.unreadable;
 }
 
 export function multiImportRowSub(note: VoiceNoteDraft, showSenders: boolean): string {

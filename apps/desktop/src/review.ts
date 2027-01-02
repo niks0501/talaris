@@ -39,6 +39,7 @@ import {
   updateThemeDragTarget,
 } from "./review-themes";
 import { orderThemeRows } from "./theme-table";
+import { isCombinableJob, moveVoiceNote } from "./voice-notes";
 
 // WHY: Scrolling does not bubble, so it is caught on the way down.
 root.addEventListener(
@@ -87,6 +88,7 @@ root.addEventListener("click", (ev) => {
   if (!action) return;
   if (action === "cancel-delete-backdrop" && target !== actionEl) return;
   if (action === "cancel-new-folder-backdrop" && target !== actionEl) return;
+  if (action === "rev-import-cancel-backdrop" && target !== actionEl) return;
   handleAction(action, actionEl, ev).catch((e) => showError("That did not finish", plainError(e)));
 });
 
@@ -340,6 +342,35 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
     return true;
   }
 
+  if (ui.multiImport) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      if (!ui.multiImportBusy) {
+        ui.multiImport = null;
+        render();
+      }
+      return true;
+    }
+    const noteRow = target?.closest<HTMLElement>(".multi-import-modal .voice-note-row[data-note-index]");
+    if (
+      noteRow &&
+      !ui.multiImport.allOrderedByName &&
+      !ui.multiImportBusy &&
+      ev.altKey &&
+      (ev.key === "ArrowUp" || ev.key === "ArrowDown")
+    ) {
+      ev.preventDefault();
+      const idx = Number(noteRow.dataset.noteIndex);
+      const to = ev.key === "ArrowUp" ? idx - 1 : idx + 1;
+      ui.multiImport = { ...ui.multiImport, notes: moveVoiceNote(ui.multiImport.notes, idx, to) };
+      render();
+      root.querySelector<HTMLElement>(`.multi-import-modal .voice-note-row[data-note-index="${Math.max(0, Math.min(ui.multiImport.notes.length - 1, to))}"]`)?.focus({ preventScroll: true });
+      return true;
+    }
+    if (!target?.matches("input, textarea, button")) return true;
+    return false;
+  }
+
   if (ui.helpOpen && ui.guide && !ui.menu && !ui.deleteDialogOpen) {
     if (ev.key === "Escape") {
       ev.preventDefault();
@@ -521,8 +552,10 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
       }
     }
     if (ui.multiImport) {
-      ui.multiImport = null;
-      render();
+      if (!ui.multiImportBusy) {
+        ui.multiImport = null;
+        render();
+      }
       return true;
     }
     if (ui.deleteDialogOpen) {
@@ -674,7 +707,7 @@ document.addEventListener("keydown", (ev) => {
   if (handleEditorKey(ev, target) || handleWordKey(ev, target) || handleOverlayKey(ev, target)) return;
 
   const onPreview = Boolean(ui.study && ui.study.mode !== "list");
-  if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !onPreview && !ui.menu && !ui.deleteDialogOpen && !ui.whoOpen) {
+  if (ui.view === "detail" && ui.detail && ui.detail.has_raw_transcript && !onPreview && !ui.menu && !ui.deleteDialogOpen && !ui.multiImport && !ui.whoOpen) {
     const inInput = /^(INPUT|TEXTAREA)$/.test(target?.tagName ?? "");
     const activeTurnIdx = ui.selectedTurnIndex;
     const activeTurn = activeTurnIdx !== null ? ui.detail.turns.find((t) => t.index === activeTurnIdx) : undefined;
@@ -787,8 +820,8 @@ async function init(): Promise<void> {
     state.snapshot = next;
     announceAnswers(before, next);
     if (ui.selectedJobIds?.length) {
-      const valid = new Set(next.jobs.map((j) => j.job_id));
-      ui.selectedJobIds = ui.selectedJobIds.filter((id) => valid.has(id));
+      const combinable = new Set(next.jobs.filter((j) => isCombinableJob(j)).map((j) => j.job_id));
+      ui.selectedJobIds = ui.selectedJobIds.filter((id) => combinable.has(id));
     }
     if (ui.selectMode && next.jobs.length < 2) {
       ui.selectMode = false;
@@ -874,6 +907,46 @@ async function init(): Promise<void> {
   state.reviewArrived = true;
   render();
 }
+
+root.addEventListener("dragstart", (ev) => {
+  if (!ui.multiImport || ui.multiImportBusy) return;
+  const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".multi-import-modal .voice-note-row[data-note-index]");
+  if (!row || row.getAttribute("draggable") !== "true") return;
+  state.draggingNoteIndex = Number(row.dataset.noteIndex);
+  row.classList.add("is-dragging");
+});
+
+root.addEventListener("dragover", (ev) => {
+  if (state.draggingNoteIndex === null || !ui.multiImport) return;
+  const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".multi-import-modal .voice-note-row[data-note-index]");
+  if (!row) return;
+  ev.preventDefault();
+  for (const el of root.querySelectorAll(".multi-import-modal .voice-note-row.is-drop-before")) {
+    el.classList.remove("is-drop-before");
+  }
+  row.classList.add("is-drop-before");
+});
+
+root.addEventListener("drop", (ev) => {
+  if (state.draggingNoteIndex === null || !ui.multiImport) return;
+  const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".multi-import-modal .voice-note-row[data-note-index]");
+  const from = state.draggingNoteIndex;
+  state.draggingNoteIndex = null;
+  if (!row || ui.multiImportBusy) return;
+  ev.preventDefault();
+  const to = Number(row.dataset.noteIndex);
+  if (Number.isInteger(to)) {
+    ui.multiImport = { ...ui.multiImport, notes: moveVoiceNote(ui.multiImport.notes, from, to) };
+    render();
+  }
+});
+
+root.addEventListener("dragend", () => {
+  state.draggingNoteIndex = null;
+  for (const el of root.querySelectorAll(".multi-import-modal .voice-note-row.is-dragging, .multi-import-modal .voice-note-row.is-drop-before")) {
+    el.classList.remove("is-dragging", "is-drop-before");
+  }
+});
 
 applyAppearance();
 init().catch((e) => showError("Review did not open", plainError(e)));
