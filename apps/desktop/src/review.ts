@@ -367,8 +367,19 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
       root.querySelector<HTMLElement>(`.multi-import-modal .voice-note-row[data-note-index="${Math.max(0, Math.min(ui.multiImport.notes.length - 1, to))}"]`)?.focus({ preventScroll: true });
       return true;
     }
-    if (!target?.matches("input, textarea, button")) return true;
-    return false;
+    if (ev.key === "Enter" && target?.id === "rev-multi-import-name") {
+      ev.preventDefault();
+      if (!ui.multiImportBusy) {
+        const btn = root.querySelector<HTMLElement>('[data-action="rev-import-combine"]');
+        if (btn && !btn.hasAttribute("disabled")) {
+          handleAction("rev-import-combine", btn).catch((e) =>
+            showError("The recordings were not combined", plainError(e)),
+          );
+        }
+      }
+      return true;
+    }
+    return true;
   }
 
   if (ui.helpOpen && ui.guide && !ui.menu && !ui.deleteDialogOpen) {
@@ -517,12 +528,6 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     ev.preventDefault();
     const btn = root.querySelector<HTMLElement>('[data-action="combine-selected"]');
     if (btn && !btn.hasAttribute("disabled")) handleAction("combine-selected", btn).catch((e) => showError("The recordings were not combined", plainError(e)));
-    return true;
-  }
-  if (ev.key === "Enter" && target?.id === "rev-multi-import-name") {
-    ev.preventDefault();
-    const btn = root.querySelector<HTMLElement>('[data-action="rev-import-combine"]');
-    if (btn) handleAction("rev-import-combine", btn).catch((e) => showError("The recordings were not combined", plainError(e)));
     return true;
   }
   return false;

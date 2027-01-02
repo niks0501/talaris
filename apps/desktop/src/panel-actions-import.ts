@@ -88,11 +88,10 @@ export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void>
         message: importedMessage(state.snapshot!, summary),
         iconName: "import",
       });
-    } else {
-      render();
     }
   } finally {
     ui.voiceNotesBusy = false;
+    render();
   }
 }
 
@@ -120,13 +119,11 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
         message: importedMessage(result.snapshot, multiImportCombinedText(notes, result.joined_count)),
         iconName: "import",
       });
-    } else {
-      render();
     }
   } catch (e) {
     ui.problemMessage = { heading: plain(multiImportErrorHeading(notes)), message: plainError(e) };
-    render();
   } finally {
     ui.voiceNotesBusy = false;
+    render();
   }
 }
