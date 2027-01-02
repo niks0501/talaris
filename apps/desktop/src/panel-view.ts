@@ -11,7 +11,7 @@ import {
   renderSearchBarHtml,
 } from "./library-search.ts";
 import { TIP_IDS, isTipVisible } from "./practice.ts";
-import { totalVoiceNotesDurationMs } from "./voice-notes.ts";
+import { multiImportLabels, multiImportRowSub, totalVoiceNotesDurationMs } from "./voice-notes.ts";
 import {
   createProtectionUi,
   renderGate,
@@ -547,6 +547,7 @@ function renderQuotesPage(ui: PanelUiState): string {
 function renderVoiceNotesPage(ui: PanelUiState): string {
   const notes = ui.voiceNotes ?? [];
   const count = notes.length;
+  const labels = multiImportLabels(notes);
   const totalMs = totalVoiceNotesDurationMs(notes);
   const participant = ui.voiceNotesParticipantCode?.trim() || "P01";
   const allOrdered = ui.voiceNotesOrderedByName === true;
@@ -566,31 +567,34 @@ function renderVoiceNotesPage(ui: PanelUiState): string {
             <button class="round round-sm" data-action="voice-note-move-up" data-index="${i}" aria-label="Move note ${i + 1} up" title="Move up"${i === 0 ? " disabled" : ""}>${icon("arrow-up")}</button>
             <button class="round round-sm" data-action="voice-note-move-down" data-index="${i}" aria-label="Move note ${i + 1} down" title="Move down"${i === count - 1 ? " disabled" : ""}>${icon("arrow-down")}</button>
           </div>`;
+      const senderToggle = labels.showSenders
+        ? `<div class="mode-toggle" role="group" aria-label="Who sent note ${i + 1}">
+          <button class="seg-btn${isParticipant ? " seg-active" : ""}" data-action="voice-note-sender" data-index="${i}" data-sender="participant" aria-pressed="${isParticipant}">${escapeHtml(participant)}</button>
+          <button class="seg-btn${!isParticipant ? " seg-active" : ""}" data-action="voice-note-sender" data-index="${i}" data-sender="me" aria-pressed="${!isParticipant}">Me</button>
+        </div>`
+        : "";
       return `<div class="voice-note-row" data-note-index="${i}"${allOrdered ? "" : ' draggable="true" tabindex="0"'}>
         ${moveControls}
         <div class="voice-note-meta">
           <b>${escapeHtml(n.dateLabel)}</b>${escapeHtml(lengthText)}
-          <small>${escapeHtml(n.source)} · ${escapeHtml(n.fileName)}</small>
+          <small>${escapeHtml(multiImportRowSub(n, labels.showSenders))}</small>
         </div>
-        <div class="mode-toggle" role="group" aria-label="Who sent note ${i + 1}">
-          <button class="seg-btn${isParticipant ? " seg-active" : ""}" data-action="voice-note-sender" data-index="${i}" data-sender="participant" aria-pressed="${isParticipant}">${escapeHtml(participant)}</button>
-          <button class="seg-btn${!isParticipant ? " seg-active" : ""}" data-action="voice-note-sender" data-index="${i}" data-sender="me" aria-pressed="${!isParticipant}">Me</button>
-        </div>
+        ${senderToggle}
       </div>`;
     })
     .join("");
 
-  return `<div class="sheet-head" data-panel-drag="true"><h1>${escapeHtml(pluralize(count, "voice note"))}</h1>${badge}</div>
+  return `<div class="sheet-head" data-panel-drag="true"><h1>${escapeHtml(labels.heading)}</h1>${badge}</div>
     ${orderLine}
     <div class="plate plate-stack">${rows}</div>
     <div class="voice-notes-name-wrap">
       <input id="voice-notes-name-input" data-field="voice-notes-name" type="text" maxlength="80" placeholder="Recording name (optional)" value="${escapeHtml(ui.voiceNotesNameDraft ?? "")}" aria-label="Recording name" />
     </div>
     <div class="voice-note-actions">
-      <button class="btn btn-primary" data-action="voice-notes-make-one"${count === 0 ? " disabled" : ""}>Make one interview</button>
+      <button class="btn btn-primary" data-action="voice-notes-make-one"${count === 0 ? " disabled" : ""}>${escapeHtml(labels.combineLabel)}</button>
     </div>
     <div class="voice-note-separate">
-      <button class="btn btn-sm btn-quiet" data-action="voice-notes-keep-separate"${count === 0 ? " disabled" : ""}>Keep ${count} separate</button>
+      <button class="btn btn-sm btn-quiet" data-action="voice-notes-keep-separate"${count === 0 ? " disabled" : ""}>${escapeHtml(labels.separateLabel)}</button>
     </div>`;
 }
 

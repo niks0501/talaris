@@ -76,6 +76,45 @@ export function shouldOpenVoiceNotesSheet(paths: readonly string[]): boolean {
   return audioPaths.some((p) => isVoiceNoteLike(p));
 }
 
+export function shouldOpenMultiImportSheet(paths: readonly string[]): boolean {
+  return paths.filter((p) => isSupportedAudioFile(p)).length >= 2;
+}
+
+export function hasVoiceNoteLikeFiles(notes: readonly VoiceNoteDraft[]): boolean {
+  return notes.some((n) => isVoiceNoteLike(n.path));
+}
+
+export function multiImportRowSub(note: VoiceNoteDraft, showSenders: boolean): string {
+  if (showSenders) return `${note.source} · ${note.fileName}`;
+  const ext = fileExtension(note.fileName);
+  const kind = ext ? `${ext.toUpperCase()} audio` : "Audio file";
+  return note.dateLabel === note.fileName ? kind : `${kind} · ${note.fileName}`;
+}
+
+export function multiImportLabels(notes: readonly VoiceNoteDraft[]): {
+  heading: string;
+  combineLabel: string;
+  separateLabel: string;
+  showSenders: boolean;
+} {
+  const count = notes.length;
+  const isVoiceNotes = hasVoiceNoteLikeFiles(notes);
+  if (isVoiceNotes) {
+    return {
+      heading: `${count} ${count === 1 ? "voice note" : "voice notes"}`,
+      combineLabel: "Make one interview",
+      separateLabel: `Keep ${count} separate`,
+      showSenders: true,
+    };
+  }
+  return {
+    heading: `${count} ${count === 1 ? "audio file" : "audio files"}`,
+    combineLabel: "Combine into one recording",
+    separateLabel: `Keep ${count} separate`,
+    showSenders: false,
+  };
+}
+
 function formatMonthDay(year: number, monthIndex: number, day: number): string {
   const d = new Date(year, monthIndex, day);
   if (Number.isNaN(d.getTime())) return "Unknown date";

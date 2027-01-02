@@ -4,7 +4,7 @@ import { api } from "./api";
 import { handleIncomingAudioPaths, render, setSnapshot, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
 import { importedMessage } from "./panel-view";
-import { SUPPORTED_AUDIO_EXTENSIONS, moveVoiceNote, type VoiceNoteSender, unreadVoiceNote } from "./voice-notes";
+import { SUPPORTED_AUDIO_EXTENSIONS, moveVoiceNote, multiImportLabels, type VoiceNoteSender, unreadVoiceNote } from "./voice-notes";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onImportAudio(): Promise<void> {
@@ -77,8 +77,9 @@ export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void>
   ui.sub = [];
   ui.tab = "rec";
   if (imported > 0) {
+    const labels = multiImportLabels(notes);
     showToast({
-      message: importedMessage(state.snapshot!, `Imported ${imported} ${imported === 1 ? "note" : "notes"}`),
+      message: importedMessage(state.snapshot!, `Imported ${imported} ${labels.showSenders ? (imported === 1 ? "note" : "notes") : (imported === 1 ? "recording" : "recordings")}`),
       iconName: "import",
     });
   } else {
@@ -104,8 +105,14 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
     ui.sub = [];
     ui.tab = "rec";
     if (result.joined_count > 0) {
+      const labels = multiImportLabels(notes);
       showToast({
-        message: importedMessage(result.snapshot, `Joined ${result.joined_count} voice notes`),
+        message: importedMessage(
+          result.snapshot,
+          labels.showSenders
+            ? `Joined ${result.joined_count} voice notes`
+            : `Combined ${result.joined_count} recordings`,
+        ),
         iconName: "import",
       });
     } else {

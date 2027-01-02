@@ -8,7 +8,14 @@ import { selectJob } from "./review-interviews";
 import { stopPlaybackTicker } from "./review-listening";
 import { render, showError, showToast } from "./review-screen";
 import { playPositions, root, type ReviewState } from "./review-state";
-import { SUPPORTED_AUDIO_EXTENSIONS, isSupportedAudioFile } from "./voice-notes";
+import {
+  SUPPORTED_AUDIO_EXTENSIONS,
+  isSupportedAudioFile,
+  nextParticipantCode,
+  parseVoiceNoteFileName,
+  shouldOpenMultiImportSheet,
+  sortVoiceNotes,
+} from "./voice-notes";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onOpenPractice(state: ReviewState): Promise<void> {
@@ -47,29 +54,29 @@ export async function importReviewAudioPaths(state: ReviewState, paths: readonly
   if (!state.snapshot || paths.length === 0) return;
   const audioPaths = paths.filter((p) => isSupportedAudioFile(p));
   if (audioPaths.length === 0) {
-    showError("The audio did not import", plain("Choose WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC audio."));
+    showError("The audio did not import", plain("Choose WAV, M4A, MP3, FLAC, OGG, Opus, OGA, MP4 or AAC audio."));
     return;
   }
-  let imported = 0;
-  let failed = 0;
-  let firstError: ReturnType<typeof plainError> | null = null;
-  for (const p of audioPaths) {
-    try {
-      state.snapshot = await api.importAudio(p, true);
-      imported += 1;
-    } catch (e) {
-      failed += 1;
-      if (!firstError) firstError = plainError(e);
-    }
+  if (shouldOpenMultiImportSheet(audioPaths)) {
+    const parsed = audioPaths.map((p) => parseVoiceNoteFileName(p));
+    const { notes, allOrderedByName } = sortVoiceNotes(parsed);
+    state.ui.multiImport = {
+      notes,
+      allOrderedByName,
+      participantCode: nextParticipantCode(state.snapshot.jobs.length),
+      nameDraft: "",
+    };
+    render();
+    return;
   }
-  if (imported > 0) {
+  try {
+    state.snapshot = await api.importAudio(audioPaths[0]!, true);
     showToast({
-      message: importedMessage(state.snapshot!, imported === 1 ? "Imported" : `Imported ${imported} recordings`),
+      message: importedMessage(state.snapshot!, "Imported"),
       iconName: "circle-check",
     });
-  }
-  if (failed > 0 && firstError) {
-    showError("The audio did not import", firstError);
+  } catch (e) {
+    showError("The audio did not import", plainError(e));
   }
 }
 

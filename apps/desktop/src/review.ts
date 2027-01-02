@@ -152,6 +152,10 @@ root.addEventListener("input", (ev) => {
     ui.folderRenameDraft = (target as HTMLInputElement).value;
     const saveBtn = root.querySelector<HTMLButtonElement>('[data-action="folder-rename-save"]');
     if (saveBtn) saveBtn.disabled = !ui.folderRenameDraft.trim();
+  } else if (target?.id === "rev-combine-name-input") {
+    ui.combineNameDraft = (target as HTMLInputElement).value;
+  } else if (target?.id === "rev-multi-import-name" && ui.multiImport) {
+    ui.multiImport = { ...ui.multiImport, nameDraft: (target as HTMLInputElement).value };
   } else if (target?.id === "tt-rename-input") {
     getThemeState().renameDraft = (target as HTMLInputElement).value;
   } else if (target?.id === "tt-new-theme-input" && getThemeState().newThemePrompt) {
@@ -478,6 +482,18 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     if (saveBtn) handleAction("review-rename-save", saveBtn).catch((e) => showError("The recording was not renamed", plainError(e)));
     return true;
   }
+  if (ev.key === "Enter" && target?.id === "rev-combine-name-input") {
+    ev.preventDefault();
+    const btn = root.querySelector<HTMLElement>('[data-action="combine-selected"]');
+    if (btn && !btn.hasAttribute("disabled")) handleAction("combine-selected", btn).catch((e) => showError("The recordings were not combined", plainError(e)));
+    return true;
+  }
+  if (ev.key === "Enter" && target?.id === "rev-multi-import-name") {
+    ev.preventDefault();
+    const btn = root.querySelector<HTMLElement>('[data-action="rev-import-combine"]');
+    if (btn) handleAction("rev-import-combine", btn).catch((e) => showError("The recordings were not combined", plainError(e)));
+    return true;
+  }
   return false;
 }
 
@@ -504,8 +520,20 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
         return true;
       }
     }
+    if (ui.multiImport) {
+      ui.multiImport = null;
+      render();
+      return true;
+    }
     if (ui.deleteDialogOpen) {
       ui.deleteDialogOpen = false;
+      render();
+      return true;
+    }
+    if (ui.selectMode && ui.view === "list") {
+      ui.selectMode = false;
+      ui.selectedJobIds = [];
+      ui.combineNameDraft = "";
       render();
       return true;
     }
@@ -758,6 +786,15 @@ async function init(): Promise<void> {
     const before = state.snapshot;
     state.snapshot = next;
     announceAnswers(before, next);
+    if (ui.selectedJobIds?.length) {
+      const valid = new Set(next.jobs.map((j) => j.job_id));
+      ui.selectedJobIds = ui.selectedJobIds.filter((id) => valid.has(id));
+    }
+    if (ui.selectMode && next.jobs.length < 2) {
+      ui.selectMode = false;
+      ui.selectedJobIds = [];
+      ui.combineNameDraft = "";
+    }
     if (ui.detail && !ui.isPractice) {
       const updated = next.jobs.find((j) => j.job_id === ui.detail!.job_id);
       if (!updated) {

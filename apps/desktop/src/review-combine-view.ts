@@ -1,0 +1,73 @@
+import { formatClock } from "./api.ts";
+import { icon } from "./icons.ts";
+import { escapeHtml } from "./panel-view.ts";
+import type { ReviewUiState } from "./review-view.ts";
+import { multiImportLabels, multiImportRowSub, totalVoiceNotesDurationMs } from "./voice-notes.ts";
+
+export function renderSelectBar(selectMode: boolean, selectedIds: readonly string[], combineNameDraft: string): string {
+  if (!selectMode) return "";
+  return `<div class="glass rev-select-bar" role="region" aria-label="Combine selected recordings">
+    <span class="rev-select-count">${selectedIds.length === 0 ? "Select 2 or more" : `${selectedIds.length} selected`}</span>
+    <input id="rev-combine-name-input" data-field="rev-combine-name" type="text" maxlength="80" placeholder="Recording name (optional)" value="${escapeHtml(combineNameDraft)}" aria-label="Combined recording name" />
+    <button type="button" class="btn btn-primary btn-sm" data-action="combine-selected"${selectedIds.length < 2 ? " disabled" : ""}>Combine ${selectedIds.length >= 2 ? selectedIds.length : ""} into one</button>
+  </div>`;
+}
+
+export function renderMultiImportModal(ui: ReviewUiState): string {
+  const sheet = ui.multiImport;
+  if (!sheet || sheet.notes.length === 0) return "";
+  const { notes, allOrderedByName, participantCode, nameDraft } = sheet;
+  const count = notes.length;
+  const labels = multiImportLabels(notes);
+  const totalMs = totalVoiceNotesDurationMs(notes);
+  const badge = totalMs !== null ? `<span class="badge">${escapeHtml(formatClock(totalMs))}</span>` : "";
+  const orderLine = allOrderedByName
+    ? `<p class="voice-notes-ordered">${icon("circle-check")}In order, by the time in each file name</p>`
+    : `<p class="voice-notes-ordered is-check">${icon("triangle-alert")}Check the order</p>`;
+  const rows = notes
+    .map((n, i) => {
+      const lengthText = n.durationMs !== null ? ` · ${formatClock(n.durationMs)}` : "";
+      const isParticipant = n.sender === "participant";
+      const moveControls = allOrderedByName
+        ? ""
+        : `<div class="voice-note-move">
+            <button type="button" class="round round-sm" data-action="rev-import-move-up" data-index="${i}" aria-label="Move clip ${i + 1} up" title="Move up"${i === 0 ? " disabled" : ""}>${icon("arrow-up")}</button>
+            <button type="button" class="round round-sm" data-action="rev-import-move-down" data-index="${i}" aria-label="Move clip ${i + 1} down" title="Move down"${i === count - 1 ? " disabled" : ""}>${icon("arrow-down")}</button>
+          </div>`;
+      const senderToggle = labels.showSenders
+        ? `<div class="mode-toggle" role="group" aria-label="Who sent note ${i + 1}">
+            <button type="button" class="seg-btn${isParticipant ? " seg-active" : ""}" data-action="rev-import-sender" data-index="${i}" data-sender="participant" aria-pressed="${isParticipant}">${escapeHtml(participantCode)}</button>
+            <button type="button" class="seg-btn${!isParticipant ? " seg-active" : ""}" data-action="rev-import-sender" data-index="${i}" data-sender="me" aria-pressed="${!isParticipant}">Me</button>
+          </div>`
+        : "";
+      return `<div class="voice-note-row">
+        ${moveControls}
+        <div class="voice-note-meta">
+          <b>${escapeHtml(n.dateLabel)}</b>${escapeHtml(lengthText)}
+          <small>${escapeHtml(multiImportRowSub(n, labels.showSenders))}</small>
+        </div>
+        ${senderToggle}
+      </div>`;
+    })
+    .join("");
+  return `<div class="modal-backdrop" role="presentation">
+    <div class="glass thick modal-card multi-import-modal" role="dialog" aria-modal="true" aria-labelledby="rev-multi-import-title">
+      <div class="sheet-head">
+        <h2 id="rev-multi-import-title">${escapeHtml(labels.heading)}</h2>
+        ${badge}
+        <button type="button" class="round round-sm" data-action="rev-import-cancel" aria-label="Close" title="Close">${icon("x")}</button>
+      </div>
+      ${orderLine}
+      <div class="plate plate-stack multi-import-list">${rows}</div>
+      <div class="voice-notes-name-wrap">
+        <input id="rev-multi-import-name" data-field="rev-multi-import-name" type="text" maxlength="80" placeholder="Recording name (optional)" value="${escapeHtml(nameDraft)}" aria-label="Recording name" />
+      </div>
+      <div class="voice-note-actions">
+        <button type="button" class="btn btn-primary" data-action="rev-import-combine"${count === 0 ? " disabled" : ""}>${escapeHtml(labels.combineLabel)}</button>
+      </div>
+      <div class="voice-note-separate">
+        <button type="button" class="btn btn-sm btn-quiet" data-action="rev-import-keep-separate"${count === 0 ? " disabled" : ""}>${escapeHtml(labels.separateLabel)}</button>
+      </div>
+    </div>
+  </div>`;
+}

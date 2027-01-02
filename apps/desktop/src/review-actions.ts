@@ -1,5 +1,15 @@
 import { closeFind, moveFind, openFind } from "./review-actions-find";
 import {
+  onCombineSelected,
+  onRevImportCancel,
+  onRevImportCombine,
+  onRevImportKeepSeparate,
+  onRevImportMove,
+  onRevImportSender,
+  onToggleSelectJob,
+  onToggleSelectMode,
+} from "./review-actions-combine";
+import {
   addHighlight,
   addSelectedWords,
   showHighlight,
@@ -242,6 +252,15 @@ export const handlers = {
   "reset-tips": onResetTips,
   "start-record-from-review": onStartRecordFromReview,
   "import-audio-review": onImportAudioReview,
+  "toggle-select-mode": onToggleSelectMode,
+  "toggle-select-job": onToggleSelectJob,
+  "combine-selected": onCombineSelected,
+  "rev-import-move-up": onRevImportMove,
+  "rev-import-move-down": onRevImportMove,
+  "rev-import-sender": onRevImportSender,
+  "rev-import-combine": onRevImportCombine,
+  "rev-import-keep-separate": onRevImportKeepSeparate,
+  "rev-import-cancel": onRevImportCancel,
 
   "study-back": onStudy,
   "study-context": onStudy,
