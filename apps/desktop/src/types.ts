@@ -185,6 +185,12 @@ changed: boolean,
  * Saved for a way of asking that is gone, so it needs a fresh look.
  */
 outdated: boolean, };
+export type ExcerptsDto = { text: string,
+/**
+ * Changes with anything behind the chosen passages, masked words included.
+ */
+stamp: string, };
+export type ExcerptsRequest = { picked: Array<[number, number]>, selected: Array<[number, number]>, hidden: Array<string>, covered: Array<[number, number]>, };
 export type ExportFormat = "docx" | "markdown" | "txt" | "json" | "srt" | "vtt";
 export type Failed = { "kind": "signed_out" } | { "kind": "limit", resets_unix_ms: number | null, } | { "kind": "offline" } | { "kind": "refused" } | { "kind": "no_quotes" } | { "kind": "managed" } | { "kind": "outdated" } | { "kind": "unverified" } | { "kind": "too_long" } | { "kind": "stopped" } | { "kind": "other" };
 export type Finding = { finding: string, quotes: Array<string>, };

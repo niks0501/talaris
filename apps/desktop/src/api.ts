@@ -39,13 +39,10 @@ import type {
   CueKind,
   StoredCueDto,
   StudyCopyDto,
+  ExcerptsDto,
+  ExcerptsRequest,
   StudyPayload,
 } from "./types";
-
-/** Chosen passages, selected words and covered words, each by when it sounds. */
-export type ExcerptsRequest = { picked: [number, number][]; selected: [number, number][]; hidden: string[]; covered: [number, number][] };
-/** What a copy would write, and what it was made from. */
-export type Excerpts = { text: string; stamp: string };
 
 export const api = {
   getSnapshot: () => invoke<AppSnapshotDto>("get_snapshot"),
@@ -255,8 +252,8 @@ export const api = {
   copyStudyText: (jobId: string, which: CopyWhich, shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
   getExcerpts: (jobId: string, request: ExcerptsRequest) =>
-    invoke<Excerpts>("get_excerpts", { jobId, request }),
-  copyExcerpts: (jobId: string, request: ExcerptsRequest, { text, stamp }: Excerpts) =>
+    invoke<ExcerptsDto>("get_excerpts", { jobId, request }),
+  copyExcerpts: (jobId: string, request: ExcerptsRequest, { text, stamp }: ExcerptsDto) =>
     invoke<StudyCopyDto>("copy_excerpts", { jobId, request, shown: text, stamp }),
   askStatus: (jobId: string, viewing: number | null = null) =>
     invoke<AskStatusDto>("ask_status", { jobId, viewing }),

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "vite";
-import { api, type ExcerptsRequest } from "../src/api.ts";
+import { api } from "../src/api.ts";
+import type { ExcerptsRequest } from "../src/types.ts";
 import { createAskState, forInterview, renderAskSheet, SUMMARY_SUGGESTION, suggestSummary } from "../src/ask-ai.ts";
 import { turnWords } from "../src/check-quotes.ts";
 import { createPracticeDetail, TIP_IDS } from "../src/practice.ts";
@@ -71,6 +72,7 @@ test("Highlights are chosen, previewed and copied without changing the recording
   assert.equal(await focused(), "close-highlights", "Add is spent; focus stays in the sheet");
   assert.deepEqual(await sheet.getByRole("button", { name: /^Add the passage marked at/ }).allInnerTexts(), ["Added", "Added"]);
   await preview.filter({ hasText: "Excerpts of 2" }).waitFor();
+  await sheet.getByRole("button", { name: /^Show the passage at/ }).first().click();
   await preview.focus();
   for (const key of ["Space", "Enter", "q", "n", "f"]) await page.keyboard.press(key);
   const asked = (await calls()).filter(c => c.name === "get_excerpts").at(-1)!.args.request;
@@ -99,6 +101,10 @@ test("Highlights are chosen, previewed and copied without changing the recording
   await preview.filter({ hasText: "Excerpts of 2 + 1" }).waitFor();
   const words = (await calls()).filter(c => c.name === "get_excerpts").at(-1)!.args.request;
   assert.deepEqual(words.selected, [[detail.words![opening.first_word + 1].start_ms, detail.words![opening.first_word + 2].end_ms]]);
+  await sheet.getByRole("button", { name: /^Show the passage at/ }).last().click();
+  await sheet.getByRole("button", { name: /^(Add selected words|Selected words added)$/ }).waitFor({ state: "detached" });
+  await sheet.getByRole("button", { name: /^Show the words at/ }).click();
+  await sheet.getByRole("button", { name: "Selected words added" }).waitFor();
   await sheet.getByRole("button", { name: /^Remove the words at/ }).click();
   await preview.filter({ hasText: /^Excerpts of 2$/ }).waitFor();
   await page.evaluate(({ jobId, turns }) => {

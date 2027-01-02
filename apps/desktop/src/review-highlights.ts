@@ -1,11 +1,11 @@
-import { type Excerpts, type ExcerptsRequest, formatClock } from "./api.ts";
+import { formatClock } from "./api.ts";
 import { coveredWords, markedTurn } from "./check-quotes.ts";
 import { detailsButton } from "./details.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml } from "./panel-view.ts";
 import type { Plain } from "./plain.ts";
 import type { ReviewUiState } from "./review-view.ts";
-import type { JobDetailDto, RangeDto, TurnDto } from "./types.ts";
+import type { ExcerptsDto, ExcerptsRequest, JobDetailDto, RangeDto, TurnDto } from "./types.ts";
 
 /** Passages and selected words chosen to copy from the open recording. Nothing of this is saved. */
 export interface Picks {
@@ -15,7 +15,7 @@ export interface Picks {
   picked: Set<string>;
   /** What the preview on screen, or on its way, was asked for. */
   asked: string;
-  preview: Excerpts | null;
+  preview: ExcerptsDto | null;
   error: Plain | null;
   /** Why the last Copy copied nothing because the words changed. */
   stopped: Plain | null;
@@ -130,10 +130,11 @@ function markedRows(d: JobDetailDto, picks: Picks): string {
   const rows = d.marks.map((mark, n) => {
     const turn = markedTurn(d, mark.offset_ms);
     if (!turn) return "";
+    const heard = d.words?.find(w => w.index >= turn.first_word && w.end_ms > mark.offset_ms)?.index;
     const added = picks.picked.has(passageKey(turn));
     const at = formatClock(mark.offset_ms);
     return `<div class="row"><div class="grow">Marked at ${at}</div>
-      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-mark="${n}" data-turn-index="${turn.index}" aria-label="Show the passage marked at ${at}">Show</button>
+      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-mark="${n}" data-turn-index="${turn.index}" data-word="${heard ?? ""}" aria-label="Show the passage marked at ${at}">Show</button>
       <button class="btn btn-sm" data-action="highlight-add" data-passage="${passageKey(turn)}" aria-label="Add the passage marked at ${at}"${added ? " disabled" : ""}>${added ? "Added" : "Add"}</button></div>`;
   }).join("");
   return `<p class="section-label">Your marks</p><div class="plate plate-stack">${rows}</div>`;
@@ -145,10 +146,11 @@ function chosenRows(d: JobDetailDto, picks: Picks): string {
   const noun = (key: string) => (key.startsWith(WORDS) ? "words" : "passage");
   const remove = (key: string, at: string) =>
     `<button class="btn btn-sm btn-quiet" data-action="highlight-remove" data-passage="${key}" aria-label="Remove the ${noun(key)} at ${at}">Remove</button>`;
-  const rows = items.map(({ key, turn, start_ms }) => {
+  const rows = items.map(({ key, turn, first, last, start_ms }) => {
     const at = formatClock(start_ms);
+    const words = key.startsWith(WORDS) ? ` data-word="${first}" data-last="${last}"` : "";
     return `<div class="row"><div class="grow">${key.startsWith(WORDS) ? "Words" : "Passage"} at ${at}</div>
-      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-turn-index="${turn.index}" aria-label="Show the ${noun(key)} at ${at}">Show</button>${remove(key, at)}</div>`;
+      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-turn-index="${turn.index}"${words} aria-label="Show the ${noun(key)} at ${at}">Show</button>${remove(key, at)}</div>`;
   });
   const lost = stale.map(key => {
     const at = formatClock(Number(key.replace(WORDS, "").split("-")[0]));

@@ -2,6 +2,7 @@ import { closeFind, moveFind, openFind } from "./review-actions-find";
 import {
   addHighlight,
   addSelectedWords,
+  showHighlight,
   closeHighlights,
   copyHighlights,
   openHighlights,
@@ -138,7 +139,7 @@ import {
   onUndoFix,
   onUndoWordMatch,
 } from "./review-actions-words";
-import { goToTurn, startPlaybackTicker } from "./review-listening";
+import { startPlaybackTicker } from "./review-listening";
 import { render, showError, showToast } from "./review-screen";
 import { state, type ReviewState, ui } from "./review-state";
 
@@ -295,7 +296,7 @@ export const handlers = {
   "highlight-add": addHighlight,
   "highlight-words": addSelectedWords,
   "highlight-remove": removeHighlight,
-  "highlight-show": (_state: ReviewState, el: HTMLElement) => goToTurn(Number(el.dataset.turnIndex)),
+  "highlight-show": showHighlight,
   "highlight-copy": copyHighlights,
   "open-speech-page": onOpenSpeechPage,
   "transcribe-job": onTranscribeJob,

@@ -1,6 +1,8 @@
-import { api, type ExcerptsRequest } from "./api";
+import { api } from "./api";
+import type { ExcerptsRequest } from "./types";
 import { plainError } from "./plain.ts";
 import { chosenPassages, excerptsRequest, newPicks, type Picks, selectedWords, selectionKey } from "./review-highlights";
+import { goToTurn } from "./review-listening";
 import { refreshJob } from "./review-quotes";
 import { render, reviewGated, showToast } from "./review-screen";
 import { root, state, ui } from "./review-state";
@@ -82,6 +84,13 @@ function choose(key: string | undefined, keep?: boolean): void {
 export function addSelectedWords(): void {
   const range = selectedWords(ui);
   if (ui.detail && range) choose(selectionKey(ui.detail, range) ?? undefined, true);
+}
+
+/** Goes to the passage, holding selected words so that Play replays only them. */
+export async function showHighlight(_state: unknown, el: HTMLElement): Promise<void> {
+  const { turnIndex, word, last } = el.dataset;
+  await goToTurn(Number(turnIndex), last ? { first: Number(word), last: Number(last) } : null);
+  if (word) root.querySelector(`.rev-word[data-word-index="${word}"]`)?.scrollIntoView({ block: "center" });
 }
 
 export const toggleHighlight = (_state: unknown, el: HTMLElement) => choose(el.dataset.passage);
