@@ -16,8 +16,10 @@ use crate::transcript::Review;
 mod tests;
 mod tokenize;
 
+#[cfg(test)]
+pub use tokenize::covered_word_indices;
 use tokenize::{FieldToken, SnippetWord, TranscriptToken, tokenize_field, tokenize_transcript};
-pub use tokenize::{blocked_word_indices, covered_word_indices, fold_text, folded_runs};
+pub use tokenize::{blocked_word_indices, folded_runs};
 
 pub const TITLE_WEIGHT: f64 = 4.0;
 pub const FOLDER_WEIGHT: f64 = 2.5;
@@ -234,16 +236,14 @@ impl HitAccum {
 }
 
 impl SearchIndex {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.docs.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.docs.is_empty()
     }
 
     pub fn clear(&mut self) {

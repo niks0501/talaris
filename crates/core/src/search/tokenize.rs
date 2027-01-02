@@ -29,7 +29,7 @@ pub(super) struct SnippetWord {
 }
 
 /// Lowercases and folds common Latin diacritics and combining marks to ASCII bases.
-pub fn fold_text(text: &str) -> String {
+fn fold_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         if is_combining_mark(ch) {
@@ -245,6 +245,7 @@ pub fn blocked_word_indices(
 }
 
 /// Optional helper mirroring `check-quotes.ts` cover rules when covering is active.
+#[cfg(test)]
 pub fn covered_word_indices(review: &Review, cover_until_heard: bool) -> BTreeSet<usize> {
     let mut covered = BTreeSet::new();
     if !cover_until_heard {
@@ -280,11 +281,13 @@ pub fn covered_word_indices(review: &Review, cover_until_heard: bool) -> BTreeSe
     covered
 }
 
+#[cfg(test)]
 fn bare_word(word: &str) -> String {
     word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
         .to_string()
 }
 
+#[cfg(test)]
 const NUMBER_WORDS: &[&str] = &[
     "zero",
     "one",
@@ -375,11 +378,13 @@ const NUMBER_WORDS: &[&str] = &[
     "limang",
 ];
 
+#[cfg(test)]
 const NOT_WORDS: &[&str] = &[
     "not", "no", "never", "none", "nothing", "without", "cannot", "hindi", "di", "'di", "wala",
     "walang", "huwag", "wag", "ayaw", "ayoko", "ayokong", "dili", "walay",
 ];
 
+#[cfg(test)]
 const MONTH_WORDS: &[&str] = &[
     "january",
     "february",
@@ -405,6 +410,7 @@ const MONTH_WORDS: &[&str] = &[
     "disyembre",
 ];
 
+#[cfg(test)]
 fn is_number_word(word: &str) -> bool {
     word.chars().any(|c| c.is_numeric())
         || word
@@ -413,11 +419,13 @@ fn is_number_word(word: &str) -> bool {
             .any(|part| NUMBER_WORDS.contains(&part))
 }
 
+#[cfg(test)]
 fn is_not_word(word: &str) -> bool {
     let normalized = word.to_ascii_lowercase().replace('\u{2019}', "'");
     normalized.ends_with("n't") || NOT_WORDS.contains(&normalized.as_str())
 }
 
+#[cfg(test)]
 fn is_month_word(lower: &str) -> bool {
     MONTH_WORDS.contains(&lower)
 }
