@@ -396,7 +396,8 @@ pub fn next_job_id() -> String {
     format!("job-{millis}-{seq}")
 }
 
-pub fn next_interview_name(jobs_root: &Path) -> String {
+pub fn next_numbered_name(jobs_root: &Path, kind: &str) -> String {
+    let prefix = format!("{kind} ");
     let mut highest = 0u32;
     if let Ok(entries) = fs::read_dir(jobs_root) {
         for entry in entries.filter_map(Result::ok) {
@@ -412,7 +413,7 @@ pub fn next_interview_name(jobs_root: &Path) -> String {
                 .rsplit_once(", part ")
                 .map_or(candidate, |(prefix, _)| prefix);
             if let Some(num) = base
-                .strip_prefix("Interview ")
+                .strip_prefix(&prefix)
                 .and_then(|rest| rest.trim().parse::<u32>().ok())
                 && num > highest
             {
@@ -420,7 +421,7 @@ pub fn next_interview_name(jobs_root: &Path) -> String {
             }
         }
     }
-    format!("Interview {:02}", highest.saturating_add(1))
+    format!("{prefix}{:02}", highest.saturating_add(1))
 }
 
 /// Real folder size on disk in bytes, skipping symlinks and reparse points.
@@ -467,7 +468,7 @@ pub fn create_job_dir(
     let neutral = neutral_interview_id_for(&job_id);
     let display_name = match interview_id {
         Some(raw) if !raw.trim().is_empty() => raw.trim().chars().take(80).collect::<String>(),
-        _ => next_interview_name(jobs_root),
+        _ => next_numbered_name(jobs_root, "Interview"),
     };
     let dir = jobs_root.join(&job_id);
     fs::create_dir(&dir).map_err(Plain::from)?;
@@ -782,6 +783,17 @@ mod tests {
         delete_job(&root, &job_id).unwrap();
         assert!(!dir.exists());
         assert!(exported.exists());
+    }
+
+    #[test]
+    fn recording_numbers_leave_earlier_interview_names_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = jobs_root(tmp.path());
+        let (_, old, _) = create_job_dir(&root, Some("Interview 07")).unwrap();
+        assert_eq!(next_numbered_name(&root, "Recording"), "Recording 01");
+        create_job_dir(&root, Some("Recording 03, part 2")).unwrap();
+        assert_eq!(next_numbered_name(&root, "Recording"), "Recording 04");
+        assert_eq!(Manifest::load(&old).unwrap().name(), "Interview 07");
     }
 
     /// Intent: new interviews are named Interview 01, Interview 02, ... and storage measures real bytes.

@@ -91,6 +91,7 @@ export interface ReviewUiState {
   activeTurnIndex: number | null;
   activeWordIndex?: number | null;
   showMarkedOnly: boolean;
+  find?: { jobId: string; query: string; index: number };
   aiOpen: boolean;
   helpOpen?: boolean;
   /** The interview the Copy interview sheet is open for. */
@@ -193,7 +194,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
       : "";
     return `<div class="rev-bar">
       <div class="glass rev-cap">
-        <button class="rev-cap-btn" data-action="go-list" aria-label="Talaris interviews">
+        <button class="rev-cap-btn" data-action="go-list" aria-label="Talaris recordings">
           <img class="rev-logo rev-logo-light" src="${escapeHtml(logos.light)}" alt="" />
           <img class="rev-logo rev-logo-dark" src="${escapeHtml(logos.dark)}" alt="" />
           <span>Talaris</span>
@@ -211,7 +212,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
     const saveDisabled = !hasRows || busy ? " disabled" : "";
     return `<div class="rev-bar">
       <div class="glass rev-cap">
-        <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
+        <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Recordings</span></button>
       </div>
       <span class="grow"></span>
       <div class="glass rev-cap">${helpButton}</div>
@@ -225,7 +226,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
   if (ui.isPractice) {
     return `<div class="rev-bar">
       <div class="glass rev-cap">
-        <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Interviews</span></button>
+        <button class="rev-cap-btn" data-action="go-list">${icon("chevron-left")}<span>Recordings</span></button>
       </div>
       <span class="grow"></span>
       <div class="glass rev-cap">${helpButton}</div>
@@ -294,7 +295,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
 
   return `<div class="rev-bar${ready ? " is-reading" : ""}">
     <div class="glass rev-cap">
-      <button class="rev-cap-btn" data-action="go-list" aria-label="Interviews" title="Interviews">${icon("chevron-left")}<span>Interviews</span></button>
+      <button class="rev-cap-btn" data-action="go-list" aria-label="Recordings" title="Recordings">${icon("chevron-left")}<span>Recordings</span></button>
     </div>
     <span class="grow"></span>
     ${pill || study ? `${pill}${study}<span class="grow"></span>` : ""}
@@ -322,14 +323,14 @@ function renderListPage(snapshot: AppSnapshotDto): string {
       ? `<div class="empty-ways">
           <div class="plate empty-way">
             ${icon("mic")}
-            <b>Record an interview</b>
+            <b>Record audio</b>
             <p>Talaris turns it into text by itself.</p>
             <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
           </div>
           <div class="plate empty-way">
             ${icon("import")}
             <b>Bring in audio</b>
-            <p>From your phone or a groupmate.</p>
+            <p>Choose a recording from your PC.</p>
             <button class="btn" data-action="import-audio-review">Choose audio</button>
           </div>
           <div class="plate empty-way">
@@ -368,7 +369,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
           .join("")}</div>`;
 
   return `<div class="rev-page">
-    <h1 class="rev-display">Interviews</h1>
+    <h1 class="rev-display">Recordings</h1>
     <p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC yet" : `${count} on this PC`)}</p>
     ${body}
   </div>`;
@@ -400,9 +401,9 @@ function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
     const repair = ui.detail ? repairStep(snapshot, ui.detail.job_id) : null;
     body = `${
       ui.detail
-        ? `<p class="section-label">Rename interview</p>
+        ? `<p class="section-label">Rename recording</p>
       <div class="rev-menu-field">
-        <input id="rev-rename-input" type="text" value="${escapeHtml(currentName)}" maxlength="80" aria-label="Interview name" />
+        <input id="rev-rename-input" type="text" value="${escapeHtml(currentName)}" maxlength="80" aria-label="Recording name" />
         <button class="btn btn-sm" data-action="rename-job">Save</button>
       </div>
       <hr />`
@@ -580,10 +581,10 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
   const nextLabel = ui.isPractice
     ? "Finish practice"
     : snapshot.jobs.length === 0
-      ? "Record an interview"
+      ? "Record audio"
       : ui.view === "list"
-        ? "Open an interview"
-        : "Back to interviews";
+        ? "Open a recording"
+        : "Back to Recordings";
   const nextAction = ui.isPractice
     ? "go-list"
     : snapshot.jobs.length === 0
@@ -610,8 +611,10 @@ function renderHelpSheet(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
       </div>
       <p class="section-label">Keys while checking</p>
       <div class="plate plate-stack help-keys">${keysHtml}</div>
+      <p class="section-label">Find in transcript</p>
+      <p class="study-note">Press Ctrl+F and type a word or phrase. Enter goes forward, Shift+Enter goes back. Choose Play to listen. Escape closes Find.</p>
       <p class="section-label">Study cues</p>
-      <p class="study-note">Open an interview, choose Study cues, play a passage to the end and choose Sounds right. If it is not a quote yet, press Q. Then add it as Revisit or Exam hint. Preview before you copy.</p>
+      <p class="study-note">Open a recording, choose Study cues, play a passage to the end and choose Sounds right. If it is not a quote yet, press Q. Then add it as Revisit or Exam hint. Preview before you copy.</p>
       <p class="section-label">Where things are</p>
       <div class="plate plate-stack">
         <div class="row">

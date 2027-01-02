@@ -1,3 +1,4 @@
+import { findKey, moveFind } from "./review-actions-find";
 import { plainError, type Plain } from "./plain.ts";
 import type { Heading } from "./details.ts";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -48,6 +49,10 @@ root.addEventListener(
 
 root.addEventListener("input", (ev) => {
   const target = ev.target as HTMLInputElement | HTMLTextAreaElement;
+  if (target.id === "rev-find" && ui.find) {
+    ui.find.query = target.value;
+    moveFind(0);
+  }
   if (["own", "answer", "hide"].includes(target.dataset.ask ?? "")) asking.typed(target);
 });
 
@@ -435,7 +440,7 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
   if (ev.key === "Enter" && target?.id === "rev-rename-input") {
     ev.preventDefault();
     const saveBtn = root.querySelector<HTMLElement>('[data-action="rename-job"]');
-    if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError("The interview was not renamed", plainError(e)));
+    if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError("The recording was not renamed", plainError(e)));
     return true;
   }
   return false;
@@ -561,6 +566,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
 
 document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
+  if (!reviewGated() && findKey(ev, target)) return;
   if (handleEditorKey(ev, target) || handleWordKey(ev, target) || handleOverlayKey(ev, target)) return;
 
   const onPreview = Boolean(ui.study && ui.study.mode !== "list");

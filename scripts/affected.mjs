@@ -6,7 +6,7 @@ import { join, posix, relative, resolve } from "node:path";
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, "..");
 const desktop = "apps/desktop/";
-const browser = ["delete-interview", "page-actions", "review-redraw", "components-page", "mic-test", "plain-errors", "copy-details", "first-run-scale", "panel", "panel-controls", "panel-scale", "rendered-layouts", "review"];
+const browser = ["delete-interview", "page-actions", "review-find", "review-redraw", "components-page", "mic-test", "plain-errors", "copy-details", "first-run-scale", "panel", "panel-controls", "panel-scale", "rendered-layouts", "review"];
 const packaging = ["alpha", "stable", "msix", "msix-icons", "release-safeguards"];
 const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connection-policy", "design", "engine",
   "guide", "honest-failures", "my-words", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
@@ -201,7 +201,7 @@ export function select(plan, { files, changed, windows, hook, full, ci, uncertai
       }
       if (/^apps\/desktop\/src\/(?:panel|protection-|review|components-page)/.test(path)) {
         if (path.includes("/panel") || path.includes("/protection-")) add("panel", "first-run-scale", "panel-scale");
-        if (path.includes("/review") || path.includes("/protection-")) add("review");
+        if (path.includes("/review") || path.includes("/protection-")) add("review", "review-find");
         if (!path.includes("/components-page")) add("page-actions", "review-redraw");
         if (path.includes("/components-page")) add("components-page");
         add("rendered-layouts");

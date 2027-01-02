@@ -821,3 +821,40 @@ button.rev-word:focus-visible {
     transition: none;
   }
 }
+
+.rev-find-start,
+.rev-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
+.rev-find-start .rev-filter-note {
+  margin-bottom: 0;
+}
+
+.rev-find {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--space-sm);
+  margin-inline: calc(-1 * var(--space-sm));
+  border-radius: var(--radius-field);
+  background: var(--canvas);
+  font: var(--type-detail);
+}
+
+.rev-find input {
+  flex: 1 1 160px;
+}
+
+.rev-find-scope {
+  color: var(--text-secondary);
+}
+
+.rev-word.is-found:not(.is-now) {
+  background: var(--selected);
+  color: var(--on-selected);
+}

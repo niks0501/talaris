@@ -1,3 +1,4 @@
+import { moveFind } from "./review-actions-find";
 import { plainError, plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
@@ -92,7 +93,8 @@ export function onToggleMarkedOnly(state: ReviewState): void {
   const { ui } = state;
   ui.menu = null;
   ui.showMarkedOnly = !ui.showMarkedOnly;
-  render();
+  if (ui.find) moveFind(0);
+  else render();
   if (ui.selectedTurnIndex !== null && !root.querySelector(`.rev-turn[data-turn-index="${ui.selectedTurnIndex}"]`)) {
     ui.selectedTurnIndex = null;
     ui.selectedWordRange = null;
@@ -170,7 +172,7 @@ export async function onRenameJob(state: ReviewState): Promise<void> {
   const input = document.getElementById("rev-rename-input") as HTMLInputElement | null;
   const nextName = input?.value.trim() ?? "";
   if (!nextName) {
-    showError("The interview was not renamed", plain("Enter a name for this interview."));
+    showError("The recording was not renamed", plain("Enter a name for this recording."));
     return;
   }
   ui.menu = null;
@@ -179,6 +181,6 @@ export async function onRenameJob(state: ReviewState): Promise<void> {
     state.snapshot = await api.getSnapshot();
     showToast({ message: `Renamed to ${nextName}.`, iconName: "circle-check" });
   } catch (e) {
-    showError("The interview was not renamed", plainError(e));
+    showError("The recording was not renamed", plainError(e));
   }
 }

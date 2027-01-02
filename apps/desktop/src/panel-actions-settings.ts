@@ -123,7 +123,7 @@ export async function onSaveMyWords(state: PanelState): Promise<void> {
     ui.myWordsOverrides = {};
     if (!fromFirstOpen) ui.sub.pop();
     showToast({
-      message: "Saved. Talaris listens for these in every interview.",
+      message: "Saved. Talaris listens for these in every recording.",
       iconName: "circle-check",
     });
   }
@@ -153,7 +153,7 @@ export async function onPickListening(state: PanelState, el: HTMLElement): Promi
   if (ok && !fromFirstOpen) {
     ui.sub.pop();
     showToast({
-      message: `New interviews will use ${choice === "accurate" ? "More accurate" : "Fast"}`,
+      message: `New recordings will use ${choice === "accurate" ? "More accurate" : "Fast"}`,
       iconName: "circle-check",
     });
   }
@@ -169,7 +169,7 @@ export async function onUseSpeechWay(_state: PanelState, el: HTMLElement): Promi
   const choice = el.dataset.choice === "accurate" ? "accurate" : "fast";
   if (await saveSettingsNow({ listening_choice: choice })) {
     showToast({
-      message: `New interviews will use ${choice === "accurate" ? "More accurate" : "Fast"}`,
+      message: `New recordings will use ${choice === "accurate" ? "More accurate" : "Fast"}`,
       iconName: "circle-check",
     });
   }

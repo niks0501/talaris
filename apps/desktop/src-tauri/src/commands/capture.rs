@@ -253,7 +253,10 @@ pub fn start_recording_inner(
         .input_device
         .clone();
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
-    let (job_id, job_dir, manifest) = create_job_dir(&j_root, interview_id.as_deref())?;
+    let name = interview_id
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| storage::next_numbered_name(&j_root, "Recording"));
+    let (job_id, job_dir, manifest) = create_job_dir(&j_root, Some(&name))?;
     let recorder = match MicRecorder::start_with_device(&job_dir, preferred_device.as_deref()) {
         Ok(r) => r,
         Err(e) => {
@@ -527,6 +530,13 @@ pub fn mark_moment(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnap
     Ok(snap)
 }
 
+fn create_import_manifest(root: &Path, dir: &Path, id: &str) -> Result<(), Plain> {
+    Manifest::create(dir, &storage::neutral_interview_id_for(id)).map_err(Plain::from)?;
+    let name = storage::next_numbered_name(root, "Recording");
+    Manifest::update(dir, |m| m.display_name = Some(name)).map_err(Plain::from)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn import_audio_file(
     app: AppHandle,
@@ -546,8 +556,7 @@ pub async fn import_audio_file(
         fs::create_dir(&stage_dir).map_err(Plain::from)?;
         let final_dir = j_root.join(&task_id);
         let result = (|| -> Result<(), Plain> {
-            let neutral = storage::neutral_interview_id_for(&task_id);
-            Manifest::create(&stage_dir, &neutral).map_err(Plain::from)?;
+            create_import_manifest(&j_root, &stage_dir, &task_id)?;
             import_audio(&src, &new_audio_path(&stage_dir)).map_err(|error| match error {
                 talaris_core::Error::Audio(_) => voice_note_failure(path.clone(), &error).message,
                 other => Plain::from(other),
@@ -700,8 +709,7 @@ pub async fn import_voice_notes(
             }
 
             let result = (|| -> Result<usize, Plain> {
-                let neutral = storage::neutral_interview_id_for(&task_id);
-                Manifest::create(&stage_dir, &neutral).map_err(Plain::from)?;
+                create_import_manifest(&j_root, &stage_dir, &task_id)?;
                 let entries =
                     join_voice_notes(&valid, &new_audio_path(&stage_dir)).map_err(Plain::from)?;
                 save_voice_notes(&stage_dir, &entries).map_err(Plain::from)?;

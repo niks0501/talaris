@@ -1,3 +1,5 @@
+import { findPart } from "./review-find.ts";
+import { partsHtml } from "./review-draw.ts";
 import { GENERAL, plain } from "./plain.ts";
 import { detailsButton } from "./details.ts";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
@@ -321,6 +323,12 @@ function sheetHeadingDemos(): string {
   );
 }
 
+function findDemo(): string {
+  return onPage(partsHtml([
+    findPart(false, 0), findPart(false, 3, { jobId: "example", query: "library", index: 1 }),
+  ]) + '<p class="answer">Meet at the <span class="rev-word is-found">library</span>.</p>');
+}
+
 function page(theme: "light" | "dark"): string {
   const logo = theme === "light" ? logoLight : logoDark;
   return [
@@ -351,10 +359,10 @@ function page(theme: "light" | "dark"): string {
       "Dock",
       `<div class="dock"><div class="glass tabs" role="tablist">
         <button class="tab" role="tab" aria-selected="true">${icon("mic")}Record</button>
-        <button class="tab" role="tab">${icon("audio-lines")}Interviews</button>
+        <button class="tab" role="tab">${icon("audio-lines")}Recordings</button>
         <button class="tab" role="tab">${icon("settings")}Settings</button></div>
         <button class="glass round round-lg" title="Open Review" aria-label="Open Review">${icon("app-window")}</button></div>` +
-        everyState((c, off) => `<div class="glass tabs"><button class="tab ${c}" ${off}>${icon("audio-lines")}Interviews</button></div>`) +
+        everyState((c, off) => `<div class="glass tabs"><button class="tab ${c}" ${off}>${icon("audio-lines")}Recordings</button></div>`) +
         everyState((c, off) => `<div class="glass tabs"><button class="tab ${c}" aria-selected="true" ${off}>${icon("mic")}Record</button></div>`),
     ),
     group(
@@ -524,12 +532,12 @@ function page(theme: "light" | "dark"): string {
           <div class="who-row who-row-guessed"><button class="round round-sm" aria-label="Hear voice 2">${icon("play")}</button><div class="who-row-meta"><span class="row-title">Voice 2</span><span class="who-sample">\u201cCampus Wi-Fi kept dropping\u2026\u201d</span></div><input class="who-code" type="text" maxlength="12" value="P02" aria-label="Participant code" /></div>
         </div><div class="rev-state-actions"><button class="btn btn-primary">Start checking</button><button class="btn btn-quiet btn-sm">Swap the voices</button></div><p class="who-foot">Codes go into the table and every saved file.</p></div>`) +
         `<div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("play")}Listen</button><button class="btn btn-sm btn-quiet">${icon("quote")}Quote</button><button class="btn btn-sm btn-quiet">${icon("chevrons-up-down")}Fix the change below</button></div>
-      <div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("arrow-down")}Give “families” to P02</button><button class="btn btn-sm btn-quiet">${icon("play")}Hear the change</button><button class="btn btn-sm btn-quiet">${icon("arrow-up")}Take “It” back</button><button class="round round-sm" title="Done" aria-label="Done">${icon("check")}</button></div>`,
+      <div class="glass bubble"><button class="btn btn-sm btn-quiet">${icon("arrow-down")}Give “families” to P02</button><button class="btn btn-sm btn-quiet">${icon("play")}Hear the change</button><button class="btn btn-sm btn-quiet">${icon("arrow-up")}Take “It” back</button><button class="round round-sm" title="Done" aria-label="Done">${icon("check")}</button></div>` + findDemo(),
     ),
-    group("Empty", onPage(`<div class="empty-state"><b>No interviews yet</b>Record one, or drop an audio file here.</div>` +
+    group("Empty", onPage(`<div class="empty-state"><b>No recordings yet</b>Record one, or drop an audio file here.</div>` +
       `<div class="empty-ways">
-        <div class="plate empty-way">${icon("mic")}<b>Record an interview</b><p>Talaris turns it into text by itself.</p><button class="btn btn-primary">Start recording</button></div>
-        <div class="plate empty-way">${icon("import")}<b>Bring in audio</b><p>From your phone or a groupmate.</p><button class="btn">Choose audio</button></div>
+        <div class="plate empty-way">${icon("mic")}<b>Record audio</b><p>Talaris turns it into text by itself.</p><button class="btn btn-primary">Start recording</button></div>
+        <div class="plate empty-way">${icon("import")}<b>Bring in audio</b><p>Choose a recording from your PC.</p><button class="btn">Choose audio</button></div>
         <div class="plate empty-way">${icon("circle-help")}<b>Practice first</b><p>Two minutes, with a sample interview.</p><button class="btn">Practice</button></div>
       </div>`)),
     group("Tip and help", onPage(`<p class="tip-pill">${icon("mic")}Press Test and say a few words.</p>
@@ -540,7 +548,7 @@ function page(theme: "light" | "dark"): string {
       onPage(
         `<div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
         <div style="position:relative;width:560px;height:46px"><div class="rev-bar is-reading" style="inset:0">
-          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="Interviews">${icon("chevron-left")}<span>Interviews</span></button></div>
+          <div class="glass rev-cap"><button class="rev-cap-btn" aria-label="Recordings">${icon("chevron-left")}<span>Recordings</span></button></div>
           <span class="grow"></span>
           <div class="glass rev-cap rev-queue"><button class="rev-cap-btn"><span>2 to check, about 30 seconds</span><kbd>Tab</kbd></button></div>
           <span class="grow"></span>
@@ -809,6 +817,8 @@ function page(theme: "light" | "dark"): string {
 
 for (const column of document.querySelectorAll<HTMLElement>(".column")) {
   column.innerHTML = page(column.dataset.theme as "light" | "dark");
+  const query = column.querySelector<HTMLInputElement>(".rev-find input");
+  if (query) query.value = "library";
   bendGlass(column, { overText: false });
 }
 

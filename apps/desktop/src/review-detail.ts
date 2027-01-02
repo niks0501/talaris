@@ -34,6 +34,7 @@ import {
 } from "./panel-view.ts";
 import { renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view.ts";
 import { TIP_IDS, isTipVisible } from "./practice.ts";
+import { findPart, matches, transcriptTurns, type Hit } from "./review-find.ts";
 import type { Part } from "./review-draw.ts";
 import { canOpenThemeTable } from "./theme-table.ts";
 import type {
@@ -45,8 +46,6 @@ import type {
   TurnDto,
 } from "./types.ts";
 import type { ReviewUiState } from "./review-view.ts";
-
-const MARK_WINDOW_MS = 10_000;
 
 /** What the button that turns this interview's sound into text says, when it can. */
 export function transcribeOffer(
@@ -349,6 +348,7 @@ function renderTurnTextContent(
   ui: ReviewUiState,
   turnHighlights: HighlightDto[],
   asking: Asking,
+  hit?: Hit,
 ): string {
   const words = turnWords(detail, turn);
   const activeSel = ui.selectedWordRange;
@@ -366,6 +366,7 @@ function renderTurnTextContent(
         return pair.words[0] === w.index ? renderPair(turn, pair, at) + added : added;
       }
       const classes = ["rev-word"];
+      if (hit && w.index >= hit.first && w.index <= hit.last) classes.push("is-found");
       if (w.unclear) classes.push("is-unclear");
       if (w.fixed) classes.push("is-fixed");
       if (w.hidden) classes.push("is-hidden");
@@ -565,7 +566,7 @@ function renderMarginCard(
   </div>`;
 }
 
-function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
+function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState, hit?: Hit): string {
   const role = speakerRoleIndex(turn, d.speakers);
   const isQuestion = role === 0;
   const isSelected = ui.selectedTurnIndex === turn.index;
@@ -595,7 +596,7 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState): string {
         isHidingNames(ui, turn, turnHighlights)
           ? `role="group" aria-label="Words to hide"`
           : `data-action="select-turn"${pairs.length > 0 ? "" : ` role="button" tabindex="0" aria-expanded="${isSelected}"`}`
-      } data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs })}</div>`;
+      } data-turn-index="${turn.index}">${renderTurnTextContent(turn, d, ui, turnHighlights, { covered, pairs }, hit)}</div>`;
 
   const fixDiffHtml = turnFixes
     .filter((fx) => ![...covered.keys()].some((i) => i >= fx.first && i <= fx.last))
@@ -702,22 +703,10 @@ function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: Job
 
 function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): Part[] {
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
-  const visibleTurns =
-    ui.showMarkedOnly && d.marks.length > 0
-      ? d.turns.filter((turn) =>
-          d.marks.some(
-            (m) =>
-              turn.end_ms >= Math.max(0, m.offset_ms - MARK_WINDOW_MS) &&
-              turn.start_ms <= m.offset_ms + MARK_WINDOW_MS,
-          ),
-        )
-      : d.turns;
-
-  const filterNote =
-    ui.showMarkedOnly && d.marks.length > 0
-      ? `<div class="rev-filter-note">Showing marked moments only. <button class="btn-link" data-action="toggle-marked-only">Show full transcript</button></div>`
-      : "";
-
+  const visibleTurns = transcriptTurns(d, ui.showMarkedOnly);
+  const hits = matches(snapshot, ui, d);
+  const hit = hits[Math.min(ui.find?.index ?? 0, hits.length - 1)];
+  const find = findPart(ui.showMarkedOnly && d.marks.length > 0, hits.length, ui.find);
   const missingAudioBanner = !d.has_audio
     ? `<div class="rev-state-card" role="alert">
         <h2>Sound file missing</h2>
@@ -748,7 +737,7 @@ function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDeta
             ? "No passages overlap the marked moments. Show the full transcript to read everything."
             : "This transcript has no words yet."
         }</div>` }]
-      : visibleTurns.map((turn) => ({ key: `passage:${turn.index}`, html: renderTurn(turn, d, ui) }));
+      : visibleTurns.map((turn) => ({ key: `passage:${turn.index}`, html: renderTurn(turn, d, ui, hit?.turn === turn.index ? hit : undefined) }));
 
   const practiceBanner = ui.isPractice
     ? `<div class="glass notice practice-notice" role="status">
@@ -766,9 +755,8 @@ function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDeta
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
     ${missingAudioBanner}
     ${queueHtml}
-    ${quoteTip}
-    ${filterNote}`;
-  return [{ key: "head", html: head }, ...passages];
+    ${quoteTip}`;
+  return [{ key: "head", html: head }, find, ...passages];
 }
 
 function fixLine(fx: FixDto): string {
@@ -861,7 +849,7 @@ export function renderPlayer(ui: ReviewUiState): string {
   return `<div class="glass player rev-player" role="group" aria-label="Player">
     <button class="play" data-action="player-toggle" aria-label="${ui.isListening ? "Pause" : "Play"}" title="${ui.isListening ? "Pause" : "Play"}"${d.has_audio ? "" : " disabled"}>${icon(ui.isListening ? "pause" : "play")}</button>
     <div class="track rev-track">
-      <button class="rev-seek" data-action="player-seek" aria-label="Interview timeline, click to jump"${d.has_audio ? "" : " disabled"}>
+      <button class="rev-seek" data-action="player-seek" aria-label="Recording timeline, click to jump"${d.has_audio ? "" : " disabled"}>
         ${voiceRibbonSvg(d.job_id, 110, "ribbon")}
       </button>
       ${pinsHtml}

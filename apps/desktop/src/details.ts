@@ -28,7 +28,7 @@ const ACTIONS = {
   "The folder did not open": "open folder",
   "The hidden word was not changed": "change hidden word",
   "The interview was not deleted": "delete interview",
-  "The interview was not renamed": "rename interview",
+  "The recording was not renamed": "rename interview",
   "The label was not saved": "save label",
   "The line was not saved": "save line",
   "The listening choices did not load": "load listening choices",

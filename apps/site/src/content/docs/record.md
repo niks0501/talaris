@@ -13,7 +13,7 @@ lead: "One red button starts it. A small bar stays on top while you talk."
 
 Closing the panel does not stop a recording. Rest the pointer on the tray icon and it says that Talaris is recording; right-click it to choose **Stop recording**.
 
-To give the interview a name, open it in Review, choose **More**, then **Rename interview**.
+To give the interview a name, open it in Review, choose **More**, then **Rename recording**. Earlier versions call it “Rename interview”.
 
 ## Test the microphone first
 
@@ -21,7 +21,7 @@ In **Settings**, choose **Check microphone**, then **Test**, and say a few words
 
 ## If the PC turns off
 
-Sound is saved about once a second. Open Talaris again. It says **An interview was interrupted**; choose **Recover it**.
+Sound is saved about once a second. Open Talaris again. It says **A recording was interrupted**; choose **Recover it**. Earlier versions say an interview was interrupted.
 
 ## If the microphone stops
 
