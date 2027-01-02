@@ -1,8 +1,8 @@
 ---
 title: "Join voice notes"
-group: Interview
+group: Recording
 order: 7
-lead: "Many short notes from a chat can become one interview, in the right order."
+lead: "Many short notes from a chat can become one recording, in the right order."
 ---
 
 1. Choose all the notes together, or drop them at once.

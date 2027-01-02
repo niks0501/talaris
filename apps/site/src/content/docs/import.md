@@ -1,8 +1,8 @@
 ---
 title: "Bring in audio files"
-group: Interview
+group: Recording
 order: 6
-lead: "Interviews from a phone or a groupmate work the same way as ones you record."
+lead: "Voice notes, lectures, meetings or interviews from a phone or a groupmate work the same way as ones you record."
 ---
 
 1. If Talaris should not detect the language, set it first under **Settings**, **Language**.

@@ -2,7 +2,7 @@
 title: "Install and first open"
 group: Begin
 order: 2
-lead: "Talaris sets itself up in a few small steps, and a practice interview is ready when you are."
+lead: "Offline transcription for Windows 11 sets itself up in a few small steps, with a practice interview ready when you are."
 ---
 
 <!--store-->

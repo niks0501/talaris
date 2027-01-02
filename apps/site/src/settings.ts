@@ -4,15 +4,16 @@ export const settings = {
   siteUrl: "https://talaris-app.vercel.app",
   /** The path the site is served under, with a slash at both ends. */
   base: "/",
-  /** The headline saved with the approved plan: "defend", "heard" or "lock". */
-  headline: "defend" as Headline,
+  /** The headline saved with the approved plan: "find", "defend", "heard" or "lock". */
+  headline: "find" as Headline,
   /** A null listing closes both the Get page and the install guide to downloads. */
   storeUrl: import.meta.env?.DEV && process.env.TALARIS_NO_STORE === "1" ? null : "https://apps.microsoft.com/detail/9PNQV7478SPV",
 };
 
-export type Headline = "defend" | "heard" | "lock";
+export type Headline = "find" | "defend" | "heard" | "lock";
 
 export const headlines: Record<Headline, [string, string]> = {
+  find: ["Find the part you", "need."],
   defend: ["Quotes you can", "defend."],
   heard: ["Every word,", "heard."],
   lock: ["Hear it. Lock it.", "Defend it."],

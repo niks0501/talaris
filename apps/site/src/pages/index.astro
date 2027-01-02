@@ -18,12 +18,12 @@ const scenes = ["Listen", "Record", "Check", "Fieldwork", "Themes", "Defend", "P
 const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
 ---
 
-<Page title="Talaris" description="Talaris records your interview, turns it into text on your own PC, and has you play every quote before you lock it." home>
+<Page title="Talaris · Offline transcription for Windows 11" description="Turn voice notes, lectures, meetings and interviews into text on your Windows 11 PC. Replay a passage and save the words you need. Transcription works offline after setup." home>
   <div class="wash" aria-hidden="true"></div>
 
   <section class="scene hero" data-scene="Listen" aria-labelledby="h0">
     <h1 id="h0">{start} <span class="mark">{marked}</span></h1>
-    <p class="say">Talaris records your interview, turns it into text on your own PC, and has you play every quote before you lock it.</p>
+    <p class="say">Turn voice notes, lectures, meetings and interviews into text on your Windows 11 PC. Replay a passage and save the words you need. Transcription works offline after setup.</p>
     <Tape />
     <div class="acts">
       <button type="button" class="btn big needs-js" data-hear><Icon name="play" /><span>Hear this line</span></button>
@@ -36,7 +36,7 @@ const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
     <div class="duo">
       <div>
         <h2 id="h1">Press once.<br />Then just listen.</h2>
-        <p class="say">One red button records the interview. A small bar stays beside your notes, and one key marks what you will want later.</p>
+        <p class="say">Record a voice note, lecture, meeting or interview with one red button, or bring in audio you already have. One key marks what you will want later. Talaris reviews recordings on your PC; it does not join live calls or assign tasks.</p>
         <a class="link" href={href("docs/record/")}>How recording works</a>
       </div>
       <RecordDemo />
@@ -44,16 +44,16 @@ const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
   </section>
 
   <section class="scene" data-scene="Check" aria-labelledby="h2">
-    <h2 id="h2">You can’t lock what you haven’t played.</h2>
-    <p class="say">Speech tools can be wrong and still read well. So Talaris asks for the sound before it lets you lock the words. Try it.</p>
+    <h2 id="h2">Quotes you can defend.</h2>
+    <p class="say">For interviews and research, speech tools can be wrong and still read well. Play the clip to the end before Talaris lets you lock the words. Try it.</p>
     <RuleDemo />
   </section>
 
   <section class="scene" data-scene="Fieldwork" aria-labelledby="h3">
-    <h2 id="h3">Made for the way interviews really sound.</h2>
+    <h2 id="h3">Made for everyday recordings too.</h2>
     <div class="grid2">
       <div class="tile">
-        <div><h3>Five voice notes. One interview.</h3><p>Notes from a chat join in the order they were sent.</p></div>
+        <div><h3>Five voice notes. One recording.</h3><p>Phone notes from a chat join in the order they were sent. Audio files work without a microphone.</p></div>
         <div class="notes" aria-hidden="true">
           {
             notes.map((length, i) => (
@@ -67,11 +67,11 @@ const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
         </div>
       </div>
       <div class="tile">
-        <div><h3>Taglish stays Taglish.</h3><p>What people say is written down in the words they used. It is never translated.</p></div>
+        <div><h3>Filipino, English and Taglish.</h3><p>What people say stays in Filipino, English or Taglish as spoken, without translating.</p></div>
         <p class="said"><span lang="fil">“Mas okay kasi pag gabi,</span> <span class="en" lang="en">I can finally focus.</span>”</p>
       </div>
       <div class="tile">
-        <div><h3>It learns your words once.</h3><p>Give it the names and places of your thesis. It listens for them in every interview.</p></div>
+        <div><h3>It learns your words once.</h3><p>Give it names, terms and places from your class, work or thesis.</p></div>
         <div class="chips">
           {["jeepney", "Brgy. San Roque", "GCash", "sari-sari store", "commute time"].map((word) => [<span class="chip">{word}</span>, " "])}
         </div>
@@ -107,9 +107,9 @@ const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
     <p class="n num" aria-hidden="true">0</p>
     <div class="flat" aria-hidden="true"></div>
     <h2 id="h6">Zero connections from Talaris.</h2>
-    <p class="say">Listening, writing and checking all happen on your PC. Talaris has no account and opens no connection of its own. On Windows, Microsoft’s WebView2 runtime may still contact Microsoft when you are online.</p>
+    <p class="say">Transcription works offline after setup. Talaris has no account and opens no connection of its own. On Windows, Microsoft’s WebView2 runtime may still contact Microsoft while a window is open and you are online.</p>
     <div class="trio">
-      <div><Icon name="folder" /><b>Your files</b><p>Interviews are ordinary files in a folder you can open, copy and delete.</p></div>
+      <div><Icon name="folder" /><b>Your files</b><p>Recordings are ordinary files in a folder you can open, copy and delete.</p></div>
       <div><Icon name="mic" /><b>Your microphone</b><p>It is on only while you record or test it.</p></div>
       <div><Icon name="copy" /><b>Your choice</b><p>Text leaves only when you save it, copy it, paste it or share it with an AI app.</p></div>
     </div>
@@ -124,7 +124,7 @@ const notes = ["0:42", "1:18", "0:09", "0:56", "2:05"];
 
   <section class="scene end" data-scene="Get it" aria-labelledby="h8">
     <picture><source srcset={logoDark} media="(prefers-color-scheme: dark)" /><img class="mk" src={logoLight} alt="" width="120" height="90" loading="lazy" /></picture>
-    <h2 id="h8">Ready when your next interview is.</h2>
+    <h2 id="h8">Ready for your next recording.</h2>
     <p class="acts">
       <a class="btn big" href={href("get/")}>{settings.storeUrl ? "Get Talaris" : "See when you can get it"}</a>
       <a class="link" href={href("docs/start/")}>Start with the docs</a>

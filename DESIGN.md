@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Talaris
-description: Offline interview recorder and transcriber for Windows. Separate pieces of liquid glass float over the desktop, one task at a time, and an interview opens as a page to read.
+description: Offline transcription for Windows 11. Separate pieces of liquid glass float over the desktop, one task at a time, and a recording opens as a page to read.
 colors:
   primary: "#1D2939"
   brand:

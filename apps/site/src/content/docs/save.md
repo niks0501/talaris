@@ -23,6 +23,10 @@ lead: "Take the table, the quotes or the whole interview with you."
 
 **Copy a quote** adds the speaker, the time and the interview for you.
 
+## Study cues
+
+In Review, choose **Study cues** to save checked passages as revisit or exam hints and copy them offline, separate from the interview theme table and Chapter 3 note.
+
 > A notes folder must be on this PC, not one that syncs to the internet.
 
 ## A methods note for Chapter 3

@@ -9,7 +9,7 @@
 <h1 align="center">Talaris</h1>
 
 <p align="center">
-  <strong>Quotes you can defend</strong> — offline interview recording, local transcription, and verified quotes for Windows 11.
+  <strong>Offline transcription for Windows 11</strong> — turn voice notes, lectures, meeting recordings, and interviews into text on your PC, replay passages, and check quotes by ear.
 </p>
 
 <p align="center">
@@ -29,18 +29,20 @@
 
 <p align="center">
   <a href="https://talaris-app.vercel.app">
-    <img alt="Talaris banner showing Quotes you can defend above the voice ribbon" src="apps/site/public/social.png" width="100%" />
+    <img alt="Talaris banner showing Find the part you need above the voice ribbon" src="apps/site/public/social.png" width="100%" />
   </a>
 </p>
 
 ## What Talaris does
 
-- **Record or join voice notes.** One red button floats over the desktop; press one key to mark key moments while someone is speaking, or combine phone voice notes into one interview in chronological order.
-- **Offline Filipino, English, and Taglish transcription.** Runs locally with **Fast** and **More accurate** speech files, second-listen passes on key moments, speaker guessing, and your **My words** list.
-- **Hear every quote before you lock it.** Talaris plays each clip to the end before unlocking **Lock**, with in-place word fixes and speaker-change edits.
-- **Theme table and defense proof pack.** Locked quotes organize by theme and participant code, export to Word (`.docx`), Excel (`.csv`), subtitles, and a proof-pack folder with one clip per quote plus a Chapter 3 methods note.
-- **Optional Ask AI with quote checking.** Share redacted text only when you choose (Claude, ChatGPT, Antigravity, or copy and paste); Talaris checks every returned quote word for word against the interview.
+- **Record or import everyday audio.** Record voice notes, lectures, meetings, and interviews with one red button floating over the desktop, press one key to mark key moments while someone speaks, or bring in audio files without a microphone and join phone voice notes in chronological order. Talaris reviews recordings on your PC; it does not join live calls or assign tasks.
+- **Offline Filipino, English, and Taglish transcription.** Runs locally after setup with **Fast** and **More accurate** speech files, second-listen passes on key moments, speaker guessing, and your **My words** list.
+- **Quotes you can defend.** Hear every quote clip to the end before locking it, with in-place word fixes and speaker-change edits.
+- **Study cues, theme table, and defense proof pack.** Keep revisit or exam hints in **Study cues** (copied offline), or organize locked interview quotes by theme and participant code and export to Word (`.docx`), Excel (`.csv`), subtitles, and a proof-pack folder with one clip per quote plus a Chapter 3 methods note.
+- **Optional Ask AI with quote checking.** Share redacted text only when you choose (Claude, ChatGPT, Antigravity, or copy and paste); Talaris checks every returned quote word for word against the recording.
 - **Encrypted and offline-first.** Recordings save continuously with crash recovery and local encryption; no account and no Talaris servers.
+
+> **Version note:** The current Microsoft Store release is `1.0.2`. Changes on `main` after `1.0.2` (including the **Recordings** / **Record audio** rename, **Find in transcript**, **Highlights**, the **Ask AI** **Summarize** suggestion, **Copy details**, and the **More accurate** + **Detect** Taglish fix) are not yet in the Store release. The combined lecture-and-group-meeting feature with shared recaps and assigned owners is not available.
 
 ## Inside Talaris
 
@@ -120,7 +122,7 @@ All user guides are searchable on the [Talaris website](https://talaris-app.verc
 | Stage | Guides |
 | --- | --- |
 | **Begin** | [Start here](https://talaris-app.vercel.app/docs/start/) &middot; [Install and first open](https://talaris-app.vercel.app/docs/install/) &middot; [Practice first](https://talaris-app.vercel.app/docs/practice/) |
-| **Interview** | [Record an interview](https://talaris-app.vercel.app/docs/record/) &middot; [Mark a moment](https://talaris-app.vercel.app/docs/mark/) &middot; [Bring in audio files](https://talaris-app.vercel.app/docs/import/) &middot; [Join voice notes](https://talaris-app.vercel.app/docs/voice-notes/) |
+| **Recording** | [Record audio](https://talaris-app.vercel.app/docs/record/) &middot; [Mark a moment](https://talaris-app.vercel.app/docs/mark/) &middot; [Bring in audio files](https://talaris-app.vercel.app/docs/import/) &middot; [Join voice notes](https://talaris-app.vercel.app/docs/voice-notes/) |
 | **Text & speakers** | [Fast or More accurate](https://talaris-app.vercel.app/docs/listening/) &middot; [My words](https://talaris-app.vercel.app/docs/my-words/) &middot; [The second listen](https://talaris-app.vercel.app/docs/second-listen/) &middot; [Who is speaking](https://talaris-app.vercel.app/docs/speakers/) |
 | **Check & quote** | [Check a quote](https://talaris-app.vercel.app/docs/check/) &middot; [Fix a word or a speaker change](https://talaris-app.vercel.app/docs/fix/) &middot; [Labels, notes and names](https://talaris-app.vercel.app/docs/labels/) |
 | **Use & defend** | [The theme table](https://talaris-app.vercel.app/docs/theme-table/) &middot; [Save as Word, Excel and more](https://talaris-app.vercel.app/docs/save/) &middot; [The defense proof pack](https://talaris-app.vercel.app/docs/proof/) &middot; [Ask AI about an interview](https://talaris-app.vercel.app/docs/ai-chat/) |

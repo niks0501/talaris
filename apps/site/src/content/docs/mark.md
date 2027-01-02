@@ -1,6 +1,6 @@
 ---
 title: "Mark a moment"
-group: Interview
+group: Recording
 order: 5
 lead: "When someone says something you will want later, press one key. You read those parts first."
 ---
@@ -19,4 +19,6 @@ Every interview still opens in full. Select any passage in Review to turn it int
 
 <!--claim-status:lectures-and-meetings-->
 
-Turning the parts you mark in a lecture into checked study cues.
+The combined class-lecture and group-meeting workflow (with shared recaps and assigned owners) is not available yet. Separately, **Study cues** is available in Review to mark a checked passage as a revisit or exam hint and copy cues offline.
+
+Talaris works on audio you record or import. It does not join live calls or assign tasks.
