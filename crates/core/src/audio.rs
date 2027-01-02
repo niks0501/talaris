@@ -646,6 +646,7 @@ pub fn write_wav(path: &Path, samples: &[i16]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::fsutil::sha256_file_unless;
+    #[cfg(windows)]
     use crate::recording::{SEALED_AUDIO_FILE, new_audio_path};
 
     fn tone(samples: usize, amp: i16) -> Vec<i16> {
