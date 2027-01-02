@@ -617,7 +617,7 @@ function page(theme: "light" | "dark"): string {
       </div></div>`,
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
-    group("Sheet heading and folders", sheetHeadingDemos() + foldersDemo()),
+    group("Sheet heading", sheetHeadingDemos() + foldersDemo()),
     group("Voice notes sheet", voiceNotesDemo()),
     group(
       "Progress ring",
