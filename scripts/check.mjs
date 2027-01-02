@@ -494,10 +494,10 @@ const siteShortcutInputs = /^(?:apps\/desktop\/src\/(?:panel(?:-view|-common|-se
 
 export const coreIntegrationMap = [
   ["checking", /^crates\/core\/(?:tests\/checking\.rs|src\/(?:checking|export|manifest|marks|themes|transcript)\.rs|src\/transcript\/)/],
-  ["partial_text", /^crates\/core\/(?:tests\/partial_text\.rs|src\/(?:job|manifest|merge|transcript|vault)\.rs|src\/(?:job|transcript)\/)/],
   ["copy_details", /^crates\/core\/(?:tests\/copy_details\.rs|src\/(?:error|models|plain)\.rs)$/],
   ["my_words_names", /^crates\/core\/(?:tests\/my_words_names\.rs|src\/(?:ask|audio|export|manifest|my_words|names|recording|theme_export|themes|transcript)\.rs|src\/(?:theme_export|transcript)\/)/],
   ["offline", /^(?:Cargo\.(?:toml|lock)|crates\/core\/Cargo\.toml|apps\/desktop\/src-tauri\/Cargo\.toml|crates\/core\/tests\/offline\.rs)$/],
+  ["partial_text", /^crates\/core\/tests\/partial_text\.rs$/],
   ["pipeline", /^crates\/core\/(?:tests\/pipeline\.rs|src\/(?:ask|audio|engine|export|fsutil|job|manifest|marks|recording|scratch|soundpipe|transcript)\.rs|src\/transcript\/)/],
   ["plain_errors", /^crates\/core\/(?:tests\/plain_errors\.rs|src\/(?:error|models|plain)\.rs)$/],
   ["properties", /^crates\/core\/(?:tests\/properties\.rs|src\/(?:ask|manifest|transcript)\.rs|src\/transcript\/)/],
