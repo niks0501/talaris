@@ -337,7 +337,11 @@ pub(super) fn repair_unfinished(job_dir: &Path) -> Result<(), Plain> {
     Ok(())
 }
 
-fn enqueue_saved(state: &AppState, app: &AppHandle, job_id: String) -> Result<(), Plain> {
+pub(super) fn enqueue_saved(
+    state: &AppState,
+    app: &AppHandle,
+    job_id: String,
+) -> Result<(), Plain> {
     let root = ensure_safe_jobs_root(&state.app_root).map_err(|_| {
         plain!("The recording was saved. Talaris could not reopen the interviews folder.")
     })?;

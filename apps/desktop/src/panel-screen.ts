@@ -10,7 +10,6 @@ import { stopMicrophoneTest } from "./panel-microphone";
 import { protectionUi, root, state, ui } from "./panel-state";
 import {
   currentPanelView,
-  importedMessage,
   noticesAfter,
   renderPanelHtml,
   sameControl,
@@ -19,63 +18,50 @@ import {
 } from "./panel-view";
 import { type AppSnapshotDto, type ExportFormat, type RecordingStatusDto, type SettingsDto } from "./types";
 import {
+  isSupportedAudioFile,
   nextParticipantCode,
   parseVoiceNoteFileName,
-  shouldOpenVoiceNotesSheet,
-  sortVoiceNotes, unreadVoiceNote } from "./voice-notes";
+  shouldOpenMultiImportSheet,
+  sortVoiceNotes,
+} from "./voice-notes";
 import { save } from "@tauri-apps/plugin-dialog";
 
 export async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
   if (paths.length === 0) return;
-  if (shouldOpenVoiceNotesSheet(paths)) {
-    const parsed = paths.map((p) => parseVoiceNoteFileName(p));
+  const audioPaths = paths.filter((p) => isSupportedAudioFile(p));
+  if (audioPaths.length === 0) {
+    ui.problemMessage = {
+      heading: plain("The audio did not import"),
+      message: plain("Choose WAV, M4A, MP3, FLAC, OGG, Opus, OGA, MP4 or AAC audio."),
+    };
+    render();
+    return;
+  }
+  if (shouldOpenMultiImportSheet(audioPaths)) {
+    const parsed = audioPaths.map((p) => parseVoiceNoteFileName(p));
     const { notes, allOrderedByName } = sortVoiceNotes(parsed);
     ui.voiceNotes = notes;
     ui.voiceNotesOrderedByName = allOrderedByName;
     ui.voiceNotesParticipantCode = nextParticipantCode(state.snapshot?.jobs.length ?? 0);
+    ui.voiceNotesNameDraft = "";
     ui.voiceNoteFailures = [];
     ui.tab = "rec";
     ui.sub = ["voice-notes"];
     render();
     return;
   }
-  const failures = [];
-  let imported = 0;
-  if (paths.length === 1) {
-    const onlyPath = paths[0]!;
-    try {
-      const jobId = await api.importAudioNamed(onlyPath, true);
-      const next = await api.getSnapshot();
-      const suggestedName = await api.suggestNameFromFilename(onlyPath).catch(() => null);
-      ui.savedNotice = { jobId, kind: "imported", suggestedName };
-      ui.savedNameDraft = "";
-      ui.savedDismissed = false;
-      ui.focusSavedName = true;
-      setSnapshot(next);
-      return;
-    } catch (e) {
-      ui.problemMessage = { heading: plain("The audio did not import"), message: plainError(e) };
-      render();
-      return;
-    }
-  }
-  ui.savedNotice = null;
-  ui.savedNameDraft = "";
-  for (const p of paths) {
-    try {
-      setSnapshot(await api.importAudio(p, true));
-      imported += 1;
-    } catch (e) {
-      failures.push(unreadVoiceNote(p, plainError(e)));
-    }
-  }
-  if (failures.length > 0) ui.voiceNoteFailures = failures;
-  if (imported > 0) {
-    showToast({
-      message: importedMessage(state.snapshot!, `Imported ${imported} recordings`),
-      iconName: "import",
-    });
-  } else {
+  const onlyPath = audioPaths[0]!;
+  try {
+    const jobId = await api.importAudioNamed(onlyPath, true);
+    const next = await api.getSnapshot();
+    const suggestedName = await api.suggestNameFromFilename(onlyPath).catch(() => null);
+    ui.savedNotice = { jobId, kind: "imported", suggestedName };
+    ui.savedNameDraft = "";
+    ui.savedDismissed = false;
+    ui.focusSavedName = true;
+    setSnapshot(next);
+  } catch (e) {
+    ui.problemMessage = { heading: plain("The audio did not import"), message: plainError(e) };
     render();
   }
 }

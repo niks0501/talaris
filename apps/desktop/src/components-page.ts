@@ -466,6 +466,11 @@ function voiceNotesDemo(): string {
         <div class="voice-note-actions"><button class="btn btn-primary">Make one interview</button></div>
         <div class="voice-note-separate"><button class="btn btn-sm btn-quiet">Keep 2 separate</button></div>
       </div>` +
+    `<div class="glass rev-select-bar" role="region" aria-label="Combine selected recordings">
+        <span class="rev-select-count">2 selected</span>
+        <input type="text" maxlength="80" placeholder="Recording name (optional)" aria-label="Combined recording name" />
+        <button type="button" class="btn btn-primary btn-sm">Combine 2 into one</button>
+      </div>` +
     onPage(`<div class="note-break">Dec 21, 4:00 PM</div>`);
 }
 

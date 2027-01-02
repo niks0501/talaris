@@ -73,6 +73,12 @@ export class ReviewState {
     renamingFolderId: null,
     folderRenameDraft: "",
     focusFolderRename: false,
+    selectMode: false,
+    selectedJobIds: [],
+    combineNameDraft: "",
+    combineBusy: false,
+    multiImport: null,
+    multiImportBusy: false,
     dropping: false,
     search: createLibrarySearchState(),
     toast: null,
@@ -101,6 +107,7 @@ export class ReviewState {
   studySeq = 0;
   heededMasks = "";
   dragAnchorWord: number | null = null;
+  draggingNoteIndex: number | null = null;
 }
 
 export const state = new ReviewState();

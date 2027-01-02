@@ -46,6 +46,13 @@ import type {
   JobSummaryDto,
   StudyDto,
 } from "./types.ts";
+import {
+  renderEmptyRecordingsWays,
+  renderMultiImportModal,
+  renderSelectBar,
+  renderSelectRow,
+} from "./review-combine-view.ts";
+import { type VoiceNoteDraft } from "./voice-notes.ts";
 import { detailPart, durationWord, renderPlayer, studyMasks, transcribeOffer } from "./review-detail.ts";
 export { studyMasks } from "./review-detail.ts";
 
@@ -140,6 +147,17 @@ export interface ReviewUiState {
   renamingFolderId?: string | null;
   folderRenameDraft?: string;
   focusFolderRename?: boolean;
+  selectMode?: boolean;
+  selectedJobIds?: string[];
+  combineNameDraft?: string;
+  combineBusy?: boolean;
+  multiImport?: {
+    notes: VoiceNoteDraft[];
+    allOrderedByName: boolean;
+    participantCode: string;
+    nameDraft: string;
+  } | null;
+  multiImportBusy?: boolean;
   dropping?: boolean;
   search?: import("./library-search.ts").LibrarySearchState;
   toast: ReviewToast | null;
@@ -206,7 +224,7 @@ function renderTopBar(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: Review
 
   if (ui.view === "list") {
     const showTable = canOpenThemeTable(snapshot);
-    const fillTable = shouldFillThemeTableButton(snapshot);
+    const fillTable = shouldFillThemeTableButton(snapshot) && !ui.selectMode;
     const tableBtn = showTable
       ? `<button class="${fillTable ? "btn btn-primary rev-single-primary" : "btn"}" data-action="open-theme-table">${icon("table")}<span>Theme table</span></button>`
       : "";
@@ -338,37 +356,21 @@ export function renderReviewListRowsHtml(snapshot: AppSnapshotDto, ui?: ReviewUi
   const folders = snapshot.folders ?? [];
   const openFolder = ui?.openFolderId ? (folders.find((f) => f.id === ui.openFolderId) ?? null) : null;
   const visibleJobs = openFolder ? filterJobsByFolder(snapshot.jobs, openFolder.id) : snapshot.jobs;
-  const folderPlates = openFolder ? "" : renderReviewFolderPlates(folders, snapshot.jobs);
-  const openFolderBar = openFolder
+  const selectMode = Boolean(ui?.selectMode && snapshot.jobs.length >= 2);
+  const selectedIds = selectMode ? (ui?.selectedJobIds ?? []) : [];
+  const folderPlates = openFolder || selectMode ? "" : renderReviewFolderPlates(folders, snapshot.jobs);
+  const openFolderBar = openFolder && !selectMode
     ? renderReviewOpenFolderBar(openFolder, ui?.renamingFolderId, ui?.folderRenameDraft)
     : "";
   if (snapshot.jobs.length === 0 && !openFolder) {
-    return `${folderPlates}<div class="empty-ways">
-      <div class="plate empty-way">
-        ${icon("mic")}
-        <b>Record audio</b>
-        <p>Talaris turns it into text by itself.</p>
-        <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
-      </div>
-      <div class="plate empty-way">
-        ${icon("import")}
-        <b>Bring in audio</b>
-        <p>Choose a recording from your PC.</p>
-        <button class="btn" data-action="import-audio-review">Choose audio</button>
-      </div>
-      <div class="plate empty-way">
-        ${icon("circle-help")}
-        <b>Practice first</b>
-        <p>Two minutes, with a sample interview.</p>
-        <button class="btn" data-action="open-practice">Practice</button>
-      </div>
-    </div>`;
+    return `${folderPlates}${renderEmptyRecordingsWays()}`;
   }
   if (openFolder && visibleJobs.length === 0) {
     return `${openFolderBar}<div class="empty-state rev-folder-empty"><b>No recordings in this folder</b>Choose another folder or move a recording here from Recordings.</div>`;
   }
   return `${folderPlates}${openFolderBar}<div class="rev-lib">${visibleJobs
     .map((job) => {
+      if (selectMode) return renderSelectRow(job, selectedIds, jobSubtitle(job, snapshot));
       const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
       const state = !job.unreadable && job.has_raw_transcript ? rowStateText(job, snapshot.passage_extra_ms) : null;
       const stateLine = state
@@ -416,8 +418,14 @@ function listPart(snapshot: AppSnapshotDto, ui: ReviewUiState): Part {
     : count === 0
       ? "None on this PC yet"
       : `${count} on this PC`;
+  const selectMode = Boolean(ui.selectMode && count >= 2);
+  const selectedIds = selectMode ? (ui.selectedJobIds ?? []) : [];
+  const selectBtn =
+    count >= 2
+      ? `<button type="button" class="btn btn-sm btn-quiet" data-action="toggle-select-mode">${selectMode ? "Cancel" : "Select"}</button>`
+      : "";
   const search = ui.search;
-  const showSearch = Boolean(search && (count > 0 || search.query.trim()));
+  const showSearch = Boolean(!selectMode && search && (count > 0 || search.query.trim()));
   const searchBar = showSearch && search
     ? renderSearchBarHtml({
         inputId: "rev-lib-search",
@@ -430,16 +438,18 @@ function listPart(snapshot: AppSnapshotDto, ui: ReviewUiState): Part {
       })
     : "";
   const results =
-    search?.query.trim() && search.results
+    !selectMode && search?.query.trim() && search.results
       ? renderReviewSearchResultsHtml(search.results, search.query, 'data-action="open-search-hit"')
       : renderReviewListRowsHtml(snapshot, ui);
+  const selectBar = renderSelectBar(selectMode, selectedIds, ui.combineNameDraft ?? "", Boolean(ui.combineBusy));
   return {
     key: "list",
     className: "rev-page",
     parts: [
-      { key: "lib-head", html: `<div class="rev-lib-head"><div><h1 class="rev-display">Recordings</h1><p class="rev-subtitle">${escapeHtml(subtitle)}</p></div><button type="button" class="btn btn-sm" data-action="open-new-folder">${icon("plus")}<span>New folder</span></button></div>` },
+      { key: "lib-head", html: `<div class="rev-lib-head"><div><h1 class="rev-display">Recordings</h1><p class="rev-subtitle">${escapeHtml(subtitle)}</p></div><div class="actions">${selectBtn}${selectMode ? "" : `<button type="button" class="btn btn-sm" data-action="open-new-folder">${icon("plus")}<span>New folder</span></button>`}</div></div>` },
       { key: "lib-search", html: searchBar },
       { key: "lib-results", html: `<div id="rev-lib-results">${results}</div>` },
+      { key: "lib-select", html: selectBar },
     ],
   };
 }
@@ -947,7 +957,7 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
   const askOpen = ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id;
 
   const dropOverlay = ui.dropping
-    ? `<div class="modal-backdrop rev-drop-backdrop" role="status"><div class="glass drop-target rev-drop-card">${icon("import")}<b>Drop to import</b><span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC</span></div></div>`
+    ? `<div class="modal-backdrop rev-drop-backdrop" role="status"><div class="glass drop-target rev-drop-card">${icon("import")}<b>Drop to import</b><span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, OGA, MP4 or AAC</span></div></div>`
     : "";
 
   return [
@@ -965,6 +975,7 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
     { key: "menu", html: renderMenu(snapshot, ui) },
     { key: "delete", html: renderDeleteDialog(ui) },
     { key: "folder-modal", html: renderReviewFolderModal(ui.folderModal ?? null) },
+    { key: "import", html: renderMultiImportModal(ui) },
     { key: "drop", html: dropOverlay },
   ];
 }

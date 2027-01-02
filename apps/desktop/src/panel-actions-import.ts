@@ -4,7 +4,15 @@ import { api } from "./api";
 import { handleIncomingAudioPaths, render, setSnapshot, showToast } from "./panel-screen";
 import { type PanelState } from "./panel-state";
 import { importedMessage } from "./panel-view";
-import { SUPPORTED_AUDIO_EXTENSIONS, moveVoiceNote, type VoiceNoteSender, unreadVoiceNote } from "./voice-notes";
+import {
+  SUPPORTED_AUDIO_EXTENSIONS,
+  moveVoiceNote,
+  multiImportCombinedText,
+  multiImportErrorHeading,
+  runSeparateImport,
+  type VoiceNoteSender,
+  unreadVoiceNote,
+} from "./voice-notes";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onImportAudio(): Promise<void> {
@@ -58,30 +66,31 @@ export function onVoiceNoteLeaveIt(state: PanelState): void {
 
 export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void> {
   const { ui } = state;
-  if (!state.snapshot) return;
+  if (!state.snapshot || ui.voiceNotesBusy) return;
   const notes = ui.voiceNotes ?? [];
   if (notes.length === 0) return;
-  const failures = [];
-  let imported = 0;
-  for (const note of notes) {
-    try {
-      setSnapshot(await api.importAudio(note.path, true));
-      imported += 1;
-    } catch (e) {
-      failures.push(unreadVoiceNote(note.fileName, plainError(e)));
+  ui.voiceNotesBusy = true;
+  render();
+  try {
+    const { imported, failures, summary } = await runSeparateImport(
+      notes,
+      async (path) => {
+        setSnapshot(await api.importAudio(path, true));
+      },
+    );
+    ui.voiceNoteFailures = failures.map((f) => unreadVoiceNote(f.note.fileName, f.error));
+    ui.voiceNotes = [];
+    ui.voiceNotesNameDraft = "";
+    ui.sub = [];
+    ui.tab = "rec";
+    if (imported > 0 && summary) {
+      showToast({
+        message: importedMessage(state.snapshot!, summary),
+        iconName: "import",
+      });
     }
-  }
-  ui.voiceNoteFailures = failures;
-  ui.voiceNotes = [];
-  ui.voiceNotesNameDraft = "";
-  ui.sub = [];
-  ui.tab = "rec";
-  if (imported > 0) {
-    showToast({
-      message: importedMessage(state.snapshot!, `Imported ${imported} ${imported === 1 ? "note" : "notes"}`),
-      iconName: "import",
-    });
-  } else {
+  } finally {
+    ui.voiceNotesBusy = false;
     render();
   }
 }
@@ -89,7 +98,9 @@ export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void>
 export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
   const { ui } = state;
   const notes = ui.voiceNotes ?? [];
-  if (notes.length === 0) return;
+  if (notes.length === 0 || ui.voiceNotesBusy) return;
+  ui.voiceNotesBusy = true;
+  render();
   try {
     const customName = ui.voiceNotesNameDraft?.trim() || null;
     const result = await api.importVoiceNotes(
@@ -105,14 +116,14 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
     ui.tab = "rec";
     if (result.joined_count > 0) {
       showToast({
-        message: importedMessage(result.snapshot, `Joined ${result.joined_count} voice notes`),
+        message: importedMessage(result.snapshot, multiImportCombinedText(notes, result.joined_count)),
         iconName: "import",
       });
-    } else {
-      render();
     }
   } catch (e) {
-    ui.problemMessage = { heading: plain("The voice notes were not joined"), message: plainError(e) };
+    ui.problemMessage = { heading: plain(multiImportErrorHeading(notes)), message: plainError(e) };
+  } finally {
+    ui.voiceNotesBusy = false;
     render();
   }
 }

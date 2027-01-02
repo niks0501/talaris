@@ -87,6 +87,12 @@ export const api = {
       enqueue,
       name: name ?? null,
     }),
+  combineRecordings: (jobIds: string[], enqueue: boolean, name?: string | null) =>
+    invoke<AppSnapshotDto>("combine_recordings", {
+      jobIds,
+      enqueue,
+      name: name ?? null,
+    }),
   enqueueTranscription: (jobId: string) =>
     invoke<AppSnapshotDto>("enqueue_transcription", { jobId }),
   setQueueMode: (mode: QueueMode) => invoke<AppSnapshotDto>("set_queue_mode", { mode }),

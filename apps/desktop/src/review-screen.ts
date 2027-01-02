@@ -69,7 +69,7 @@ export function reviewGated(): boolean {
 function heedGuideHint(): void {
   const covered = Boolean(
     reviewGated() ||
-      ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.chapterNote || ui.menu || ui.deleteDialogOpen || ui.themeTable?.proofPackOpen,
+      ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.chapterNote || ui.menu || ui.deleteDialogOpen || ui.multiImport || ui.themeTable?.proofPackOpen,
   );
   if (ui.guideHint) {
     ui.guideHint = !covered && screenInView() === state.hintScreen;

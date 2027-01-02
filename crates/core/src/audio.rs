@@ -257,6 +257,63 @@ pub fn join_voice_notes(
     Ok(entries)
 }
 
+/// Streams multiple existing 16 kHz mono recordings (sealed or plain) in order,
+/// joins them with [`VOICE_NOTE_GAP_MS`] of silence between clips, writes the
+/// result atomically to `dst`, and returns each clip's break metadata.
+/// Original source recordings are never changed, moved, or deleted.
+pub fn join_existing_recordings(
+    inputs: &[(PathBuf, String)],
+    dst: &Path,
+) -> Result<Vec<VoiceNoteEntry>> {
+    if inputs.len() < 2 {
+        return Err(Error::Invalid(
+            "choose at least two recordings to combine".into(),
+        ));
+    }
+    let gap_samples = ms_to_samples(VOICE_NOTE_GAP_MS) as usize;
+    let silence = vec![0i16; gap_samples];
+    let mut entries = Vec::with_capacity(inputs.len());
+    new_recording(dst, |writer| {
+        let mut cursor_samples = 0u64;
+        for (idx, (src, label)) in inputs.iter().enumerate() {
+            if !src.is_file() {
+                return Err(Error::Audio(format!(
+                    "{}: missing audio file",
+                    src.display()
+                )));
+            }
+            let clip_samples = wav_len(src)?;
+            if clip_samples == 0 {
+                return Err(Error::Audio(format!("{}: no audio in file", src.display())));
+            }
+            if idx > 0 {
+                writer.push(&silence)?;
+                cursor_samples += gap_samples as u64;
+            }
+            let mut copied = 0u64;
+            copy_samples(src, &mut |block| {
+                writer.push(block)?;
+                copied += block.len() as u64;
+                Ok(())
+            })?;
+            let file_name = if label.trim().is_empty() {
+                "Recording".to_string()
+            } else {
+                label.trim().to_string()
+            };
+            entries.push(VoiceNoteEntry {
+                file_name,
+                start_ms: samples_to_ms(cursor_samples),
+                duration_ms: samples_to_ms(copied),
+                sender: VoiceNoteSender::Participant,
+            });
+            cursor_samples += copied;
+        }
+        Ok(())
+    })?;
+    Ok(entries)
+}
+
 /// The length in samples a file would import as; also refuses what cannot be
 /// decoded, without writing anything.
 pub fn probe_audio(src: &Path) -> Result<u64> {
@@ -583,4 +640,141 @@ pub fn write_wav(path: &Path, samples: &[i16]) -> Result<()> {
         writer.write_sample(sample).at(path)?;
     }
     writer.finalize().at(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsutil::sha256_file_unless;
+    #[cfg(windows)]
+    use crate::recording::{SEALED_AUDIO_FILE, new_audio_path};
+
+    fn tone(samples: usize, amp: i16) -> Vec<i16> {
+        (0..samples)
+            .map(|i| if i % 20 < 10 { amp } else { -amp })
+            .collect()
+    }
+
+    /// Intent: streaming combine joins plain clips with 500 ms silence gaps,
+    /// returns clip-break metadata, and never modifies the original files.
+    #[test]
+    fn join_existing_recordings_streams_with_gaps_and_preserves_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_a = tmp.path().join("a.wav");
+        let src_b = tmp.path().join("b.wav");
+        write_wav(&src_a, &tone(16_000, 3_000)).unwrap();
+        write_wav(&src_b, &tone(8_000, 5_000)).unwrap();
+
+        let hash_a_before = sha256_file_unless(&src_a, &|| false).unwrap();
+        let hash_b_before = sha256_file_unless(&src_b, &|| false).unwrap();
+
+        let dst = tmp.path().join("combined.wav");
+        let entries = join_existing_recordings(
+            &[
+                (src_a.clone(), "Part 1".into()),
+                (src_b.clone(), "   ".into()),
+            ],
+            &dst,
+        )
+        .unwrap();
+
+        let gap = ms_to_samples(VOICE_NOTE_GAP_MS);
+        assert_eq!(wav_len(&dst).unwrap(), 16_000 + gap + 8_000);
+        let silence = read_samples(&dst, 16_000, 16_000 + gap).unwrap();
+        assert!(silence.iter().all(|&s| s == 0));
+
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].file_name, "Part 1");
+        assert_eq!(entries[0].start_ms, 0);
+        assert_eq!(entries[0].duration_ms, 1_000);
+        assert_eq!(entries[1].file_name, "Recording");
+        assert_eq!(entries[1].start_ms, 1_000 + VOICE_NOTE_GAP_MS);
+        assert_eq!(entries[1].duration_ms, 500);
+
+        assert_eq!(
+            sha256_file_unless(&src_a, &|| false).unwrap(),
+            hash_a_before
+        );
+        assert_eq!(
+            sha256_file_unless(&src_b, &|| false).unwrap(),
+            hash_b_before
+        );
+    }
+
+    /// Intent: streaming combine handles sealed recordings and writes a sealed output
+    /// while preserving original sealed audio untouched.
+    #[cfg(windows)]
+    #[test]
+    fn join_existing_recordings_streams_sealed_audio_with_gaps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        assert_eq!(vault::open(&root).unwrap(), vault::Status::Ready);
+
+        let src_a = root.join("a.wav");
+        write_wav(&src_a, &tone(16_000, 3_000)).unwrap();
+        let jobs = root.join("jobs");
+        fs::create_dir_all(&jobs).unwrap();
+        let src_b_dir = jobs.join("job-b");
+        fs::create_dir(&src_b_dir).unwrap();
+        vault::protect_job(&src_b_dir).unwrap();
+        let src_b_raw = root.join("b-raw.wav");
+        let src_b = src_b_dir.join(SEALED_AUDIO_FILE);
+        write_wav(&src_b_raw, &tone(8_000, 5_000)).unwrap();
+        import_audio(&src_b_raw, &src_b).unwrap();
+
+        let hash_b_before = sha256_file_unless(&src_b, &|| false).unwrap();
+
+        let out_dir = jobs.join("out");
+        fs::create_dir(&out_dir).unwrap();
+        vault::protect_job(&out_dir).unwrap();
+        let dst = new_audio_path(&out_dir);
+
+        let entries = join_existing_recordings(
+            &[(src_a, "Part 1".into()), (src_b.clone(), "Part 2".into())],
+            &dst,
+        )
+        .unwrap();
+
+        let gap = ms_to_samples(VOICE_NOTE_GAP_MS);
+        assert!(is_sealed_audio(&dst));
+        assert_eq!(wav_len(&dst).unwrap(), 16_000 + gap + 8_000);
+        assert!(
+            read_samples(&dst, 16_000, 16_000 + gap)
+                .unwrap()
+                .iter()
+                .all(|&s| s == 0)
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            sha256_file_unless(&src_b, &|| false).unwrap(),
+            hash_b_before
+        );
+    }
+
+    /// Intent: invalid combine inputs fail explicitly without leaving a partial output file.
+    #[test]
+    fn join_existing_recordings_refuses_invalid_inputs_without_partial_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let good = tmp.path().join("good.wav");
+        let empty = tmp.path().join("empty.wav");
+        let missing = tmp.path().join("missing.wav");
+        write_wav(&good, &tone(4_000, 2_000)).unwrap();
+        write_wav(&empty, &[]).unwrap();
+        let dst = tmp.path().join("combined.wav");
+
+        assert!(join_existing_recordings(&[], &dst).is_err());
+        assert!(join_existing_recordings(&[(good.clone(), "One".into())], &dst).is_err());
+        assert!(
+            join_existing_recordings(
+                &[(good.clone(), "One".into()), (missing, "Missing".into())],
+                &dst
+            )
+            .is_err()
+        );
+        assert!(
+            join_existing_recordings(&[(good, "One".into()), (empty, "Empty".into())], &dst)
+                .is_err()
+        );
+        assert!(!dst.exists());
+    }
 }

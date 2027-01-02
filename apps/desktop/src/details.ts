@@ -51,6 +51,7 @@ const ACTIONS = {
   "The recording did not play": "play recording",
   "The recording was not moved": "move recording",
   "The recording was not recovered": "recover recording",
+  "The recordings were not combined": "combine recordings",
   "The recovery key step did not finish": "use recovery key",
   "The sound file was not linked": "link sound file",
   "The speaker code was not saved": "save speaker code",

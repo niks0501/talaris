@@ -1,4 +1,4 @@
-import type { Plain } from "./plain.ts";
+import { plainError, type Plain } from "./plain.ts";
 import type { VoiceNoteFault, VoiceNoteSender } from "./types.ts";
 export type { VoiceNoteSender } from "./types.ts";
 
@@ -74,6 +74,96 @@ export function shouldOpenVoiceNotesSheet(paths: readonly string[]): boolean {
   const audioPaths = paths.filter((p) => isSupportedAudioFile(p));
   if (audioPaths.length < 2) return false;
   return audioPaths.some((p) => isVoiceNoteLike(p));
+}
+
+export function shouldOpenMultiImportSheet(paths: readonly string[]): boolean {
+  return paths.filter((p) => isSupportedAudioFile(p)).length >= 2;
+}
+
+function hasVoiceNoteLikeFiles(notes: readonly VoiceNoteDraft[]): boolean {
+  return notes.some((n) => isVoiceNoteLike(n.path));
+}
+
+export function multiImportCombinedText(notes: readonly VoiceNoteDraft[], count: number): string {
+  if (hasVoiceNoteLikeFiles(notes)) {
+    return `Joined ${count} ${count === 1 ? "voice note" : "voice notes"}`;
+  }
+  return `Combined ${count} ${count === 1 ? "recording" : "recordings"}`;
+}
+
+export function multiImportSeparateText(notes: readonly VoiceNoteDraft[], count: number): string {
+  if (hasVoiceNoteLikeFiles(notes)) {
+    return `Imported ${count} ${count === 1 ? "note" : "notes"}`;
+  }
+  return `Imported ${count} ${count === 1 ? "recording" : "recordings"}`;
+}
+
+export function multiImportErrorHeading(
+  notes: readonly VoiceNoteDraft[],
+): "The voice notes were not joined" | "The recordings were not combined" {
+  return hasVoiceNoteLikeFiles(notes)
+    ? "The voice notes were not joined"
+    : "The recordings were not combined";
+}
+
+export async function runSeparateImport(
+  notes: readonly VoiceNoteDraft[],
+  importOne: (path: string) => Promise<void>,
+): Promise<{ imported: number; failures: { note: VoiceNoteDraft; error: Plain }[]; summary: string | null }> {
+  let imported = 0;
+  const failures: { note: VoiceNoteDraft; error: Plain }[] = [];
+  for (const note of notes) {
+    try {
+      await importOne(note.path);
+      imported += 1;
+    } catch (e) {
+      failures.push({ note, error: plainError(e) });
+    }
+  }
+  return {
+    imported,
+    failures,
+    summary: imported > 0 ? multiImportSeparateText(notes, imported) : null,
+  };
+}
+
+export function isCombinableJob(job: {
+  recording_status: string;
+  has_audio: boolean;
+  unreadable: unknown;
+}): boolean {
+  return job.recording_status !== "recording" && job.has_audio && !job.unreadable;
+}
+
+export function multiImportRowSub(note: VoiceNoteDraft, showSenders: boolean): string {
+  if (showSenders) return `${note.source} · ${note.fileName}`;
+  const ext = fileExtension(note.fileName);
+  const kind = ext ? `${ext.toUpperCase()} audio` : "Audio file";
+  return note.dateLabel === note.fileName ? kind : `${kind} · ${note.fileName}`;
+}
+
+export function multiImportLabels(notes: readonly VoiceNoteDraft[]): {
+  heading: string;
+  combineLabel: string;
+  separateLabel: string;
+  showSenders: boolean;
+} {
+  const count = notes.length;
+  const isVoiceNotes = hasVoiceNoteLikeFiles(notes);
+  if (isVoiceNotes) {
+    return {
+      heading: `${count} ${count === 1 ? "voice note" : "voice notes"}`,
+      combineLabel: "Make one interview",
+      separateLabel: `Keep ${count} separate`,
+      showSenders: true,
+    };
+  }
+  return {
+    heading: `${count} ${count === 1 ? "audio file" : "audio files"}`,
+    combineLabel: "Combine into one recording",
+    separateLabel: `Keep ${count} separate`,
+    showSenders: false,
+  };
 }
 
 function formatMonthDay(year: number, monthIndex: number, day: number): string {

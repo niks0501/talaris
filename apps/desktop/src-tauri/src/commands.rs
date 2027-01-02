@@ -7,8 +7,8 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use talaris_core::ask::AskRecord;
 use talaris_core::audio::{
-    VoiceNoteSender, import_audio, join_voice_notes, probe_audio, samples_to_ms, save_voice_notes,
-    wav_len,
+    VoiceNoteSender, import_audio, join_existing_recordings, join_voice_notes, probe_audio,
+    samples_to_ms, save_voice_notes, wav_len,
 };
 use talaris_core::chapter_note::{NoteCounts, chapter_note_counts};
 use talaris_core::checking::{QueueKind, is_covered, passage_extra_ms};
@@ -69,6 +69,9 @@ use edits::*;
 #[cfg(test)]
 mod bindings;
 mod capture;
+mod combine;
+#[cfg(test)]
+mod combine_tests;
 mod dto;
 mod factory;
 mod files;
@@ -84,6 +87,7 @@ mod themes;
 
 pub use crate::tray::{TrayStatus, tray_status};
 pub use capture::*;
+pub use combine::*;
 pub use dto::*;
 pub use files::*;
 pub use folders::*;
