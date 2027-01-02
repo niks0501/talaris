@@ -417,7 +417,7 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
         ${icon("app-window")}
         <div class="grow">
           <span class="row-title">Open in Review</span>
-          <span class="row-sub">Listen, fix speakers, choose quotes</span>
+          <span class="row-sub">${!ready && job.chunks_done > 0 ? "Read the text so far" : "Listen, fix speakers, choose quotes"}</span>
         </div>
         <span class="row-chevron">${icon("chevron-right")}</span>
       </button>

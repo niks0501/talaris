@@ -1,6 +1,7 @@
 //! Turns a job's recording into its raw transcript, one checkpointed chunk at a time.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use crate::audio::{audio_sha256, ms_to_samples, read_samples, samples_to_ms, wav_bytes, wav_len};
@@ -110,6 +111,33 @@ pub fn transcribe_job(
     write_json(&raw, &transcript)?;
     clear_scratch(&chunk_dir, count)?;
     Ok(Outcome::Completed(transcript))
+}
+
+/// The finished passages of a job still being transcribed, to read while the rest
+/// is turned into text, and how far into the sound they reach. Nothing is
+/// written. `None` before the first passage and once the whole transcript is saved.
+pub fn partial_transcript(job_dir: &Path) -> Result<Option<(Transcript, u64)>> {
+    let Some(transcription) = Manifest::load(job_dir)?.transcription else {
+        return Ok(None);
+    };
+    let chunk_dir = job_dir.join(CHUNK_DIR);
+    let mut results = Vec::new();
+    for (index, chunk) in transcription.chunks.iter().enumerate() {
+        if !chunk.done {
+            break;
+        }
+        match read_json::<Vec<Segment>>(&chunk_dir.join(result_name(index))) {
+            Ok(segments) => results.push((*chunk, segments)),
+            // WHY: The whole transcript is saved before the passage files are removed.
+            Err(Error::Io { source, .. }) if source.kind() == ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    if job_dir.join(RAW_FILE).exists() {
+        return Ok(None);
+    }
+    let up_to_ms = results.last().map(|(chunk, _)| chunk.end_ms);
+    Ok(up_to_ms.map(|up_to_ms| (merge_chunks(&results), up_to_ms)))
 }
 
 fn result_name(index: usize) -> String {
