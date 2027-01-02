@@ -8,7 +8,9 @@ import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { clampSelectionToSameSpeaker, passageInHand, resolveCheckQuoteKey } from "./check-quotes";
+import { trapModalFocus } from "./folders";
 import { handleAction } from "./review-actions";
+import { onReviewMoveJobToFolder } from "./review-actions-folders";
 import { importReviewAudioPaths } from "./review-actions-interviews";
 import { focusAskButton, openAsk, selectJob, selectJobAtWord } from "./review-interviews";
 import { dropPassage, goToTurn, labelPassage, playPassage, quoteOnTurn, stopPlaybackTicker, tabOn } from "./review-listening";
@@ -84,6 +86,7 @@ root.addEventListener("click", (ev) => {
   const action = actionEl.dataset.action;
   if (!action) return;
   if (action === "cancel-delete-backdrop" && target !== actionEl) return;
+  if (action === "cancel-new-folder-backdrop" && target !== actionEl) return;
   handleAction(action, actionEl, ev).catch((e) => showError("That did not finish", plainError(e)));
 });
 
@@ -137,6 +140,18 @@ root.addEventListener("input", (ev) => {
     ui.renameDraft = (target as HTMLInputElement).value;
     const saveBtn = root.querySelector<HTMLButtonElement>('[data-action="review-rename-save"]');
     if (saveBtn) saveBtn.disabled = !ui.renameDraft.trim();
+  } else if (target?.id === "rev-folder-name-input" && ui.folderModal) {
+    ui.folderModal.draft = (target as HTMLInputElement).value;
+    if (ui.folderModal.error) {
+      ui.folderModal.error = null;
+      root.querySelector(".folder-modal-error")?.remove();
+    }
+    const createBtn = root.querySelector<HTMLButtonElement>('[data-action="create-new-folder"]');
+    if (createBtn) createBtn.disabled = !ui.folderModal.draft.trim();
+  } else if (target?.id === "rev-folder-rename-input") {
+    ui.folderRenameDraft = (target as HTMLInputElement).value;
+    const saveBtn = root.querySelector<HTMLButtonElement>('[data-action="folder-rename-save"]');
+    if (saveBtn) saveBtn.disabled = !ui.folderRenameDraft.trim();
   } else if (target?.id === "tt-rename-input") {
     getThemeState().renameDraft = (target as HTMLInputElement).value;
   } else if (target?.id === "tt-new-theme-input" && getThemeState().newThemePrompt) {
@@ -292,6 +307,10 @@ window.addEventListener("resize", () => {
 root.addEventListener("change", (ev) => {
   const target = ev.target as HTMLInputElement | null;
   if (!target) return;
+  if (target instanceof HTMLSelectElement && target.dataset.field === "rev-row-folder" && target.dataset.jobId) {
+    void onReviewMoveJobToFolder(state, target.dataset.jobId, target.value || null);
+    return;
+  }
   if (target.dataset.noteHighlight !== undefined && ui.detail && !ui.isPractice) {
     const hlIdx = Number(target.dataset.noteHighlight);
     void api
@@ -594,6 +613,34 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
 
 document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
+  if (ui.folderModal) {
+    const modal = root.querySelector<HTMLElement>(".folder-modal-card");
+    if (modal && trapModalFocus(modal, ev)) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="cancel-new-folder"]')?.click();
+      return;
+    }
+    if (ev.key === "Enter" && target?.id === "rev-folder-name-input") {
+      ev.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="create-new-folder"]')?.click();
+      return;
+    }
+    return;
+  }
+  if (target?.id === "rev-folder-rename-input") {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="folder-rename-save"]')?.click();
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="folder-rename-cancel"]')?.click();
+      return;
+    }
+    return;
+  }
   if (!reviewGated() && reviewSearchKey(ev, target)) return;
   if (!reviewGated() && findKey(ev, target)) return;
   if (handleEditorKey(ev, target) || handleWordKey(ev, target) || handleOverlayKey(ev, target)) return;

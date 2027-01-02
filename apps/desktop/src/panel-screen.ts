@@ -3,6 +3,7 @@ import { bestEffort } from "./best-effort.ts";
 import logoLight from "../../../assets/brand/talaris-logo.svg";
 import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import { api, formatClock } from "./api";
+import { syncInertBackground } from "./folders";
 import { bendGlass } from "./glass";
 import { placeMenu } from "./panel-geometry";
 import { stopMicrophoneTest } from "./panel-microphone";
@@ -124,7 +125,11 @@ export function render(): void {
     bendGlass(root, { overText: false });
   }
 
-  if (ui.focusSavedName) {
+  syncInertBackground(root, Boolean(ui.folderModal));
+  if (ui.folderModal?.focus) {
+    ui.folderModal.focus = false;
+    root.querySelector<HTMLInputElement>("#panel-folder-name-input")?.focus({ preventScroll: true });
+  } else if (ui.focusSavedName) {
     ui.focusSavedName = false;
     root.querySelector<HTMLInputElement>("#saved-name-input")?.focus({ preventScroll: true });
   } else if (ui.focusPanelRename) {
@@ -212,6 +217,14 @@ export function setSnapshot(next: AppSnapshotDto): void {
   if (ui.panelRenamingJobId && !next.jobs.some((j) => j.job_id === ui.panelRenamingJobId)) {
     ui.panelRenamingJobId = null;
     ui.panelRenameDraft = "";
+  }
+  if (
+    ui.folderFilter &&
+    ui.folderFilter !== "all" &&
+    ui.folderFilter !== "none" &&
+    !(next.folders ?? []).some((f) => f.id === ui.folderFilter)
+  ) {
+    ui.folderFilter = "all";
   }
   if (noticesAfter(ui, next, wasRecording)) void bestEffort(api.trayFailureTaken(), "The panel has already displayed the tray warning.");
   if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {

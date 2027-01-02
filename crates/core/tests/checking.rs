@@ -104,6 +104,7 @@ fn a_checked_passage_leaves_the_queue_and_never_becomes_a_quote() {
     let manifest = Manifest {
         interview_id: "INT-01".into(),
         display_name: None,
+        folder_id: None,
         participant_codes: BTreeMap::from([("2".into(), "P03".into())]),
         last_export_format: None,
         transcription: None,

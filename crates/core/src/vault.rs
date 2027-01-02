@@ -26,8 +26,9 @@ use crate::fsutil::{hex, is_link_or_reparse, temp_sibling, write_atomic};
 
 pub const VAULT_FILE: &str = "vault.key";
 pub const JOB_KEY_FILE: &str = "interview.key";
-/// The one sealed file that lives outside a job folder.
+/// The sealed files that live outside a job folder.
 const SETTINGS_FILE: &str = "settings.json";
+const FOLDERS_FILE: &str = crate::folders::FOLDERS_FILE;
 const JOBS_DIR: &str = "jobs";
 
 pub(crate) const SEALED_MAGIC: &[u8; 8] = b"TALAENC\x01";
@@ -378,6 +379,7 @@ pub(crate) fn starts_sealed(path: &Path) -> bool {
 /// Whether anything was sealed here before, which a new vault could not open.
 fn holds_sealed_data(root: &Path) -> bool {
     starts_sealed(&root.join(SETTINGS_FILE))
+        || starts_sealed(&root.join(FOLDERS_FILE))
         || job_folders(root)
             .iter()
             .any(|dir| dir.join(JOB_KEY_FILE).exists())
@@ -511,7 +513,7 @@ fn key_for(path: &Path) -> Result<Option<(Key, String)>> {
         }
         folder = dir.parent();
     }
-    if name == SETTINGS_FILE
+    if (name == SETTINGS_FILE || name == FOLDERS_FILE)
         && let Some((root, Some(vault))) = entry_over(path)
         && real(path).parent() == Some(&*root)
     {
@@ -851,7 +853,7 @@ fn set_aside_with(
         .unwrap_or_else(|| root.join(SET_ASIDE));
     fs::create_dir(&aside).at(&aside)?;
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for name in [JOBS_DIR, SETTINGS_FILE, VAULT_FILE] {
+    for name in [JOBS_DIR, SETTINGS_FILE, FOLDERS_FILE, VAULT_FILE] {
         let from = root.join(name);
         if !from.exists() {
             continue;

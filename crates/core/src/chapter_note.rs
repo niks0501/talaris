@@ -178,6 +178,7 @@ mod tests {
             manifest: Manifest {
                 interview_id: id.into(),
                 display_name: Some(format!("Liwayway {id}")),
+                folder_id: None,
                 participant_codes: [("2".to_string(), "P03".to_string())].into(),
                 last_export_format: None,
                 transcription: None,

@@ -3,9 +3,11 @@ import { detailsButton } from "./details.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
+import { trapModalFocus } from "./folders";
 import { canStartPanelDrag } from "./panel-common";
 import { handleAction } from "./panel-actions";
 import { panelSearch } from "./panel-actions-search";
+import { onPanelMoveJobToFolder } from "./panel-actions-folders";
 import { observeGlassPieces } from "./panel-geometry";
 import {
   applyRecordingTelemetry,
@@ -216,6 +218,50 @@ function handleNamingKey(event: KeyboardEvent, target: HTMLElement): boolean {
   return false;
 }
 
+function handleFolderModalInput(target: HTMLElement): boolean {
+  if (!(target instanceof HTMLInputElement) || target.id !== "panel-folder-name-input" || !ui.folderModal) {
+    return false;
+  }
+  ui.folderModal.draft = target.value;
+  if (ui.folderModal.error) {
+    ui.folderModal.error = null;
+    root.querySelector(".folder-modal-error")?.remove();
+  }
+  const createBtn = root.querySelector<HTMLButtonElement>('[data-action="panel-folder-create"]');
+  if (createBtn) createBtn.disabled = !target.value.trim();
+  return true;
+}
+
+function handleFolderModalKey(event: KeyboardEvent, target: HTMLElement): boolean {
+  if (!ui.folderModal) return false;
+  const modal = root.querySelector<HTMLElement>(".folder-modal-card");
+  if (modal && trapModalFocus(modal, event)) return true;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    root.querySelector<HTMLElement>('[data-action="panel-folder-cancel"]')?.click();
+    return true;
+  }
+  if (event.key === "Enter" && target.id === "panel-folder-name-input") {
+    event.preventDefault();
+    root.querySelector<HTMLElement>('[data-action="panel-folder-create"]')?.click();
+    return true;
+  }
+  return false;
+}
+
+function handlePanelFolderChange(event: Event): void {
+  const target = event.target as HTMLElement;
+  if (!(target instanceof HTMLSelectElement)) return;
+  if (target.dataset.field === "panel-folder-filter") {
+    ui.folderFilter = target.value;
+    render();
+    return;
+  }
+  if (target.dataset.field === "panel-item-folder" && target.dataset.jobId) {
+    void onPanelMoveJobToFolder(state, target.dataset.jobId, target.value || null);
+  }
+}
+
 function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void {
   root!.addEventListener("mousedown", (event) => {
     if (
@@ -240,6 +286,7 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
     const target = event.target as HTMLElement;
     const actionEl = target.closest<HTMLElement>("[data-action]");
     if (actionEl) {
+      if (actionEl.dataset.action === "panel-folder-backdrop" && target !== actionEl) return;
       void handleAction(actionEl);
       return;
     }
@@ -249,9 +296,11 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
     }
   });
 
+  root!.addEventListener("change", handlePanelFolderChange);
+
   window.addEventListener("input", (event) => {
     const target = event.target as HTMLElement;
-    if (handleNamingInput(target)) return;
+    if (handleFolderModalInput(target) || handleNamingInput(target)) return;
     if (target instanceof HTMLTextAreaElement && target.dataset.field === "recovery-code") {
       protectionUi.code = target.value;
       return;
@@ -272,7 +321,7 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
   window.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement;
 
-    if (handleNamingKey(event, target)) return;
+    if (handleFolderModalKey(event, target) || handleNamingKey(event, target)) return;
 
     if (ui.capturingShortcut && !["Control", "Shift", "Alt", "Meta"].includes(event.key)) {
       event.preventDefault();

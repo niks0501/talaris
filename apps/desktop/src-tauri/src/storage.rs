@@ -48,6 +48,9 @@ pub struct JobSummaryDto {
     pub job_id: String,
     pub interview_id: String,
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub folder_id: Option<String>,
     pub size_bytes: u64,
     pub recording_status: RowRecordingStatus,
     pub duration_ms: u64,
@@ -640,6 +643,7 @@ pub fn read_row(
                 |m| m.interview_id.clone(),
             ),
             display_name: manifest.as_ref().and_then(|m| m.display_name.clone()),
+            folder_id: manifest.as_ref().and_then(|m| m.folder_id.clone()),
             job_id,
             size_bytes,
             recording_status,

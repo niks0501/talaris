@@ -19,6 +19,12 @@ import {
 } from "./panel-actions-import";
 import { onBack, onClosePanel, onCopyDetails, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
 import {
+  onPanelNewFolderCancel,
+  onPanelNewFolderCreate,
+  onPanelNewFolderOpen,
+  onPanelUndoFolder,
+} from "./panel-actions-folders";
+import {
   onPanelRenameCancel,
   onPanelRenameSave,
   onPanelRenameStart,
@@ -116,6 +122,11 @@ export const handlers = {
   "panel-rename-save": onPanelRenameSave,
   "panel-rename-cancel": onPanelRenameCancel,
   "undo-rename": onUndoRename,
+  "panel-new-folder": onPanelNewFolderOpen,
+  "panel-folder-cancel": onPanelNewFolderCancel,
+  "panel-folder-backdrop": onPanelNewFolderCancel,
+  "panel-folder-create": onPanelNewFolderCreate,
+  "panel-undo-folder": onPanelUndoFolder,
 
   "import-audio": onImportAudio,
   "voice-note-sender": onVoiceNoteSender,
