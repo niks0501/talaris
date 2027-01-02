@@ -35,7 +35,7 @@ function themeGuide(ui: ReviewUiState): Guide {
     const last =
       table && table.left_out_count > 0
         ? step("triangle-alert", "Go to them", "Finish what is left out", "Some locked quotes are not in the table yet. Choose Go to them to finish them.")
-        : step("table", "Theme table", "Come back to the table", "A labeled, locked quote appears here by itself. Choose Interviews to go and find one.");
+        : step("table", "Theme table", "Come back to the table", "A labeled, locked quote appears here by itself. Choose Recordings to go and find one.");
     return {
       title,
       steps: [
@@ -56,15 +56,15 @@ function themeGuide(ui: ReviewUiState): Guide {
 }
 
 function listGuide(snapshot: AppSnapshotDto): Guide {
-  const title = "Interviews";
+  const title = "Recordings";
   const jobs = snapshot.jobs;
   if (jobs.length === 0) {
     return {
       title,
       steps: [
-        step("mic", "Start recording", "Record an interview", "Ask everyone first, then choose Start recording. Talaris turns the sound into text by itself.", true),
-        step("import", "Choose audio", "Or bring in audio", "Choose audio adds a recording from your phone or a groupmate."),
-        step("circle-help", "Practice", "Try it without an interview", "Practice opens a two-minute sample. Nothing in it is saved."),
+        step("mic", "Start recording", "Record audio", "Ask everyone first, then choose Start recording. Talaris turns the sound into text by itself.", true),
+        step("import", "Choose audio", "Or bring in audio", "Choose audio adds a recording from your PC."),
+        step("circle-help", "Practice", "Try it without recording", "Practice opens a two-minute sample. Nothing in it is saved."),
       ],
     };
   }
@@ -72,21 +72,21 @@ function listGuide(snapshot: AppSnapshotDto): Guide {
   const busy = jobs.some((j) => !j.has_raw_transcript && (j.transcribing || j.queued || j.paused));
   const open =
     written.length === 0
-      ? step("chevron-right", "Open", "Open one early", "You can open an interview before its text is ready. The page says what it is waiting for.")
+      ? step("chevron-right", "Open", "Open one early", "You can open a recording before its text is ready. The page says what it is waiting for.")
       : written.some((j) => (j.to_check ?? 0) > 0)
-        ? step("chevron-right", "Continue", "Pick up where you left off", "Choose an interview to read it. Continue goes to what still needs checking.")
-        : step("chevron-right", "Open", "Pick up where you left off", "Choose an interview to read it, check its passages and keep quotes.");
+        ? step("chevron-right", "Continue", "Pick up where you left off", "Choose a recording to read it. Continue goes to what still needs checking.")
+        : step("chevron-right", "Open", "Pick up where you left off", "Choose a recording to read it, check its passages and keep quotes.");
   return {
     title,
     steps: [
-      step("mic", "Record", "Bring in an interview", "Open the Talaris panel from the tray to record or import audio. Ask everyone before you record.", true),
+      step("mic", "Record", "Record or bring in audio", "Open the Talaris panel from the tray to record or import audio. Ask everyone before you record.", true),
       step(
         "audio-lines",
-        "Interviews",
+        "Recordings",
         "Follow the recording",
         busy
-          ? "Each row is one interview. While Talaris turns sound into text, the row shows how far it is."
-          : "Each row is one interview. The line under its name says where it stands.",
+          ? "Each row is one recording. While Talaris turns sound into text, the row shows how far it is."
+          : "Each row is one recording. The line under its name says where it stands.",
       ),
       open,
     ],
@@ -115,7 +115,7 @@ function waitingGuide(snapshot: AppSnapshotDto, detail: JobDetailDto): Guide {
     ? offer === "Go on"
       ? step("rotate-ccw", "Go on", "The text stopped part way", "The recording is safe. Choose Go on to finish turning it into text.")
       : step("audio-lines", "Transcribe", "Turn the sound into text", "Choose Transcribe. It is done on this PC.")
-    : step("circle-dashed", "Transcribing", "The text is not ready yet", "The line under the interview's name says where it stands.");
+    : step("circle-dashed", "Transcribing", "The text is not ready yet", "The line under the recording's name says where it stands.");
   const rest: [GuideStep, GuideStep] = detail.has_audio
     ? [
         step("play", "Listen while you wait", "Hear it meanwhile", "Listen while you wait plays the recording. The player at the bottom moves through it.", true),
@@ -165,11 +165,11 @@ function transcriptGuide(ui: ReviewUiState, detail: JobDetailDto): Guide {
     return {
       title,
       steps: [
-        step("message-square-text", "No words", "This interview has no words", "Talaris found no speech to write down."),
+        step("message-square-text", "No words", "This recording has no words", "Talaris found no speech to write down."),
         detail.has_audio
-          ? step("play", "Play", "Hear the recording", "The player at the bottom plays the whole interview.", true)
+          ? step("play", "Play", "Hear the recording", "The player at the bottom plays the whole recording.", true)
           : step("triangle-alert", "Find sound file", "Find the sound", "Choose Find sound file to bring the recording back."),
-        step("chevron-left", "Interviews", "Go back", "Choose Interviews to open another one."),
+        step("chevron-left", "Recordings", "Go back", "Choose Recordings to open another one."),
       ],
     };
   }

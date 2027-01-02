@@ -4,6 +4,7 @@ import type { JobDetailDto, SettingsDto } from "./types.ts";
 export const PRACTICE_JOB_ID = "__talaris_practice__";
 
 export const HELP_KEYS: { key: string; label: string }[] = [
+  { key: "Ctrl+F", label: "Find in transcript" },
   { key: "Tab", label: "Next one to check, and play it" },
   { key: "Space", label: "Play or stop" },
   { key: "Enter", label: "Sounds right" },
@@ -23,11 +24,11 @@ const HELP_PRIVACY = [
   { name: "Permission", text: "Ask everyone before you record them or share what they said." },
   {
     name: "On this PC",
-    text: "Talaris encrypts your interviews and My words. Files you save or copy elsewhere, and anything on the clipboard, are not encrypted.",
+    text: "Talaris encrypts your recordings and My words. Files you save or copy elsewhere, and anything on the clipboard, are not encrypted.",
   },
   {
     name: "If Windows is reset",
-    text: "A reset can erase your interviews or leave them locked. A recovery key, from Storage in Settings, opens locked ones. It cannot bring back erased ones, so keep copies too.",
+    text: "A reset can erase your recordings or leave them locked. A recovery key, from Storage in Settings, opens locked ones. It cannot bring back erased ones, so keep copies too.",
   },
   {
     name: "Sharing",

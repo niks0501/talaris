@@ -1,3 +1,4 @@
+import { closeFind, moveFind, openFind } from "./review-actions-find";
 import { plainError } from "./plain.ts";
 import { api } from "./api";
 import { handleProtectionAction } from "./protection-actions";
@@ -273,6 +274,10 @@ export const handlers = {
   "close-copy-sheet": onCloseCopySheet,
   "copy-choose-folder": onCopyChooseFolder,
 
+  "open-find": openFind,
+  "close-find": closeFind,
+  "find-previous": () => moveFind(-1),
+  "find-next": () => moveFind(1),
   "toggle-marked-only": onToggleMarkedOnly,
   "open-speech-page": onOpenSpeechPage,
   "transcribe-job": onTranscribeJob,

@@ -334,7 +334,7 @@ export function renderMyWordsPage(
 
   return `${renderSheetHead("My words", isFirstOpen ? undefined : "back")}
     <div class="plate my-words-card">
-    <p class="my-words-sub">Paste your thesis title, places and names once. Talaris listens for them in every interview.</p>
+    <p class="my-words-sub">Add names, places and terms once. Talaris listens for them in every recording.</p>
     <label class="my-words-label" for="my-words-input">Separate with commas or new lines (up to 60)</label>
     <textarea id="my-words-input" class="my-words-input" data-field="my-words" spellcheck="false" placeholder="GCash, Brgy. San Roque, Ate Liwayway">${escapeHtml(raw)}</textarea>
     <div class="my-words-tags" aria-label="Words found">${tagsHtml}</div>
@@ -547,7 +547,7 @@ export function renderModelsPage(snapshot: AppSnapshotDto, ui: PanelUiState): st
 
 export function renderHelpPage(snapshot: AppSnapshotDto): string {
   const hasJobs = snapshot.jobs.length > 0;
-  const nextLabel = hasJobs ? "Open Interviews" : "Record an interview";
+  const nextLabel = hasJobs ? "Open Recordings" : "Record audio";
   const nextAction = hasJobs ? "go-list-tab" : "go-record-tab";
   const keysHtml = HELP_KEYS.map(
     (item) => `<div class="row">
@@ -608,8 +608,8 @@ export function renderStoragePage(snapshot: AppSnapshotDto, ui: PanelUiState): s
     <div class="plate plate-stack">
       <div class="row">
         <div class="grow">
-          <span class="row-title">Interviews</span>
-          <span class="row-sub">${escapeHtml(pluralize(interviewsCount, "interview"))} stored locally</span>
+          <span class="row-title">Recordings</span>
+          <span class="row-sub">${escapeHtml(pluralize(interviewsCount, "recording"))} stored locally</span>
           <div class="memory panel-model-mem"><i style="width:${interviewsPct}%"></i></div>
         </div>
         <span class="row-value">${escapeHtml(formatBytes(interviewsBytes))}</span>

@@ -222,7 +222,7 @@ test("All interviews page shows logo at top left, no sidebar, and removes Local 
   checkControls(html, true);
   assert.match(html, /class="rev-logo rev-logo-light"/);
   assert.match(html, /class="rev-logo rev-logo-dark"/);
-  assert.match(html, /<h1 class="rev-display">Interviews<\/h1>/);
+  assert.match(html, /<h1 class="rev-display">Recordings<\/h1>/);
   assert.match(html, /2 on this PC/);
   assert.match(html, /INT-Market-02/);
   assert.match(html, /INT-Clinic-04/);
@@ -523,7 +523,7 @@ test("No interviews state shows Record, Bring in audio, and Practice first", () 
   emptySnap.jobs = [];
   const html = renderReviewHtml(emptySnap, baseUi({ view: "list" }));
   assert.match(html, /None on this PC yet/);
-  assert.match(html, /Record an interview/);
+  assert.match(html, /Record audio/);
   assert.match(html, /Bring in audio/);
   assert.match(html, /Practice first/);
   assert.match(html, /data-action="open-practice"/);

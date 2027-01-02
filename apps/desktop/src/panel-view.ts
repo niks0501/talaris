@@ -180,7 +180,7 @@ export function failedTranscription(snapshot: AppSnapshotDto) {
 function renderActiveQueueRow(snapshot: AppSnapshotDto): string {
   const q = snapshot.queue;
   const active = activeJobSummary(snapshot);
-  const title = active ? jobDisplayName(active) : (q.active_interview_id ?? "Interview");
+  const title = active ? jobDisplayName(active) : (q.active_interview_id ?? "Recording");
   const pct = activeJobPercent(snapshot);
   const isFailed = q.status === "failed";
   const isPaused = q.status === "paused" || (!active?.transcribing && Boolean(active?.paused));
@@ -257,7 +257,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
       return `<div class="welcome-hero">
         <div class="welcome-big-mic row-icon-ok">${icon("circle-check")}</div>
         <h1>Talaris hears you</h1>
-        <p aria-live="polite">This microphone is ready for the interview.</p>
+        <p aria-live="polite">This microphone is ready to record.</p>
       </div>
       ${levelPlate}
       <div class="welcome-actions">
@@ -349,7 +349,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
   let rows = "";
   if (showActive) rows += renderActiveQueueRow(snapshot);
   if (otherJobs.length === 0 && !showActive) {
-    rows = `<div class="empty-state"><b>No interviews yet</b>Record one, bring in audio, or practise.
+    rows = `<div class="empty-state"><b>No recordings yet</b>Record one, bring in audio, or practise.
       <div class="welcome-actions" style="margin-top:12px">
         <button class="btn btn-sm" data-action="import-audio">${icon("import")}<span>Bring in audio</span></button>
         <button class="btn btn-sm btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice first</span></button>
@@ -371,7 +371,7 @@ function renderListPage(snapshot: AppSnapshotDto): string {
       .join("");
   }
 
-  return `${renderSheetHead("Interviews")}<div class="plate plate-stack">${rows}</div>`;
+  return `${renderSheetHead("Recordings")}<div class="plate plate-stack">${rows}</div>`;
 }
 
 const LISTEN_ICONS = {
@@ -607,7 +607,7 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
       ? `${item.interview_id} could not be recovered completely.`
       : `${formatClock(item.duration_ms ?? 0)} of ${item.interview_id} is safe on this PC.`;
     html += `<div class="glass notice" role="status" data-glass-piece="notice-recovery" data-glass-kind="notice">
-      <div class="notice-title">${icon("rotate-ccw")}An interview was interrupted</div>
+      <div class="notice-title">${icon("rotate-ccw")}A recording was interrupted</div>
       <p class="notice-copy">${escapeHtml(detail)}</p>
       <div class="actions notice-actions">
         <button class="btn btn-sm btn-primary" data-action="recover-job" data-job-id="${escapeHtml(item.job_id)}">Recover it</button>
@@ -678,7 +678,7 @@ function renderLatestChip(snapshot: AppSnapshotDto, ui: PanelUiState, view: Pane
       <span class="chip-sub">${escapeHtml(jobStatusText(latest, snapshot))}</span>
     </div>
     ${actionBtn}
-    <button class="round round-sm" data-action="open-job" data-job-id="${escapeHtml(latest.job_id)}" aria-label="Open this interview" title="Open this interview">${icon("chevron-right")}</button>
+    <button class="round round-sm" data-action="open-job" data-job-id="${escapeHtml(latest.job_id)}" aria-label="Open this recording" title="Open this recording">${icon("chevron-right")}</button>
   </div>`;
 }
 
@@ -744,7 +744,7 @@ function renderRecordingIsland(snapshot: AppSnapshotDto): string {
 function renderDock(ui: PanelUiState): string {
   const tabs: { id: PanelTab; iconName: "mic" | "audio-lines" | "settings"; label: string }[] = [
     { id: "rec", iconName: "mic", label: "Record" },
-    { id: "list", iconName: "audio-lines", label: "Interviews" },
+    { id: "list", iconName: "audio-lines", label: "Recordings" },
     { id: "set", iconName: "settings", label: "Settings" },
   ];
   const tabsHtml = tabs

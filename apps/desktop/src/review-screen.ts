@@ -156,6 +156,8 @@ export function closeHelp(): void {
 export function render(): void {
   if (!state.snapshot) return;
   heedMasks();
+  if (ui.find && (reviewGated() || ui.view !== "detail" || ui.study || ui.whoOpen ||
+    !ui.detail?.has_raw_transcript || ui.find.jobId !== ui.detail.job_id)) delete ui.find;
   if (ui.helpOpen && state.guideOpening && screenInView() !== state.guideOpening.screen) ui.helpOpen = false;
   if (reviewGated()) ui.helpOpen = false;
   if (!ui.helpOpen) {
