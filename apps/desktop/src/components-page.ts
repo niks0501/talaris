@@ -10,6 +10,11 @@ import { chooseApp, createAskState, forInterview, markRow, renderAskSheet, type 
 import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { bendGlass } from "./glass";
 import { icon, iconNames } from "./icons";
+import {
+  createLibrarySearchState,
+  renderReviewSearchResultsHtml,
+  renderSearchBarHtml,
+} from "./library-search.ts";
 import { renderListenRows, renderPanelControls } from "./panel-view.ts";
 import {
   NO_PROTECTION,
@@ -340,7 +345,66 @@ function findDemo(): string {
   return onPage(partsHtml([
     findPart(false, 0, undefined, highlightsButton({} as ReviewUiState)),
     findPart(false, 3, { jobId: "example", query: "library", index: 1 }),
-  ]) + '<p class="answer">Meet at the <span class="rev-word is-found">library</span>.</p>');
+  ]) + '<p class="answer">Meet at the <span class="rev-word is-found">library</span>.</p>') + librarySearchDemo();
+}
+
+function librarySearchDemo(): string {
+  const idle = createLibrarySearchState();
+  const active = createLibrarySearchState();
+  active.query = "budget";
+  active.scopeFolderId = "fld-1";
+  active.scopeFolderName = "Clinic interviews";
+  active.scopeOnlyFolder = true;
+  active.results = {
+    total: 1,
+    hits: [
+      {
+        job_id: "demo-1",
+        interview_id: "INT-01",
+        display_name: "Clinic intake",
+        folder_id: "fld-1",
+        folder_name: "Clinic interviews",
+        score: 4.2,
+        snippet: "\u2026we reviewed the quarterly budget with the team\u2026",
+        snippet_terms: ["budget"],
+        matched_field: "transcript",
+        first_word: 14,
+        start_ms: 42_000,
+        duration_ms: 300_000,
+      },
+    ],
+  };
+  const empty = createLibrarySearchState();
+  empty.query = "missingterm";
+  empty.results = { total: 0, hits: [] };
+  return onPage(
+    renderSearchBarHtml({
+      inputId: "demo-search-idle",
+      countId: "demo-count-idle",
+      clearAttr: 'data-action="rev-search-clear"',
+      search: idle,
+      placeholder: "Search recordings",
+      shortcut: "Control+k",
+    }) +
+      renderSearchBarHtml({
+        inputId: "demo-search-active",
+        countId: "demo-count-active",
+        clearAttr: 'data-action="rev-search-clear"',
+        scopeAttr: 'data-action="rev-search-scope"',
+        search: active,
+        placeholder: "Search recordings",
+        shortcut: "Control+k",
+      }) +
+      renderReviewSearchResultsHtml(active.results, active.query) +
+      renderSearchBarHtml({
+        inputId: "demo-search-empty",
+        countId: "demo-count-empty",
+        clearAttr: 'data-action="rev-search-clear"',
+        search: empty,
+        placeholder: "Search recordings",
+      }) +
+      renderReviewSearchResultsHtml(empty.results, empty.query),
+  );
 }
 
 function noticeDemos(): string {

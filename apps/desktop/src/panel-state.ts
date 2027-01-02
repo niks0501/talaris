@@ -1,3 +1,4 @@
+import { createLibrarySearchState } from "./library-search";
 import { type PanelUiState } from "./panel-view";
 import { createProtectionUi } from "./protection-view";
 import { type AppSnapshotDto } from "./types";
@@ -51,6 +52,7 @@ export class PanelState {
     voiceNotesParticipantCode: "P01",
     voiceNotesNameDraft: "",
     voiceNoteFailures: [],
+    search: createLibrarySearchState(),
     protection: createProtectionUi(),
   };
 

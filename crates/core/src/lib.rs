@@ -25,6 +25,7 @@ pub mod plain;
 pub mod playback;
 pub mod recording;
 pub mod scratch;
+pub mod search;
 pub mod second_listen;
 #[cfg(windows)]
 mod soundpipe;

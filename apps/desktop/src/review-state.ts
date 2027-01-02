@@ -1,4 +1,5 @@
 import { createAskState } from "./ask-ai";
+import { createLibrarySearchState } from "./library-search";
 import { createProtectionUi } from "./protection-view";
 import { type ReviewUiState } from "./review-view";
 import { createInitialThemeTableUiState } from "./theme-table-view";
@@ -68,6 +69,7 @@ export class ReviewState {
     renameDraft: "",
     focusTitleRename: false,
     dropping: false,
+    search: createLibrarySearchState(),
     toast: null,
     errorMessage: null,
     themeTable: createInitialThemeTableUiState(window.innerWidth || 1280),

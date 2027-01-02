@@ -5,6 +5,7 @@ import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { canStartPanelDrag } from "./panel-common";
 import { handleAction } from "./panel-actions";
+import { panelSearch } from "./panel-actions-search";
 import { observeGlassPieces } from "./panel-geometry";
 import {
   applyRecordingTelemetry,
@@ -74,6 +75,7 @@ async function init(): Promise<void> {
   window.addEventListener("beforeunload", () => {
     if (state.recordTick !== null) window.clearInterval(state.recordTick);
     if (state.toastTimer !== null) window.clearTimeout(state.toastTimer);
+    panelSearch.cancelTimer();
     stopGlassObserver();
   });
 
@@ -161,6 +163,10 @@ function handleNamingInput(target: HTMLElement): boolean {
     ui.voiceNotesNameDraft = target.value;
     return true;
   }
+  if (target.id === "panel-lib-search") {
+    panelSearch.schedule(target.value);
+    return true;
+  }
   return false;
 }
 
@@ -194,6 +200,18 @@ function handleNamingKey(event: KeyboardEvent, target: HTMLElement): boolean {
     event.preventDefault();
     root.querySelector<HTMLElement>('[data-action="voice-notes-make-one"]')?.click();
     return true;
+  }
+  if (target.id === "panel-lib-search") {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      void panelSearch.runNow();
+      return true;
+    }
+    if (event.key === "Escape" && ui.search?.query) {
+      event.preventDefault();
+      panelSearch.clear();
+      return true;
+    }
   }
   return false;
 }

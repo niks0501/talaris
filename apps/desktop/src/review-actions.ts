@@ -23,6 +23,11 @@ import {
   onPickNotesFolder,
 } from "./review-actions-export";
 import {
+  onOpenSearchHit,
+  onRevSearchClear,
+  onRevSearchScope,
+} from "./review-actions-search";
+import {
   onCancelDelete,
   onConfirmDelete,
   onContinueJob,
@@ -244,6 +249,9 @@ export const handlers = {
   "go-list": onGoList,
   "open-job": onOpenJob,
   "continue-job": onContinueJob,
+  "rev-search-clear": onRevSearchClear,
+  "rev-search-scope": onRevSearchScope,
+  "open-search-hit": onOpenSearchHit,
 
   "next-passage": onNextPassage,
   "check-spots": onCheckSpots,

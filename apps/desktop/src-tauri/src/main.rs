@@ -412,6 +412,45 @@ pub fn show_review_window(app: &AppHandle, job_id: Option<String>, ask: bool) ->
     Ok(())
 }
 
+/// Opens Review focused on a specific word index without playing or checking.
+pub fn show_review_window_at_word(
+    app: &AppHandle,
+    job_id: String,
+    first_word: usize,
+) -> Result<(), Plain> {
+    let state = app.state::<AppState>();
+    state.rescan();
+    if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
+        state.emit_state(app);
+        // reason: Window focus hints are best-effort once Review is already open.
+        let _ = window.show();
+        // reason: Unminimize may fail harmlessly if the window is not minimized.
+        let _ = window.unminimize();
+        // reason: Windows may refuse background focus theft; Review still receives the event.
+        let _ = window.set_focus();
+        // reason: If Review closes mid-emit, reopening is not wanted.
+        let _ = app.emit_to(REVIEW_LABEL, "talaris://open-word", (job_id, first_word));
+        return Ok(());
+    }
+    let url = format!("review.html?job={job_id}&word={first_word}");
+    let builder = apply_webview_args(WebviewWindowBuilder::new(
+        app,
+        REVIEW_LABEL,
+        WebviewUrl::App(url.into()),
+    ))
+    .title("Talaris Review")
+    .inner_size(1100.0, 740.0)
+    .min_inner_size(760.0, 520.0)
+    .resizable(true);
+    let builder = if desktop_glass::has_graphics_acceleration() {
+        builder
+    } else {
+        builder.initialization_script(SOLID_SCRIPT)
+    };
+    builder.build().map_err(|_| Plain::general())?;
+    Ok(())
+}
+
 pub fn destroy_review_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(REVIEW_LABEL) {
         let _ = window.destroy();
@@ -627,11 +666,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     commands::dispatch(tauri::generate_handler![
         commands::get_snapshot,
+        commands::search_recordings,
         commands::get_recording_status,
         commands::dismiss_recovery,
         commands::hide_panel,
         commands::set_glass_pieces,
         commands::open_review_window,
+        commands::open_review_at_word,
         commands::open_speech_page,
         commands::take_asked_page,
         commands::start_recording,

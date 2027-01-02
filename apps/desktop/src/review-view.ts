@@ -13,6 +13,10 @@ import { chapterNoteLeftOut, chapterNoteText } from "./chapter-note.ts";
 import { activeQueue, queueTimeText, rowStateText } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
 import {
+  renderReviewSearchResultsHtml,
+  renderSearchBarHtml,
+} from "./library-search.ts";
+import {
   EXPORT_FORMATS,
   failedTranscription,
   escapeHtml,
@@ -130,6 +134,7 @@ export interface ReviewUiState {
   renameDraft?: string;
   focusTitleRename?: boolean;
   dropping?: boolean;
+  search?: import("./library-search.ts").LibrarySearchState;
   toast: ReviewToast | null;
   errorMessage: Failure | null;
   matchAsideOpen?: boolean;
@@ -322,63 +327,86 @@ export function studyRedactions(ui: ReviewUiState, jobId: string): string[] {
   return [...new Set([...hiddenFor(ui.ask, jobId), ...studyMasks(ui, jobId)])];
 }
 
-function renderListPage(snapshot: AppSnapshotDto): string {
-  const count = snapshot.jobs.length;
-  const body =
-    count === 0
-      ? `<div class="empty-ways">
-          <div class="plate empty-way">
-            ${icon("mic")}
-            <b>Record audio</b>
-            <p>Talaris turns it into text by itself.</p>
-            <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
+export function renderReviewListRowsHtml(snapshot: AppSnapshotDto): string {
+  if (snapshot.jobs.length === 0) {
+    return `<div class="empty-ways">
+      <div class="plate empty-way">
+        ${icon("mic")}
+        <b>Record audio</b>
+        <p>Talaris turns it into text by itself.</p>
+        <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
+      </div>
+      <div class="plate empty-way">
+        ${icon("import")}
+        <b>Bring in audio</b>
+        <p>Choose a recording from your PC.</p>
+        <button class="btn" data-action="import-audio-review">Choose audio</button>
+      </div>
+      <div class="plate empty-way">
+        ${icon("circle-help")}
+        <b>Practice first</b>
+        <p>Two minutes, with a sample interview.</p>
+        <button class="btn" data-action="open-practice">Practice</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="rev-lib">${snapshot.jobs
+    .map((job) => {
+      const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
+      const state = !job.unreadable && job.has_raw_transcript ? rowStateText(job, snapshot.passage_extra_ms) : null;
+      const stateLine = state
+        ? `<span class="rev-lib-sub rev-lib-state">${state.ready ? icon("circle-check") : ""}<span>${escapeHtml(state.text)}</span></span>`
+        : "";
+      const trailing =
+        job.transcribing || job.paused
+          ? progressRingSvg(pct)
+          : job.has_raw_transcript && (job.to_check ?? 0) > 0
+            ? `<button class="btn btn-primary btn-sm" data-action="continue-job" data-job-id="${escapeHtml(job.job_id)}">Continue</button>`
+            : `<span class="row-chevron">${icon("chevron-right")}</span>`;
+      return `<div class="rev-lib-row rev-lib-row-wrap">
+        <button class="rev-lib-main" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
+          ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
+          <div class="grow">
+            <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
+            <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job, snapshot))}</span>
+            ${stateLine}
+            ${markRow(job.ask, "rev-lib-sub")}
           </div>
-          <div class="plate empty-way">
-            ${icon("import")}
-            <b>Bring in audio</b>
-            <p>Choose a recording from your PC.</p>
-            <button class="btn" data-action="import-audio-review">Choose audio</button>
-          </div>
-          <div class="plate empty-way">
-            ${icon("circle-help")}
-            <b>Practice first</b>
-            <p>Two minutes, with a sample interview.</p>
-            <button class="btn" data-action="open-practice">Practice</button>
-          </div>
-        </div>`
-      : `<div class="rev-lib">${snapshot.jobs
-          .map((job) => {
-            const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
-            const state = !job.unreadable && job.has_raw_transcript ? rowStateText(job, snapshot.passage_extra_ms) : null;
-            const stateLine = state
-              ? `<span class="rev-lib-sub rev-lib-state">${state.ready ? icon("circle-check") : ""}<span>${escapeHtml(state.text)}</span></span>`
-              : "";
-            const trailing =
-              job.transcribing || job.paused
-                ? progressRingSvg(pct)
-                : job.has_raw_transcript && (job.to_check ?? 0) > 0
-                  ? `<button class="btn btn-primary btn-sm" data-action="continue-job" data-job-id="${escapeHtml(job.job_id)}">Continue</button>`
-                  : `<span class="row-chevron">${icon("chevron-right")}</span>`;
-            return `<div class="rev-lib-row rev-lib-row-wrap">
-              <button class="rev-lib-main" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
-                ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
-                <div class="grow">
-                  <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
-                  <span class="rev-lib-sub">${escapeHtml(jobSubtitle(job, snapshot))}</span>
-                  ${stateLine}
-                  ${markRow(job.ask, "rev-lib-sub")}
-                </div>
-              </button>
-              ${trailing}
-            </div>`;
-          })
-          .join("")}</div>`;
+        </button>
+        ${trailing}
+      </div>`;
+    })
+    .join("")}</div>`;
+}
 
-  return `<div class="rev-page">
-    <h1 class="rev-display">Recordings</h1>
-    <p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC yet" : `${count} on this PC`)}</p>
-    ${body}
-  </div>`;
+function listPart(snapshot: AppSnapshotDto, ui: ReviewUiState): Part {
+  const count = snapshot.jobs.length;
+  const search = ui.search;
+  const showSearch = Boolean(search && (count > 0 || search.query.trim()));
+  const searchBar = showSearch && search
+    ? renderSearchBarHtml({
+        inputId: "rev-lib-search",
+        countId: "rev-lib-count",
+        clearAttr: 'data-action="rev-search-clear"',
+        scopeAttr: 'data-action="rev-search-scope"',
+        search,
+        placeholder: "Search recordings",
+        shortcut: "Control+k",
+      })
+    : "";
+  const results =
+    search?.query.trim() && search.results
+      ? renderReviewSearchResultsHtml(search.results, search.query, 'data-action="open-search-hit"')
+      : renderReviewListRowsHtml(snapshot);
+  return {
+    key: "list",
+    className: "rev-page",
+    parts: [
+      { key: "lib-head", html: `<h1 class="rev-display">Recordings</h1><p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC yet" : `${count} on this PC`)}</p>` },
+      { key: "lib-search", html: searchBar },
+      { key: "lib-results", html: `<div id="rev-lib-results">${results}</div>` },
+    ],
+  };
 }
 
 function renderMenu(snapshot: AppSnapshotDto, ui: ReviewUiState): string {
@@ -875,13 +903,12 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
   const page: Part =
     ui.view === "detail" && ui.detail
       ? detailPart(snapshot, ui, ui.detail)
-      : {
-          key: ui.view,
-          html:
-            ui.view === "themes"
-              ? renderThemeTablePage(snapshot, ui.themeTable ?? createInitialThemeTableUiState())
-              : renderListPage(snapshot),
-        };
+      : ui.view === "themes"
+        ? {
+            key: "themes",
+            html: renderThemeTablePage(snapshot, ui.themeTable ?? createInitialThemeTableUiState()),
+          }
+        : listPart(snapshot, ui);
   const askOpen = ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id;
 
   const dropOverlay = ui.dropping
