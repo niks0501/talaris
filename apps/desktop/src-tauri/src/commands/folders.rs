@@ -222,8 +222,13 @@ mod tests {
         );
 
         assert!(
-            move_jobs_to_folder_inner(tmp.path(), &j_root, &[job_a.clone()], Some("fld-999-9"))
-                .is_err()
+            move_jobs_to_folder_inner(
+                tmp.path(),
+                &j_root,
+                std::slice::from_ref(&job_a),
+                Some("fld-999-9")
+            )
+            .is_err()
         );
 
         let (_, renamed) =
