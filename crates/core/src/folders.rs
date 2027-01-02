@@ -197,7 +197,6 @@ impl FoldersStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault;
 
     /// Intent: folder names enforce 1 to 60 Unicode chars and reject control characters.
     #[test]
@@ -262,6 +261,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn folders_json_is_encrypted_at_rest_in_opened_vault() {
+        use crate::vault;
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(vault::open(tmp.path()).unwrap(), vault::Status::Ready);
 
