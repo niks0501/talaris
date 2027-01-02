@@ -185,6 +185,8 @@ changed: boolean,
  * Saved for a way of asking that is gone, so it needs a fresh look.
  */
 outdated: boolean, };
+export type EarlyPassageDto = { start_ms: number, text: string, };
+export type EarlyTextDto = { up_to_ms: number, passages: Array<EarlyPassageDto>, };
 export type ExcerptsDto = { text: string,
 /**
  * Changes with anything behind the chosen passages, masked words included.
@@ -206,7 +208,11 @@ export type Hiding = { names: Array<string>, times: Array<[number, number]>, };
 export type HighlightDto = { index: number, id: string, first: number, last: number, checked: boolean, labels: Array<string>, note: string, heard: boolean, hidden: Array<number>, text: string, speaker: string | null, participant_code: string | null, time_range: string, };
 export type InputDeviceInfoDto = { name: string, is_default: boolean, };
 export type JobChangedDto = { jobId: string, by: Cause | null, };
-export type JobDetailDto = { second_listen_warning: Plain | null, job_id: string, interview_id: string, display_name: string | null, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, marks: Array<MarkDto>, words: Array<WordDto>, key_moments: Array<KeyMomentDto>, queue: Array<QueueItemDto>, checks: Array<RangeDto>, heard: Array<RangeDto>, fixes: Array<FixDto>, last_word: number | null, resume_word: number | null, has_locked_labelled_quote: boolean, turns: Array<TurnDto>, highlights: Array<HighlightDto>, participant_codes: { [key in string]: string }, speakers: Array<string>, speakers_guessed: boolean, speaker_samples: { [key in string]: SpeakerSampleDto }, last_export_format: ExportFormat | null, word_matches: Array<WordMatchDto>, applied_word_matches: Array<AppliedWordMatchDto>, second_listen: SecondListenStateDto | null, };
+export type JobDetailDto = { second_listen_warning: Plain | null, job_id: string, interview_id: string, display_name: string | null, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, marks: Array<MarkDto>, words: Array<WordDto>, key_moments: Array<KeyMomentDto>, queue: Array<QueueItemDto>, checks: Array<RangeDto>, heard: Array<RangeDto>, fixes: Array<FixDto>, last_word: number | null, resume_word: number | null, has_locked_labelled_quote: boolean, turns: Array<TurnDto>, highlights: Array<HighlightDto>, participant_codes: { [key in string]: string }, speakers: Array<string>, speakers_guessed: boolean, speaker_samples: { [key in string]: SpeakerSampleDto }, last_export_format: ExportFormat | null, word_matches: Array<WordMatchDto>, applied_word_matches: Array<AppliedWordMatchDto>, second_listen: SecondListenStateDto | null,
+/**
+ * Present only while the interview has finished passages but no transcript.
+ */
+early_text?: EarlyTextDto, };
 export type JobSummaryDto = { unreadable: Plain | null, job_id: string, interview_id: string, display_name: string | null, size_bytes: number, recording_status: RowRecordingStatus, duration_ms: number, has_audio: boolean, has_raw_transcript: boolean, mark_count: number, highlight_count: number, checked_highlight_count: number, has_locked_labelled_quote: boolean, total_key_moments: number, remaining_key_moments: number,
 /**
  * Open quotes and marks: what finishing still needs.

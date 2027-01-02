@@ -703,6 +703,11 @@ async function init(): Promise<void> {
         }
         selectJob(updated.job_id).catch((e) => showError("This interview did not open", plainError(e)));
         return;
+      } else if (
+        !updated.has_raw_transcript &&
+        updated.chunks_done !== before?.jobs.find((j) => j.job_id === updated.job_id)?.chunks_done
+      ) {
+        refreshJob(updated.job_id).catch((e) => showError("This interview did not update", plainError(e)));
       }
     }
     render();

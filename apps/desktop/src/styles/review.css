@@ -277,6 +277,24 @@
   gap: var(--space-gap);
 }
 
+.rev-early-note {
+  margin: 42px 0 var(--space-lg);
+  font: var(--type-detail);
+  color: var(--text-secondary);
+}
+
+.rev-early {
+  max-width: 600px;
+  padding-bottom: var(--space-lg);
+  user-select: text;
+}
+
+.rev-early time {
+  color: var(--text-secondary);
+  font: var(--type-detail);
+  font-variant-numeric: tabular-nums;
+}
+
 .rev-filter-note {
   margin-bottom: var(--space-lg);
   font: var(--type-detail);

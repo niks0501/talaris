@@ -312,6 +312,25 @@ pub struct JobDetailDto {
     pub word_matches: Vec<talaris_core::my_words::WordMatch>,
     pub applied_word_matches: Vec<talaris_core::my_words::AppliedWordMatch>,
     pub second_listen: Option<talaris_core::second_listen::SecondListenState>,
+    /// Present only while the interview has finished passages but no transcript.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub early_text: Option<EarlyTextDto>,
+}
+
+/// The text of the passages finished so far, shown read-only.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize)]
+pub struct EarlyTextDto {
+    pub up_to_ms: u64,
+    pub passages: Vec<EarlyPassageDto>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize)]
+pub struct EarlyPassageDto {
+    pub start_ms: u64,
+    pub text: String,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

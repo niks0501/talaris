@@ -642,7 +642,7 @@ export function detailPart(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDe
   if (ui.study && ui.studyData && (ui.study.mode !== "list" || d.has_raw_transcript)) {
     return { key, html: renderStudyScreen(ui, ui.study, ui.studyData, d) };
   }
-  if (!d.has_raw_transcript) return { key, html: renderWaitingScreen(snapshot, ui, d) };
+  if (!d.has_raw_transcript) return { key, className: "rev-page", parts: waitingParts(snapshot, ui, d) };
   return { key, className: "rev-page", parts: transcriptParts(snapshot, ui, d) };
 }
 
@@ -666,9 +666,12 @@ function renderStudyScreen(
   });
 }
 
-function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): string {
+/** One part for each finished passage, so that a new one leaves the reader where they are. */
+function waitingParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): Part[] {
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
   const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
+  const early = d.early_text;
+  const whenReady = early ? "" : " The text appears here when it is ready.";
   let statusLine = "No transcript yet. Transcribe it on this PC to read and quote it.";
   if (isFailed) {
     statusLine = failedTranscription(snapshot).reason;
@@ -680,13 +683,13 @@ function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: Job
         : null;
     statusLine =
       mins != null && mins > 0
-        ? `Transcribing, ${pct}%, about ${mins} minute${mins === 1 ? "" : "s"} left. The text appears here when it is ready.`
-        : `Transcribing, ${pct}%. The text appears here when it is ready.`;
+        ? `Transcribing, ${pct}%, about ${mins} minute${mins === 1 ? "" : "s"} left.${whenReady}`
+        : `Transcribing, ${pct}%.${whenReady}`;
   } else if (summary?.paused) {
     const pct = summary.chunks_total > 0 ? Math.round((summary.chunks_done / summary.chunks_total) * 100) : 0;
     statusLine = `Paused at ${pct}%. Resume transcription to finish the text.`;
   } else if (summary?.queued) {
-    statusLine = "Waiting to transcribe. The text appears here when it is ready.";
+    statusLine = `Waiting to transcribe.${whenReady}`;
   }
 
   const waitAction = d.has_audio
@@ -695,12 +698,23 @@ function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: Job
       </div>`
     : "";
 
-  return `<div class="rev-page">
-    <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
+  const head: Part = {
+    key: "wait-head",
+    html: `<h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
     <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
     ${waitAction}
-    ${ui.isPractice ? "" : renderWaitingMarks(ui.studyData ?? null, d)}
-  </div>`;
+    ${ui.isPractice ? "" : renderWaitingMarks(ui.studyData ?? null, d)}`,
+  };
+  if (!early) return [head];
+  const note: Part = {
+    key: "early-note",
+    html: `<p class="rev-early-note">Text so far, up to ${formatClock(early.up_to_ms)}. You can correct and quote it when all of it is ready.</p>`,
+  };
+  const passages = early.passages.map((passage, i): Part => ({
+    key: `early:${i}`,
+    html: `<div class="rev-early"><time>${formatClock(passage.start_ms)}</time><p class="answer">${escapeHtml(passage.text)}</p></div>`,
+  }));
+  return [head, note, ...passages];
 }
 
 function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): Part[] {

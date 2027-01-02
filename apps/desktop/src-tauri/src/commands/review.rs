@@ -69,8 +69,26 @@ pub(super) fn detail_with_review(
         detail.fill_words(review, my_words, &masked);
         detail.fill_checks(review);
         detail.fill_passages(review, &masked)?;
+    } else {
+        // WHY: A passage that cannot be read must not keep the interview from opening; the
+        // transcription reads the same files and reports it.
+        detail.early_text = early_text(&dir).ok().flatten();
     }
     Ok(detail)
+}
+
+fn early_text(dir: &Path) -> talaris_core::Result<Option<EarlyTextDto>> {
+    let partial = talaris_core::job::partial_transcript(dir)?;
+    Ok(partial.map(|(transcript, up_to_ms)| EarlyTextDto {
+        up_to_ms,
+        passages: talaris_core::transcript::turns(&transcript.words)
+            .iter()
+            .map(|turn| EarlyPassageDto {
+                start_ms: turn.start_ms(),
+                text: turn.text(),
+            })
+            .collect(),
+    }))
 }
 impl JobDetailDto {
     fn fill_words(
