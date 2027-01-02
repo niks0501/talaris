@@ -8,6 +8,7 @@ import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { clampSelectionToSameSpeaker, passageInHand, resolveCheckQuoteKey } from "./check-quotes";
 import { handleAction } from "./review-actions";
+import { importReviewAudioPaths } from "./review-actions-interviews";
 import { focusAskButton, openAsk, selectJob } from "./review-interviews";
 import { dropPassage, goToTurn, labelPassage, playPassage, quoteOnTurn, stopPlaybackTicker, tabOn } from "./review-listening";
 import {
@@ -128,6 +129,10 @@ root.addEventListener("input", (ev) => {
     ui.protection!.code = (target as HTMLTextAreaElement).value;
   } else if (target?.id === "rev-fix-input") {
     ui.fixDraftText = (target as HTMLTextAreaElement).value;
+  } else if (target?.id === "rev-title-rename-input") {
+    ui.renameDraft = (target as HTMLInputElement).value;
+    const saveBtn = root.querySelector<HTMLButtonElement>('[data-action="review-rename-save"]');
+    if (saveBtn) saveBtn.disabled = !ui.renameDraft.trim();
   } else if (target?.id === "tt-rename-input") {
     getThemeState().renameDraft = (target as HTMLInputElement).value;
   } else if (target?.id === "tt-new-theme-input" && getThemeState().newThemePrompt) {
@@ -444,6 +449,12 @@ function handleWordKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     if (saveBtn) handleAction("rename-job", saveBtn).catch((e) => showError("The recording was not renamed", plainError(e)));
     return true;
   }
+  if (ev.key === "Enter" && target?.id === "rev-title-rename-input") {
+    ev.preventDefault();
+    const saveBtn = root.querySelector<HTMLElement>('[data-action="review-rename-save"]');
+    if (saveBtn) handleAction("review-rename-save", saveBtn).catch((e) => showError("The recording was not renamed", plainError(e)));
+    return true;
+  }
   return false;
 }
 
@@ -473,6 +484,14 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
     if (ui.deleteDialogOpen) {
       ui.deleteDialogOpen = false;
       render();
+      return true;
+    }
+    if (ui.renamingJobId) {
+      ui.renamingJobId = null;
+      ui.renameDraft = "";
+      ui.focusTitleRename = false;
+      render();
+      root.querySelector<HTMLElement>('[data-action="review-rename-start"]')?.focus({ preventScroll: true });
       return true;
     }
     if (ui.menu) {
@@ -728,6 +747,27 @@ async function init(): Promise<void> {
   });
   await api.onOpenAsk((jobId) => {
     openAsk(jobId).catch((e) => showError("Ask AI did not open", plainError(e)));
+  });
+
+  await getCurrentWebview().onDragDropEvent((event) => {
+    if (reviewGated()) return;
+    if (event.payload.type === "over" || event.payload.type === "enter") {
+      if (!ui.dropping) {
+        ui.dropping = true;
+        render();
+      }
+    } else if (event.payload.type === "leave") {
+      if (ui.dropping) {
+        ui.dropping = false;
+        render();
+      }
+    } else if (event.payload.type === "drop") {
+      ui.dropping = false;
+      render();
+      importReviewAudioPaths(state, event.payload.paths).catch((e) =>
+        showError("The audio did not import", plainError(e)),
+      );
+    }
   });
 
   const params = new URLSearchParams(window.location.search);

@@ -50,6 +50,7 @@ export function onVoiceNoteLeaveIt(state: PanelState): void {
   const { ui } = state;
   ui.voiceNoteFailures = [];
   ui.voiceNotes = [];
+  ui.voiceNotesNameDraft = "";
   ui.sub = [];
   ui.tab = "rec";
   render();
@@ -72,6 +73,7 @@ export async function onVoiceNotesKeepSeparate(state: PanelState): Promise<void>
   }
   ui.voiceNoteFailures = failures;
   ui.voiceNotes = [];
+  ui.voiceNotesNameDraft = "";
   ui.sub = [];
   ui.tab = "rec";
   if (imported > 0) {
@@ -89,13 +91,16 @@ export async function onVoiceNotesMakeOne(state: PanelState): Promise<void> {
   const notes = ui.voiceNotes ?? [];
   if (notes.length === 0) return;
   try {
+    const customName = ui.voiceNotesNameDraft?.trim() || null;
     const result = await api.importVoiceNotes(
       notes.map((n) => ({ path: n.path, sender: n.sender })),
       true,
+      customName,
     );
     setSnapshot(result.snapshot);
     ui.voiceNoteFailures = result.failures.map((f) => unreadVoiceNote(f.file_name, f.message, f.reason));
     ui.voiceNotes = [];
+    ui.voiceNotesNameDraft = "";
     ui.sub = [];
     ui.tab = "rec";
     if (result.joined_count > 0) {

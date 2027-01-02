@@ -697,3 +697,40 @@
 .panel-model-mem {
   margin-top: 6px;
 }
+
+.name-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
+
+.name-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--fill);
+  box-shadow: var(--shadow-hairline);
+}
+
+.saved-name-field {
+  margin-top: var(--space-sm);
+}
+
+.saved-name-field input,
+.panel-rename-bar input,
+.voice-notes-name-wrap input {
+  width: 100%;
+}
+
+.panel-rename-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
+.voice-notes-name-wrap {
+  margin-top: var(--space-gap);
+}

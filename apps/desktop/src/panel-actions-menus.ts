@@ -28,6 +28,10 @@ export function onTab(state: PanelState, el: HTMLElement): void {
   ui.tab = el.dataset.tab as PanelTab;
   ui.sub = [];
   ui.savedDismissed = true;
+  ui.savedNotice = null;
+  ui.savedNameDraft = "";
+  ui.panelRenamingJobId = null;
+  ui.panelRenameDraft = "";
   ui.capturingShortcut = null;
   ui.shortcutError = null;
   if (ui.tab === "set") {
@@ -41,6 +45,8 @@ export function onBack(state: PanelState): void {
   const { ui } = state;
   ui.sub.pop();
   ui.copyFailedMessage = null;
+  ui.panelRenamingJobId = null;
+  ui.panelRenameDraft = "";
   render();
 }
 

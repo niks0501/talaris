@@ -228,6 +228,15 @@ export function render(): void {
     }
   }
 
+  if (ui.focusTitleRename) {
+    ui.focusTitleRename = false;
+    const renameInput = document.getElementById("rev-title-rename-input") as HTMLInputElement | null;
+    if (renameInput) {
+      renameInput.focus({ preventScroll: true });
+      renameInput.select();
+    }
+    return;
+  }
   if (active && document.activeElement === active) return;
   // WHY: Focus on the page makes Space and Enter play or check a passage.
   if (active?.closest(".hl-sheet")) {

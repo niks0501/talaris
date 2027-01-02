@@ -49,6 +49,9 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
       ui.selectedTurnIndex = null;
       ui.fixingBoundary = false;
       ui.whoOpen = false;
+      ui.renamingJobId = null;
+      ui.renameDraft = "";
+      ui.focusTitleRename = false;
       ui.fixTurnIndex = null;
       delete ui.fixDraftText;
       ui.selectedWordRange = null;

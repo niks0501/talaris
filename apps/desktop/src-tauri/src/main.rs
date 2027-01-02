@@ -639,6 +639,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         commands::stop_recording,
         commands::mark_moment,
         commands::import_audio_file,
+        commands::import_audio_named,
+        commands::suggest_name_from_filename,
         commands::import_voice_notes,
         commands::enqueue_transcription,
         commands::set_queue_mode,

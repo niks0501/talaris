@@ -67,11 +67,20 @@ export const api = {
 
   importAudio: (path: string, enqueue: boolean) =>
     invoke<AppSnapshotDto>("import_audio_file", { path, enqueue }),
+  importAudioNamed: (path: string, enqueue: boolean) =>
+    invoke<string>("import_audio_named", { path, enqueue }),
+  suggestNameFromFilename: (path: string) =>
+    invoke<string | null>("suggest_name_from_filename", { path }),
   importVoiceNotes: (
     notes: VoiceNoteInputDto[],
     enqueue: boolean,
+    name?: string | null,
   ) =>
-    invoke<VoiceNotesImportResultDto>("import_voice_notes", { notes, enqueue }),
+    invoke<VoiceNotesImportResultDto>("import_voice_notes", {
+      notes,
+      enqueue,
+      name: name ?? null,
+    }),
   enqueueTranscription: (jobId: string) =>
     invoke<AppSnapshotDto>("enqueue_transcription", { jobId }),
   setQueueMode: (mode: QueueMode) => invoke<AppSnapshotDto>("set_queue_mode", { mode }),

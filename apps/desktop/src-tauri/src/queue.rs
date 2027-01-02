@@ -146,6 +146,15 @@ impl TranscriptionQueue {
         g.active_job_id.as_deref() == Some(job_id) || g.pending.iter().any(|q| q.job_id == job_id)
     }
 
+    /// Keeps the queue's displayed name in sync when the active or paused job is renamed.
+    pub fn rename_active_job(&self, job_id: &str, name: &str) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.active_job_id.as_deref() == Some(job_id) || g.paused_job_id.as_deref() == Some(job_id)
+        {
+            g.active_interview_id = Some(name.to_string());
+        }
+    }
+
     /// Non-blocking check for whether the queue has no active worker or running job.
     pub fn try_is_idle(&self) -> bool {
         self.inner.try_lock().is_ok_and(|g| {
@@ -748,5 +757,37 @@ mod tests {
         assert_eq!(estimate_remaining_minutes(5, 5, 120_000), None);
         assert_eq!(estimate_remaining_minutes(1, 4, 180_000), Some(9));
         assert_eq!(estimate_remaining_minutes(2, 3, 20_000), Some(1));
+    }
+
+    /// Intent: renaming the active or paused job updates queue.active_interview_id without touching other jobs.
+    #[test]
+    fn rename_active_job_updates_active_and_paused_owner() {
+        let queue = TranscriptionQueue::new(QueueMode::Quiet);
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.active_job_id = Some("job-1".into());
+            g.active_interview_id = Some("Recording 01".into());
+        }
+        queue.rename_active_job("job-other", "Wrong");
+        assert_eq!(
+            queue.snapshot().active_interview_id.as_deref(),
+            Some("Recording 01")
+        );
+        queue.rename_active_job("job-1", "Biology lecture");
+        assert_eq!(
+            queue.snapshot().active_interview_id.as_deref(),
+            Some("Biology lecture")
+        );
+        {
+            let mut g = queue.inner.lock().unwrap();
+            g.active_job_id = None;
+            g.paused_job_id = Some("job-2".into());
+            g.active_interview_id = Some("Recording 02".into());
+        }
+        queue.rename_active_job("job-2", "Clinic visit");
+        assert_eq!(
+            queue.snapshot().active_interview_id.as_deref(),
+            Some("Clinic visit")
+        );
     }
 }

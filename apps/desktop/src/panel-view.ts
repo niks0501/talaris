@@ -394,8 +394,22 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   if (!job) return renderListPage(snapshot);
   const lastFmt = job.last_export_format ?? snapshot.settings.last_export_format;
   const ready = job.has_raw_transcript;
+  const isRenaming = ui.panelRenamingJobId === job.job_id;
+  const renameButton = isRenaming
+    ? ""
+    : `<button type="button" class="round round-sm" data-action="panel-rename-start" aria-label="Rename recording" title="Rename recording">${icon("pencil")}</button>`;
+  const renameBar = isRenaming
+    ? `<div class="panel-rename-bar" role="group" aria-label="Rename recording">
+        <input id="panel-rename-input" data-field="panel-rename" type="text" maxlength="80" value="${escapeHtml(ui.panelRenameDraft ?? jobDisplayName(job))}" aria-label="Recording name" />
+        <div class="actions">
+          <button type="button" class="btn btn-sm btn-primary" data-action="panel-rename-save"${(ui.panelRenameDraft ?? "").trim() ? "" : " disabled"}>Save</button>
+          <button type="button" class="btn btn-sm btn-quiet" data-action="panel-rename-cancel">Cancel</button>
+        </div>
+      </div>`
+    : "";
 
-  return `${renderSheetHead(jobDisplayName(job), "back", true)}
+  return `${renderSheetHead(jobDisplayName(job), "back", true, renameButton)}
+    ${renameBar}
     <div class="sheet-ribbon">${voiceRibbonSvg(job.job_id, 48, "ribbon")}</div>
     ${ready ? renderSplitExportButton(lastFmt) : ""}
     ${
@@ -502,6 +516,9 @@ function renderVoiceNotesPage(ui: PanelUiState): string {
   return `<div class="sheet-head" data-panel-drag="true"><h1>${escapeHtml(pluralize(count, "voice note"))}</h1>${badge}</div>
     ${orderLine}
     <div class="plate plate-stack">${rows}</div>
+    <div class="voice-notes-name-wrap">
+      <input id="voice-notes-name-input" data-field="voice-notes-name" type="text" maxlength="80" placeholder="Recording name (optional)" value="${escapeHtml(ui.voiceNotesNameDraft ?? "")}" aria-label="Recording name" />
+    </div>
     <div class="voice-note-actions">
       <button class="btn btn-primary" data-action="voice-notes-make-one"${count === 0 ? " disabled" : ""}>Make one interview</button>
     </div>
@@ -535,12 +552,48 @@ export function noticesAfter(ui: PanelUiState, next: AppSnapshotDto, wasRecordin
   return true;
 }
 
+export function activeSavedNotice(snapshot: AppSnapshotDto, ui: PanelUiState): { jobId: string; kind: "recorded" | "imported"; suggestedName: string | null } | null {
+  if (ui.savedNotice) return ui.savedNotice;
+  const rec = snapshot.recording;
+  if (rec.saved_banner && !ui.savedDismissed && rec.saved_job_id) {
+    return { jobId: rec.saved_job_id, kind: "recorded", suggestedName: null };
+  }
+  return null;
+}
+
+function renderSavedNameNotice(snapshot: AppSnapshotDto, ui: PanelUiState, notice: { jobId: string; kind: "recorded" | "imported"; suggestedName: string | null }): string {
+  const job = snapshot.jobs.find((j) => j.job_id === notice.jobId);
+  const name = job ? jobDisplayName(job) : "Recording";
+  const badge = job && job.duration_ms > 0 ? `<span class="badge">${escapeHtml(formatClock(job.duration_ms))}</span>` : "";
+  const verb = notice.kind === "imported" ? "Imported" : "Saved";
+  const copy = snapshot.selected_speech_ready
+    ? "Transcribing in the background. Name it now or later."
+    : "Saved on this PC. Name it now or later.";
+  const draft = ui.savedNameDraft ?? "";
+  const chip = notice.suggestedName
+    ? `<div class="name-chip-row"><button type="button" class="tag name-chip" data-action="saved-name-use-chip" aria-label="Use ${escapeHtml(notice.suggestedName)}">Use ${escapeHtml(notice.suggestedName)}</button></div>`
+    : "";
+  return `<div class="glass notice" role="status" data-glass-piece="notice-saved" data-glass-kind="notice">
+    <div class="notice-title">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">${escapeHtml(`${verb} as ${name}`)}</span>${badge}</div>
+    <p class="notice-copy">${escapeHtml(copy)}</p>
+    ${chip}
+    <div class="saved-name-field">
+      <input id="saved-name-input" data-field="saved-name" type="text" maxlength="80" placeholder="${escapeHtml(name)}" value="${escapeHtml(draft)}" aria-label="Recording name" />
+    </div>
+    <div class="actions notice-actions">
+      <button type="button" class="btn btn-sm btn-primary" data-action="saved-name-save"${draft.trim() ? "" : " disabled"}>Save</button>
+      <button type="button" class="btn btn-sm btn-quiet" data-action="saved-name-keep">Keep ${escapeHtml(name)}</button>
+    </div>
+  </div>`;
+}
+
 function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   let html = "";
   const rec = snapshot.recording;
   const problem = ui.problemMessage?.message.plain;
   const stoppedPart = ui.stoppedPart ?? null;
   const noteFailures = ui.voiceNoteFailures ?? [];
+  const savedNotice = activeSavedNotice(snapshot, ui);
 
   if (rec.active && rec.problem) {
     const lost = rec.problem === "microphone_lost";
@@ -629,6 +682,8 @@ function renderNotices(snapshot: AppSnapshotDto, ui: PanelUiState): string {
         <button class="btn btn-sm${setup ? "" : " btn-primary"}" data-action="${next.action}">${next.label}</button>
       </div>`}
     </div>`;
+  } else if (savedNotice) {
+    html += renderSavedNameNotice(snapshot, ui, savedNotice);
   } else if (rec.saved_banner && !ui.savedDismissed) {
     html += `<div class="glass notice" role="status" data-glass-piece="notice-saved" data-glass-kind="notice">
       <div class="notice-title">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}Saved</div>
@@ -655,6 +710,7 @@ function renderLatestChip(snapshot: AppSnapshotDto, ui: PanelUiState, view: Pane
   if (isFirstRun(snapshot, ui)) return "";
   if (ui.stoppedPart || ui.problemMessage || snapshot.recovery.length > 0) return "";
   if (snapshot.queue.status === "failed") return "";
+  if (activeSavedNotice(snapshot, ui)) return "";
   if (snapshot.recording.saved_banner && !ui.savedDismissed) return "";
   if (ui.dropping) return "";
 

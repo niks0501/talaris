@@ -20,6 +20,7 @@ pub mod migrate;
 pub mod models;
 pub mod my_words;
 mod names;
+pub mod naming;
 pub mod plain;
 pub mod playback;
 pub mod recording;

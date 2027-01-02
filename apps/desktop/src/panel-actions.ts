@@ -18,6 +18,15 @@ import {
   onVoiceNotesMakeOne,
 } from "./panel-actions-import";
 import { onBack, onClosePanel, onCopyDetails, onGoAi, onOpenMenu, onOpenReview, onTab } from "./panel-actions-menus";
+import {
+  onPanelRenameCancel,
+  onPanelRenameSave,
+  onPanelRenameStart,
+  onSavedNameKeep,
+  onSavedNameSave,
+  onSavedNameUseChip,
+  onUndoRename,
+} from "./panel-actions-naming";
 import { onEnqueueJob, onOpenJob, onQueueCancel, onQueuePause, onQueueResume } from "./panel-actions-transcription";
 import {
   onChangeMic,
@@ -95,6 +104,13 @@ export const handlers = {
   "dismiss-problem": onDismissProblem,
   "dismiss-recovery": onDismissRecovery,
   "recover-job": onRecoverJob,
+  "saved-name-save": onSavedNameSave,
+  "saved-name-use-chip": onSavedNameUseChip,
+  "saved-name-keep": onSavedNameKeep,
+  "panel-rename-start": onPanelRenameStart,
+  "panel-rename-save": onPanelRenameSave,
+  "panel-rename-cancel": onPanelRenameCancel,
+  "undo-rename": onUndoRename,
 
   "import-audio": onImportAudio,
   "voice-note-sender": onVoiceNoteSender,

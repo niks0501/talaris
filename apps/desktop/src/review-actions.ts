@@ -35,6 +35,9 @@ import {
   onOpenSpeechPage,
   onRenameJob,
   onResetTips,
+  onReviewRenameCancel,
+  onReviewRenameSave,
+  onReviewRenameStart,
   onStartRecordFromReview,
   onToggleMarkedOnly,
   onTranscribeJob,
@@ -309,6 +312,9 @@ export const handlers = {
   "toggle-fix": onToggleFix,
 
   "rename-job": onRenameJob,
+  "review-rename-start": onReviewRenameStart,
+  "review-rename-save": onReviewRenameSave,
+  "review-rename-cancel": onReviewRenameCancel,
 
   "toggle-hiding": onToggleHiding,
   "toggle-hidden-word": onToggleHiddenWord,

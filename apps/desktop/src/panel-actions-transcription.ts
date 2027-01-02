@@ -10,6 +10,8 @@ export function onOpenJob(state: PanelState, el: HTMLElement): void {
   ui.selectedJobId = jobId;
   ui.selectedDetail = null;
   ui.copyFailedMessage = null;
+  ui.panelRenamingJobId = null;
+  ui.panelRenameDraft = "";
   ui.tab = "list";
   ui.sub = ["item"];
   render();
