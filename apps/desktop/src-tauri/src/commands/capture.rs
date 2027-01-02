@@ -264,7 +264,7 @@ pub fn start_recording_inner(
             return Err(e.into());
         }
     };
-    *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    state.set_saved_notice(None, None);
     state.drop_tray_failure();
     let id = job_id.clone();
     *state.recording.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveRecording {
@@ -379,10 +379,10 @@ pub fn stop_recording_inner(
                 export::clock(st.duration_ms)
             );
             if let Some(app_handle) = app {
-                enqueue_saved(state, app_handle, active.job_id)?;
+                enqueue_saved(state, app_handle, active.job_id.clone())?;
                 banner.push_str(" Queued for background transcription.");
             }
-            *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = Some(banner);
+            state.set_saved_notice(Some(banner), Some(active.job_id));
             Ok(state.snapshot())
         }
         Err(e) => {
@@ -390,7 +390,7 @@ pub fn stop_recording_inner(
             state.rescan();
             let manifest = Manifest::load(&active.job_dir).ok();
             let msg = stop_failure_message(&e, stopped_at_ms, manifest.as_ref());
-            *state.saved_banner.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            state.set_saved_notice(None, None);
             Err(msg)
         }
     }
@@ -530,20 +530,28 @@ pub fn mark_moment(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnap
     Ok(snap)
 }
 
-fn create_import_manifest(root: &Path, dir: &Path, id: &str) -> Result<(), Plain> {
+pub(super) fn create_import_manifest(
+    root: &Path,
+    dir: &Path,
+    id: &str,
+    custom_name: Option<&str>,
+) -> Result<(), Plain> {
     Manifest::create(dir, &storage::neutral_interview_id_for(id)).map_err(Plain::from)?;
-    let name = storage::next_numbered_name(root, "Recording");
+    let name = custom_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| storage::next_numbered_name(root, "Recording"));
     Manifest::update(dir, |m| m.display_name = Some(name)).map_err(Plain::from)?;
     Ok(())
 }
 
-#[tauri::command]
-pub async fn import_audio_file(
-    app: AppHandle,
-    state: State<'_, AppState>,
+async fn import_single_audio(
+    app: &AppHandle,
+    state: &AppState,
     path: String,
     enqueue: bool,
-) -> Result<AppSnapshotDto, Plain> {
+) -> Result<(AppSnapshotDto, String), Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     vault::check_writable(&j_root).map_err(Plain::from)?;
     let final_id = storage::next_job_id();
@@ -556,7 +564,7 @@ pub async fn import_audio_file(
         fs::create_dir(&stage_dir).map_err(Plain::from)?;
         let final_dir = j_root.join(&task_id);
         let result = (|| -> Result<(), Plain> {
-            create_import_manifest(&j_root, &stage_dir, &task_id)?;
+            create_import_manifest(&j_root, &stage_dir, &task_id, None)?;
             import_audio(&src, &new_audio_path(&stage_dir)).map_err(|error| match error {
                 talaris_core::Error::Audio(_) => voice_note_failure(path.clone(), &error).message,
                 other => Plain::from(other),
@@ -565,6 +573,7 @@ pub async fn import_audio_file(
             Ok(())
         })();
         if let Err(err) = result {
+            // reason: Cleanup after a failed import must not hide the import error.
             let _ = fs::remove_dir_all(&stage_dir);
             return Err(err);
         }
@@ -574,12 +583,39 @@ pub async fn import_audio_file(
     .map_err(|_| Plain::general())??;
     state.rescan();
     if enqueue {
-        enqueue_saved(&state, &app, final_id).inspect_err(|_| state.emit_state(&app))?;
+        enqueue_saved(state, app, final_id.clone()).inspect_err(|_| state.emit_state(app))?;
     }
     drop(guard);
     let snap = state.snapshot();
-    state.emit_snapshot(&app, &snap);
+    state.emit_snapshot(app, &snap);
+    Ok((snap, final_id))
+}
+
+#[tauri::command]
+pub async fn import_audio_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    enqueue: bool,
+) -> Result<AppSnapshotDto, Plain> {
+    let (snap, _) = import_single_audio(&app, &state, path, enqueue).await?;
     Ok(snap)
+}
+
+#[tauri::command]
+pub async fn import_audio_named(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    enqueue: bool,
+) -> Result<String, Plain> {
+    let (_, job_id) = import_single_audio(&app, &state, path, enqueue).await?;
+    Ok(job_id)
+}
+
+#[tauri::command(async)]
+pub fn suggest_name_from_filename(path: String) -> Option<String> {
+    talaris_core::naming::suggest_name_from_filename(&path)
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -668,6 +704,7 @@ pub async fn import_voice_notes(
     state: State<'_, AppState>,
     notes: Vec<VoiceNoteInputDto>,
     enqueue: bool,
+    name: Option<String>,
 ) -> Result<VoiceNotesImportResultDto, Plain> {
     if notes.is_empty() {
         return Err(plain!("Choose at least one voice note."));
@@ -709,7 +746,7 @@ pub async fn import_voice_notes(
             }
 
             let result = (|| -> Result<usize, Plain> {
-                create_import_manifest(&j_root, &stage_dir, &task_id)?;
+                create_import_manifest(&j_root, &stage_dir, &task_id, name.as_deref())?;
                 let entries =
                     join_voice_notes(&valid, &new_audio_path(&stage_dir)).map_err(Plain::from)?;
                 save_voice_notes(&stage_dir, &entries).map_err(Plain::from)?;

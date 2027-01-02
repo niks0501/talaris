@@ -265,6 +265,41 @@
   overflow-wrap: anywhere;
 }
 
+.rev-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.rev-title-row .rev-display {
+  min-width: 0;
+}
+
+.rev-title-rename {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.rev-title-editing {
+  margin-bottom: var(--space-xs);
+}
+
+.rev-title-rename-input {
+  flex: 1 1 220px;
+  max-width: 420px;
+  min-width: 160px;
+}
+
+.rev-drop-backdrop {
+  pointer-events: none;
+}
+
+.rev-drop-card {
+  width: min(440px, 100%);
+  padding: var(--space-xl);
+}
+
 .rev-subtitle {
   font: var(--type-question);
   color: var(--text-secondary);

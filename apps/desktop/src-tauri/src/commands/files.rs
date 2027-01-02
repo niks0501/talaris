@@ -174,6 +174,7 @@ pub fn delete_job(
     state
         .queue
         .detach_deleted(&job_id, j_root, notify_cb(app.clone()));
+    state.clear_saved_notice_for(&job_id);
     state.rescan();
     let by = edits::Cause {
         window: webview.label().to_owned(),

@@ -752,9 +752,13 @@ pub fn rename_job(
     name: String,
 ) -> Result<JobDetailDto, Plain> {
     let trimmed = name.trim().to_string();
-    edit_manifest(&state, &app, &job_id, |m| {
-        m.display_name = Some(trimmed);
-    })
+    let detail = edit_manifest(&state, &app, &job_id, |m| {
+        m.display_name = Some(trimmed.clone());
+    })?;
+    state.queue.rename_active_job(&job_id, &trimmed);
+    state.clear_saved_notice_for(&job_id);
+    state.emit_state(&app);
+    Ok(detail)
 }
 
 #[tauri::command]

@@ -16,6 +16,9 @@ pub struct RecordingStatusDto {
     pub duration_ms: u64,
     pub input_level: f32,
     pub saved_banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub saved_job_id: Option<String>,
     pub problem: Option<RecordingProblem>,
 }
 

@@ -183,10 +183,11 @@ export function renderPanelControls(liveRecording = false): string {
   </div>`;
 }
 
-export function renderSheetHead(title: string, backAction?: string, isName = false): string {
+export function renderSheetHead(title: string, backAction?: string, isName = false, trailing = ""): string {
   return `<div class="sheet-head" data-panel-drag="true">
     ${backAction ? `<button class="round" data-action="${backAction}" aria-label="Back" title="Back">${icon("chevron-left")}</button>` : ""}
     <h1${isName ? ` class="is-name"` : ""}>${escapeHtml(title)}</h1>
+    ${trailing}
   </div>`;
 }
 

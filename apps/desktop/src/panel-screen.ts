@@ -40,22 +40,38 @@ export async function handleIncomingAudioPaths(paths: string[]): Promise<void> {
   }
   const failures = [];
   let imported = 0;
+  if (paths.length === 1) {
+    const onlyPath = paths[0]!;
+    try {
+      const jobId = await api.importAudioNamed(onlyPath, true);
+      const next = await api.getSnapshot();
+      const suggestedName = await api.suggestNameFromFilename(onlyPath).catch(() => null);
+      ui.savedNotice = { jobId, kind: "imported", suggestedName };
+      ui.savedNameDraft = "";
+      ui.savedDismissed = false;
+      ui.focusSavedName = true;
+      setSnapshot(next);
+      return;
+    } catch (e) {
+      ui.problemMessage = { heading: plain("The audio did not import"), message: plainError(e) };
+      render();
+      return;
+    }
+  }
+  ui.savedNotice = null;
+  ui.savedNameDraft = "";
   for (const p of paths) {
     try {
       setSnapshot(await api.importAudio(p, true));
       imported += 1;
     } catch (e) {
-      if (paths.length > 1) {
-        failures.push(unreadVoiceNote(p, plainError(e)));
-      } else {
-        ui.problemMessage = { heading: plain("The audio did not import"), message: plainError(e) };
-      }
+      failures.push(unreadVoiceNote(p, plainError(e)));
     }
   }
   if (failures.length > 0) ui.voiceNoteFailures = failures;
   if (imported > 0) {
     showToast({
-      message: importedMessage(state.snapshot!, imported === 1 ? "Imported" : `Imported ${imported} notes`),
+      message: importedMessage(state.snapshot!, `Imported ${imported} recordings`),
       iconName: "import",
     });
   } else {
@@ -108,7 +124,17 @@ export function render(): void {
     bendGlass(root, { overText: false });
   }
 
-  if (focusKey) {
+  if (ui.focusSavedName) {
+    ui.focusSavedName = false;
+    root.querySelector<HTMLInputElement>("#saved-name-input")?.focus({ preventScroll: true });
+  } else if (ui.focusPanelRename) {
+    ui.focusPanelRename = false;
+    const renameInput = root.querySelector<HTMLInputElement>("#panel-rename-input");
+    if (renameInput) {
+      renameInput.focus({ preventScroll: true });
+      renameInput.select();
+    }
+  } else if (focusKey) {
     const restore =
       (active?.dataset.action ? root.querySelector<HTMLElement>(sameControl(active.dataset)) : null) ??
       root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
@@ -175,7 +201,17 @@ export function setSnapshot(next: AppSnapshotDto): void {
   state.snapshot = next;
   if (filesChanged) void refreshModels();
   if (next.recording.saved_banner && wasRecording && !next.recording.active) {
+    ui.savedNotice = null;
+    ui.savedNameDraft = "";
     ui.savedDismissed = false;
+  }
+  if (ui.savedNotice && !next.jobs.some((j) => j.job_id === ui.savedNotice?.jobId)) {
+    ui.savedNotice = null;
+    ui.savedNameDraft = "";
+  }
+  if (ui.panelRenamingJobId && !next.jobs.some((j) => j.job_id === ui.panelRenamingJobId)) {
+    ui.panelRenamingJobId = null;
+    ui.panelRenameDraft = "";
   }
   if (noticesAfter(ui, next, wasRecording)) void bestEffort(api.trayFailureTaken(), "The panel has already displayed the tray warning.");
   if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {

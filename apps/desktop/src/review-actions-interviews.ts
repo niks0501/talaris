@@ -2,12 +2,13 @@ import { moveFind } from "./review-actions-find";
 import { plainError, plain } from "./plain.ts";
 import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
-import { importedMessage } from "./panel-view";
+import { importedMessage, jobDisplayName } from "./panel-view";
 import { PRACTICE_JOB_ID } from "./practice";
 import { selectJob } from "./review-interviews";
 import { stopPlaybackTicker } from "./review-listening";
 import { render, showError, showToast } from "./review-screen";
 import { playPositions, root, type ReviewState } from "./review-state";
+import { SUPPORTED_AUDIO_EXTENSIONS, isSupportedAudioFile } from "./voice-notes";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export async function onOpenPractice(state: ReviewState): Promise<void> {
@@ -42,22 +43,45 @@ export async function onStartRecordFromReview(state: ReviewState): Promise<void>
   }
 }
 
+export async function importReviewAudioPaths(state: ReviewState, paths: readonly string[]): Promise<void> {
+  if (!state.snapshot || paths.length === 0) return;
+  const audioPaths = paths.filter((p) => isSupportedAudioFile(p));
+  if (audioPaths.length === 0) {
+    showError("The audio did not import", plain("Choose WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC audio."));
+    return;
+  }
+  let imported = 0;
+  let failed = 0;
+  let firstError: ReturnType<typeof plainError> | null = null;
+  for (const p of audioPaths) {
+    try {
+      state.snapshot = await api.importAudio(p, true);
+      imported += 1;
+    } catch (e) {
+      failed += 1;
+      if (!firstError) firstError = plainError(e);
+    }
+  }
+  if (imported > 0) {
+    showToast({
+      message: importedMessage(state.snapshot!, imported === 1 ? "Imported" : `Imported ${imported} recordings`),
+      iconName: "circle-check",
+    });
+  }
+  if (failed > 0 && firstError) {
+    showError("The audio did not import", firstError);
+  }
+}
+
 export async function onImportAudioReview(state: ReviewState): Promise<void> {
   if (!state.snapshot) return;
   const picked = await open({
     multiple: true,
-    filters: [{ name: "Audio", extensions: ["wav", "m4a", "mp3", "flac", "ogg"] }],
+    filters: [{ name: "Audio", extensions: [...SUPPORTED_AUDIO_EXTENSIONS] }],
   });
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
-  for (const p of paths) {
-    try {
-      state.snapshot = await api.importAudio(p, true);
-      showToast({ message: importedMessage(state.snapshot!), iconName: "circle-check" });
-    } catch (e) {
-      showError("The audio did not import", plainError(e));
-    }
-  }
+  await importReviewAudioPaths(state, paths);
 }
 
 export async function onGoList(state: ReviewState): Promise<void> {
@@ -75,6 +99,9 @@ export async function onGoList(state: ReviewState): Promise<void> {
   ui.aiOpen = false;
   ui.helpOpen = false;
   ui.deleteDialogOpen = false;
+  ui.renamingJobId = null;
+  ui.renameDraft = "";
+  ui.focusTitleRename = false;
   state.snapshot = await api.getSnapshot().catch(() => state.snapshot!);
   render();
 }
@@ -165,22 +192,72 @@ export async function onConfirmDelete(state: ReviewState): Promise<void> {
   }
 }
 
+async function applyReviewRename(state: ReviewState, nextName: string): Promise<void> {
+  const { ui } = state;
+  if (!state.snapshot || !ui.detail) return;
+  const jobId = ui.detail.job_id;
+  const previousName = jobDisplayName(ui.detail);
+  ui.menu = null;
+  ui.renamingJobId = null;
+  ui.renameDraft = "";
+  ui.focusTitleRename = false;
+  try {
+    ui.detail = await api.renameJob(jobId, nextName);
+    state.snapshot = await api.getSnapshot();
+    const undo =
+      previousName && previousName !== nextName
+        ? async () => {
+            const restored = await api.renameJob(jobId, previousName);
+            if (ui.detail?.job_id === jobId) ui.detail = restored;
+            state.snapshot = await api.getSnapshot();
+            showToast({ message: `Restored ${previousName}.`, iconName: "rotate-ccw" });
+          }
+        : undefined;
+    showToast(
+      undo
+        ? { message: `Renamed to ${nextName}.`, iconName: "circle-check", actionLabel: "Undo", actionId: "toast-undo" }
+        : { message: `Renamed to ${nextName}.`, iconName: "circle-check" },
+      undo,
+    );
+  } catch (e) {
+    showError("The recording was not renamed", plainError(e));
+  }
+}
+
 export async function onRenameJob(state: ReviewState): Promise<void> {
   const { ui } = state;
-  if (!state.snapshot) return;
-  if (!ui.detail) return;
+  if (!state.snapshot || !ui.detail) return;
   const input = document.getElementById("rev-rename-input") as HTMLInputElement | null;
   const nextName = input?.value.trim() ?? "";
   if (!nextName) {
     showError("The recording was not renamed", plain("Enter a name for this recording."));
     return;
   }
-  ui.menu = null;
-  try {
-    ui.detail = await api.renameJob(ui.detail.job_id, nextName);
-    state.snapshot = await api.getSnapshot();
-    showToast({ message: `Renamed to ${nextName}.`, iconName: "circle-check" });
-  } catch (e) {
-    showError("The recording was not renamed", plainError(e));
-  }
+  await applyReviewRename(state, nextName);
+}
+
+export function onReviewRenameStart(state: ReviewState): void {
+  const { ui } = state;
+  if (!ui.detail || ui.isPractice) return;
+  ui.renamingJobId = ui.detail.job_id;
+  ui.renameDraft = jobDisplayName(ui.detail);
+  ui.focusTitleRename = true;
+  render();
+}
+
+export async function onReviewRenameSave(state: ReviewState): Promise<void> {
+  const { ui } = state;
+  if (!ui.detail || !ui.renamingJobId) return;
+  const nextName = (ui.renameDraft ?? "").trim();
+  if (!nextName) return;
+  await applyReviewRename(state, nextName);
+}
+
+export function onReviewRenameCancel(state: ReviewState): void {
+  const { ui } = state;
+  ui.renamingJobId = null;
+  ui.renameDraft = "";
+  ui.focusTitleRename = false;
+  render();
+  root.querySelector<HTMLElement>('[data-action="review-rename-start"]')?.focus({ preventScroll: true });
 }

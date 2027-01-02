@@ -666,6 +666,20 @@ function renderStudyScreen(
   });
 }
 
+function renderDetailTitle(d: JobDetailDto, ui: ReviewUiState): string {
+  const title = jobDisplayName(d);
+  if (ui.isPractice) return `<h1 class="rev-display">${escapeHtml(title)}</h1>`;
+  if (ui.renamingJobId === d.job_id) {
+    const draft = ui.renameDraft ?? title;
+    return `<div class="rev-title-row rev-title-editing" role="group" aria-label="Rename recording">
+      <input id="rev-title-rename-input" class="rev-title-rename-input" type="text" maxlength="80" value="${escapeHtml(draft)}" aria-label="Recording name" />
+      <button type="button" class="btn btn-sm btn-primary" data-action="review-rename-save"${draft.trim() ? "" : " disabled"}>Save</button>
+      <button type="button" class="btn btn-sm btn-quiet" data-action="review-rename-cancel">Cancel</button>
+    </div>`;
+  }
+  return `<div class="rev-title-row"><h1 class="rev-display">${escapeHtml(title)}</h1><button type="button" class="round round-sm rev-title-rename" data-action="review-rename-start" aria-label="Rename recording" title="Rename recording">${icon("pencil")}</button></div>`;
+}
+
 function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDetailDto): string {
   const summary = snapshot.jobs.find((j) => j.job_id === d.job_id);
   const isFailed = snapshot.queue.status === "failed" && snapshot.queue.paused_job_id === d.job_id;
@@ -696,7 +710,7 @@ function renderWaitingScreen(snapshot: AppSnapshotDto, ui: ReviewUiState, d: Job
     : "";
 
   return `<div class="rev-page">
-    <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
+    ${renderDetailTitle(d, ui)}
     <p class="rev-subtitle">${escapeHtml(statusLine)}</p>
     ${waitAction}
     ${ui.isPractice ? "" : renderWaitingMarks(ui.studyData ?? null, d)}
@@ -753,7 +767,7 @@ function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDeta
       : "";
 
   const head = `${practiceBanner}
-    <h1 class="rev-display">${escapeHtml(jobDisplayName(d))}</h1>
+    ${renderDetailTitle(d, ui)}
     <p class="rev-subtitle">${escapeHtml(detailSubtitle(d, summary))}</p>
     ${missingAudioBanner}
     ${queueHtml}

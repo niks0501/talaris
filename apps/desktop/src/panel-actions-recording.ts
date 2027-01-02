@@ -13,6 +13,9 @@ export async function onStartRecord(state: PanelState, el: HTMLElement, action: 
   ui.problemMessage = null;
   ui.stoppedPart = null;
   ui.savedDismissed = true;
+  ui.savedNotice = null;
+  ui.savedNameDraft = "";
+  ui.focusSavedName = false;
   ui.firstRunDismissed = true;
   render();
   try {
@@ -34,6 +37,9 @@ export async function onStopRecord(state: PanelState): Promise<void> {
   try {
     const next = await api.stopRecording();
     ui.savedDismissed = false;
+    ui.savedNotice = null;
+    ui.savedNameDraft = "";
+    ui.focusSavedName = Boolean(next.recording.saved_job_id);
     ui.stoppedPart = null;
     setSnapshot(next);
   } catch (e) {

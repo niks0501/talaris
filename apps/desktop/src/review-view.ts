@@ -126,6 +126,10 @@ export interface ReviewUiState {
   menu: ReviewMenuKind;
   menuStyle: string;
   deleteDialogOpen: boolean;
+  renamingJobId?: string | null;
+  renameDraft?: string;
+  focusTitleRename?: boolean;
+  dropping?: boolean;
   toast: ReviewToast | null;
   errorMessage: Failure | null;
   matchAsideOpen?: boolean;
@@ -880,6 +884,10 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
         };
   const askOpen = ui.aiOpen && ui.view === "detail" && ui.detail && ui.ask.jobId === ui.detail.job_id;
 
+  const dropOverlay = ui.dropping
+    ? `<div class="modal-backdrop rev-drop-backdrop" role="status"><div class="glass drop-target rev-drop-card">${icon("import")}<b>Drop to import</b><span class="drop-sub">WAV, M4A, MP3, FLAC, OGG, Opus, MP4 or AAC</span></div></div>`
+    : "";
+
   return [
     { key: "scroll", className: scrollClasses.join(" "), parts: [banner, page] },
     { key: "top", html: renderTopBar(snapshot, ui, logos) },
@@ -894,6 +902,7 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
     { key: "help", html: renderHelpSheet(snapshot, ui) },
     { key: "menu", html: renderMenu(snapshot, ui) },
     { key: "delete", html: renderDeleteDialog(ui) },
+    { key: "drop", html: dropOverlay },
   ];
 }
 

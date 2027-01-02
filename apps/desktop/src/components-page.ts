@@ -314,7 +314,8 @@ function recordingIslandDemos(): string {
 function sheetHeadingDemos(): string {
   return (
     `<div class="glass sheet sheet-demo"><div class="sheet-head sheet-head-fixed" data-panel-drag="true"><h1>How should Talaris listen, and where should it keep the text?</h1>${renderPanelControls(false)}</div></div>` +
-    `<div class="glass sheet sheet-demo"><div class="sheet-head sheet-head-fixed" data-panel-drag="true"><button class="round" aria-label="Back" title="Back">${icon("chevron-left")}</button><h1 class="is-name">Interview with the market vendors, second visit</h1>${renderPanelControls(false)}</div></div>` +
+    `<div class="glass sheet sheet-demo"><div class="sheet-head sheet-head-fixed" data-panel-drag="true"><button class="round" aria-label="Back" title="Back">${icon("chevron-left")}</button><h1 class="is-name">Interview with the market vendors, second visit</h1><button type="button" class="round round-sm" aria-label="Rename recording" title="Rename recording">${icon("pencil")}</button>${renderPanelControls(false)}</div></div>` +
+    `<div class="glass sheet sheet-demo"><div class="panel-rename-bar" role="group" aria-label="Rename recording"><input type="text" maxlength="80" value="Recording 04" aria-label="Recording name" /><div class="actions"><button type="button" class="btn btn-sm btn-primary">Save</button><button type="button" class="btn btn-sm btn-quiet">Cancel</button></div></div></div>` +
     `<div class="glass sheet sheet-demo"><div class="controls-demo-row">
       <div class="controls-demo-item">${renderPanelControls(false)}<small>rest</small></div>
       <div class="controls-demo-item"><button type="button" class="round round-sm panel-close is-hover" aria-label="Close panel" title="Close panel">${icon("x")}</button><small>hover</small></div>
@@ -340,6 +341,41 @@ function findDemo(): string {
     findPart(false, 0, undefined, highlightsButton({} as ReviewUiState)),
     findPart(false, 3, { jobId: "example", query: "library", index: 1 }),
   ]) + '<p class="answer">Meet at the <span class="rev-word is-found">library</span>.</p>');
+}
+
+function noticeDemos(): string {
+  return `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:04</div><p>Nothing is being recorded now. Everything up to then is saved. Stop and save, then record part 2.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Stop and save</button></div></div>
+      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:40</div><p>Everything up to then is saved. The rest becomes Interview 02, part 2.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button><button class="btn btn-sm">Change microphone</button></div></div>
+      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}Saving stopped at 12:40</div><p>What was saved before then is kept. Check the free space on this PC. The rest becomes Interview 02, part 2.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button></div></div>
+      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
+        <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>${copyDetailsDemos()}
+      <div class="glass notice" role="status"><div class="notice-title">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Imported as Recording 05</span><span class="badge">12:04</span></div><p class="notice-copy">Transcribing in the background. Name it now or later.</p>
+        <div class="name-chip-row"><button type="button" class="tag name-chip">Use Biology lecture week 4</button></div>
+        <div class="saved-name-field"><input type="text" maxlength="80" placeholder="Recording 05" aria-label="Recording name" /></div>
+        <div class="actions notice-actions"><button type="button" class="btn btn-sm btn-primary" disabled>Save</button><button type="button" class="btn btn-sm btn-quiet">Keep Recording 05</button></div></div>
+      <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote removed</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
+      <div class="glass toast">${icon("rotate-ccw")}<span class="grow">Words saved. Listen again before locking.</span><button class="btn btn-sm">Add “Ate Lorna” to My words</button><button class="btn btn-sm btn-quiet">Undo</button></div>
+      <div class="glass thick modal-card"><h2>Delete “Interview 01”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
+        <div class="modal-actions"><button class="btn btn-primary">Cancel</button><button class="btn btn-danger-ghost">Delete</button></div></div>`;
+}
+
+function voiceNotesDemo(): string {
+  return `<div class="glass sheet sheet-demo">
+        <div class="sheet-head"><h1>2 voice notes</h1><span class="badge">2:00</span></div>
+        <p class="voice-notes-ordered">${icon("circle-check")}In order, by the time in each file name</p>
+        <div class="plate plate-stack">
+          <div class="voice-note-row"><div class="voice-note-meta"><b>Dec 20</b> · 0:42<small>WhatsApp</small></div><div class="mode-toggle" role="group" aria-label="Who sent note 1"><button class="seg-btn seg-active" aria-pressed="true">P04</button><button class="seg-btn" aria-pressed="false">Me</button></div></div>
+          <div class="voice-note-row"><div class="voice-note-meta"><b>Dec 20</b> · 1:18<small>WhatsApp</small></div><div class="mode-toggle" role="group" aria-label="Who sent note 2"><button class="seg-btn" aria-pressed="false">P04</button><button class="seg-btn seg-active" aria-pressed="true">Me</button></div></div>
+        </div>
+        <p class="voice-notes-ordered is-check">${icon("triangle-alert")}Check the order</p>
+        <div class="voice-notes-name-wrap"><input type="text" maxlength="80" placeholder="Recording name (optional)" aria-label="Recording name" /></div>
+        <div class="voice-note-actions"><button class="btn btn-primary">Make one interview</button></div>
+        <div class="voice-note-separate"><button class="btn btn-sm btn-quiet">Keep 2 separate</button></div>
+      </div>` +
+    onPage(`<div class="note-break">Dec 21, 4:00 PM</div>`);
 }
 
 function page(theme: "light" | "dark"): string {
@@ -427,21 +463,7 @@ function page(theme: "light" | "dark"): string {
         <div class="memory" aria-label="Memory needed"><i style="width:40%"></i></div>
         ${micTestBars()}</div>`,
     ),
-    group(
-      "Notice, toast and alert",
-      `<div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:04</div><p>Nothing is being recorded now. Everything up to then is saved. Stop and save, then record part 2.</p>
-        <div class="actions"><button class="btn btn-sm btn-primary">Stop and save</button></div></div>
-      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}The microphone stopped at 12:40</div><p>Everything up to then is saved. The rest becomes Interview 02, part 2.</p>
-        <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button><button class="btn btn-sm">Change microphone</button></div></div>
-      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}Saving stopped at 12:40</div><p>What was saved before then is kept. Check the free space on this PC. The rest becomes Interview 02, part 2.</p>
-        <div class="actions"><button class="btn btn-sm btn-primary">Record part 2</button></div></div>
-      <div class="glass notice"><div class="notice-title">${icon("triangle-alert").replace('class="icon"', 'class="icon danger-icon"')}This PC ran out of memory</div><p>The recording is safe. Close other apps, then go on.</p>
-        <div class="actions"><button class="btn btn-sm btn-primary">Go on</button></div></div>${copyDetailsDemos()}
-      <div class="glass toast">${icon("circle-check").replace('class="icon"', 'class="icon ok-icon"')}<span class="grow">Quote removed</span><button class="btn btn-sm btn-quiet">${icon("rotate-ccw")}Undo</button></div>
-      <div class="glass toast">${icon("rotate-ccw")}<span class="grow">Words saved. Listen again before locking.</span><button class="btn btn-sm">Add “Ate Lorna” to My words</button><button class="btn btn-sm btn-quiet">Undo</button></div>
-      <div class="glass thick modal-card"><h2>Delete “Interview 01”?</h2><p>This removes its audio and transcript. It cannot be undone.</p>
-        <div class="modal-actions"><button class="btn btn-primary">Cancel</button><button class="btn btn-danger-ghost">Delete</button></div></div>`,
-    ),
+    group("Notice, toast and alert", noticeDemos()),
     group(
       "Banners and badges",
       `<div class="banner banner-danger" role="alert">The recording could not be saved.</div>
@@ -505,21 +527,7 @@ function page(theme: "light" | "dark"): string {
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
     group("Sheet heading", sheetHeadingDemos()),
-    group(
-      "Voice notes sheet",
-      `<div class="glass sheet sheet-demo">
-        <div class="sheet-head"><h1>2 voice notes</h1><span class="badge">2:00</span></div>
-        <p class="voice-notes-ordered">${icon("circle-check")}In order, by the time in each file name</p>
-        <div class="plate plate-stack">
-          <div class="voice-note-row"><div class="voice-note-meta"><b>Dec 20</b> · 0:42<small>WhatsApp</small></div><div class="mode-toggle" role="group" aria-label="Who sent note 1"><button class="seg-btn seg-active" aria-pressed="true">P04</button><button class="seg-btn" aria-pressed="false">Me</button></div></div>
-          <div class="voice-note-row"><div class="voice-note-meta"><b>Dec 20</b> · 1:18<small>WhatsApp</small></div><div class="mode-toggle" role="group" aria-label="Who sent note 2"><button class="seg-btn" aria-pressed="false">P04</button><button class="seg-btn seg-active" aria-pressed="true">Me</button></div></div>
-        </div>
-        <p class="voice-notes-ordered is-check">${icon("triangle-alert")}Check the order</p>
-        <div class="voice-note-actions"><button class="btn btn-primary">Make one interview</button></div>
-        <div class="voice-note-separate"><button class="btn btn-sm btn-quiet">Keep 2 separate</button></div>
-      </div>` +
-        onPage(`<div class="note-break">Dec 21, 4:00 PM</div>`),
-    ),
+    group("Voice notes sheet", voiceNotesDemo()),
     group(
       "Progress ring",
       onPage(`<div class="plate row"><span class="grow"><span class="job-title">Transcribing, 40%</span></span><svg class="ring" viewBox="0 0 26 26" role="img" aria-label="40 percent"><circle cx="13" cy="13" r="11"/><circle cx="13" cy="13" r="11" stroke-dasharray="69.1" stroke-dashoffset="41.5"/></svg><button class="round round-sm" title="Pause" aria-label="Pause">${icon("pause")}</button></div>`),

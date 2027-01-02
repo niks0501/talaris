@@ -143,6 +143,61 @@ function bindVoiceNoteDrag(): void {
   });
 }
 
+function handleNamingInput(target: HTMLElement): boolean {
+  if (!(target instanceof HTMLInputElement)) return false;
+  if (target.dataset.field === "saved-name") {
+    ui.savedNameDraft = target.value;
+    const saveBtn = root.querySelector<HTMLButtonElement>('[data-action="saved-name-save"]');
+    if (saveBtn) saveBtn.disabled = !target.value.trim();
+    return true;
+  }
+  if (target.dataset.field === "panel-rename") {
+    ui.panelRenameDraft = target.value;
+    const saveBtn = root.querySelector<HTMLButtonElement>('[data-action="panel-rename-save"]');
+    if (saveBtn) saveBtn.disabled = !target.value.trim();
+    return true;
+  }
+  if (target.dataset.field === "voice-notes-name") {
+    ui.voiceNotesNameDraft = target.value;
+    return true;
+  }
+  return false;
+}
+
+function handleNamingKey(event: KeyboardEvent, target: HTMLElement): boolean {
+  if (target.dataset.field === "saved-name") {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const action = target instanceof HTMLInputElement && target.value.trim() ? "saved-name-save" : "saved-name-keep";
+      root.querySelector<HTMLElement>(`[data-action="${action}"]`)?.click();
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="saved-name-keep"]')?.click();
+      return true;
+    }
+  }
+  if (target.dataset.field === "panel-rename") {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="panel-rename-save"]')?.click();
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      root.querySelector<HTMLElement>('[data-action="panel-rename-cancel"]')?.click();
+      return true;
+    }
+  }
+  if (event.key === "Enter" && target.dataset.field === "voice-notes-name") {
+    event.preventDefault();
+    root.querySelector<HTMLElement>('[data-action="voice-notes-make-one"]')?.click();
+    return true;
+  }
+  return false;
+}
+
 function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void {
   root!.addEventListener("mousedown", (event) => {
     if (
@@ -178,6 +233,7 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
 
   window.addEventListener("input", (event) => {
     const target = event.target as HTMLElement;
+    if (handleNamingInput(target)) return;
     if (target instanceof HTMLTextAreaElement && target.dataset.field === "recovery-code") {
       protectionUi.code = target.value;
       return;
@@ -197,6 +253,8 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
 
   window.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement;
+
+    if (handleNamingKey(event, target)) return;
 
     if (ui.capturingShortcut && !["Control", "Shift", "Alt", "Meta"].includes(event.key)) {
       event.preventDefault();
@@ -270,6 +328,10 @@ function bindControls(webview: ReturnType<typeof getCurrentWebviewWindow>): void
       event.preventDefault();
       if (ui.menu) {
         ui.menu = null;
+        render();
+      } else if (ui.panelRenamingJobId) {
+        ui.panelRenamingJobId = null;
+        ui.panelRenameDraft = "";
         render();
       } else if (ui.sub.length > 0) {
         ui.sub.pop();

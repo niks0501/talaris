@@ -73,6 +73,8 @@ mod dto;
 mod factory;
 mod files;
 mod interviews;
+#[cfg(test)]
+mod naming_tests;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -123,6 +125,7 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     pub recording: Mutex<Option<ActiveRecording>>,
     pub saved_banner: Mutex<Option<String>>,
+    pub saved_job_id: Mutex<Option<String>>,
     pub recovery: Mutex<Vec<RecoveryItemDto>>,
     pub queue: TranscriptionQueue,
     pub active_exports: Arc<Mutex<BTreeMap<String, Hold>>>,
@@ -173,6 +176,7 @@ impl AppState {
             settings: Mutex::new(settings),
             recording: Mutex::new(None),
             saved_banner: Mutex::new(None),
+            saved_job_id: Mutex::new(None),
             recovery: Mutex::new(startup.recovery),
             queue: TranscriptionQueue::new(initial_mode),
             active_exports: Arc::default(),
@@ -200,12 +204,36 @@ impl AppState {
         state
     }
 
+    pub(super) fn set_saved_notice(&self, banner: Option<String>, job_id: Option<String>) {
+        let mut saved_banner = self.saved_banner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut saved_job_id = self.saved_job_id.lock().unwrap_or_else(|e| e.into_inner());
+        *saved_banner = banner;
+        *saved_job_id = job_id;
+    }
+
+    pub(super) fn clear_saved_notice_for(&self, job_id: &str) {
+        let mut saved_banner = self.saved_banner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut saved_job_id = self.saved_job_id.lock().unwrap_or_else(|e| e.into_inner());
+        if saved_job_id.as_deref() == Some(job_id) {
+            *saved_banner = None;
+            *saved_job_id = None;
+        }
+    }
+
     pub fn recording_status(&self) -> RecordingStatusDto {
-        let saved_banner = self
-            .saved_banner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let (saved_banner, saved_job_id) = {
+            let banner = self
+                .saved_banner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let job_id = self
+                .saved_job_id
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            (banner, job_id)
+        };
         let g = self.recording.lock().unwrap_or_else(|e| e.into_inner());
         match g.as_ref() {
             Some(active) => RecordingStatusDto {
@@ -215,6 +243,7 @@ impl AppState {
                 duration_ms: active.recorder.duration_ms(),
                 input_level: active.recorder.input_level(),
                 saved_banner: None,
+                saved_job_id: None,
                 problem: active.recorder.problem(),
             },
             None => RecordingStatusDto {
@@ -224,6 +253,7 @@ impl AppState {
                 duration_ms: 0,
                 input_level: 0.0,
                 saved_banner,
+                saved_job_id,
                 problem: None,
             },
         }

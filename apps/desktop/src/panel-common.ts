@@ -38,6 +38,17 @@ export interface PanelToast {
   details?: Plain;
 }
 
+export interface SavedNoticeState {
+  jobId: string;
+  kind: "recorded" | "imported";
+  suggestedName: string | null;
+}
+
+export interface RenameUndoState {
+  jobId: string;
+  previousName: string;
+}
+
 export interface PanelUiState {
   /** The PC has no graphics acceleration, so the glass switch changes nothing. */
   solid?: boolean;
@@ -66,12 +77,20 @@ export interface PanelUiState {
   toast: PanelToast | null;
   problemMessage: Failure | null;
   savedDismissed: boolean;
+  savedNotice?: SavedNoticeState | null;
+  savedNameDraft?: string;
+  focusSavedName?: boolean;
+  lastRename?: RenameUndoState | null;
+  panelRenamingJobId?: string | null;
+  panelRenameDraft?: string;
+  focusPanelRename?: boolean;
   capturingShortcut: "wake" | "mark" | null;
   shortcutError: Plain | null;
   recordTransitionInFlight: boolean;
   voiceNotes?: VoiceNoteDraft[];
   voiceNotesOrderedByName?: boolean;
   voiceNotesParticipantCode?: string;
+  voiceNotesNameDraft?: string;
   voiceNoteFailures?: VoiceNoteFailure[];
   myWordsText?: string;
   myWordsOverrides?: Record<string, boolean>;
