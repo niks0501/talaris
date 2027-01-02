@@ -1,6 +1,8 @@
 import { api } from "./api";
 import { folderNameById, validateClientFolderName } from "./folders";
+import { syncSearchScopeFolder } from "./library-search";
 import { plainError } from "./plain.ts";
+import { reviewSearch } from "./review-actions-search";
 import { render, showError, showToast } from "./review-screen";
 import { root, type ReviewState } from "./review-state";
 
@@ -60,14 +62,19 @@ export function onOpenFolderView(state: ReviewState, el: HTMLElement): void {
   state.ui.openFolderId = folderId;
   state.ui.renamingFolderId = null;
   state.ui.folderRenameDraft = "";
+  const folder = (state.snapshot?.folders ?? []).find((f) => f.id === folderId) ?? null;
+  if (state.ui.search) syncSearchScopeFolder(state.ui.search, folder);
   render();
+  if (state.ui.search?.query.trim()) void reviewSearch.runNow();
 }
 
 export function onCloseFolderView(state: ReviewState): void {
   state.ui.openFolderId = null;
   state.ui.renamingFolderId = null;
   state.ui.folderRenameDraft = "";
+  if (state.ui.search) syncSearchScopeFolder(state.ui.search, null);
   render();
+  if (state.ui.search?.query.trim()) void reviewSearch.runNow();
 }
 
 export function onStartRenameFolder(state: ReviewState): void {
@@ -114,6 +121,7 @@ export async function onSaveRenameFolder(state: ReviewState): Promise<void> {
             await api.renameFolder(folderId, previous.name);
             state.snapshot = await api.getSnapshot();
             showToast({ message: `Restored ${previous.name}.`, iconName: "rotate-ccw" });
+            if (ui.search?.query.trim()) void reviewSearch.runNow();
           }
         : undefined;
     showToast(
@@ -122,6 +130,7 @@ export async function onSaveRenameFolder(state: ReviewState): Promise<void> {
         : { message: `Renamed to ${nextName}.`, iconName: "folder" },
       undo,
     );
+    if (ui.search?.query.trim()) void reviewSearch.runNow();
   } catch (e) {
     showError("The folder was not renamed", plainError(e));
   }
@@ -137,11 +146,13 @@ export async function onDeleteFolder(state: ReviewState): Promise<void> {
     ui.renamingFolderId = null;
     ui.folderRenameDraft = "";
     state.snapshot = await api.getSnapshot();
+    if (ui.search?.scopeFolderId === folder.id) syncSearchScopeFolder(ui.search, null);
     const removed = { ...folder };
     const undo = async () => {
       await api.restoreFolder(removed, affectedIds);
       state.snapshot = await api.getSnapshot();
       showToast({ message: `Restored ${removed.name}.`, iconName: "rotate-ccw" });
+      if (ui.search?.query.trim()) void reviewSearch.runNow();
     };
     showToast(
       {
@@ -152,6 +163,7 @@ export async function onDeleteFolder(state: ReviewState): Promise<void> {
       },
       undo,
     );
+    if (ui.search?.query.trim()) void reviewSearch.runNow();
   } catch (e) {
     showError("The folder was not removed", plainError(e));
   }
@@ -176,6 +188,7 @@ export async function onReviewMoveJobToFolder(
       await api.moveJobsToFolder([jobId], previousFolderId);
       state.snapshot = await api.getSnapshot();
       showToast({ message: "Moved back.", iconName: "rotate-ccw" });
+      if (state.ui.search?.query.trim()) void reviewSearch.runNow();
     };
     showToast(
       {
@@ -186,6 +199,7 @@ export async function onReviewMoveJobToFolder(
       },
       undo,
     );
+    if (state.ui.search?.query.trim()) void reviewSearch.runNow();
   } catch (e) {
     showError("The recording was not moved", plainError(e));
   }

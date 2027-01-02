@@ -41,6 +41,22 @@ export function activeSearchFolderId(search: LibrarySearchState): string | null 
   return search.scopeOnlyFolder && search.scopeFolderId ? search.scopeFolderId : null;
 }
 
+export function syncSearchScopeFolder(
+  search: LibrarySearchState,
+  folder: { id: string; name: string } | null,
+): void {
+  if (!folder) {
+    search.scopeFolderId = null;
+    search.scopeFolderName = null;
+    search.scopeOnlyFolder = false;
+    return;
+  }
+  const changed = search.scopeFolderId !== folder.id;
+  search.scopeFolderId = folder.id;
+  search.scopeFolderName = folder.name;
+  if (changed) search.scopeOnlyFolder = true;
+}
+
 export function foldSearchText(text: string): string {
   return text
     .normalize("NFD")

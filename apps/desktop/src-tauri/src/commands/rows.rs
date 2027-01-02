@@ -21,6 +21,13 @@ struct Entry {
     search_doc: Option<SearchDoc>,
 }
 
+fn folder_name_map(folders: &[FolderDto]) -> BTreeMap<String, String> {
+    folders
+        .iter()
+        .map(|folder| (folder.id.clone(), folder.name.clone()))
+        .collect()
+}
+
 impl Entry {
     fn read(id: String, dir: PathBuf, words: &[MyWordEntry], saved: Option<&Review>) -> Self {
         let mut labels = Vec::new();
@@ -31,7 +38,7 @@ impl Entry {
                 job_id: &id,
                 interview_id: &manifest.interview_id,
                 display_name: manifest.display_name.as_deref(),
-                folder_id: None,
+                folder_id: manifest.folder_id.as_deref(),
                 folder_name: None,
                 duration_ms: review.words.last().map_or(0, |w| w.end_ms),
                 review: Some(review),
@@ -79,7 +86,7 @@ impl Entry {
                     job_id: &row.job_id,
                     interview_id: &row.interview_id,
                     display_name: row.display_name.as_deref(),
-                    folder_id: None,
+                    folder_id: row.folder_id.as_deref(),
                     folder_name: None,
                     duration_ms: row.duration_ms,
                     review: None,
@@ -115,6 +122,8 @@ impl AppState {
         let mut library = self.library();
         library.entries.clear();
         library.search.clear();
+        library.folders = super::folders::load_folder_dtos(&self.app_root);
+        let folder_names = folder_name_map(&library.folders);
         if let Ok(root) = ensure_safe_jobs_root(&self.app_root) {
             let words = current_my_words(self);
             for (id, dir) in storage::interview_dirs(&root) {
@@ -125,13 +134,15 @@ impl AppState {
                 library.entries.insert(id, entry);
             }
         }
-        library.folders = super::folders::load_folder_dtos(&self.app_root);
+        library.search.sync_folder_names(&folder_names);
         library.protection = protection::snapshot(&self.app_root, &self.migration);
     }
 
     pub(crate) fn refresh_folders(&self) {
         let mut library = self.library();
         library.folders = super::folders::load_folder_dtos(&self.app_root);
+        let folder_names = folder_name_map(&library.folders);
+        library.search.sync_folder_names(&folder_names);
     }
 
     pub(crate) fn refresh_row(&self, id: &str, saved: Option<&Review>) {
@@ -150,6 +161,8 @@ impl AppState {
         let entry = Entry::read(id.into(), dir, &current_my_words(self), saved);
         if let Some(doc) = entry.search_doc.clone() {
             library.search.upsert(doc);
+            let folder_names = folder_name_map(&library.folders);
+            library.search.sync_folder_names(&folder_names);
         } else {
             library.search.remove(id);
         }

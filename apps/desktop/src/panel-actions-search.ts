@@ -27,7 +27,7 @@ export function patchPanelSearch(): void {
   if (countEl) countEl.textContent = searchCountText(search);
   if (resultsEl) {
     if (!search.query.trim()) {
-      resultsEl.innerHTML = renderPanelListRowsHtml(state.snapshot);
+      resultsEl.innerHTML = renderPanelListRowsHtml(state.snapshot, ui.folderFilter ?? "all");
     } else if (search.error) {
       resultsEl.innerHTML = `<div class="empty-state search-empty"><b>Search did not finish</b>${search.error}</div>`;
     } else if (search.results) {

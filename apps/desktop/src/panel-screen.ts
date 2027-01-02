@@ -5,6 +5,7 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import { api, formatClock } from "./api";
 import { syncInertBackground } from "./folders";
 import { bendGlass } from "./glass";
+import { syncSearchScopeFolder } from "./library-search";
 import { placeMenu } from "./panel-geometry";
 import { stopMicrophoneTest } from "./panel-microphone";
 import { protectionUi, root, state, ui } from "./panel-state";
@@ -225,6 +226,14 @@ export function setSnapshot(next: AppSnapshotDto): void {
     !(next.folders ?? []).some((f) => f.id === ui.folderFilter)
   ) {
     ui.folderFilter = "all";
+  }
+  if (ui.search) {
+    const filter = ui.folderFilter ?? "all";
+    const scoped =
+      filter !== "all" && filter !== "none"
+        ? ((next.folders ?? []).find((f) => f.id === filter) ?? null)
+        : null;
+    syncSearchScopeFolder(ui.search, scoped);
   }
   if (noticesAfter(ui, next, wasRecording)) void bestEffort(api.trayFailureTaken(), "The panel has already displayed the tray warning.");
   if (ui.selectedJobId && !next.jobs.some((j) => j.job_id === ui.selectedJobId)) {

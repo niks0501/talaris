@@ -13,6 +13,8 @@ use crate::my_words::MyWordEntry;
 use crate::transcript::Review;
 
 #[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod tests;
 mod tokenize;
 
@@ -250,6 +252,80 @@ impl SearchIndex {
         self.docs.clear();
         self.postings.clear();
         self.total_field_len = [0; 3];
+    }
+
+    /// Updates indexed folder names for every recording whose `folder_id` is set.
+    ///
+    /// Only documents whose effective folder name changed are re-tokenized.
+    pub fn sync_folder_names(&mut self, folder_names: &BTreeMap<String, String>) {
+        let changed: Vec<(String, Option<String>)> = self
+            .docs
+            .iter()
+            .filter_map(|(job_id, doc)| {
+                let fid = doc.folder_id.as_deref()?;
+                let expected = folder_names.get(fid).map(String::as_str);
+                if doc.folder_name.as_deref() == expected {
+                    None
+                } else {
+                    Some((job_id.clone(), expected.map(str::to_string)))
+                }
+            })
+            .collect();
+
+        for (job_id, new_name) in changed {
+            self.replace_folder_tokens(&job_id, new_name.as_deref());
+        }
+    }
+
+    fn replace_folder_tokens(&mut self, job_id: &str, new_name: Option<&str>) {
+        let Some(doc) = self.docs.get_mut(job_id) else {
+            return;
+        };
+        self.total_field_len[FIELD_FOLDER] = self.total_field_len[FIELD_FOLDER]
+            .saturating_sub(u64::from(doc.field_lens[FIELD_FOLDER]));
+        let mut remaining_terms = BTreeSet::new();
+        for term in doc.doc_terms.drain(..) {
+            let keep = if let Some(map) = self.postings.get_mut(&term) {
+                let drop_entry = if let Some(posting) = map.get_mut(job_id) {
+                    posting.tf[FIELD_FOLDER] = 0;
+                    posting.positions[FIELD_FOLDER].clear();
+                    posting.tf == [0, 0, 0]
+                } else {
+                    false
+                };
+                if drop_entry {
+                    map.remove(job_id);
+                    if map.is_empty() {
+                        self.postings.remove(&term);
+                    }
+                    false
+                } else {
+                    map.contains_key(job_id)
+                }
+            } else {
+                false
+            };
+            if keep {
+                remaining_terms.insert(term);
+            }
+        }
+        let new_tokens = new_name.map(tokenize_field).unwrap_or_default();
+        doc.field_lens[FIELD_FOLDER] = u32::try_from(new_tokens.len()).unwrap_or(u32::MAX);
+        self.total_field_len[FIELD_FOLDER] = self.total_field_len[FIELD_FOLDER]
+            .saturating_add(u64::from(doc.field_lens[FIELD_FOLDER]));
+        for tok in new_tokens {
+            let posting = self
+                .postings
+                .entry(tok.term.clone())
+                .or_default()
+                .entry(job_id.to_string())
+                .or_default();
+            posting.tf[FIELD_FOLDER] = posting.tf[FIELD_FOLDER].saturating_add(1);
+            posting.positions[FIELD_FOLDER].push(tok.pos);
+            remaining_terms.insert(tok.term);
+        }
+        doc.doc_terms = remaining_terms.into_iter().collect();
+        doc.folder_name = new_name.map(str::to_string);
     }
 
     /// Removes a recording and all of its postings from the index.
