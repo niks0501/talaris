@@ -27,6 +27,11 @@ import {
   onSavedNameUseChip,
   onUndoRename,
 } from "./panel-actions-naming";
+import {
+  onPanelOpenSearchHit,
+  onPanelSearchClear,
+  onPanelSearchScope,
+} from "./panel-actions-search";
 import { onEnqueueJob, onOpenJob, onQueueCancel, onQueuePause, onQueueResume } from "./panel-actions-transcription";
 import {
   onChangeMic,
@@ -122,6 +127,9 @@ export const handlers = {
   "voice-notes-make-one": onVoiceNotesMakeOne,
 
   "open-job": onOpenJob,
+  "panel-search-clear": onPanelSearchClear,
+  "panel-search-scope": onPanelSearchScope,
+  "panel-open-search-hit": onPanelOpenSearchHit,
   "enqueue-job": onEnqueueJob,
   "queue-pause": onQueuePause,
   "queue-resume": onQueueResume,

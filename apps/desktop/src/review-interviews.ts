@@ -12,6 +12,19 @@ import { type ExportFormat } from "./types";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 export async function selectJob(jobId: string, jumpToResume = false): Promise<void> {
+  await selectJobInternal(jobId, jumpToResume, null);
+}
+
+/** Opens a recording focused on the turn containing `firstWord`, without playing or checking. */
+export async function selectJobAtWord(jobId: string, firstWord: number): Promise<void> {
+  await selectJobInternal(jobId, false, firstWord);
+}
+
+async function selectJobInternal(
+  jobId: string,
+  jumpToResume: boolean,
+  focusWord: number | null,
+): Promise<void> {
   try {
     ui.errorMessage = null;
     if (ui.detail && !ui.isPractice) {
@@ -90,14 +103,26 @@ export async function selectJob(jobId: string, jumpToResume = false): Promise<vo
         await refreshSuggestionsForTurn(targetTurn);
       }
     }
-    const waiting = detail.queue?.find((q) => q.kind !== "spot");
-    if (waiting && (opening || ui.selectedTurnIndex === null)) {
+    const matchedTurn =
+      focusWord !== null
+        ? detail.turns.find((t) => focusWord >= t.first_word && focusWord <= t.last_word)
+        : undefined;
+    if (matchedTurn) {
       ui.showMarkedOnly = false;
       ui.selectedWordRange = null;
-      ui.selectedTurnIndex = waiting.turn_index;
-      await refreshSuggestionsForTurn(waiting.turn_index);
+      ui.selectedTurnIndex = matchedTurn.index;
+      await refreshSuggestionsForTurn(matchedTurn.index);
+      state.landed = false;
+    } else {
+      const waiting = detail.queue?.find((q) => q.kind !== "spot");
+      if (waiting && (opening || ui.selectedTurnIndex === null)) {
+        ui.showMarkedOnly = false;
+        ui.selectedWordRange = null;
+        ui.selectedTurnIndex = waiting.turn_index;
+        await refreshSuggestionsForTurn(waiting.turn_index);
+      }
+      state.landed = Boolean(waiting && ui.selectedTurnIndex === waiting.turn_index);
     }
-    state.landed = Boolean(waiting && ui.selectedTurnIndex === waiting.turn_index);
     state.tabReleased = false;
     render();
     if (state.landed) (document.activeElement as HTMLElement | null)?.blur();

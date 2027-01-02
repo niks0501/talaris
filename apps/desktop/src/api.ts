@@ -1,4 +1,5 @@
 import type { Plain } from "./plain.ts";
+import type { SearchResultsDto } from "./search-types.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -46,6 +47,8 @@ import type {
 
 export const api = {
   getSnapshot: () => invoke<AppSnapshotDto>("get_snapshot"),
+  searchRecordings: (query: string, folderId: string | null = null, limit: number | null = null) =>
+    invoke<SearchResultsDto>("search_recordings", { query, folderId, limit }),
   getRecordingStatus: () => invoke<RecordingStatusDto>("get_recording_status"),
   openJobFolder: () => invoke<void>("open_job_folder"),
   openNotesFolder: () => invoke<void>("open_notes_folder"),
@@ -58,6 +61,8 @@ export const api = {
   takeAskedPage: () => invoke<SpeechPage | null>("take_asked_page"),
   openReviewWindow: (jobId?: string, ask = false) =>
     invoke<void>("open_review_window", { jobId: jobId ?? null, ask }),
+  openReviewAtWord: (jobId: string, firstWord: number) =>
+    invoke<void>("open_review_at_word", { jobId, firstWord }),
 
   startRecording: (interviewId?: string) =>
     invoke<AppSnapshotDto>("start_recording", { interviewId: interviewId ?? null }),
@@ -313,6 +318,10 @@ export const api = {
     listen<JobChangedDto>("talaris://job-changed", (event) => handler(event.payload.jobId, event.payload.by)),
   onSelectJob: (handler: (jobId: string) => void): Promise<UnlistenFn> =>
     listen<string>("talaris://select-job", (event) => handler(event.payload)),
+  onOpenWord: (handler: (jobId: string, firstWord: number) => void): Promise<UnlistenFn> =>
+    listen<[string, number]>("talaris://open-word", (event) =>
+      handler(event.payload[0], event.payload[1]),
+    ),
 };
 
 export function formatClock(ms: number): string {

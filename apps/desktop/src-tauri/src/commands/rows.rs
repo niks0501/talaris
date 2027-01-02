@@ -1,9 +1,14 @@
 use super::*;
 use talaris_core::manifest::MANIFEST_FILE;
+use talaris_core::search::{
+    DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, SearchDoc, SearchDocInput, SearchIndex, SearchResults,
+    build_search_doc,
+};
 
 #[derive(Default)]
 pub(super) struct Library {
     entries: BTreeMap<String, Entry>,
+    search: SearchIndex,
     protection: ProtectionDto,
 }
 
@@ -12,13 +17,27 @@ struct Entry {
     row: JobSummaryDto,
     labels: Vec<String>,
     themes: Option<ThemeTableDto>,
+    search_doc: Option<SearchDoc>,
 }
 
 impl Entry {
     fn read(id: String, dir: PathBuf, words: &[MyWordEntry], saved: Option<&Review>) -> Self {
         let mut labels = Vec::new();
         let mut themes = None;
+        let mut search_doc = None;
         let (order, row) = storage::read_row(id.clone(), dir.clone(), saved, |manifest, review| {
+            search_doc = Some(build_search_doc(SearchDocInput {
+                job_id: &id,
+                interview_id: &manifest.interview_id,
+                display_name: manifest.display_name.as_deref(),
+                folder_id: None,
+                folder_name: None,
+                duration_ms: review.words.last().map_or(0, |w| w.end_ms),
+                review: Some(review),
+                my_words: words,
+                extra_hidden: &[],
+                covered: None,
+            }));
             labels = review
                 .highlights
                 .iter()
@@ -36,7 +55,7 @@ impl Entry {
             let mut loaded = Vec::new();
             match hidden {
                 Ok(review) => loaded.push((
-                    id,
+                    id.clone(),
                     dir.clone(),
                     audio_path(&dir).is_file(),
                     InterviewData {
@@ -51,11 +70,30 @@ impl Entry {
             }
             themes = Some(build_theme_table_from_loaded(&loaded, unreadable));
         });
+        let search_doc = if row.unreadable.is_some() {
+            None
+        } else {
+            search_doc.or_else(|| {
+                Some(build_search_doc(SearchDocInput {
+                    job_id: &row.job_id,
+                    interview_id: &row.interview_id,
+                    display_name: row.display_name.as_deref(),
+                    folder_id: None,
+                    folder_name: None,
+                    duration_ms: row.duration_ms,
+                    review: None,
+                    my_words: words,
+                    extra_hidden: &[],
+                    covered: None,
+                }))
+            })
+        };
         Self {
             order,
             row,
             labels,
             themes,
+            search_doc,
         }
     }
 }
@@ -75,12 +113,15 @@ impl AppState {
     ) {
         let mut library = self.library();
         library.entries.clear();
+        library.search.clear();
         if let Ok(root) = ensure_safe_jobs_root(&self.app_root) {
             let words = current_my_words(self);
             for (id, dir) in storage::interview_dirs(&root) {
-                library
-                    .entries
-                    .insert(id.clone(), read(id, dir, &words, None));
+                let entry = read(id.clone(), dir, &words, None);
+                if let Some(doc) = entry.search_doc.clone() {
+                    library.search.upsert(doc);
+                }
+                library.entries.insert(id, entry);
             }
         }
         library.protection = protection::snapshot(&self.app_root, &self.migration);
@@ -90,15 +131,42 @@ impl AppState {
         let mut library = self.library();
         let Ok(dir) = job_dir(self, id) else {
             library.entries.remove(id);
+            library.search.remove(id);
             return;
         };
         if id.starts_with('.') || !(dir.join(MANIFEST_FILE).exists() || dir.join(RAW_FILE).exists())
         {
             library.entries.remove(id);
+            library.search.remove(id);
             return;
         }
         let entry = Entry::read(id.into(), dir, &current_my_words(self), saved);
+        if let Some(doc) = entry.search_doc.clone() {
+            library.search.upsert(doc);
+        } else {
+            library.search.remove(id);
+        }
         library.entries.insert(id.into(), entry);
+    }
+
+    pub(crate) fn remove_row(&self, id: &str) {
+        let mut library = self.library();
+        library.entries.remove(id);
+        library.search.remove(id);
+        library.protection = protection::snapshot(&self.app_root, &self.migration);
+    }
+
+    pub(crate) fn search_index(
+        &self,
+        query: &str,
+        folder_id: Option<&str>,
+        limit: Option<usize>,
+    ) -> SearchResults {
+        let max_hits = limit
+            .unwrap_or(DEFAULT_SEARCH_LIMIT)
+            .clamp(1, MAX_SEARCH_LIMIT);
+        let folder = folder_id.map(str::trim).filter(|s| !s.is_empty());
+        self.library().search.search(query, folder, max_hits)
     }
 
     pub(super) fn cached_rows(&self, safe: bool) -> (Vec<JobSummaryDto>, ProtectionDto) {

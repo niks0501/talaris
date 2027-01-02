@@ -76,6 +76,7 @@ mod interviews;
 #[cfg(test)]
 mod naming_tests;
 mod review;
+mod search;
 #[cfg(test)]
 mod tests;
 mod themes;
@@ -86,6 +87,7 @@ pub use dto::*;
 pub use files::*;
 pub use interviews::*;
 pub use review::*;
+pub use search::*;
 pub use themes::*;
 
 /// What keeps an interview busy.

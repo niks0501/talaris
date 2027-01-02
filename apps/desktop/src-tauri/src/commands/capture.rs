@@ -476,6 +476,15 @@ pub async fn open_review_window(
     crate::show_review_window(&app, job_id, ask.unwrap_or(false))
 }
 
+#[tauri::command]
+pub async fn open_review_at_word(
+    app: AppHandle,
+    job_id: String,
+    first_word: usize,
+) -> Result<(), Plain> {
+    crate::show_review_window_at_word(&app, job_id, first_word)
+}
+
 /// Shows the panel on the page that repairs a speech file.
 #[tauri::command]
 pub async fn open_speech_page(

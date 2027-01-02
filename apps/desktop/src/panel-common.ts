@@ -1,4 +1,5 @@
 import type { Plain, Failure } from "./plain.ts";
+import type { LibrarySearchState } from "./library-search.ts";
 import { type VoiceNoteDraft, type VoiceNoteFailure } from "./voice-notes.ts";
 import { type ProtectionUi } from "./protection-view.ts";
 import {
@@ -95,6 +96,7 @@ export interface PanelUiState {
   myWordsText?: string;
   myWordsOverrides?: Record<string, boolean>;
   myWordsMode?: WordMatchMode;
+  search?: LibrarySearchState;
   protection?: ProtectionUi;
 }
 

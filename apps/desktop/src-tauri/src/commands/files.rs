@@ -175,7 +175,7 @@ pub fn delete_job(
         .queue
         .detach_deleted(&job_id, j_root, notify_cb(app.clone()));
     state.clear_saved_notice_for(&job_id);
-    state.rescan();
+    state.remove_row(&job_id);
     let by = edits::Cause {
         window: webview.label().to_owned(),
         command: "delete_job".into(),

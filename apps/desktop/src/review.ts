@@ -1,4 +1,5 @@
 import { findKey, moveFind } from "./review-actions-find";
+import { reviewSearch, reviewSearchKey } from "./review-actions-search";
 import { closeHighlights } from "./review-actions-highlights";
 import { plainError, type Plain } from "./plain.ts";
 import type { Heading } from "./details.ts";
@@ -9,7 +10,7 @@ import { applyAppearance } from "./appearance";
 import { clampSelectionToSameSpeaker, passageInHand, resolveCheckQuoteKey } from "./check-quotes";
 import { handleAction } from "./review-actions";
 import { importReviewAudioPaths } from "./review-actions-interviews";
-import { focusAskButton, openAsk, selectJob } from "./review-interviews";
+import { focusAskButton, openAsk, selectJob, selectJobAtWord } from "./review-interviews";
 import { dropPassage, goToTurn, labelPassage, playPassage, quoteOnTurn, stopPlaybackTicker, tabOn } from "./review-listening";
 import {
   acceptCurrentWordMatch,
@@ -54,6 +55,9 @@ root.addEventListener("input", (ev) => {
   if (target.id === "rev-find" && ui.find) {
     ui.find.query = target.value;
     moveFind(0);
+  }
+  if (target.id === "rev-lib-search") {
+    reviewSearch.schedule(target.value);
   }
   if (["own", "answer", "hide"].includes(target.dataset.ask ?? "")) asking.typed(target);
 });
@@ -590,6 +594,7 @@ function handleOverlayKey(ev: KeyboardEvent, target: HTMLElement | null): boolea
 
 document.addEventListener("keydown", (ev) => {
   const target = ev.target as HTMLElement | null;
+  if (!reviewGated() && reviewSearchKey(ev, target)) return;
   if (!reviewGated() && findKey(ev, target)) return;
   if (handleEditorKey(ev, target) || handleWordKey(ev, target) || handleOverlayKey(ev, target)) return;
 
@@ -742,6 +747,9 @@ async function init(): Promise<void> {
   await api.onSelectJob((jobId) => {
     selectJob(jobId).catch((e) => showError("This interview did not open", plainError(e)));
   });
+  await api.onOpenWord((jobId, firstWord) => {
+    selectJobAtWord(jobId, firstWord).catch((e) => showError("This interview did not open", plainError(e)));
+  });
   await api.onAskChanged((jobId) => {
     asking.changed(jobId).catch((e) => showError("Ask AI did not update", plainError(e)));
   });
@@ -772,8 +780,11 @@ async function init(): Promise<void> {
 
   const params = new URLSearchParams(window.location.search);
   const initialJob = params.get("job");
+  const initialWordRaw = params.get("word");
   if (initialJob) {
+    const initialWord = initialWordRaw !== null ? Number(initialWordRaw) : NaN;
     if (params.has("ask")) await openAsk(initialJob);
+    else if (Number.isInteger(initialWord) && initialWord >= 0) await selectJobAtWord(initialJob, initialWord);
     else await selectJob(initialJob);
   }
   state.reviewArrived = true;

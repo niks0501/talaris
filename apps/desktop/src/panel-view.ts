@@ -4,6 +4,10 @@ import { markRow } from "./ask-ai.ts";
 import { formatClock } from "./api.ts";
 import { listenRow } from "./check-quotes.ts";
 import { icon } from "./icons.ts";
+import {
+  renderPanelSearchResultsHtml,
+  renderSearchBarHtml,
+} from "./library-search.ts";
 import { TIP_IDS, isTipVisible } from "./practice.ts";
 import { totalVoiceNotesDurationMs } from "./voice-notes.ts";
 import {
@@ -340,7 +344,7 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
   ${renderNoSpeechFile(snapshot)}`;
 }
 
-function renderListPage(snapshot: AppSnapshotDto): string {
+export function renderPanelListRowsHtml(snapshot: AppSnapshotDto): string {
   const q = snapshot.queue;
   const showActive = q.status === "running" || q.status === "paused" || q.status === "queued" || q.status === "failed";
   const activeId = activeJobSummary(snapshot)?.job_id ?? null;
@@ -370,8 +374,29 @@ function renderListPage(snapshot: AppSnapshotDto): string {
       )
       .join("");
   }
+  return rows;
+}
 
-  return `${renderSheetHead("Recordings")}<div class="plate plate-stack">${rows}</div>`;
+function renderListPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
+  const search = ui.search;
+  const showSearch = Boolean(search && (snapshot.jobs.length > 0 || search.query.trim()));
+  const searchBar = showSearch && search
+    ? renderSearchBarHtml({
+        inputId: "panel-lib-search",
+        countId: "panel-lib-count",
+        clearAttr: 'data-action="panel-search-clear"',
+        scopeAttr: 'data-action="panel-search-scope"',
+        search,
+        placeholder: "Search recordings",
+        compact: true,
+      })
+    : "";
+  const results =
+    search?.query.trim() && search.results
+      ? renderPanelSearchResultsHtml(search.results, search.query, 'data-action="panel-open-search-hit"')
+      : renderPanelListRowsHtml(snapshot);
+
+  return `${renderSheetHead("Recordings")}${searchBar}<div id="panel-lib-results" class="plate plate-stack">${results}</div>`;
 }
 
 const LISTEN_ICONS = {
@@ -391,7 +416,7 @@ export function renderListenRows(detail: JobDetailDto | null): string {
 
 function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const job = snapshot.jobs.find((j) => j.job_id === ui.selectedJobId);
-  if (!job) return renderListPage(snapshot);
+  if (!job) return renderListPage(snapshot, ui);
   const lastFmt = job.last_export_format ?? snapshot.settings.last_export_format;
   const ready = job.has_raw_transcript;
   const isRenaming = ui.panelRenamingJobId === job.job_id;
@@ -871,7 +896,7 @@ export function renderPanelHtml(
     let inner = "";
     let footer = "";
     if (view === "rec") inner = renderRecordPage(snapshot, ui, logos);
-    else if (view === "list") inner = renderListPage(snapshot);
+    else if (view === "list") inner = renderListPage(snapshot, ui);
     else if (view === "item") inner = renderItemPage(snapshot, ui);
     else if (view === "quotes") inner = renderQuotesPage(ui);
     else if (view === "set") inner = renderSettingsPage(snapshot, ui);
