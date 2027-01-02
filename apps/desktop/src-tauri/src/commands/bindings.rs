@@ -1,5 +1,6 @@
 use super::*;
-use crate::{ask_ai, study};
+use crate::{ask_ai, excerpts, study};
+use talaris_core::excerpts::Excerpts;
 use ts_rs::{Config, TS, TypeVisitor};
 
 #[derive(Default)]
@@ -38,6 +39,8 @@ fn desktop_bindings_match_rust() -> std::io::Result<()> {
     types.visit::<MicTestResult>();
     types.visit::<InputDeviceInfo>();
     types.visit::<CopyResultDto>();
+    types.visit::<excerpts::ExcerptsRequest>();
+    types.visit::<Excerpts>();
     types.visit::<GlassPiece>();
     types.visit::<ModelInfoDto>();
     types.visit::<WebPage>();

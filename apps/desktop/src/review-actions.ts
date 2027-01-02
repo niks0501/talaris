@@ -1,4 +1,14 @@
 import { closeFind, moveFind, openFind } from "./review-actions-find";
+import {
+  addHighlight,
+  addSelectedWords,
+  showHighlight,
+  closeHighlights,
+  copyHighlights,
+  openHighlights,
+  removeHighlight,
+  toggleHighlight,
+} from "./review-actions-highlights";
 import { plainError } from "./plain.ts";
 import { api } from "./api";
 import { handleProtectionAction } from "./protection-actions";
@@ -49,6 +59,7 @@ import {
   onMenuMore,
   onMenuSpeaker,
   onShowAnswered,
+  onSummarize,
   onToastUndo,
   onToggleAi,
   onToggleHelp,
@@ -279,6 +290,14 @@ export const handlers = {
   "find-previous": () => moveFind(-1),
   "find-next": () => moveFind(1),
   "toggle-marked-only": onToggleMarkedOnly,
+  "open-highlights": openHighlights,
+  "close-highlights": closeHighlights,
+  "toggle-highlight": toggleHighlight,
+  "highlight-add": addHighlight,
+  "highlight-words": addSelectedWords,
+  "highlight-remove": removeHighlight,
+  "highlight-show": showHighlight,
+  "highlight-copy": copyHighlights,
   "open-speech-page": onOpenSpeechPage,
   "transcribe-job": onTranscribeJob,
   "open-delete": onOpenDelete,
@@ -327,6 +346,7 @@ export const handlers = {
   "ask-use": onAsk,
   "ask-recheck": onAsk,
   "ask-scope": onAsk,
+  "ask-summarize": onSummarize,
   "ask-unhide": onAsk,
   "ask-kind": onAsk,
   "ask-fix-need": onAsk,

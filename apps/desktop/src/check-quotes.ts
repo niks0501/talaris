@@ -43,16 +43,22 @@ export function resolveKeyMoments(detail: JobDetailDto): KeyMomentDto[] {
   return detail.key_moments ?? momentsFromMarks(detail);
 }
 
+/** The passage a mark stands for: the one sounding just before it was pressed. */
+export function markedTurn(detail: JobDetailDto, offsetMs: number): TurnDto | undefined {
+  const targetMs = Math.max(0, offsetMs - 2_000);
+  return (
+    detail.turns.find((t) => t.start_ms <= targetMs && targetMs <= t.end_ms) ??
+    [...detail.turns].reverse().find((t) => t.start_ms <= targetMs) ??
+    detail.turns[0]
+  );
+}
+
 export function momentsFromMarks(detail: JobDetailDto): KeyMomentDto[] {
   if (detail.turns.length === 0 || detail.marks.length === 0) return [];
   const seenTurns = new Set<number>();
   const out: KeyMomentDto[] = [];
   for (const mark of detail.marks) {
-    const targetMs = Math.max(0, mark.offset_ms - 2_000);
-    const hit =
-      detail.turns.find((t) => t.start_ms <= targetMs && targetMs <= t.end_ms) ??
-      [...detail.turns].reverse().find((t) => t.start_ms <= targetMs) ??
-      detail.turns[0];
+    const hit = markedTurn(detail, mark.offset_ms);
     if (!hit || seenTurns.has(hit.index)) continue;
     seenTurns.add(hit.index);
     const locked = isSettled(detail, hit.first_word, hit.last_word);

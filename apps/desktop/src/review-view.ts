@@ -25,6 +25,7 @@ import {
 import { guideFor } from "./guide.ts";
 import { createProtectionUi, renderGate, type ProtectionUi } from "./protection-view.ts";
 import { type StudyUiState } from "./study-view.ts";
+import { type Picks, renderHighlightsSheet } from "./review-highlights.ts";
 import { HELP_KEYS, renderHelpPrivacy } from "./practice.ts";
 import { partsHtml, type Part } from "./review-draw.ts";
 import { canOpenThemeTable, eligibleTargetThemes, shouldFillThemeTableButton } from "./theme-table.ts";
@@ -92,6 +93,7 @@ export interface ReviewUiState {
   activeWordIndex?: number | null;
   showMarkedOnly: boolean;
   find?: { jobId: string; query: string; index: number };
+  picks?: Picks;
   aiOpen: boolean;
   helpOpen?: boolean;
   /** The interview the Copy interview sheet is open for. */
@@ -887,6 +889,7 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
     { key: "proof", html: renderProofPackSheet(ui) },
     { key: "chapter", html: renderChapterNoteSheet(ui) },
     { key: "copy", html: renderCopySheet(ui) },
+    { key: "highlights", html: renderHighlightsSheet(ui) },
     { key: "ask", html: askOpen && ui.detail ? renderAskSheet(ui.ask, ui.detail) : "" },
     { key: "help", html: renderHelpSheet(snapshot, ui) },
     { key: "menu", html: renderMenu(snapshot, ui) },

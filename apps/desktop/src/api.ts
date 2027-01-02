@@ -39,6 +39,8 @@ import type {
   CueKind,
   StoredCueDto,
   StudyCopyDto,
+  ExcerptsDto,
+  ExcerptsRequest,
   StudyPayload,
 } from "./types";
 
@@ -249,6 +251,10 @@ export const api = {
     invoke<void>("restore_study_cue", { jobId, cue }),
   copyStudyText: (jobId: string, which: CopyWhich, shown: string, stamp: string, redactions: string[]) =>
     invoke<StudyCopyDto>("copy_study_text", { jobId, which, shown, stamp, redactions }),
+  getExcerpts: (jobId: string, request: ExcerptsRequest) =>
+    invoke<ExcerptsDto>("get_excerpts", { jobId, request }),
+  copyExcerpts: (jobId: string, request: ExcerptsRequest, { text, stamp }: ExcerptsDto) =>
+    invoke<StudyCopyDto>("copy_excerpts", { jobId, request, shown: text, stamp }),
   askStatus: (jobId: string, viewing: number | null = null) =>
     invoke<AskStatusDto>("ask_status", { jobId, viewing }),
   askSendDraft: (jobId: string) => invoke<void>("ask_send_draft", { jobId }),

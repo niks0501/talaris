@@ -600,7 +600,7 @@ export function planChecks(changed, { full = false, hook = undefined, windows = 
       .filter(file => /^apps\/desktop\/tests\/[^/]+\.test\.ts$/.test(file))
       .map(file => file.slice("apps/desktop/".length));
     for (const file of unitFiles) {
-      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/panel-controls.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts" || file === "tests/review-find.test.ts" || file === "tests/review-redraw.test.ts" || file === "tests/delete-interview.test.ts" || file === "tests/mic-test.test.ts" || file === "tests/plain-errors.test.ts" || file === "tests/copy-details.test.ts")) {
+      if (!windows && (file === "tests/panel-scale.test.ts" || file === "tests/panel-controls.test.ts" || file === "tests/first-run-scale.test.ts" || file === "tests/page-actions.test.ts" || file === "tests/review-find.test.ts" || file === "tests/review-highlights.test.ts" || file === "tests/review-redraw.test.ts" || file === "tests/delete-interview.test.ts" || file === "tests/mic-test.test.ts" || file === "tests/plain-errors.test.ts" || file === "tests/copy-details.test.ts")) {
         skippedPlatforms.push(`Skipping ${file} browser test on non-Windows; Windows CI runs it in Edge.`);
         continue;
       }

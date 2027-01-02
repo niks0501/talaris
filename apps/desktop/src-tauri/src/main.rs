@@ -5,6 +5,7 @@ mod ask_share;
 mod clipboard;
 mod commands;
 mod desktop_glass;
+mod excerpts;
 mod first_timing;
 mod inside;
 mod mic_test;
@@ -723,6 +724,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         study::remove_study_cue,
         study::restore_study_cue,
         study::copy_study_text,
+        excerpts::get_excerpts,
+        excerpts::copy_excerpts,
         commands::list_models,
         commands::import_local_model,
         commands::export_portable_job,

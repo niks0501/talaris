@@ -62,7 +62,7 @@ export function findKey(ev: KeyboardEvent, target: HTMLElement | null): boolean 
     return true;
   }
   if (!ui.find) return false;
-  if (ev.key === "Escape" && !ui.menu && !ui.helpOpen && !ui.aiOpen && !ui.copyingJobId &&
+  if (ev.key === "Escape" && !ui.menu && !ui.helpOpen && !ui.aiOpen && !ui.copyingJobId && !ui.picks?.open &&
       !ui.deleteDialogOpen && !ui.chapterNote && !ui.matchAsideOpen && target?.id !== "rev-fix-input") {
     ev.preventDefault();
     closeFind();

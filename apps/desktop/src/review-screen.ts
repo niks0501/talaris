@@ -9,6 +9,7 @@ import { askController } from "./ask-ai-control";
 import { bendGlass } from "./glass";
 import { jobDisplayName } from "./panel-view";
 import { TIP_IDS, withTipSeen } from "./practice";
+import { syncHighlights } from "./review-actions-highlights";
 import { goToTurn } from "./review-listening";
 import { root, state, ui } from "./review-state";
 import { heedMasks, showTranscript } from "./review-study";
@@ -178,6 +179,7 @@ export function render(): void {
   const askScroll = () => [
     root.querySelector<HTMLElement>(".ask-sheet .rev-side-body"),
     document.getElementById("ask-text"),
+    root.querySelector<HTMLElement>(".hl-sheet .rev-side-body"),
   ];
   const askScrolled = askScroll().map((el) => el?.scrollTop ?? 0);
   const askText = document.getElementById("ask-text")?.textContent;
@@ -197,7 +199,8 @@ export function render(): void {
   const noteOpen = Boolean(ui.chapterNote) && ui.view !== "list";
   if (noteOpen || ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.view !== "detail") ui.copyingJobId = null;
   const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
-  root.classList.toggle("has-side", Boolean(noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
+  syncHighlights();
+  root.classList.toggle("has-side", Boolean(ui.picks?.open || noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.classList.toggle("has-guide", Boolean(ui.helpOpen && ui.guide && !ui.guide.all));
   const { added } = draw(root, reviewParts(state.snapshot, ui, { light: logoLight, dark: logoDark }));
 
@@ -226,6 +229,13 @@ export function render(): void {
   }
 
   if (active && document.activeElement === active) return;
+  // WHY: Focus on the page makes Space and Enter play or check a passage.
+  if (active?.closest(".hl-sheet")) {
+    const same = focusId ? `#${focusId}` : focusExact;
+    const again = same ? root.querySelector<HTMLElement>(`.hl-sheet ${same}:not(:disabled)`) : null;
+    (again ?? root.querySelector<HTMLElement>('[data-action="close-highlights"]'))?.focus({ preventScroll: true });
+    return;
+  }
   if (focusId) {
     const el = document.getElementById(focusId);
     if (typed !== null && el instanceof HTMLInputElement) el.value = typed;

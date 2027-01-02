@@ -35,6 +35,7 @@ import {
 import { renderStudyList, renderStudyPreview, renderWaitingMarks } from "./study-view.ts";
 import { TIP_IDS, isTipVisible } from "./practice.ts";
 import { findPart, matches, transcriptTurns, type Hit } from "./review-find.ts";
+import { highlightPick, highlightsButton } from "./review-highlights.ts";
 import type { Part } from "./review-draw.ts";
 import { canOpenThemeTable } from "./theme-table.ts";
 import type {
@@ -624,6 +625,7 @@ function renderTurn(turn: TurnDto, d: JobDetailDto, ui: ReviewUiState, hit?: Hit
         <time class="mono">${formatClock(turn.start_ms)}</time>
       </button>
       ${pickHtml}
+      ${highlightPick(turn, ui)}
       ${bodyHtml}
       ${fixDiffHtml}
       ${isSelected && !isFixingWords ? renderTurnBubble(turn, nextTurn, d, ui) : ""}
@@ -706,7 +708,7 @@ function transcriptParts(snapshot: AppSnapshotDto, ui: ReviewUiState, d: JobDeta
   const visibleTurns = transcriptTurns(d, ui.showMarkedOnly);
   const hits = matches(snapshot, ui, d);
   const hit = hits[Math.min(ui.find?.index ?? 0, hits.length - 1)];
-  const find = findPart(ui.showMarkedOnly && d.marks.length > 0, hits.length, ui.find);
+  const find = findPart(ui.showMarkedOnly && d.marks.length > 0, hits.length, ui.find, highlightsButton(ui));
   const missingAudioBanner = !d.has_audio
     ? `<div class="rev-state-card" role="alert">
         <h2>Sound file missing</h2>
