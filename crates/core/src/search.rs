@@ -242,7 +242,7 @@ impl SearchIndex {
     }
 
     #[cfg(test)]
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.docs.len()
     }
 
