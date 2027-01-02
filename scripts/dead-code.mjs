@@ -21,7 +21,7 @@ export const exceptions = [
     "island-long-demo", "island-slot", "island-wrap-demo", "logo",
     "menu-long-demo", "narrow-demo", "sheet-demo", "state", "states", "wall-art", "wall-worst"),
   ...galleryOnly("A component style only the gallery draws; no app screen uses it yet",
-    "badge-danger", "badge-ok", "banner-ok", "banner-warn", "btn-danger-ghost", "job-sub", "job-title",
+    "badge-danger", "badge-ok", "banner-ok", "banner-warn", "job-sub", "job-title",
     "note-break", "round-lg"),
   { id: "package:desktop:@tauri-apps/cli", reason: "npx tauri runs it from the build workflows" },
   { id: "package:desktop:oxlint", reason: "check.mjs runs its binary by path" },

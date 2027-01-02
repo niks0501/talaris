@@ -3,6 +3,8 @@ import { plain } from "./plain.ts";
 import { markRow } from "./ask-ai.ts";
 import { formatClock } from "./api.ts";
 import { listenRow } from "./check-quotes.ts";
+import { filterJobsByFolder, renderFolderSelect } from "./folders.ts";
+import { renderPanelFolderModal } from "./panel-folders.ts";
 import { icon } from "./icons.ts";
 import {
   renderPanelSearchResultsHtml,
@@ -344,21 +346,30 @@ function renderRecordPage(snapshot: AppSnapshotDto, ui: PanelUiState, logos: Pan
   ${renderNoSpeechFile(snapshot)}`;
 }
 
-export function renderPanelListRowsHtml(snapshot: AppSnapshotDto): string {
+export function renderPanelListRowsHtml(snapshot: AppSnapshotDto, folderFilter = "all"): string {
   const q = snapshot.queue;
   const showActive = q.status === "running" || q.status === "paused" || q.status === "queued" || q.status === "failed";
   const activeId = activeJobSummary(snapshot)?.job_id ?? null;
-  const otherJobs = snapshot.jobs.filter((j) => !(showActive && j.job_id === activeId));
+  const folders = snapshot.folders ?? [];
+  const activeFilter =
+    folderFilter === "all" || folderFilter === "none" || folders.some((f) => f.id === folderFilter)
+      ? folderFilter
+      : "all";
+  const nonActiveJobs = snapshot.jobs.filter((j) => !(showActive && j.job_id === activeId));
+  const otherJobs = folders.length > 0 ? filterJobsByFolder(nonActiveJobs, activeFilter) : nonActiveJobs;
 
   let rows = "";
-  if (showActive) rows += renderActiveQueueRow(snapshot);
-  if (otherJobs.length === 0 && !showActive) {
-    rows = `<div class="empty-state"><b>No recordings yet</b>Record one, bring in audio, or practise.
+  if (showActive && activeFilter === "all") rows += renderActiveQueueRow(snapshot);
+  if (otherJobs.length === 0 && !(showActive && activeFilter === "all")) {
+    rows =
+      nonActiveJobs.length === 0 && !showActive
+        ? `<div class="empty-state"><b>No recordings yet</b>Record one, bring in audio, or practise.
       <div class="welcome-actions" style="margin-top:12px">
         <button class="btn btn-sm" data-action="import-audio">${icon("import")}<span>Bring in audio</span></button>
         <button class="btn btn-sm btn-quiet" data-action="open-practice">${icon("circle-help")}<span>Practice first</span></button>
       </div>
-    </div>`;
+    </div>`
+        : `<div class="empty-state"><b>No recordings in this folder</b>Choose another folder or assign a recording here.</div>`;
   } else {
     rows += otherJobs
       .map(
@@ -378,6 +389,22 @@ export function renderPanelListRowsHtml(snapshot: AppSnapshotDto): string {
 }
 
 function renderListPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
+  const folders = snapshot.folders ?? [];
+  const rawFilter = ui.folderFilter ?? "all";
+  const activeFilter =
+    rawFilter === "all" || rawFilter === "none" || folders.some((f) => f.id === rawFilter)
+      ? rawFilter
+      : "all";
+  const newFolderBtn = `<button type="button" class="round round-sm" data-action="panel-new-folder" aria-label="New folder" title="New folder">${icon("plus")}</button>`;
+  const filterBar =
+    folders.length > 0
+      ? `<div class="panel-folder-filter">${renderFolderSelect(folders, activeFilter, {
+          id: "panel-folder-filter",
+          field: "panel-folder-filter",
+          ariaLabel: "Filter by folder",
+          includeAll: true,
+        })}</div>`
+      : "";
   const search = ui.search;
   const showSearch = Boolean(search && (snapshot.jobs.length > 0 || search.query.trim()));
   const searchBar = showSearch && search
@@ -394,9 +421,9 @@ function renderListPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const results =
     search?.query.trim() && search.results
       ? renderPanelSearchResultsHtml(search.results, search.query, 'data-action="panel-open-search-hit"')
-      : renderPanelListRowsHtml(snapshot);
+      : renderPanelListRowsHtml(snapshot, activeFilter);
 
-  return `${renderSheetHead("Recordings")}${searchBar}<div id="panel-lib-results" class="plate plate-stack">${results}</div>`;
+  return `${renderSheetHead("Recordings", undefined, false, newFolderBtn)}${filterBar}${searchBar}<div id="panel-lib-results" class="plate plate-stack">${results}</div>`;
 }
 
 const LISTEN_ICONS = {
@@ -417,6 +444,20 @@ export function renderListenRows(detail: JobDetailDto | null): string {
 function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
   const job = snapshot.jobs.find((j) => j.job_id === ui.selectedJobId);
   if (!job) return renderListPage(snapshot, ui);
+  const folders = snapshot.folders ?? [];
+  const folderRow =
+    folders.length > 0
+      ? `<div class="plate plate-stack"><div class="panel-folder-row"><span class="panel-folder-label">Folder</span>${renderFolderSelect(
+          folders,
+          job.folder_id ?? "",
+          {
+            id: "panel-item-folder",
+            field: "panel-item-folder",
+            jobId: job.job_id,
+            ariaLabel: `Folder for ${jobDisplayName(job)}`,
+          },
+        )}</div></div>`
+      : "";
   const lastFmt = job.last_export_format ?? snapshot.settings.last_export_format;
   const ready = job.has_raw_transcript;
   const isRenaming = ui.panelRenamingJobId === job.job_id;
@@ -451,6 +492,7 @@ function renderItemPage(snapshot: AppSnapshotDto, ui: PanelUiState): string {
             : ""
     }
     ${ready ? renderListenRows(ui.selectedDetail?.job_id === job.job_id ? ui.selectedDetail : null) : ""}
+    ${folderRow}
     <div class="plate plate-stack">
       <button class="row" data-action="open-review" data-job-id="${escapeHtml(job.job_id)}">
         ${icon("app-window")}
@@ -929,5 +971,5 @@ export function renderPanelHtml(
     </div>`;
   }
 
-  return `${renderNotices(snapshot, ui)}${mainPiece}${renderLatestChip(snapshot, ui, view)}${renderDock(ui)}${renderMenu(snapshot, ui)}`;
+  return `${renderNotices(snapshot, ui)}${mainPiece}${renderLatestChip(snapshot, ui, view)}${renderDock(ui)}${renderMenu(snapshot, ui)}${renderPanelFolderModal(ui.folderModal ?? null)}`;
 }

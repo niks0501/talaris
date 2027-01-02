@@ -1,4 +1,5 @@
 import { findPart } from "./review-find.ts";
+import { renderFolderModal, renderFolderSelect } from "./folders.ts";
 import { highlightsButton, newPicks, passageKey, renderHighlightsSheet } from "./review-highlights.ts";
 import { createPracticeDetail } from "./practice.ts";
 import { partsHtml } from "./review-draw.ts";
@@ -426,6 +427,32 @@ function noticeDemos(): string {
         <div class="modal-actions"><button class="btn btn-primary">Cancel</button><button class="btn btn-danger-ghost">Delete</button></div></div>`;
 }
 
+function foldersDemo(): string {
+  const sampleFolders = [
+    { id: "fld-1-1", name: "Clinic interviews", created_unix_ms: 1 },
+    { id: "fld-1-2", name: "Biology 101 — Long semester lectures", created_unix_ms: 2 },
+  ];
+  return onPage(`<div class="rev-folders" aria-label="Folders">
+      <button type="button" class="rev-folder-card" title="Clinic interviews">${icon("folder")}<span class="rev-folder-meta"><span class="rev-folder-name">Clinic interviews</span><span class="rev-folder-count">2 recordings</span></span><span class="row-chevron">${icon("chevron-right")}</span></button>
+      <button type="button" class="rev-folder-card" title="Biology 101 — Long semester lectures">${icon("folder")}<span class="rev-folder-meta"><span class="rev-folder-name">Biology 101 — Long semester lectures</span><span class="rev-folder-count">1 recording</span></span><span class="row-chevron">${icon("chevron-right")}</span></button>
+    </div>`) +
+    `<div class="glass sheet sheet-demo">${renderFolderSelect(sampleFolders, "fld-1-2", {
+      ariaLabel: "Folder",
+      inRow: true,
+    })}</div>` +
+    renderFolderModal(
+      { draft: "Field visits", error: null },
+      {
+        inputId: "demo-folder-input",
+        titleId: "demo-folder-title",
+        cancelAction: "demo-cancel",
+        submitAction: "demo-create",
+        backdropAction: "demo-backdrop",
+      },
+    )
+      .replace('class="modal-backdrop folder-modal-backdrop"', 'class="modal-backdrop folder-modal-backdrop" style="position:relative;inset:auto;padding:18px;border-radius:var(--radius-plate)"');
+}
+
 function voiceNotesDemo(): string {
   return `<div class="glass sheet sheet-demo">
         <div class="sheet-head"><h1>2 voice notes</h1><span class="badge">2:00</span></div>
@@ -590,7 +617,7 @@ function page(theme: "light" | "dark"): string {
       </div></div>`,
     ),
     group("Drop target", `<div class="glass drop-target">${icon("import")}Drop audio to import</div>`),
-    group("Sheet heading", sheetHeadingDemos()),
+    group("Sheet heading", sheetHeadingDemos() + foldersDemo()),
     group("Voice notes sheet", voiceNotesDemo()),
     group(
       "Progress ring",

@@ -6,6 +6,7 @@ import logoDark from "../../../assets/brand/talaris-logo-dark.svg";
 import { api } from "./api";
 import { markLine } from "./ask-ai";
 import { askController } from "./ask-ai-control";
+import { syncInertBackground } from "./folders";
 import { bendGlass } from "./glass";
 import { jobDisplayName } from "./panel-view";
 import { TIP_IDS, withTipSeen } from "./practice";
@@ -228,6 +229,21 @@ export function render(): void {
     }
   }
 
+  syncInertBackground(root, Boolean(ui.folderModal));
+  if (ui.folderModal?.focus) {
+    ui.folderModal.focus = false;
+    document.getElementById("rev-folder-name-input")?.focus({ preventScroll: true });
+    return;
+  }
+  if (ui.focusFolderRename) {
+    ui.focusFolderRename = false;
+    const renameInput = document.getElementById("rev-folder-rename-input") as HTMLInputElement | null;
+    if (renameInput) {
+      renameInput.focus({ preventScroll: true });
+      renameInput.select();
+    }
+    return;
+  }
   if (ui.focusTitleRename) {
     ui.focusTitleRename = false;
     const renameInput = document.getElementById("rev-title-rename-input") as HTMLInputElement | null;

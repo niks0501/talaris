@@ -9,6 +9,7 @@ use talaris_core::search::{
 pub(super) struct Library {
     entries: BTreeMap<String, Entry>,
     search: SearchIndex,
+    folders: Vec<FolderDto>,
     protection: ProtectionDto,
 }
 
@@ -124,7 +125,13 @@ impl AppState {
                 library.entries.insert(id, entry);
             }
         }
+        library.folders = super::folders::load_folder_dtos(&self.app_root);
         library.protection = protection::snapshot(&self.app_root, &self.migration);
+    }
+
+    pub(crate) fn refresh_folders(&self) {
+        let mut library = self.library();
+        library.folders = super::folders::load_folder_dtos(&self.app_root);
     }
 
     pub(crate) fn refresh_row(&self, id: &str, saved: Option<&Review>) {
@@ -169,7 +176,10 @@ impl AppState {
         self.library().search.search(query, folder, max_hits)
     }
 
-    pub(super) fn cached_rows(&self, safe: bool) -> (Vec<JobSummaryDto>, ProtectionDto) {
+    pub(super) fn cached_rows(
+        &self,
+        safe: bool,
+    ) -> (Vec<JobSummaryDto>, Vec<FolderDto>, ProtectionDto) {
         let library = self.library();
         let mut protection = library.protection.clone();
         protection.preparing = self.migration.preparing();
@@ -178,6 +188,11 @@ impl AppState {
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.order));
         (
             entries.into_iter().map(|e| e.row.clone()).collect(),
+            if safe {
+                library.folders.clone()
+            } else {
+                Vec::new()
+            },
             protection,
         )
     }

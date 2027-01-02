@@ -9,7 +9,7 @@ const desktop = "apps/desktop/";
 const browser = ["delete-interview", "page-actions", "review-find", "review-highlights", "review-redraw", "search-recordings", "components-page", "mic-test", "plain-errors", "copy-details", "first-run-scale", "panel", "panel-controls", "panel-scale", "rendered-layouts", "review"];
 const packaging = ["alpha", "stable", "msix", "msix-icons", "release-safeguards"];
 const units = ["appearance", "ask-ai", "chapter-note", "check-quotes", "connection-policy", "design", "engine",
-  "guide", "honest-failures", "my-words", "naming", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
+  "folders", "guide", "honest-failures", "my-words", "naming", "protection", "quote-sequences", "second-listen", "study", "theme-table", "voice-notes", "voice"];
 const specs = ["claims", "docs", "pages", "publish", "site", "store"].map(name => `tests/${name}.spec.ts`);
 const desktopTest = name => `tests/${name}.test.ts`;
 const desktopTests = [...browser, ...packaging, ...units].map(desktopTest);

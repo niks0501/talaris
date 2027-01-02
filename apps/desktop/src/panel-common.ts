@@ -1,5 +1,6 @@
 import type { Plain, Failure } from "./plain.ts";
 import type { LibrarySearchState } from "./library-search.ts";
+import { type FolderModalState } from "./folders.ts";
 import { type VoiceNoteDraft, type VoiceNoteFailure } from "./voice-notes.ts";
 import { type ProtectionUi } from "./protection-view.ts";
 import {
@@ -85,6 +86,9 @@ export interface PanelUiState {
   panelRenamingJobId?: string | null;
   panelRenameDraft?: string;
   focusPanelRename?: boolean;
+  folderFilter?: string;
+  folderModal?: FolderModalState | null;
+  lastFolderUndo?: { jobId: string; previousFolderId: string | null } | null;
   capturingShortcut: "wake" | "mark" | null;
   shortcutError: Plain | null;
   recordTransitionInFlight: boolean;

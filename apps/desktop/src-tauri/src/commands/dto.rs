@@ -23,6 +23,14 @@ pub struct RecordingStatusDto {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FolderDto {
+    pub id: String,
+    pub name: String,
+    pub created_unix_ms: u64,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSnapshotDto {
     pub settings: Settings,
@@ -32,6 +40,9 @@ pub struct AppSnapshotDto {
     pub queue: QueueSnapshotDto,
     pub recovery: Vec<RecoveryItemDto>,
     pub jobs: Vec<JobSummaryDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub folders: Option<Vec<FolderDto>>,
     pub jobs_bytes: u64,
     pub jobs_root: String,
     pub models_root: String,

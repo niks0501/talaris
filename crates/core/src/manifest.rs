@@ -39,6 +39,9 @@ pub struct Manifest {
     /// Human-readable name shown in the interface; folder ID and `interview_id` stay unchanged.
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Logical folder ID kept in metadata so OS job directories never move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     /// Speaker label used in the transcript to the code that stands for them.
     #[serde(default)]
     pub participant_codes: BTreeMap<String, String>,
@@ -82,6 +85,7 @@ impl Manifest {
         let manifest = Self {
             interview_id: interview_id.to_string(),
             display_name: None,
+            folder_id: None,
             participant_codes: BTreeMap::new(),
             last_export_format: None,
             transcription: None,
@@ -131,6 +135,9 @@ impl Manifest {
         }
         if let Some(name) = &self.display_name {
             check_display_name(name)?;
+        }
+        if let Some(folder_id) = &self.folder_id {
+            crate::folders::validate_folder_id(folder_id)?;
         }
         for code in self.participant_codes.values() {
             let code_rule = crate::plain!(
@@ -225,6 +232,30 @@ mod tests {
 
         let mut bad = renamed;
         bad.display_name = Some("   ".into());
+        assert!(bad.save(dir.path()).is_err());
+    }
+
+    /// Intent: optional folder_id defaults to None, stays omitted in JSON when unset, and validates.
+    #[test]
+    fn optional_folder_id_round_trips_and_validates() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = Manifest::create(dir.path(), "INT-9001").unwrap();
+        assert_eq!(created.folder_id, None);
+        let raw = std::fs::read_to_string(dir.path().join(MANIFEST_FILE)).unwrap();
+        assert!(!raw.contains("folder_id"));
+
+        let assigned = Manifest::update(dir.path(), |m| {
+            m.folder_id = Some("fld-1700000000000-1".into());
+        })
+        .unwrap();
+        assert_eq!(assigned.folder_id.as_deref(), Some("fld-1700000000000-1"));
+        assert_eq!(
+            Manifest::load(dir.path()).unwrap().folder_id.as_deref(),
+            Some("fld-1700000000000-1")
+        );
+
+        let mut bad = assigned;
+        bad.folder_id = Some("../escape".into());
         assert!(bad.save(dir.path()).is_err());
     }
 }

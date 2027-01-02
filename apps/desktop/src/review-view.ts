@@ -26,6 +26,8 @@ import {
   progressRingSvg,
   voiceRibbonSvg,
 } from "./panel-view.ts";
+import { filterJobsByFolder, renderFolderSelect, type FolderModalState } from "./folders.ts";
+import { renderReviewFolderModal, renderReviewFolderPlates, renderReviewOpenFolderBar } from "./review-folders.ts";
 import { guideFor } from "./guide.ts";
 import { createProtectionUi, renderGate, type ProtectionUi } from "./protection-view.ts";
 import { type StudyUiState } from "./study-view.ts";
@@ -133,6 +135,11 @@ export interface ReviewUiState {
   renamingJobId?: string | null;
   renameDraft?: string;
   focusTitleRename?: boolean;
+  openFolderId?: string | null;
+  folderModal?: FolderModalState | null;
+  renamingFolderId?: string | null;
+  folderRenameDraft?: string;
+  focusFolderRename?: boolean;
   dropping?: boolean;
   search?: import("./library-search.ts").LibrarySearchState;
   toast: ReviewToast | null;
@@ -327,9 +334,16 @@ export function studyRedactions(ui: ReviewUiState, jobId: string): string[] {
   return [...new Set([...hiddenFor(ui.ask, jobId), ...studyMasks(ui, jobId)])];
 }
 
-export function renderReviewListRowsHtml(snapshot: AppSnapshotDto): string {
-  if (snapshot.jobs.length === 0) {
-    return `<div class="empty-ways">
+export function renderReviewListRowsHtml(snapshot: AppSnapshotDto, ui?: ReviewUiState): string {
+  const folders = snapshot.folders ?? [];
+  const openFolder = ui?.openFolderId ? (folders.find((f) => f.id === ui.openFolderId) ?? null) : null;
+  const visibleJobs = openFolder ? filterJobsByFolder(snapshot.jobs, openFolder.id) : snapshot.jobs;
+  const folderPlates = openFolder ? "" : renderReviewFolderPlates(folders, snapshot.jobs);
+  const openFolderBar = openFolder
+    ? renderReviewOpenFolderBar(openFolder, ui?.renamingFolderId, ui?.folderRenameDraft)
+    : "";
+  if (snapshot.jobs.length === 0 && !openFolder) {
+    return `${folderPlates}<div class="empty-ways">
       <div class="plate empty-way">
         ${icon("mic")}
         <b>Record audio</b>
@@ -350,7 +364,10 @@ export function renderReviewListRowsHtml(snapshot: AppSnapshotDto): string {
       </div>
     </div>`;
   }
-  return `<div class="rev-lib">${snapshot.jobs
+  if (openFolder && visibleJobs.length === 0) {
+    return `${openFolderBar}<div class="empty-state rev-folder-empty"><b>No recordings in this folder</b>Choose another folder or move a recording here from Recordings.</div>`;
+  }
+  return `${folderPlates}${openFolderBar}<div class="rev-lib">${visibleJobs
     .map((job) => {
       const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
       const state = !job.unreadable && job.has_raw_transcript ? rowStateText(job, snapshot.passage_extra_ms) : null;
@@ -363,6 +380,16 @@ export function renderReviewListRowsHtml(snapshot: AppSnapshotDto): string {
           : job.has_raw_transcript && (job.to_check ?? 0) > 0
             ? `<button class="btn btn-primary btn-sm" data-action="continue-job" data-job-id="${escapeHtml(job.job_id)}">Continue</button>`
             : `<span class="row-chevron">${icon("chevron-right")}</span>`;
+      const folderControl = openFolder
+        ? `<button type="button" class="btn btn-sm btn-quiet" data-action="remove-job-from-folder" data-job-id="${escapeHtml(job.job_id)}">Remove</button>`
+        : folders.length > 0
+          ? renderFolderSelect(folders, job.folder_id ?? "", {
+              field: "rev-row-folder",
+              jobId: job.job_id,
+              ariaLabel: `Folder for ${jobDisplayName(job)}`,
+              inRow: true,
+            })
+          : "";
       return `<div class="rev-lib-row rev-lib-row-wrap">
         <button class="rev-lib-main" data-action="open-job" data-job-id="${escapeHtml(job.job_id)}">
           ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
@@ -373,14 +400,22 @@ export function renderReviewListRowsHtml(snapshot: AppSnapshotDto): string {
             ${markRow(job.ask, "rev-lib-sub")}
           </div>
         </button>
-        ${trailing}
+        <div class="rev-lib-row-actions">${folderControl}${trailing}</div>
       </div>`;
     })
     .join("")}</div>`;
 }
 
 function listPart(snapshot: AppSnapshotDto, ui: ReviewUiState): Part {
+  const folders = snapshot.folders ?? [];
+  const openFolder = ui.openFolderId ? (folders.find((f) => f.id === ui.openFolderId) ?? null) : null;
+  const visibleCount = openFolder ? filterJobsByFolder(snapshot.jobs, openFolder.id).length : snapshot.jobs.length;
   const count = snapshot.jobs.length;
+  const subtitle = openFolder
+    ? `${pluralize(visibleCount, "recording")} in this folder`
+    : count === 0
+      ? "None on this PC yet"
+      : `${count} on this PC`;
   const search = ui.search;
   const showSearch = Boolean(search && (count > 0 || search.query.trim()));
   const searchBar = showSearch && search
@@ -397,12 +432,12 @@ function listPart(snapshot: AppSnapshotDto, ui: ReviewUiState): Part {
   const results =
     search?.query.trim() && search.results
       ? renderReviewSearchResultsHtml(search.results, search.query, 'data-action="open-search-hit"')
-      : renderReviewListRowsHtml(snapshot);
+      : renderReviewListRowsHtml(snapshot, ui);
   return {
     key: "list",
     className: "rev-page",
     parts: [
-      { key: "lib-head", html: `<h1 class="rev-display">Recordings</h1><p class="rev-subtitle">${escapeHtml(count === 0 ? "None on this PC yet" : `${count} on this PC`)}</p>` },
+      { key: "lib-head", html: `<div class="rev-lib-head"><div><h1 class="rev-display">Recordings</h1><p class="rev-subtitle">${escapeHtml(subtitle)}</p></div><button type="button" class="btn btn-sm" data-action="open-new-folder">${icon("plus")}<span>New folder</span></button></div>` },
       { key: "lib-search", html: searchBar },
       { key: "lib-results", html: `<div id="rev-lib-results">${results}</div>` },
     ],
@@ -929,6 +964,7 @@ export function reviewParts(snapshot: AppSnapshotDto, ui: ReviewUiState, logos: 
     { key: "help", html: renderHelpSheet(snapshot, ui) },
     { key: "menu", html: renderMenu(snapshot, ui) },
     { key: "delete", html: renderDeleteDialog(ui) },
+    { key: "folder-modal", html: renderReviewFolderModal(ui.folderModal ?? null) },
     { key: "drop", html: dropOverlay },
   ];
 }

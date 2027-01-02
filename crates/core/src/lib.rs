@@ -11,6 +11,7 @@ pub mod engine;
 pub mod error;
 pub mod excerpts;
 pub mod export;
+pub mod folders;
 mod framed;
 pub mod fsutil;
 pub mod job;

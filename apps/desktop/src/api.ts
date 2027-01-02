@@ -36,6 +36,7 @@ import type {
   ThemeSaveResultDto,
   ThemeTableDto,
   ChapterNoteCounts,
+  FolderDto,
   ThemeUndoEntryDto,
   CueKind,
   StoredCueDto,
@@ -141,6 +142,15 @@ export const api = {
     }),
   renameJob: (jobId: string, name: string) =>
     invoke<JobDetailDto>("rename_job", { jobId, name }),
+  createFolder: (name: string) => invoke<FolderDto>("create_folder", { name }),
+  renameFolder: (folderId: string, name: string) =>
+    invoke<FolderDto>("rename_folder", { folderId, name }),
+  deleteFolder: (folderId: string) =>
+    invoke<string[]>("delete_folder", { folderId }),
+  restoreFolder: (folder: FolderDto, jobIds: string[]) =>
+    invoke<FolderDto>("restore_folder", { folder, jobIds }),
+  moveJobsToFolder: (jobIds: string[], folderId: string | null) =>
+    invoke<string[]>("move_jobs_to_folder", { jobIds, folderId }),
   setHighlightNote: (jobId: string, index: number, note: string) =>
     invoke<JobDetailDto>("set_highlight_note", { jobId, index, note }),
   moveQuoteLabel: (jobId: string, index: number, from: string | null, to: string | null) =>

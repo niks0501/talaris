@@ -28,6 +28,18 @@ import {
   onRevSearchScope,
 } from "./review-actions-search";
 import {
+  onCancelNewFolder,
+  onCancelRenameFolder,
+  onCloseFolderView,
+  onCreateNewFolder,
+  onDeleteFolder,
+  onOpenFolderView,
+  onOpenNewFolder,
+  onRemoveJobFromFolder,
+  onSaveRenameFolder,
+  onStartRenameFolder,
+} from "./review-actions-folders";
+import {
   onCancelDelete,
   onConfirmDelete,
   onContinueJob,
@@ -323,6 +335,17 @@ export const handlers = {
   "review-rename-start": onReviewRenameStart,
   "review-rename-save": onReviewRenameSave,
   "review-rename-cancel": onReviewRenameCancel,
+  "open-new-folder": onOpenNewFolder,
+  "cancel-new-folder": onCancelNewFolder,
+  "cancel-new-folder-backdrop": onCancelNewFolder,
+  "create-new-folder": onCreateNewFolder,
+  "open-folder-view": onOpenFolderView,
+  "close-folder-view": onCloseFolderView,
+  "folder-rename-start": onStartRenameFolder,
+  "folder-rename-save": onSaveRenameFolder,
+  "folder-rename-cancel": onCancelRenameFolder,
+  "delete-folder": onDeleteFolder,
+  "remove-job-from-folder": onRemoveJobFromFolder,
 
   "toggle-hiding": onToggleHiding,
   "toggle-hidden-word": onToggleHiddenWord,

@@ -411,6 +411,7 @@ mod tests {
             manifest: Manifest {
                 interview_id: id.to_string(),
                 display_name: None,
+                folder_id: None,
                 participant_codes,
                 last_export_format: None,
                 transcription: None,

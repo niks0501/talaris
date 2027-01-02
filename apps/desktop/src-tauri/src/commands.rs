@@ -72,6 +72,7 @@ mod capture;
 mod dto;
 mod factory;
 mod files;
+mod folders;
 mod interviews;
 #[cfg(test)]
 mod naming_tests;
@@ -85,6 +86,7 @@ pub use crate::tray::{TrayStatus, tray_status};
 pub use capture::*;
 pub use dto::*;
 pub use files::*;
+pub use folders::*;
 pub use interviews::*;
 pub use review::*;
 pub use search::*;
@@ -371,7 +373,7 @@ impl AppState {
         let j_root = jobs_root(&self.app_root);
         let m_root = models_root(&self.app_root);
         let jobs_root_sync_warning = storage::check_jobs_root_sync(&self.app_root);
-        let (mut jobs, protection) = self.cached_rows(jobs_root_sync_warning.is_none());
+        let (mut jobs, folders, protection) = self.cached_rows(jobs_root_sync_warning.is_none());
         let mut marks = self.asks.marks();
         for job in &mut jobs {
             job.queued = queue.queued_job_ids.contains(&job.job_id);
@@ -432,6 +434,7 @@ impl AppState {
             queue,
             recovery,
             jobs,
+            folders: (!folders.is_empty()).then_some(folders),
             jobs_bytes,
             jobs_root: j_root.display().to_string(),
             models_root: m_root.display().to_string(),
