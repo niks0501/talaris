@@ -317,7 +317,7 @@ function handleEditorKey(ev: KeyboardEvent, target: HTMLElement | null): boolean
     if (!target?.matches("input, textarea")) return true;
   }
 
-  if (ev.key !== "Escape" && target?.closest(".ask-sheet, .ask-pick")) {
+  if (ev.key !== "Escape" && target?.closest(".ask-sheet, .hl-sheet, .ask-pick")) {
     if (ev.key === "Enter" && target.id === "ask-hide") {
       ev.preventDefault();
       void asking.hide(target as HTMLInputElement);

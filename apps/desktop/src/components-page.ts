@@ -332,7 +332,7 @@ function highlightsDemo(): string {
   if (first) picks.picked.add(passageKey(first));
   picks.preview = { text: "Transcript excerpts, not verified minutes\n\n\u2022 0:04 \u2014 Meet at the library.", stamp: "" };
   return renderHighlightsSheet({ view: "detail", detail, picks } as ReviewUiState)
-    .replace('class="glass thick rev-side"', 'class="glass thick rev-side" style="position:relative;inset:auto;width:372px;max-width:100%"');
+    .replace('class="glass thick rev-side hl-sheet"', 'class="glass thick rev-side hl-sheet" style="position:relative;inset:auto;width:372px;max-width:100%"');
 }
 
 function findDemo(): string {

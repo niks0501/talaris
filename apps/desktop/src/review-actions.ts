@@ -1,6 +1,7 @@
 import { closeFind, moveFind, openFind } from "./review-actions-find";
 import {
   addHighlight,
+  addSelectedWords,
   closeHighlights,
   copyHighlights,
   openHighlights,
@@ -292,6 +293,7 @@ export const handlers = {
   "close-highlights": closeHighlights,
   "toggle-highlight": toggleHighlight,
   "highlight-add": addHighlight,
+  "highlight-words": addSelectedWords,
   "highlight-remove": removeHighlight,
   "highlight-show": (_state: ReviewState, el: HTMLElement) => goToTurn(Number(el.dataset.turnIndex)),
   "highlight-copy": copyHighlights,

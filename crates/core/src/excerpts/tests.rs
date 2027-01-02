@@ -68,7 +68,7 @@ fn chosen_passages_leave_in_spoken_order_without_anything_hidden() {
     let names = [hidden_name("Liza")];
     let terms = ["Mango Street".to_string()];
     let made = |picked: &[(u64, u64)], covered: &[(u64, u64)]| {
-        excerpts(dir.path(), &names, &terms, picked, covered)
+        excerpts(dir.path(), &names, &terms, picked, &[], covered)
     };
 
     let all = made(&[THIRD, FIRST, SECOND, FIRST], &[(9_500, 9_900)]).unwrap();
@@ -108,5 +108,28 @@ fn two_passages_at_the_same_time_are_refused() {
         ..Review::default()
     });
 
-    assert!(excerpts(dir.path(), &[], &[], &[(0, 400)], &[]).is_err());
+    assert!(excerpts(dir.path(), &[], &[], &[(0, 400)], &[], &[]).is_err());
+}
+
+#[test]
+fn selected_words_leave_alone_and_never_twice() {
+    let dir = job(&Review {
+        words: words(),
+        ..Review::default()
+    });
+    let names = [hidden_name("Liza")];
+    let made = |picked: &[(u64, u64)], selected: &[(u64, u64)]| {
+        excerpts(dir.path(), &names, &[], picked, selected, &[]).map(|made| made.text)
+    };
+
+    assert_eq!(
+        made(&[], &[(500, 1_400)]).unwrap(),
+        "Transcript excerpts, not verified minutes\n\n\u{2022} 0:00 \u{2014} [name] lets"
+    );
+    assert_eq!(
+        made(&[FIRST], &[(500, 1_400)]).unwrap(),
+        made(&[FIRST], &[]).unwrap()
+    );
+    assert!(made(&[], &[(500, 1_300)]).is_err());
+    assert!(made(&[FIRST], &[(500, 1_300)]).is_err());
 }

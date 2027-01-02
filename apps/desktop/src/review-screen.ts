@@ -179,6 +179,7 @@ export function render(): void {
   const askScroll = () => [
     root.querySelector<HTMLElement>(".ask-sheet .rev-side-body"),
     document.getElementById("ask-text"),
+    root.querySelector<HTMLElement>(".hl-sheet .rev-side-body"),
   ];
   const askScrolled = askScroll().map((el) => el?.scrollTop ?? 0);
   const askText = document.getElementById("ask-text")?.textContent;
@@ -228,6 +229,13 @@ export function render(): void {
   }
 
   if (active && document.activeElement === active) return;
+  // WHY: Focus on the page makes Space and Enter play or check a passage.
+  if (active?.closest(".hl-sheet")) {
+    const same = focusId ? `#${focusId}` : focusExact;
+    const again = same ? root.querySelector<HTMLElement>(`.hl-sheet ${same}:not(:disabled)`) : null;
+    (again ?? root.querySelector<HTMLElement>('[data-action="close-highlights"]'))?.focus({ preventScroll: true });
+    return;
+  }
   if (focusId) {
     const el = document.getElementById(focusId);
     if (typed !== null && el instanceof HTMLInputElement) el.value = typed;

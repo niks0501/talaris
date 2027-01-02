@@ -1,6 +1,6 @@
 import { api, type ExcerptsRequest } from "./api";
 import { plainError } from "./plain.ts";
-import { chosenPassages, excerptsRequest, newPicks, type Picks } from "./review-highlights";
+import { chosenPassages, excerptsRequest, newPicks, type Picks, selectedWords, selectionKey } from "./review-highlights";
 import { refreshJob } from "./review-quotes";
 import { render, reviewGated, showToast } from "./review-screen";
 import { root, state, ui } from "./review-state";
@@ -10,12 +10,12 @@ import { studyRedactions } from "./review-view";
 function wanted(picks: Picks): { request: ExcerptsRequest; key: string } | null {
   const d = ui.detail;
   if (!d || !state.snapshot) return null;
-  const { turns, stale } = chosenPassages(d, picks.picked);
-  if (!turns.length || stale.length) return null;
-  const request = excerptsRequest(d, turns, studyRedactions(ui, d.job_id));
+  const { items, stale } = chosenPassages(d, picks.picked);
+  if (!items.length || stale.length) return null;
+  const request = excerptsRequest(d, items, studyRedactions(ui, d.job_id));
   const key = JSON.stringify([
     request,
-    turns.map(turn => turn.text),
+    items.map(item => item.text),
     (state.snapshot.settings.my_words ?? []).filter(word => word.hidden).map(word => word.text),
     d.highlights.map(h => h.hidden),
   ]);
@@ -79,6 +79,11 @@ function choose(key: string | undefined, keep?: boolean): void {
   render();
 }
 
+export function addSelectedWords(): void {
+  const range = selectedWords(ui);
+  if (ui.detail && range) choose(selectionKey(ui.detail, range) ?? undefined, true);
+}
+
 export const toggleHighlight = (_state: unknown, el: HTMLElement) => choose(el.dataset.passage);
 export const addHighlight = (_state: unknown, el: HTMLElement) => choose(el.dataset.passage, true);
 export const removeHighlight = (_state: unknown, el: HTMLElement) => choose(el.dataset.passage, false);
@@ -102,11 +107,11 @@ export async function copyHighlights(): Promise<void> {
       await refreshJob(picks.jobId);
       render();
     } else {
-      picks.failed = { message: res.message, text: res.text };
+      picks.failed = res.message;
       render();
     }
   } catch (e) {
-    picks.failed = { message: plainError(e), text: "" };
+    picks.failed = plainError(e);
     render();
   }
 }

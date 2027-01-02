@@ -1,17 +1,17 @@
 import { type Excerpts, type ExcerptsRequest, formatClock } from "./api.ts";
-import { coveredWords, momentsFromMarks } from "./check-quotes.ts";
+import { coveredWords, markedTurn } from "./check-quotes.ts";
 import { detailsButton } from "./details.ts";
 import { icon } from "./icons.ts";
 import { escapeHtml } from "./panel-view.ts";
 import type { Plain } from "./plain.ts";
 import type { ReviewUiState } from "./review-view.ts";
-import type { JobDetailDto, TurnDto } from "./types.ts";
+import type { JobDetailDto, RangeDto, TurnDto } from "./types.ts";
 
-/** Passages chosen to copy from the open recording. Nothing of this is saved. */
+/** Passages and selected words chosen to copy from the open recording. Nothing of this is saved. */
 export interface Picks {
   jobId: string;
   open: boolean;
-  /** Passages by when they sound, so an edit that reshapes one loses it. */
+  /** Passages and `words:` runs by when they sound, so an edit that reshapes one loses it. */
   picked: Set<string>;
   /** What the preview on screen, or on its way, was asked for. */
   asked: string;
@@ -19,8 +19,8 @@ export interface Picks {
   error: Plain | null;
   /** Why the last Copy copied nothing because the words changed. */
   stopped: Plain | null;
-  /** Windows refused the copy; `text` is what to copy by hand. */
-  failed: { message: Plain; text: string } | null;
+  /** Why Windows did not take the copy. */
+  failed: Plain | null;
 }
 
 export const newPicks = (jobId: string): Picks =>
@@ -28,19 +28,57 @@ export const newPicks = (jobId: string): Picks =>
 
 export const passageKey = (turn: TurnDto): string => `${turn.start_ms}-${turn.end_ms}`;
 
-/** The chosen passages in spoken order, and the choices that no longer name exactly one. */
-export function chosenPassages(d: JobDetailDto, picked: ReadonlySet<string>): { turns: TurnDto[]; stale: string[] } {
-  const named = (key: string) => d.turns.filter(turn => passageKey(turn) === key).length;
-  return {
-    turns: d.turns.filter(turn => picked.has(passageKey(turn)) && named(passageKey(turn)) === 1),
-    stale: [...picked].filter(key => named(key) !== 1),
-  };
+const WORDS = "words:";
+
+/** One chosen passage or run of words, as it stands now. */
+export interface Chosen {
+  key: string;
+  /** The passage it starts in. */
+  turn: TurnDto;
+  first: number;
+  last: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
 }
 
-export function excerptsRequest(d: JobDetailDto, turns: TurnDto[], hidden: string[]): ExcerptsRequest {
-  const covered = turns.flatMap(turn => [...coveredWords(d, { first: turn.first_word, last: turn.last_word }).keys()]);
+/** What a key names now, or null when it no longer names exactly one thing. */
+function resolve(d: JobDetailDto, key: string): Chosen | null {
+  if (!key.startsWith(WORDS)) {
+    const [turn, twin] = d.turns.filter(t => passageKey(t) === key);
+    return turn && !twin
+      ? { key, turn, first: turn.first_word, last: turn.last_word, start_ms: turn.start_ms, end_ms: turn.end_ms, text: turn.text }
+      : null;
+  }
+  const [start_ms = -1, end_ms = -1] = key.slice(WORDS.length).split("-").map(Number);
+  const [first, otherFirst] = d.words?.filter(w => w.start_ms === start_ms) ?? [];
+  const [last, otherLast] = d.words?.filter(w => w.end_ms === end_ms) ?? [];
+  if (!first || otherFirst || !last || otherLast || first.index > last.index) return null;
+  const turn = d.turns.find(t => first.index >= t.first_word && first.index <= t.last_word);
+  const text = d.words!.slice(first.index, last.index + 1).map(w => w.text).join(" ");
+  return turn ? { key, turn, first: first.index, last: last.index, start_ms, end_ms, text } : null;
+}
+
+/** The choices in spoken order, and those that no longer name exactly one thing. */
+export function chosenPassages(d: JobDetailDto, picked: ReadonlySet<string>): { items: Chosen[]; stale: string[] } {
+  const items: Chosen[] = [];
+  const stale: string[] = [];
+  for (const key of picked) {
+    const item = resolve(d, key);
+    if (item) items.push(item);
+    else stale.push(key);
+  }
+  items.sort((a, b) => a.first - b.first || a.last - b.last);
+  return { items, stale };
+}
+
+export function excerptsRequest(d: JobDetailDto, items: Chosen[], hidden: string[]): ExcerptsRequest {
+  const times = (words: boolean) =>
+    items.filter(item => item.key.startsWith(WORDS) === words).map(item => [item.start_ms, item.end_ms] as [number, number]);
+  const covered = items.flatMap(item => [...coveredWords(d, { first: item.first, last: item.last }).keys()]);
   return {
-    picked: turns.map(turn => [turn.start_ms, turn.end_ms]),
+    picked: times(false),
+    selected: times(true),
     hidden,
     covered: covered.flatMap(index => {
       const word = d.words?.[index];
@@ -61,34 +99,61 @@ export function highlightPick(turn: TurnDto, ui: ReviewUiState): string {
   return `<label class="ask-pick"><input type="checkbox" data-action="toggle-highlight" id="hl-pick-${turn.index}" data-passage="${key}"${ui.picks.picked.has(key) ? " checked" : ""} /><span>Highlight</span><span class="sr-only"> the passage at ${formatClock(turn.start_ms)}</span></label>`;
 }
 
+/** The key for the words selected in Review, or null when times cannot name them apart. */
+export function selectionKey(d: JobDetailDto, range: RangeDto): string | null {
+  const turn = d.turns.find(t => t.first_word === range.first && t.last_word === range.last);
+  if (turn) return passageKey(turn);
+  const first = d.words?.[range.first];
+  const last = d.words?.[range.last];
+  const key = first && last ? `${WORDS}${first.start_ms}-${last.end_ms}` : "";
+  return key && resolve(d, key) ? key : null;
+}
+
+/** The words selected in the transcript right now, if any. */
+export function selectedWords(ui: ReviewUiState): RangeDto | null {
+  const turn = ui.detail?.turns.find(t => t.index === ui.selectedTurnIndex);
+  const range = ui.selectedWordRange;
+  return turn && range && range.first <= turn.last_word && range.last >= turn.first_word ? range : null;
+}
+
+function addWords(ui: ReviewUiState, d: JobDetailDto, picks: Picks): string {
+  const range = selectedWords(ui);
+  if (!range) return "";
+  const key = selectionKey(d, range);
+  if (!key) return `<p class="study-note">These words cannot be told apart by time. Tick the passage instead.</p>`;
+  const added = picks.picked.has(key);
+  return `<button class="btn btn-sm" data-action="highlight-words"${added ? " disabled" : ""}>${added ? "Selected words added" : "Add selected words"}</button>`;
+}
+
 function markedRows(d: JobDetailDto, picks: Picks): string {
-  const moments = momentsFromMarks(d);
-  if (!moments.length) return "";
-  const rows = moments.map(moment => {
-    const turn = d.turns.find(t => t.index === moment.turn_index);
+  if (!d.marks.length) return "";
+  const rows = d.marks.map((mark, n) => {
+    const turn = markedTurn(d, mark.offset_ms);
     if (!turn) return "";
     const added = picks.picked.has(passageKey(turn));
-    const at = formatClock(moment.time_ms);
+    const at = formatClock(mark.offset_ms);
     return `<div class="row"><div class="grow">Marked at ${at}</div>
-      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-turn-index="${turn.index}" aria-label="Show the passage marked at ${at}">Show</button>
+      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-mark="${n}" data-turn-index="${turn.index}" aria-label="Show the passage marked at ${at}">Show</button>
       <button class="btn btn-sm" data-action="highlight-add" data-passage="${passageKey(turn)}" aria-label="Add the passage marked at ${at}"${added ? " disabled" : ""}>${added ? "Added" : "Add"}</button></div>`;
   }).join("");
   return `<p class="section-label">Your marks</p><div class="plate plate-stack">${rows}</div>`;
 }
 
 function chosenRows(d: JobDetailDto, picks: Picks): string {
-  if (!picks.picked.size) return `<p class="study-note">Tick Highlight beside a passage in the transcript.</p>`;
-  const { turns, stale } = chosenPassages(d, picks.picked);
+  if (!picks.picked.size) return `<p class="study-note">Tick Highlight beside a passage, or select words in the transcript.</p>`;
+  const { items, stale } = chosenPassages(d, picks.picked);
+  const noun = (key: string) => (key.startsWith(WORDS) ? "words" : "passage");
   const remove = (key: string, at: string) =>
-    `<button class="btn btn-sm btn-quiet" data-action="highlight-remove" data-passage="${key}" aria-label="Remove the passage at ${at}">Remove</button>`;
-  const rows = turns.map(turn => {
-    const at = formatClock(turn.start_ms);
-    return `<div class="row"><div class="grow">Passage at ${at}</div>
-      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-turn-index="${turn.index}" aria-label="Show the passage at ${at}">Show</button>${remove(passageKey(turn), at)}</div>`;
+    `<button class="btn btn-sm btn-quiet" data-action="highlight-remove" data-passage="${key}" aria-label="Remove the ${noun(key)} at ${at}">Remove</button>`;
+  const rows = items.map(({ key, turn, start_ms }) => {
+    const at = formatClock(start_ms);
+    return `<div class="row"><div class="grow">${key.startsWith(WORDS) ? "Words" : "Passage"} at ${at}</div>
+      <button class="btn btn-sm btn-quiet" data-action="highlight-show" data-turn-index="${turn.index}" aria-label="Show the ${noun(key)} at ${at}">Show</button>${remove(key, at)}</div>`;
   });
   const lost = stale.map(key => {
-    const at = formatClock(Number(key.split("-")[0]));
-    return `<div class="row"><div class="grow" role="alert">The passage at ${at} changed. Remove it, then choose it again.</div>${remove(key, at)}</div>`;
+    const at = formatClock(Number(key.replace(WORDS, "").split("-")[0]));
+    const again = key.startsWith(WORDS) ? "them" : "it";
+    return `<div class="row"><div class="grow" role="alert">The ${noun(key)} at ${at} changed. Remove ${again}, then choose ${again} again.</div>${remove(key, at)}</div>`;
   });
   return `<div class="plate plate-stack">${[...rows, ...lost].join("")}</div>`;
 }
@@ -101,14 +166,10 @@ function previewBlock(d: JobDetailDto, picks: Picks): string {
   if (picks.error) return stopped + alert(picks.error);
   if (!picks.preview) return `${stopped}<p class="study-note" role="status">Preparing the preview\u2026</p>`;
   const failed = picks.failed
-    ? `<div class="rev-copy-refusal">${alert(picks.failed.message)}${
-        picks.failed.text
-          ? `<textarea readonly rows="6" aria-label="Text kept visible after copy failure">${escapeHtml(picks.failed.text)}</textarea>`
-          : ""
-      }</div>`
+    ? `<div class="rev-copy-refusal">${alert(picks.failed)}<p class="study-note">You can also select the text above and press Ctrl+C.</p></div>`
     : "";
   return `${stopped}<p class="section-label">Preview</p>
-    <div class="plate study-preview"><pre class="study-lines" tabindex="0" aria-label="Text that will be copied">${escapeHtml(picks.preview.text)}</pre></div>
+    <div class="plate study-preview"><pre class="study-lines" id="hl-preview" tabindex="0" aria-label="Text that will be copied">${escapeHtml(picks.preview.text)}</pre></div>
     <p class="study-note">Check for names before pasting. Other apps can read the clipboard.</p>${failed}`;
 }
 
@@ -117,7 +178,7 @@ export function renderHighlightsSheet(ui: ReviewUiState): string {
   const picks = ui.picks;
   if (ui.view !== "detail" || !d || !picks?.open || picks.jobId !== d.job_id) return "";
   const ready = picks.preview && !chosenPassages(d, picks.picked).stale.length;
-  return `<aside class="glass thick rev-side" aria-label="Highlights">
+  return `<aside class="glass thick rev-side hl-sheet" aria-label="Highlights">
     <div class="rev-side-head">
       <h2>Highlights</h2>
       <button class="round round-sm" data-action="close-highlights" aria-label="Close" title="Close">${icon("x")}</button>
@@ -125,7 +186,8 @@ export function renderHighlightsSheet(ui: ReviewUiState): string {
     <div class="rev-side-body">
       <p class="study-note">Kept only while this recording is open. Leaving it clears them.</p>
       ${markedRows(d, picks)}
-      <p class="section-label">Chosen passages</p>
+      <p class="section-label">Chosen</p>
+      ${addWords(ui, d, picks)}
       ${chosenRows(d, picks)}
       ${previewBlock(d, picks)}
     </div>
