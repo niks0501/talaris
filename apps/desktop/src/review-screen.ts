@@ -8,6 +8,7 @@ import { markLine } from "./ask-ai";
 import { askController } from "./ask-ai-control";
 import { syncInertBackground } from "./folders";
 import { bendGlass } from "./glass";
+import { syncSearchScopeFolder } from "./library-search";
 import { jobDisplayName } from "./panel-view";
 import { TIP_IDS, withTipSeen } from "./practice";
 import { syncHighlights } from "./review-actions-highlights";
@@ -201,6 +202,12 @@ export function render(): void {
   if (noteOpen || ui.helpOpen || ui.aiOpen || ui.matchAsideOpen || ui.view !== "detail") ui.copyingJobId = null;
   const copyOpen = ui.copyingJobId != null && ui.copyingJobId === ui.detail?.job_id;
   syncHighlights();
+  if (ui.search) {
+    const openFolder = ui.openFolderId
+      ? ((state.snapshot.folders ?? []).find((f) => f.id === ui.openFolderId) ?? null)
+      : null;
+    syncSearchScopeFolder(ui.search, openFolder);
+  }
   root.classList.toggle("has-side", Boolean(ui.picks?.open || noteOpen || copyOpen || ui.helpOpen || (ui.aiOpen && ui.view === "detail")));
   root.classList.toggle("has-guide", Boolean(ui.helpOpen && ui.guide && !ui.guide.all));
   const { added } = draw(root, reviewParts(state.snapshot, ui, { light: logoLight, dark: logoDark }));

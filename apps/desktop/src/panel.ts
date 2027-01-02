@@ -4,6 +4,7 @@ import { bestEffort } from "./best-effort.ts";
 import { api } from "./api";
 import { applyAppearance } from "./appearance";
 import { trapModalFocus } from "./folders";
+import { syncSearchScopeFolder } from "./library-search";
 import { canStartPanelDrag } from "./panel-common";
 import { handleAction } from "./panel-actions";
 import { panelSearch } from "./panel-actions-search";
@@ -254,7 +255,13 @@ function handlePanelFolderChange(event: Event): void {
   if (!(target instanceof HTMLSelectElement)) return;
   if (target.dataset.field === "panel-folder-filter") {
     ui.folderFilter = target.value;
+    const folder =
+      target.value !== "all" && target.value !== "none"
+        ? ((state.snapshot?.folders ?? []).find((f) => f.id === target.value) ?? null)
+        : null;
+    if (ui.search) syncSearchScopeFolder(ui.search, folder);
     render();
+    if (ui.search?.query.trim()) void panelSearch.runNow();
     return;
   }
   if (target.dataset.field === "panel-item-folder" && target.dataset.jobId) {

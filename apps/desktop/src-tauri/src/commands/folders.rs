@@ -81,10 +81,10 @@ pub fn delete_folder(
 ) -> Result<Vec<String>, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let (_, affected_job_ids) = delete_folder_inner(&state.app_root, &j_root, &folder_id)?;
+    state.refresh_folders();
     for job_id in &affected_job_ids {
         state.refresh_row(job_id, None);
     }
-    state.refresh_folders();
     state.emit_state(&app);
     Ok(affected_job_ids)
 }
@@ -131,10 +131,10 @@ pub fn restore_folder(
 ) -> Result<FolderDto, Plain> {
     let j_root = ensure_safe_jobs_root(&state.app_root)?;
     let (restored, reassigned) = restore_folder_inner(&state.app_root, &j_root, folder, &job_ids)?;
+    state.refresh_folders();
     for job_id in &reassigned {
         state.refresh_row(job_id, None);
     }
-    state.refresh_folders();
     state.emit_state(&app);
     Ok(restored)
 }

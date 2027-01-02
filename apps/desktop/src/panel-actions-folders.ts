@@ -1,5 +1,6 @@
 import { api } from "./api";
 import { folderNameById, validateClientFolderName } from "./folders";
+import { panelSearch } from "./panel-actions-search";
 import { plain, plainError } from "./plain.ts";
 import { render, setSnapshot, showToast } from "./panel-screen";
 import { root, type PanelState } from "./panel-state";
@@ -77,6 +78,7 @@ export async function onPanelMoveJobToFolder(
       actionLabel: "Undo",
       actionId: "panel-undo-folder",
     });
+    if (ui.search?.query.trim()) void panelSearch.runNow();
   } catch (e) {
     ui.problemMessage = { heading: plain("The recording was not moved"), message: plainError(e) };
     render();
@@ -92,6 +94,7 @@ export async function onPanelUndoFolder(state: PanelState): Promise<void> {
     await api.moveJobsToFolder([undo.jobId], undo.previousFolderId);
     setSnapshot(await api.getSnapshot());
     showToast({ message: "Moved back", iconName: "rotate-ccw" });
+    if (ui.search?.query.trim()) void panelSearch.runNow();
   } catch (e) {
     ui.problemMessage = { heading: plain("The recording was not moved"), message: plainError(e) };
     render();

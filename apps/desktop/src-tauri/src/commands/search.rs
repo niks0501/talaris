@@ -21,5 +21,9 @@ pub fn search_recordings(
 }
 
 #[cfg(test)]
+#[path = "search_folder_tests.rs"]
+mod folder_tests;
+
+#[cfg(test)]
 #[path = "search_tests.rs"]
 mod tests;
