@@ -163,7 +163,7 @@ test("the keyboard starts at a skip link, on a page with one title and its place
   await expect(page.getByRole("link", { name: "Skip to the page" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("main")).toBeFocused();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Quotes you can defend.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Find the part you need.");
   await expect(page.getByRole("navigation", { name: "Main" }).locator("[aria-current=page]")).toHaveText("Overview");
 });
 
@@ -195,7 +195,7 @@ test.describe("with JavaScript off", () => {
 
   test("every line of text and every link is there, with no button that does nothing", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Quotes you can defend.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Find the part you need.");
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(8);
     for (const heading of await page.getByRole("heading", { level: 2 }).all()) await expect(heading).toBeVisible();
     await expect(page.getByText("The text says: “It closes at fine.”")).toBeAttached();

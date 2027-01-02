@@ -18,7 +18,7 @@ Change it later in **Settings**, under **Listening**. If there is not enough fre
 
 Under **Language**, choose **Filipino**, **English** or **Taglish**, or let Talaris **Detect** it. Taglish stays Taglish: your participant’s words are never translated.
 
-With **More accurate**, **Detect** hears speech as Filipino, which keeps English as English and stops it translating Taglish. Speech in any other language comes out wrong.
+Not yet available in version 1.0.2: starting in the next release, with **More accurate**, **Detect** hears speech as Filipino, which keeps English as English and stops it translating Taglish. Speech in any other language comes out wrong.
 
 ## Working in the background
 
