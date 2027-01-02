@@ -1,8 +1,38 @@
 import { formatClock } from "./api.ts";
 import { icon } from "./icons.ts";
-import { escapeHtml } from "./panel-view.ts";
+import { escapeHtml, jobDisplayName, voiceRibbonSvg } from "./panel-view.ts";
 import type { ReviewUiState } from "./review-view.ts";
-import { multiImportLabels, multiImportRowSub, totalVoiceNotesDurationMs } from "./voice-notes.ts";
+import type { JobSummaryDto } from "./types.ts";
+import {
+  isCombinableJob,
+  multiImportLabels,
+  multiImportRowSub,
+  totalVoiceNotesDurationMs,
+} from "./voice-notes.ts";
+
+export function renderSelectRow(
+  job: JobSummaryDto,
+  selectedIds: readonly string[],
+  subtitle: string,
+): string {
+  const disabled = !isCombinableJob(job);
+  const order = selectedIds.indexOf(job.job_id);
+  const checked = order >= 0;
+  const sub = !job.has_audio && !job.unreadable && job.recording_status !== "recording"
+    ? "No audio"
+    : subtitle;
+  return `<div class="rev-lib-row rev-lib-row-wrap">
+    <button type="button" class="rev-lib-select-row" data-action="toggle-select-job" data-job-id="${escapeHtml(job.job_id)}" aria-pressed="${checked}"${disabled ? " disabled" : ""}>
+      <input type="checkbox" tabindex="-1" aria-hidden="true"${checked ? " checked" : ""}${disabled ? " disabled" : ""} />
+      ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
+      <div class="grow">
+        <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
+        <span class="rev-lib-sub">${escapeHtml(sub)}</span>
+      </div>
+      ${checked ? `<span class="badge rev-select-order">${order + 1}</span>` : ""}
+    </button>
+  </div>`;
+}
 
 export function renderSelectBar(
   selectMode: boolean,
@@ -18,6 +48,29 @@ export function renderSelectBar(
     <input id="rev-combine-name-input" data-field="rev-combine-name" type="text" maxlength="80" placeholder="Recording name (optional)" value="${escapeHtml(combineNameDraft)}" aria-label="Combined recording name"${busy ? " disabled" : ""} />
     <button type="button" class="btn btn-primary btn-sm" data-action="combine-selected"${count < 2 || busy ? " disabled" : ""}>${escapeHtml(label)}</button>
   </div>`;
+}
+
+export function renderEmptyRecordingsWays(): string {
+  return `<div class="empty-ways">
+      <div class="plate empty-way">
+        ${icon("mic")}
+        <b>Record audio</b>
+        <p>Talaris turns it into text by itself.</p>
+        <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
+      </div>
+      <div class="plate empty-way">
+        ${icon("import")}
+        <b>Bring in audio</b>
+        <p>Choose a recording from your PC.</p>
+        <button class="btn" data-action="import-audio-review">Choose audio</button>
+      </div>
+      <div class="plate empty-way">
+        ${icon("circle-help")}
+        <b>Practice first</b>
+        <p>Two minutes, with a sample interview.</p>
+        <button class="btn" data-action="open-practice">Practice</button>
+      </div>
+    </div>`;
 }
 
 export function renderMultiImportModal(ui: ReviewUiState): string {

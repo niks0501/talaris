@@ -46,8 +46,13 @@ import type {
   JobSummaryDto,
   StudyDto,
 } from "./types.ts";
-import { renderMultiImportModal, renderSelectBar } from "./review-combine-view.ts";
-import { isCombinableJob, type VoiceNoteDraft } from "./voice-notes.ts";
+import {
+  renderEmptyRecordingsWays,
+  renderMultiImportModal,
+  renderSelectBar,
+  renderSelectRow,
+} from "./review-combine-view.ts";
+import { type VoiceNoteDraft } from "./voice-notes.ts";
 import { detailPart, durationWord, renderPlayer, studyMasks, transcribeOffer } from "./review-detail.ts";
 export { studyMasks } from "./review-detail.ts";
 
@@ -358,51 +363,14 @@ export function renderReviewListRowsHtml(snapshot: AppSnapshotDto, ui?: ReviewUi
     ? renderReviewOpenFolderBar(openFolder, ui?.renamingFolderId, ui?.folderRenameDraft)
     : "";
   if (snapshot.jobs.length === 0 && !openFolder) {
-    return `${folderPlates}<div class="empty-ways">
-      <div class="plate empty-way">
-        ${icon("mic")}
-        <b>Record audio</b>
-        <p>Talaris turns it into text by itself.</p>
-        <button class="btn btn-primary" data-action="start-record-from-review">Start recording</button>
-      </div>
-      <div class="plate empty-way">
-        ${icon("import")}
-        <b>Bring in audio</b>
-        <p>Choose a recording from your PC.</p>
-        <button class="btn" data-action="import-audio-review">Choose audio</button>
-      </div>
-      <div class="plate empty-way">
-        ${icon("circle-help")}
-        <b>Practice first</b>
-        <p>Two minutes, with a sample interview.</p>
-        <button class="btn" data-action="open-practice">Practice</button>
-      </div>
-    </div>`;
+    return `${folderPlates}${renderEmptyRecordingsWays()}`;
   }
   if (openFolder && visibleJobs.length === 0) {
     return `${openFolderBar}<div class="empty-state rev-folder-empty"><b>No recordings in this folder</b>Choose another folder or move a recording here from Recordings.</div>`;
   }
   return `${folderPlates}${openFolderBar}<div class="rev-lib">${visibleJobs
     .map((job) => {
-      if (selectMode) {
-        const disabled = !isCombinableJob(job);
-        const order = selectedIds.indexOf(job.job_id);
-        const checked = order >= 0;
-        const sub = !job.has_audio && !job.unreadable && job.recording_status !== "recording"
-          ? "No audio"
-          : jobSubtitle(job, snapshot);
-        return `<div class="rev-lib-row rev-lib-row-wrap">
-          <button type="button" class="rev-lib-select-row" data-action="toggle-select-job" data-job-id="${escapeHtml(job.job_id)}" aria-pressed="${checked}"${disabled ? " disabled" : ""}>
-            <input type="checkbox" tabindex="-1" aria-hidden="true"${checked ? " checked" : ""}${disabled ? " disabled" : ""} />
-            ${voiceRibbonSvg(job.job_id, 60, "ribbon rev-lib-ribbon")}
-            <div class="grow">
-              <span class="rev-lib-title">${escapeHtml(jobDisplayName(job))}</span>
-              <span class="rev-lib-sub">${escapeHtml(sub)}</span>
-            </div>
-            ${checked ? `<span class="badge rev-select-order">${order + 1}</span>` : ""}
-          </button>
-        </div>`;
-      }
+      if (selectMode) return renderSelectRow(job, selectedIds, jobSubtitle(job, snapshot));
       const pct = job.chunks_total > 0 ? Math.round((job.chunks_done / job.chunks_total) * 100) : 0;
       const state = !job.unreadable && job.has_raw_transcript ? rowStateText(job, snapshot.passage_extra_ms) : null;
       const stateLine = state
