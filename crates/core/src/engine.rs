@@ -123,10 +123,8 @@ pub fn whisper_language(setting: &str) -> &str {
 /// The language code a listen with `model` passes for a saved setting.
 pub fn listen_language<'a>(setting: &'a str, model: &ModelSpec) -> &'a str {
     match whisper_language(setting) {
-        // WHY: whisper.cpp guesses once per chunk, from its first 30 seconds. Large v3 Turbo often
-        // guesses English for Taglish, then translates it, invents sentences and loops. English
-        // speech stays English under "tl" with this model. Small guesses Taglish correctly and
-        // hears English less well under "tl", so it keeps its own guess.
+        // WHY: From 30 seconds of Taglish, Turbo often guesses English, then translates and loops.
+        // It keeps English as English under "tl"; Small does not, and guesses Taglish correctly.
         "auto" if *model == LARGE_V3_TURBO_Q5_0 => "tl",
         language => language,
     }

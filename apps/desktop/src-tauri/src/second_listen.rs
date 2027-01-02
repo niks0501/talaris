@@ -9,9 +9,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use talaris_core::audio::{samples_to_ms, wav_len};
-use talaris_core::engine::{
-    Control, Mode, Stop, TranscriptionEngine, WhisperCli, listen_language,
-};
+use talaris_core::engine::{Control, Mode, Stop, TranscriptionEngine, WhisperCli, listen_language};
 use talaris_core::manifest::{MANIFEST_FILE, Manifest};
 use talaris_core::marks::{DEFAULT_UNCLEAR_THRESHOLD, load_marks};
 use talaris_core::models::LARGE_V3_TURBO_Q5_0;
